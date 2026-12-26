@@ -138,6 +138,7 @@ kind: "package-reference"
 | [`src/sandbox.ts`](src/sandbox.ts) | 各变更工具共享的升权 API：策略解析与拒绝标记映射 |
 | [`src/error.ts`](src/error.ts) | 防护变更失败的稳定模型侧诊断 |
 | [`src/mutation-result.ts`](src/mutation-result.ts) | 成功变更的观察记录与规范化结果路径 |
+| [`src/diff.ts`](src/diff.ts) | `write`、`edit` 和 `apply_patch` 使用[可选的 Rust 加速器](../fs-patch/README.zh.md#understand-the-implementation) 或 JS 的 `structuredPatch`，为实时结果与回放生成相同的带三行上下文的差异块。 |
 
 ### 各工具流程
 

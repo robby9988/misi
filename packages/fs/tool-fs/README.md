@@ -138,6 +138,7 @@ The tools are the executor; policy is an event gate. The tools inject no policy 
 | [`src/sandbox.ts`](src/sandbox.ts) | Escalation API shared by the mutating tools: policy resolution and denial-marker mapping |
 | [`src/error.ts`](src/error.ts) | Stable model-facing diagnostics for guarded-mutation failures |
 | [`src/mutation-result.ts`](src/mutation-result.ts) | Successful mutation observation and canonical result paths |
+| [`src/diff.ts`](src/diff.ts) | `write`, `edit` and `apply_patch` use the [optional Rust accelerator](../fs-patch/README.md#understand-the-implementation) or JS `structuredPatch` to produce the same three-line-context hunks for live results and replay. |
 
 ### Per-tool flow
 

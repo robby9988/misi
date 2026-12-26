@@ -5,13 +5,34 @@
  * multi-hunk replaceAll, pure insertion/deletion, no-op) that UIs render.
  */
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import * as patch from '@deepseek-ai/dsh-fs-patch'
 import { computeHunkDiffs, diffsFromMeta, DIFF_CONTEXT } from '../src/diff.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 const lines = (n: number): string => Array.from({ length: n }, (_, i) => `line${i + 1}`).join('\n') + '\n'
 
 describe('computeHunkDiffs', () => {
+  it('attaches the original path to native text hunks in order', () => {
+    const native = vi.spyOn(patch, 'tryDiffHunks').mockReturnValueOnce([
+      { oldText: 'one', newText: 'ONE' }, { oldText: 'two', newText: 'TWO' },
+    ])
+    try {
+      expect(computeHunkDiffs('f', 'before', 'after')).toEqual([
+        { path: 'f', oldText: 'one', newText: 'ONE' }, { path: 'f', oldText: 'two', newText: 'TWO' },
+      ])
+      expect(native).toHaveBeenCalledExactlyOnceWith('before', 'after', 3)
+    } finally {
+      native.mockRestore()
+    }
+  })
+
+  it('keeps unpaired surrogates in both JS fallback texts', () => {
+    expect(computeHunkDiffs('f', 'a\uD800\n', 'b\uDC00\n')).toEqual([
+      { path: 'f', oldText: 'a\uD800', newText: 'b\uDC00' },
+    ])
+  })
+
   it('a single-line change yields one hunk with ±context lines on both sides', () => {
     const before = lines(8)
     const after = before.replace('line4', 'CHANGED')
@@ -69,6 +90,34 @@ describe('computeHunkDiffs', () => {
     expect(diff?.oldText?.split('\n')).toHaveLength(7)
     expect(diff?.newText.split('\n')).toHaveLength(7)
     expect(diff?.oldText?.split('\n')[0]).toBe('line7')
+  })
+})
+
+describe.skipIf(patch.tryDiffHunks('', '', DIFF_CONTEXT) === undefined)('compiled line diff', () => {
+  it('matches the JS hunk boundaries and text for repeated lines, whitespace and EOF changes', () => {
+    const cases: [string, string][] = [
+      ['', '\n'], ['old\n', ''], ['\n', 'x\n'], ['last', 'last\n'],
+      ['一\r\n🦀\n\0', '一\n\0\n🦀'], ['\\x\n-\n+\n', '+\n\\x\n-\n'],
+      [lines(1024), lines(1024).replaceAll('line', 'other')],
+    ]
+    for (const gap of [6, 7]) cases.push([`a\n${lines(gap)}b\n`, `A\n${lines(gap)}B\n`])
+    let seed = 4311
+    function repeatedLines(): string {
+      const tokens = ['\n', 'a\n', 'a\n', 'b\n', 'b\r\n', ' 🦀\n']
+      return Array.from({ length: 24 }, () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+        return tokens[seed % tokens.length]
+      }).join('')
+    }
+    for (let i = 0; i < 256; i++) cases.push([repeatedLines(), repeatedLines()])
+    try {
+      vi.stubEnv('FAST_ANYTHING_DISABLE', '1')
+      const expected = cases.map(([before, after]) => computeHunkDiffs('f', before, after))
+      vi.stubEnv('FAST_ANYTHING_DISABLE', undefined)
+      expect(cases.map(([before, after]) => computeHunkDiffs('f', before, after))).toEqual(expected)
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })
 

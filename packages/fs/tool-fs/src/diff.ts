@@ -1,9 +1,10 @@
 /**
- * Result-time contextual diff presentation for write and edit. Storage returns before/after
+ * Result-time contextual diff presentation for write, edit and apply_patch. Storage returns before/after
  * text; this model-facing layer derives one three-line-context card per applied hunk.
  * @module @deepseek-ai/dsh-tool-fs/src/diff
  */
 
+import { tryDiffHunks } from '@deepseek-ai/dsh-fs-patch'
 import { structuredPatch } from 'diff'
 import type { FileDiff } from '@deepseek-ai/dsh-tools'
 
@@ -25,6 +26,7 @@ export type FsDiffMeta = { diffs: FileDiff[]; operation?: 'create' | 'update' }
  * Compute one {@link FileDiff} per hunk between `before` and `after`, each carrying the
  * applied change plus {@link DIFF_CONTEXT} context lines. Pure insertions use `oldText: null`,
  * patch-only no-newline markers are omitted, and scattered replacements remain separate hunks.
+ * The JS implementation handles runtimes and inputs the Rust addon cannot process.
  *
  * @param path - the path stamped on every produced diff (the model-facing `file_path`; the
  *   bridge relativizes it).
@@ -33,6 +35,10 @@ export type FsDiffMeta = { diffs: FileDiff[]; operation?: 'create' | 'update' }
  * @returns one diff per applied hunk, in file order; empty when the texts are identical.
  */
 export function computeHunkDiffs(path: string, before: string, after: string): FileDiff[] {
+  if (before === after) return []
+  const native = tryDiffHunks(before, after, DIFF_CONTEXT)
+  if (native !== undefined) return native.map(({ oldText, newText }) => ({ path, oldText, newText }))
+
   const patch = structuredPatch('', '', before, after, undefined, undefined, { context: DIFF_CONTEXT })
   const diffs: FileDiff[] = []
   for (const hunk of patch.hunks) {

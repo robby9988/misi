@@ -1,6 +1,7 @@
 /** Native dispatch checks use an observed addon so a missing binary cannot hide fallback regressions. */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { tryDiffHunks } from '../src/apply.ts'
 import type { ApplyHunksResult, PatchHunk } from '../src/types.ts'
 
 type ApplyHunks = (before: string, hunks: readonly PatchHunk[]) => ApplyHunksResult
@@ -16,7 +17,8 @@ afterEach(restoreRuntime)
 async function withNative(
   nativeApply: ApplyHunks,
   disabledAtLoad: string | undefined,
-  run: (apply: ApplyHunks) => void,
+  run: (apply: ApplyHunks, diff: typeof tryDiffHunks) => void,
+  diffHunks?: typeof tryDiffHunks,
 ): Promise<void> {
   const originalProcess = process
   vi.stubEnv('FAST_ANYTHING_DISABLE', disabledAtLoad)
@@ -24,16 +26,37 @@ async function withNative(
     vi.stubGlobal('process', {
       ...originalProcess,
       getBuiltinModule: (id: string) => id === 'node:module'
-        ? { createRequire: () => () => ({ applyHunks: nativeApply }) }
+        ? { createRequire: () => () => ({ applyHunks: nativeApply, diffHunks }) }
         : originalProcess.getBuiltinModule(id),
     })
     vi.resetModules()
-    const { applyHunks } = await import('../src/apply.ts')
-    run(applyHunks)
+    const api = await import('../src/apply.ts')
+    run(api.applyHunks, api.tryDiffHunks)
   } finally {
     restoreRuntime()
   }
 }
+
+describe('tryDiffHunks native dispatch', () => {
+  it('accepts an older addon with only patch application', async () => {
+    await withNative(vi.fn<ApplyHunks>(), undefined, (_apply, diff) => {
+      expect(diff('x', 'y', 3)).toBeUndefined()
+    })
+  })
+
+  it('selects the implementation per call and preserves lone UTF-16 surrogates for JS', async () => {
+    const hunks = [{ oldText: null, newText: 'new' }]
+    const native = vi.fn<typeof tryDiffHunks>(() => hunks)
+    await withNative(vi.fn<ApplyHunks>(), '1', (_apply, diff) => {
+      expect(diff('', 'new', 3)).toBeUndefined()
+      vi.stubEnv('FAST_ANYTHING_DISABLE', undefined)
+      expect(diff('\uD800', 'new', 3)).toBeUndefined()
+      expect(diff('', '\uDC00', 3)).toBeUndefined()
+      expect(diff('', 'new', 3)).toBe(hunks)
+      expect(native).toHaveBeenCalledExactlyOnceWith('', 'new', 3)
+    }, native)
+  })
+})
 
 describe('applyHunks native dispatch', () => {
   it('dispatches well-formed strings to an available native addon', async () => {
