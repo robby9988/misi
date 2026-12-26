@@ -140,7 +140,7 @@ export class AsyncOutputCollector {
   /**
    * Stop accepting input and join all owned writes and close operations.
    * @param complete - whether the input reached EOF rather than a forced cutoff or failure.
-   * @returns one shared completion; filesystem failures retain the tail and withdraw the path.
+   * @returns one shared completion. Unread bytes or filesystem failures retain the tail and withdraw the path.
    */
   seal(complete: boolean): Promise<void> {
     if (this.ending !== undefined) return this.ending
@@ -154,7 +154,7 @@ export class AsyncOutputCollector {
   private async finish(): Promise<void> {
     try {
       await this.pending
-      if (this.disabled) {
+      if (this.disabled || this.stream.readableLength > 0) {
         await this.discard()
         return
       }

@@ -1,12 +1,13 @@
 /** Live/persisted logical-corpus resolution for session-query. */
 
-import type { Context, Fiber } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionEvent, SessionHeader, SessionId , SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type SessionPersistence from '@deepseek-ai/dsh-session-persistence'
 import type { SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionRecord } from './types.ts'
 import { SessionQueryError } from './config.ts'
 import { readColdSessionLog, type ColdSessionLog } from './cold-read.ts'
+import { statSessionSource } from './observation.ts'
 import { assertSessionHeadersCompatible } from './sources.ts'
 
 /** Detached source selected for one exact read. */
@@ -34,25 +35,10 @@ export type LogicalProjectionResult<Value> =
 
 /** Resolves a live-preferred corpus against the persistence service mounted now. */
 export class SessionCorpus {
-  private _persistence: SessionPersistence | undefined
-  private readonly _optionalPersistenceFiber: Fiber
-
   constructor(
     private readonly _ctx: Context,
     private readonly _persistedReadConcurrency: number,
-  ) {
-    this._optionalPersistenceFiber = _ctx.inject(['sessionPersistence'], (childCtx: Context) => {
-      const service = childCtx.sessionPersistence
-      this._persistence = service
-      childCtx.effect(() => () => {
-        /* v8 ignore next -- a stale optional-service disposer cannot clear a replacement */
-        if (this._persistence === service) this._persistence = undefined
-      }, 'sessionQuery.persistenceBinding')
-    })
-    _ctx.effect(() => {
-      return () => this._optionalPersistenceFiber.dispose()
-    }, 'sessionQuery.optionalPersistence')
-  }
+  ) {}
 
   /**
    * List the complete logical corpus with live precedence and cloned headers.
@@ -61,7 +47,7 @@ export class SessionCorpus {
    */
   async listSessions(signal?: AbortSignal): Promise<SessionRecord[]> {
     signal?.throwIfAborted()
-    const persistence = this._persistence
+    const persistence = this._ctx.get('sessionPersistence')
     const persisted = persistence === undefined ? [] : await listPersisted(persistence, signal)
     signal?.throwIfAborted()
     const records = new Map<SessionId, SessionRecord>()
@@ -87,7 +73,7 @@ export class SessionCorpus {
   }
 
   /**
-   * Load one logical source, preferring a detached live snapshot.
+   * Load one logical source by id, preferring a detached live snapshot at each read.
    *
    * A known live target never consults persistence, so an optional backend's
    * failure cannot make current in-memory history unreadable.
@@ -98,25 +84,19 @@ export class SessionCorpus {
   async load(sessionId: SessionId, signal?: AbortSignal): Promise<LogicalSession> {
     signal?.throwIfAborted()
     const live = this._ctx.sessions.get(sessionId)
-    if (live !== undefined) {
-      const snapshot = snapshotLive(live)
-      signal?.throwIfAborted()
-      return snapshot
-    }
-    const persistence = this._persistence
+    if (live !== undefined) return snapshotLive(live, signal)
+    const persistence = this._ctx.get('sessionPersistence')
     if (persistence === undefined) throw notFound(sessionId)
-    const listed = (await listPersisted(persistence, signal)).find(snapshot => snapshot.header.id === sessionId)
+    const stored = await statSessionSource(persistence, sessionId, signal, 'corpus')
     signal?.throwIfAborted()
-    if (listed === undefined) throw notFound(sessionId)
+    const attachedDuringStat = this._ctx.sessions.get(sessionId)
+    if (attachedDuringStat !== undefined) return snapshotLive(attachedDuringStat, signal)
+    if (stored === undefined) throw notFound(sessionId)
     const loaded = await inspectPersisted(persistence, sessionId, signal)
     signal?.throwIfAborted()
     const attached = this._ctx.sessions.get(sessionId)
-    if (attached !== undefined) {
-      const snapshot = snapshotLive(attached)
-      signal?.throwIfAborted()
-      return snapshot
-    }
-    assertSessionHeadersCompatible(loaded.header, listed.header)
+    if (attached !== undefined) return snapshotLive(attached, signal)
+    assertSessionHeadersCompatible(loaded.header, stored.header)
     const snapshot = {
       header: structuredClone(loaded.header),
       inheritedEventCount: loaded.inheritedEventCount,
@@ -155,7 +135,7 @@ export class SessionCorpus {
     }
     if (unresolved.length === 0) return orderedResults(ids, resolved)
 
-    const persistence = this._persistence
+    const persistence = this._ctx.get('sessionPersistence')
     if (persistence === undefined) {
       for (const sessionId of unresolved) {
         resolved.set(sessionId, { sessionId, status: 'rejected', reason: notFound(sessionId) })
@@ -301,13 +281,15 @@ async function inspectPersisted(
   }
 }
 
-function snapshotLive(session: Session): LogicalSession {
-  return {
+function snapshotLive(session: Session, signal?: AbortSignal): LogicalSession {
+  const snapshot = {
     header: structuredClone(session.header),
     inheritedEventCount: session.inheritedEventCount,
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
     events: session.snapshotEvents().map(event => structuredClone(event)),
   }
+  signal?.throwIfAborted()
+  return snapshot
 }
 
 function compareSessions(a: SessionRecord, b: SessionRecord): number {

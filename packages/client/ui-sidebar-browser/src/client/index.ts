@@ -1,6 +1,7 @@
 /** Register the HTTP(S) Browser tab type in the right Sidebar. */
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { Context } from '@deepseek-ai/cordis'
+import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -12,7 +13,9 @@ import { createBrowserControllers } from './browser/BrowserController.ts'
 import type { BrowserInjected } from './browser/BrowserController.ts'
 import { createIframePage } from './pages.ts'
 import { createElectronPage } from './electron/pages.ts'
-import type { DesktopBrowserBridge } from '../types.ts'
+import type { DesktopBrowserBridge, SidebarBrowserConfig } from '../types.ts'
+import { WEBVIEW_DEFAULTS } from '../defaults.ts'
+import { WebviewBudget } from './browser/WebviewBudget.ts'
 import { browserWorkspace } from './electron/workspace.ts'
 import type { BrowserPageFactory } from './browser/BrowserPage.ts'
 import { BROWSER_ID, browserDefinition } from './definition.tsx'
@@ -39,8 +42,13 @@ declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
 /** Required Browser services. */
 export const inject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs']
 
-/** Register the Browser type, localized guide entry, body, and title. */
-export function apply(ctx: Context): void {
+/**
+ * Register the Browser type, localized guide entry, body, and title.
+ * @param ctx - Client plugin context.
+ * @param config - synced limits read at activation. An absent value uses the schema defaults.
+ */
+export function apply(ctx: Context, config: SyncedConfig<SidebarBrowserConfig>): void {
+  const limits = config.webview.get() ?? WEBVIEW_DEFAULTS
   const namespace = 'sidebarBrowser'
   const t = ctx.locale.bind(namespace)
   ctx.inject(['shortcuts'], (ctx) => {
@@ -96,8 +104,9 @@ export function apply(ctx: Context): void {
   }
   if (desktop === undefined) installFrames(ctx, () => createIframePage)
   else ctx.inject(['workspaces'], (scope) => {
+    const budget = new WebviewBudget(limits.maxLive)
     installFrames(scope, sessionId => options => createElectronPage(options, desktop,
-      signal => browserWorkspace(scope.workspaces.list, sessionId, signal)))
+      signal => browserWorkspace(scope.workspaces.list, sessionId, signal), budget))
   })
   ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
     name: 'sidebar.right.pane.tab.title', key: BROWSER_ID, store,

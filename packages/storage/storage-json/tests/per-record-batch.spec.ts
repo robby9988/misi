@@ -1,5 +1,5 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { platform, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { JsonStorageBackend } from '../src/index.ts'
@@ -8,12 +8,24 @@ import { JsonStorageBackend } from '../src/index.ts'
 const gates = vi.hoisted(() => ({
   renameOverride: null as ((from: string, to: string) => Promise<boolean>) | null,
   syncOverride: null as ((path: string) => Promise<boolean>) | null,
+  inspect: null as ((path: string, phase: 'before' | 'after') => Promise<void>) | null,
 }))
+
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>()
+  return { ...actual, platform: vi.fn(actual.platform) }
+})
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    async lstat(...args: Parameters<typeof actual.lstat>) {
+      await gates.inspect?.(String(args[0]), 'before')
+      const info = await actual.lstat(...args)
+      await gates.inspect?.(String(args[0]), 'after')
+      return info
+    },
     rename: async (
       from: Parameters<typeof actual.rename>[0],
       to: Parameters<typeof actual.rename>[1],
@@ -49,7 +61,56 @@ async function freshRoot(): Promise<string> {
 afterEach(async () => {
   gates.renameOverride = null
   gates.syncOverride = null
+  gates.inspect = null
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
+})
+
+it('requires owner-only POSIX permissions before reusing a matching document', async () => {
+  const root = await freshRoot()
+  const backend = new JsonStorageBackend(root)
+  onTestFinished(() => backend.close())
+  const unit = await backend.kv.open(DESCRIPTOR)
+  const path = join(root, 'batch', 't', 'a.json')
+  await unit.putRecord('t', 'a', 'value')
+  await chmod(path, 0o644)
+  const original = await stat(path, { bigint: true })
+  vi.mocked(platform).mockReturnValueOnce('linux')
+  await unit.putRecord('t', 'a', 'value')
+  expect((await stat(path, { bigint: true })).ino).not.toBe(original.ino)
+})
+
+it.each(['before open', 'after read'])('publishes the requested value when the record changes %s', async (stage) => {
+  const root = await freshRoot()
+  const backend = new JsonStorageBackend(root)
+  onTestFinished(() => backend.close())
+  const unit = await backend.kv.open(DESCRIPTOR)
+  await unit.putRecord('t', 'a', 'value')
+  const path = join(root, 'batch', 't', 'a.json')
+  const expected = await readFile(path)
+  let stats = 0
+  gates.inspect = async (target, phase) => {
+    if (target !== path) return
+    if (phase === 'before') stats++
+    if (stage === 'before open' ? stats === 1 && phase === 'after' : stats === 2 && phase === 'before') {
+      await writeFile(path, 'external')
+    }
+  }
+  await unit.putRecord('t', 'a', 'value')
+  expect(stats).toBe(stage === 'before open' ? 1 : 2)
+  expect(await readFile(path)).toEqual(expected)
+})
+
+it('retries through atomic replacement only for an unavailable comparison', async () => {
+  const root = await freshRoot()
+  const backend = new JsonStorageBackend(root)
+  onTestFinished(() => backend.close())
+  const unit = await backend.kv.open(DESCRIPTOR)
+  const failure = Object.assign(new Error('cannot stat'), { code: 'EACCES' })
+  gates.inspect = () => Promise.reject(failure)
+  await unit.putRecord('t', 'a', 'first')
+  failure.code = 'EIO'
+  await expect(unit.putRecord('t', 'a', 'second')).rejects.toBe(failure)
+  expect((await unit.loadAll()).tables).toEqual({ t: { a: 'first' } })
 })
 
 it.each(['deleteRecord', 'deleteRecords'] as const)('restores documents after a directory-sync failure in %s, then retries', async (operation) => {

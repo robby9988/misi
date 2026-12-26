@@ -42,7 +42,7 @@ import { apply as registerOffice } from './office/index.ts'
 import { apply as registerExcel } from './excel/index.ts'
 import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
 import type { DocumentPreviewConfig } from '../types.ts'
-import { EXCEL_DEFAULTS, OFFICE_DEFAULTS } from '../defaults.ts'
+import { EXCEL_DEFAULTS, OFFICE_DEFAULTS, PDF_DEFAULTS } from '../defaults.ts'
 
 // Values stay package-private unless another package needs them; the plugin
 // surface is `apply`, `inject`, and the store factory another registration may
@@ -133,8 +133,9 @@ export function apply(ctx: ClientContext, config: SyncedConfig<DocumentPreviewCo
   registerMarkdown(ctx)
   registerHtml(ctx)
   registerImage(ctx)
-  registerPdf(ctx)
-  registerOffice(ctx, config.office.get() ?? OFFICE_DEFAULTS)
+  const pdfLimits = config.pdf.get() ?? PDF_DEFAULTS
+  registerPdf(ctx, pdfLimits)
+  registerOffice(ctx, config.office.get() ?? OFFICE_DEFAULTS, pdfLimits)
   registerExcel(ctx, config.excel.get() ?? EXCEL_DEFAULTS)
   registerCode(ctx)
   const summaryId = '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/compaction'

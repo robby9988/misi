@@ -40,6 +40,15 @@ interface SnapshotCandidate {
   readonly event: SessionEvent<'tool/result'>
 }
 
+/** Convert a code-point offset within one block to a string slice offset. */
+function codePointToUtf16Index(text: string, targetCodePoints: number): number {
+  let index = 0
+  for (let point = 0; point < targetCodePoints; point++) {
+    index += (text.codePointAt(index) as number) > 0xffff ? 2 : 1
+  }
+  return index
+}
+
 /** Deterministic head/middle/tail pruning for current tool-result surface nodes. */
 export class ToolResultPruner extends Service {
   // The token meter prices each shadowed node for its logged shadow-price
@@ -96,17 +105,19 @@ export class ToolResultPruner extends Service {
         continue
       }
 
-      const points = Array.from(block.text)
+      const length = codePointLength(block.text)
       const blockStart = consumed
-      const blockEnd = blockStart + points.length
-      const headEnd = Math.min(points.length, Math.max(0, removedStart - blockStart))
-      const tailStart = Math.min(points.length, Math.max(0, removedEnd - blockStart))
+      const blockEnd = blockStart + length
+      const headEnd = Math.min(length, Math.max(0, removedStart - blockStart))
+      const tailStart = Math.min(length, Math.max(0, removedEnd - blockStart))
       const intersectsRemoved = blockStart < removedEnd && blockEnd > removedStart
       const marker = intersectsRemoved && !markerInserted ? PRUNE_MARKER : ''
       if (marker.length > 0) markerInserted = true
-      const text = points.slice(0, headEnd).join('')
+      const headUtf16 = length === block.text.length ? headEnd : codePointToUtf16Index(block.text, headEnd)
+      const tailUtf16 = length === block.text.length ? tailStart : codePointToUtf16Index(block.text, tailStart)
+      const text = block.text.slice(0, headUtf16)
         + marker
-        + points.slice(tailStart).join('')
+        + block.text.slice(tailUtf16)
       if (text.length > 0) pruned.push({ ...block, text })
       consumed = blockEnd
     }

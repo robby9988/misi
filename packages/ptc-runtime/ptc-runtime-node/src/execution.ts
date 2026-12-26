@@ -10,6 +10,8 @@ import { validateBindings } from './bindings.ts'
 import type { PolicyProcesses } from './policy-processes.ts'
 import { ProgramWorker } from './worker.ts'
 import { quietRuntimeCall } from './environment.ts'
+import { PtcWorkerTierController } from './worker-budget.ts'
+import type { SandboxExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 
 /** Syntax, state retention and model guidance selected during provider construction. */
 export interface ExecutionMode {
@@ -38,10 +40,29 @@ export function createExecution(ctx: Context, config: ResolvedConfig, processes:
   return new NodeExecution(ctx, config, processes, resolveMode(config))
 }
 
+interface WorkerRecord {
+  owner: object | undefined
+  lastUsedAt: number
+  idleTimer: ReturnType<typeof setTimeout> | undefined
+  standby: boolean
+  readonly initialization: string | undefined
+}
+
+function sameSandboxPolicy(left: SandboxExecutionPolicy, right: SandboxExecutionPolicy): boolean {
+  if (left.mode !== right.mode || left.workspaceRoot !== right.workspaceRoot || left.sessionId !== right.sessionId) {
+    return false
+  }
+  const leftRoots = left.additionalWritableRoots ?? []
+  const rightRoots = right.additionalWritableRoots ?? []
+  return leftRoots.length === rightRoots.length && leftRoots.every((root, index) => root === rightRoots[index])
+}
+
 /** Temporary processes and optional object-owned reuse share one process implementation. */
 class NodeExecution {
   private readonly owners = new WeakMap<object, ProgramWorker>()
-  private readonly workers = new Set<ProgramWorker>()
+  private readonly workers = new Map<ProgramWorker, WorkerRecord>()
+  private readonly pool: PtcWorkerTierController
+  private standby: ProgramWorker | undefined
 
   /**
    * Own process instances and optional owner lookup for one provider.
@@ -53,16 +74,49 @@ class NodeExecution {
   constructor(
     private readonly ctx: Context, private readonly config: ResolvedConfig,
     private readonly processes: PolicyProcesses, readonly mode: ExecutionMode,
-  ) {}
+  ) {
+    this.pool = new PtcWorkerTierController(
+      config.initialMaxWorkers,
+      config.maxWorkers,
+      config.escalationThreshold,
+      config.escalationWindowMs,
+    )
+  }
+
+  /** Active dynamic worker-cap tier for diagnostics and testing. */
+  get currentWorkerCap(): number { return this.pool.currentCap }
 
   /** Stop every owned process, retaining failed cleanup for a later retry. */
   async dispose(): Promise<void> {
-    const results = await Promise.allSettled([...this.workers].map(async (worker) => {
+    this.standby = undefined
+    const entries = [...this.workers.entries()]
+    for (const [, record] of entries) this.clearIdleTimer(record)
+    const results = await Promise.allSettled(entries.map(async ([worker]) => {
       await worker.dispose()
-      this.workers.delete(worker)
+      this.removeWorker(worker)
     }))
     const failed = results.find(result => result.status === 'rejected')
     if (failed?.status === 'rejected') throw failed.reason
+  }
+
+  /**
+   * Pre-warm one standby worker within the active tier cap so the next matching call skips cold boot.
+   * @param policy - Sandbox policy that the standby worker will serve.
+   * @param cwd - Absolute working directory for the standby process.
+   * @param initialization - Type-erased setup source, if registered.
+   */
+  async preload(policy: SandboxExecutionPolicy, cwd: string, initialization: string | undefined): Promise<void> {
+    if (!isAbsolute(cwd)) throw new PtcRuntimeError('ptc-runtime-node: preload requires an absolute cwd', 'PTC_RUNTIME_INVALID_ARGUMENT')
+    if (this.standby !== undefined && !this.standby.closed) return
+    if (this.workers.size >= this.pool.currentCap) return
+    const worker = this.createWorker(policy, this.mode.retainsState, initialization, undefined, true)
+    this.standby = worker
+    await worker.warmup(cwd)
+    if (worker.closed) {
+      this.removeWorker(worker)
+      return
+    }
+    this.armIdleTimer(worker)
   }
 
   /**
@@ -97,19 +151,24 @@ class NodeExecution {
     }
     // Retained processes keep their launch-time directory grants until release.
     if (!worker || worker.closed) {
-      if (worker) this.workers.delete(worker)
-      // Direct callers can own mutable policy arrays; the retained process owns its grant snapshot.
-      worker = new ProgramWorker(this.ctx, this.config, {
-        ...spec.sandboxPolicy,
-        ...spec.sandboxPolicy.additionalWritableRoots === undefined
-          ? {}
-          : { additionalWritableRoots: [...spec.sandboxPolicy.additionalWritableRoots] },
-      }, this.processes, this.mode, owner !== undefined, initialization)
-      this.workers.add(worker)
-      if (owner !== undefined) this.owners.set(owner, worker)
+      if (worker) this.removeWorker(worker)
+      worker = this.claimStandby(spec.sandboxPolicy, initialization, owner)
+      if (worker === undefined) {
+        await this.ensureCapacity(owner !== undefined)
+        worker = this.createWorker(spec.sandboxPolicy, owner !== undefined, initialization, owner, false)
+      }
+    } else {
+      const record = this.workers.get(worker) as WorkerRecord
+      this.clearIdleTimer(record)
+      record.lastUsedAt = Date.now()
     }
     try { return await worker.run(spec, bindings) } finally {
-      if (worker.cleanupComplete) this.workers.delete(worker)
+      if (worker.cleanupComplete) {
+        this.removeWorker(worker)
+        this.pool.stepDownIfUnderutilized(this.workers.size)
+      } else if (owner !== undefined && !worker.closed) {
+        this.armIdleTimer(worker)
+      }
     }
   }
 
@@ -121,9 +180,126 @@ class NodeExecution {
   async release(owner: object): Promise<void> {
     const worker = this.owners.get(owner)
     if (!worker) return
+    this.clearIdleTimer(this.workers.get(worker) as WorkerRecord)
     await worker.dispose()
-    if (this.owners.get(owner) === worker) this.owners.delete(owner)
-    this.workers.delete(worker)
+    this.removeWorker(worker)
+    this.pool.stepDownIfUnderutilized(this.workers.size)
+  }
+
+  private createWorker(
+    policy: SandboxExecutionPolicy,
+    retainsState: boolean,
+    initialization: string | undefined,
+    owner: object | undefined,
+    standby: boolean,
+  ): ProgramWorker {
+    // Direct callers can own mutable policy arrays; the retained process owns its grant snapshot.
+    const worker = new ProgramWorker(this.ctx, this.config, {
+      ...policy,
+      ...policy.additionalWritableRoots === undefined
+        ? {}
+        : { additionalWritableRoots: [...policy.additionalWritableRoots] },
+    }, this.processes, this.mode, retainsState, initialization)
+    this.workers.set(worker, { owner, lastUsedAt: Date.now(), idleTimer: undefined, standby, initialization })
+    if (owner !== undefined) this.owners.set(owner, worker)
+    return worker
+  }
+
+  private claimStandby(
+    policy: SandboxExecutionPolicy,
+    initialization: string | undefined,
+    owner: object | undefined,
+  ): ProgramWorker | undefined {
+    const candidate = this.standby
+    if (candidate === undefined || (this.mode.retainsState && owner === undefined)) return undefined
+    const record = this.workers.get(candidate)
+    if (candidate.closed || candidate.isRunning || record === undefined
+      || record.initialization !== initialization || !sameSandboxPolicy(candidate.policy, policy)) {
+      return undefined
+    }
+    this.standby = undefined
+    this.clearIdleTimer(record)
+    record.standby = false
+    record.owner = owner
+    record.lastUsedAt = Date.now()
+    if (owner !== undefined) this.owners.set(owner, candidate)
+    return candidate
+  }
+
+  private async ensureCapacity(forRetained: boolean): Promise<void> {
+    if (forRetained) {
+      if (this.workers.size < this.pool.currentCap) return
+      this.pool.recordPressure(Date.now())
+      if (this.workers.size < this.pool.currentCap) return
+    } else if (this.workers.size < this.pool.hardMaxWorkers) {
+      return
+    }
+    const limit = forRetained ? this.pool.currentCap : this.pool.hardMaxWorkers
+    const victim = this.pickIdleVictim()
+    if (victim === undefined) {
+      throw new PtcRuntimeError(
+        `ptc-runtime-node: worker capacity (${limit}) reached; wait for an active run or release an idle owner`,
+        'PTC_RUNTIME_UNAVAILABLE',
+      )
+    }
+    await this.evictWorker(victim)
+  }
+
+  private pickIdleVictim(): ProgramWorker | undefined {
+    let victim: ProgramWorker | undefined
+    let oldest = Number.POSITIVE_INFINITY
+    for (const [worker, record] of this.workers) {
+      if (worker.isRunning) continue
+      if (record.standby) return worker
+      if (record.lastUsedAt < oldest) {
+        oldest = record.lastUsedAt
+        victim = worker
+      }
+    }
+    return victim
+  }
+
+  private async evictWorker(worker: ProgramWorker): Promise<void> {
+    this.clearIdleTimer(this.workers.get(worker) as WorkerRecord)
+    await worker.dispose()
+    this.removeWorker(worker)
+  }
+
+  private armIdleTimer(worker: ProgramWorker): void {
+    const record = this.workers.get(worker) as WorkerRecord
+    this.clearIdleTimer(record)
+    record.lastUsedAt = Date.now()
+    const delay = this.pool.idleTimeoutFor(this.workers.size, this.config.idleTimeoutMs, this.config.elevatedIdleTimeoutMs)
+    if (delay === 0) return
+    record.idleTimer = setTimeout(() => {
+      record.idleTimer = undefined
+      if (worker.closed) return
+      void this.evictWorker(worker).then(() => {
+        this.pool.stepDownIfUnderutilized(this.workers.size)
+      }, (error: unknown) => {
+        this.ctx.logger.warn(`ptc-runtime-node: idle worker eviction failed: ${String(error)}`)
+      })
+    }, delay)
+    record.idleTimer.unref()
+  }
+
+  private clearIdleTimer(record: WorkerRecord): void {
+    if (record.idleTimer !== undefined) {
+      clearTimeout(record.idleTimer)
+      record.idleTimer = undefined
+    }
+  }
+
+  private removeWorker(worker: ProgramWorker): void {
+    const record = this.workers.get(worker)
+    if (record !== undefined) {
+      this.clearIdleTimer(record)
+      if (record.owner !== undefined && this.owners.get(record.owner) === worker) {
+        this.owners.delete(record.owner)
+      }
+      this.workers.delete(worker)
+    }
+    if (this.standby === worker) this.standby = undefined
   }
 }
 

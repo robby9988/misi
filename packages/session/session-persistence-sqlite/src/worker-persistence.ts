@@ -99,13 +99,15 @@ export class WorkerSessionPersistence extends SessionPersistence {
   async create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SessionHandle> {
     options?.signal?.throwIfAborted()
     if (this.admission.failure !== undefined) throw this.admission.failure
+    const source = options?.parentSource
     const request = { method: 'create' as const, header: materializeCreateHeader(header),
       ...options?.inheritedEventCount === undefined ? {} : { inheritedEventCount: options.inheritedEventCount },
-      ...options?.parentSource === undefined ? {} : { parentSource: {
-        ...options.parentSource, events: materializeAppendBatch(options.parentSource.events),
+      ...source === undefined ? {} : { parentSource: {
+        sessionId: source.sessionId, endSeq: source.endSeq, tailOnly: true as const,
+        events: materializeAppendBatch(source.events.slice(source.endSeq)),
       } },
     }
-    if (options?.parentSource !== undefined) await this.writers.get(options.parentSource.sessionId)?.drainAdmission()
+    if (source !== undefined) await this.writers.get(source.sessionId)?.drainAdmission()
     const description = await this.client.request(request, options?.signal)
     return this.accept(description, options?.signal)
   }

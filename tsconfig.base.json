@@ -580,6 +580,7 @@
       "@deepseek-ai/dsh-mcp-windows-registry": ["./packages/mcp/mcp-windows-registry/src"],
       "@deepseek-ai/dsh-memory": ["./packages/memory/memory/src"],
       "@deepseek-ai/dsh-memory-local": ["./packages/memory/memory-local/src"],
+      "@deepseek-ai/dsh-memory-profile": ["./packages/util/memory-profile/src"],
       "@deepseek-ai/dsh-message-feedback": ["./packages/feedback/message-feedback/src"],
       "@deepseek-ai/dsh-message-quotes": ["./packages/session/message-quotes/src"],
       "@deepseek-ai/dsh-native-command": ["./packages/util/native-command/src"],

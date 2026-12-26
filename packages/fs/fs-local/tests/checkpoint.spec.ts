@@ -317,6 +317,44 @@ describe('capture authority and conflicts', () => {
 })
 
 describe('checkpoint budgets', () => {
+  it('keeps the last undo slot across equal saves, reads and rejected edits without copying originals', async () => {
+    const t = await enabled({ maxCheckpoints: 1, maxFiles: 1 })
+    const target = await t.file('a.txt', 'first')
+    const saved = checkpoint(await t.fs.captureChanges(t.owner, () => t.fs.writeText(target, 'old\n')))
+    const version = (await t.fs.stat(target))?.version
+    let copies = 0
+    t.fs.checkpointInternals.clone = async () => { copies++; return 'unsupported' }
+    const result = await t.fs.captureChanges(t.owner, async () => {
+      await t.fs.writeText(target, 'old\n')
+      await t.fs.writeBytes(target, Buffer.from('old\n'))
+      await t.fs.editText(target, { oldString: 'old', newString: 'old', replaceAll: false })
+      return t.fs.readText(target)
+    })
+    expect(result).toEqual({ value: 'old\n' })
+    await expect(t.fs.captureChanges(t.owner, () => t.fs.editText(target, { oldString: 'missing', newString: 'new', replaceAll: false })))
+      .rejects.toMatchObject({ code: 'FS_EDIT_NOT_FOUND' })
+    expect(copies).toBe(0)
+    expect((await t.fs.stat(target))?.version).toBe(version)
+    expect(await t.fs.listCheckpoints(t.owner)).toEqual([saved])
+    await t.fs.rollbackCheckpoint(t.owner, saved.id)
+    expect(await t.text('a.txt')).toBe('first')
+  })
+
+  it('charges only the file that actually changes in a multi-file capture', async () => {
+    const t = await setup({ checkpoints: { enabled: true, maxTotalBytes: 3, maxFiles: 1 } })
+    t.fs.checkpointInternals.platform = 'linux'
+    const same = await t.file('same.txt', 'larger than budget')
+    const changed = await t.file('changed.txt', 'old')
+    const result = await t.fs.captureChanges(t.owner, async () => {
+      await t.fs.writeText(same, 'larger than budget')
+      await t.fs.writeText(changed, 'new')
+      await t.fs.writeText(changed, 'new')
+    })
+    expect(checkpoint(result)).toMatchObject({ bytes: 3, paths: [changed.displayPath] })
+    await t.fs.rollbackCheckpoint(t.owner, checkpoint(result).id)
+    expect(await t.text('changed.txt')).toBe('old')
+  })
+
   it.each([0, -1, 1.5, Number.POSITIVE_INFINITY, Number.NaN, Number.MAX_SAFE_INTEGER + 1])('rejects invalid checkpoint limits (%s)', (limit) => {
     expect(() => resolveCheckpointConfig({ maxFiles: limit })).toThrow(expect.objectContaining({ code: 'FS_CHECKPOINT_LIMIT' }))
   })

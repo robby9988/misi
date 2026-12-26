@@ -25,7 +25,11 @@ const CONFIG_KEYS: ReadonlySet<string> = new Set([
  * @returns the Unicode code-point count.
  */
 export function codePointLength(text: string): number {
-  return Array.from(text).length
+  let count = 0
+  for (let index = 0; index < text.length; count++) {
+    index += (text.codePointAt(index) as number) > 0xffff ? 2 : 1
+  }
+  return count
 }
 
 /**

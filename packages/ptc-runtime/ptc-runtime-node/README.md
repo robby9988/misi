@@ -56,11 +56,18 @@ Configure the provider row after its required services are available:
 | `timeoutMs` | `120,000` | Default elapsed execution deadline, including nested tool and approval waits |
 | `maxTimeoutMs` | `600,000` | Elapsed deadline ceiling applied by the resolver |
 | `maxOutputBytes` | `67,108,864` | Combined serialized logs and completion or diagnostic budget |
-| `maxOldGenerationSizeMb` | `512` | V8 old-generation heap limit in MiB |
+| `maxOldGenerationSizeMb` | Derived from hardware memory tier (`256` / `512` / `1024`) | V8 old-generation heap limit in MiB |
 | `maxMessageBytes` | `134,217,728` | Limit for a control message, outstanding binding-argument bytes and queued control writes |
 | `maxPendingCalls` | `128` | Maximum simultaneous host binding calls |
 | `stopGraceMs` | `3,000` | Time to wait for cooperative stop acknowledgment before terminating the process |
 | `graceMs` | `3,000` | Managed termination and output-drain grace |
+| `memoryTier` | Derived from `DSH_MEMORY_TIER` or host RAM (`low`, `balanced`, `high`) | Hardware memory tier used to derive default heap and worker-pool ceilings |
+| `initialMaxWorkers` | `1` on `low`, `2` on `balanced`/`high` | Starting worker-count tier before repeated pressure scales up; clamped to the hardware ceiling |
+| `maxWorkers` | Derived from host RAM and CPU parallelism | Hard upper worker-count ceiling; always clamped to the hardware ceiling |
+| `escalationThreshold` | `3` | Cap-pressure attempts within `escalationWindowMs` required to raise the worker cap by one tier |
+| `escalationWindowMs` | `60,000` | Sliding window in milliseconds for dynamic worker-cap escalation |
+| `idleTimeoutMs` | `300,000` | Base-tier idle timeout in milliseconds before reclaiming an unused persistent worker (`0` disables) |
+| `elevatedIdleTimeoutMs` | `60,000` | Faster idle timeout in milliseconds when live workers exceed the base tier |
 | `launch` | Local carrier | Explicit `{ kind: "node-script", executable, bootstrapPath? }` or `{ kind: "embedded", executable }` in the subprocess world |
 
 The [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-ptc-runtime-node) defines accepted config fields. `resolve(request)` defaults cwd to the sandbox policy workspace root and supplies the numeric or null deadline choice and execution policy; `run(spec)` accepts those resolved inputs and does not fill missing values.

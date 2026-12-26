@@ -76,6 +76,12 @@ function isUnreadable(error: unknown): boolean {
 }
 /** How an open recovers a database it cannot use; see {@link SqliteStoreOptions.recovery}. */
 export type Recovery = 'replace' | 'report'
+
+/** Worker transfers may omit the durable prefix. Direct callers supply the complete history. */
+export interface SqliteCreateOptions extends SessionPersistenceCreateOptions {
+  readonly parentSource?: NonNullable<SessionPersistenceCreateOptions['parentSource']> & { readonly tailOnly?: boolean }
+}
+
 /**
  * One open that must replace its damaged file. Only damage is recoverable this way: a lock means a live writer, a
  * refused schema means a file another build can read, and a failed upgrade means bytes to restore, so those keep their
@@ -860,7 +866,7 @@ export class SqliteStore {
    * @param options - optional cancellation, logical inherited count, and selected fork history.
    * @returns exclusive in-process write handle.
    */
-  async create(header: SessionHeader, options?: SessionPersistenceCreateOptions): Promise<SqliteSessionHandle> {
+  async create(header: SessionHeader, options?: SqliteCreateOptions): Promise<SqliteSessionHandle> {
     this.check()
     options?.signal?.throwIfAborted()
 
@@ -894,12 +900,12 @@ export class SqliteStore {
 
   /** Share the parent's persisted prefix and commit the child's remaining events under one creation lease. */
   private async createFork(header: SessionHeader, inheritedCount: number,
-    source: NonNullable<SessionPersistenceCreateOptions['parentSource']>, signal?: AbortSignal): Promise<SqliteSessionHandle> {
+    source: NonNullable<SqliteCreateOptions['parentSource']>, signal?: AbortSignal): Promise<SqliteSessionHandle> {
     // A live parent writer drains its admitted events first so the shared prefix is durable.
     const writer = this.writers.get(source.sessionId)
     if (writer !== undefined) await (writer.closeCompletion ?? writer.flush())
     signal?.throwIfAborted()
-    const events = materializeAppendBatch(source.events.slice(source.endSeq))
+    const events = materializeAppendBatch(source.tailOnly ? source.events : source.events.slice(source.endSeq))
     assertContiguous(header.id, events, source.endSeq)
     const encoded = await this.encodeBatch(events)
     const db = await this.database()

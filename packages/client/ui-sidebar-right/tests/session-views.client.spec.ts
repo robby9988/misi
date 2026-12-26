@@ -5,6 +5,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { TabId } from '@deepseek-ai/dsh-client-ui-dockkit/client'
 import { SidebarSessionView } from '../src/client/session-view.ts'
 import { SidebarSessionViews } from '../src/client/session-views.ts'
+import { RETENTION_DEFAULTS } from '../src/defaults.ts'
 
 const A = 'a' as SessionId
 const B = 'b' as SessionId
@@ -60,18 +61,18 @@ it('keeps one reference per View until the final committed root of a retired Vie
 
 it('retires only unselected Views without retained bodies and rejects released reference identities', async () => {
   const r = await runtime()
-  const views = new SidebarSessionViews(r.sessions)
+  const views = new SidebarSessionViews(r.sessions, RETENTION_DEFAULTS)
   owners.push(views)
-  views.select(A)
+  views.select(A, true)
   const first = views.source.getSnapshot()
   const a = first[0]!
-  views.select(A)
+  views.select(A, true)
   expect(views.source.getSnapshot()).toBe(first)
   const unmount = views.mount(a.reference)
   const lifetime = new AbortController()
   const release = vi.spyOn(a.reference, 'release')
   a.retainTab(TAB, lifetime.signal)
-  views.select(B)
+  views.select(B, true)
   expect(views.source.getSnapshot().map(view => [view.sessionId, view.selected])).toEqual([[A, false], [B, true]])
   lifetime.abort()
   expect(views.source.getSnapshot().map(view => view.sessionId)).toEqual([B])
@@ -79,10 +80,10 @@ it('retires only unselected Views without retained bodies and rejects released r
   unmount()
   expect(release).toHaveBeenCalledOnce()
   expect(() => views.mount(a.reference)).toThrow('no longer owned')
-  views.select(undefined)
+  views.select(undefined, false)
   expect(views.source.getSnapshot()).toEqual([])
   views.dispose()
-  views.select(A)
+  views.select(A, true)
   views.mount(a.reference)()
   expect(views.source.getSnapshot()).toEqual([])
 })
@@ -100,9 +101,9 @@ it('reports opening failure and releases Views even when committed roots are sti
     [Symbol.dispose]: () => { reference.release() },
   })
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-  const views = new SidebarSessionViews(r.sessions)
+  const views = new SidebarSessionViews(r.sessions, RETENTION_DEFAULTS)
   owners.push(views)
-  views.select(A)
+  views.select(A, true)
   const view = views.source.getSnapshot()[0]!
   const unmount = views.mount(view.reference)
   await expect(view.reference.ready).rejects.toBe(failure)
@@ -111,4 +112,52 @@ it('reports opening failure and releases Views even when committed roots are sti
   expect(release).toHaveBeenCalledOnce()
   unmount()
   expect(release).toHaveBeenCalledOnce()
+})
+
+it('cancels the 3-minute close grace on reopen, recycles all retained views past grace, and enforces maxBackgroundSessions LRU', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const r = await runtime()
+  const ids = ['s1', 's2', 's3', 's4', 's5'] as SessionId[]
+  for (const id of ids) await r.sessions.add({ id })
+
+  try {
+    const views = new SidebarSessionViews(r.sessions, { closedGraceMs: 180_000, maxBackgroundSessions: 3 })
+    owners.push(views)
+
+    // Visit 5 sessions with retained tabs while sidebar stays open: keeps selected + 3 most recent background = 4 total, evicting s1.
+    const tabLifetimes: AbortController[] = []
+    for (const id of ids) {
+      views.select(id, true)
+      const snap = views.source.getSnapshot().find(entry => entry.sessionId === id)!
+      const abort = new AbortController()
+      tabLifetimes.push(abort)
+      snap.retainTab(TAB, abort.signal)
+    }
+    expect(views.source.getSnapshot().map(entry => entry.sessionId)).toEqual(['s2', 's3', 's4', 's5'])
+
+    // User closes the sidebar: views stay warm for 3 minutes, and reopening within 3 minutes cancels reclamation.
+    views.select('s5' as SessionId, false)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(views.source.getSnapshot().length).toBe(4)
+    views.select('s5' as SessionId, true)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(views.source.getSnapshot().length).toBe(4)
+
+    // User closes the sidebar and stays closed for the full 3 minutes -> all retained views recycle.
+    views.select('s5' as SessionId, false)
+    await vi.advanceTimersByTimeAsync(179_999)
+    expect(views.source.getSnapshot().length).toBe(4)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(views.source.getSnapshot()).toEqual([])
+
+    // closedGraceMs = 0 recycles immediately when hidden.
+    const immediate = new SidebarSessionViews(r.sessions, { closedGraceMs: 0, maxBackgroundSessions: 2 })
+    owners.push(immediate)
+    immediate.select(A, true)
+    expect(immediate.source.getSnapshot().length).toBe(1)
+    immediate.select(A, false)
+    expect(immediate.source.getSnapshot()).toEqual([])
+  } finally {
+    vi.useRealTimers()
+  }
 })

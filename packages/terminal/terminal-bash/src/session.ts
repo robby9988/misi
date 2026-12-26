@@ -23,22 +23,37 @@ import type {
   TerminalWaitReason,
 } from '@deepseek-ai/dsh-terminal'
 import type { ResolvedConfig } from './config.ts'
+import { EmulatorBuffer } from './emulator-buffer.ts'
 import { CONTROLLED_PROMPT, TerminalSanitizer } from './sanitize.ts'
 
 const requireHeadless = createLazyRequire<typeof import('@xterm/headless')>('@xterm/headless', import.meta.url)
 
-function utf8Tail(text: string, maxBytes: number): { text: string; truncated: boolean } {
+/**
+ * Keep the longest suffix that fits without splitting a Unicode code point.
+ * @param text - requested terminal output.
+ * @param maxBytes - UTF-8 byte budget, counting lone surrogates as replacement characters.
+ * @returns retained output and whether a prefix was dropped.
+ */
+export function utf8Tail(text: string, maxBytes: number): { text: string; truncated: boolean } {
   if (Buffer.byteLength(text) <= maxBytes) return { text, truncated: false }
-  const chars = Array.from(text)
   let bytes = 0
-  let start = chars.length
-  while (start > 0) {
-    const next = Buffer.byteLength(chars[start - 1] as string)
-    if (bytes + next > maxBytes) break
-    bytes += next
-    start -= 1
+  let index = text.length
+  while (index > 0) {
+    const code = text.charCodeAt(index - 1)
+    let width = 1
+    let charBytes = code < 0x80 ? 1 : code < 0x800 ? 2 : 3
+    if (code >= 0xdc00 && code <= 0xdfff && index >= 2) {
+      const previous = text.charCodeAt(index - 2)
+      if (previous >= 0xd800 && previous <= 0xdbff) {
+        width = 2
+        charBytes = 4
+      }
+    }
+    if (bytes + charBytes > maxBytes) break
+    bytes += charBytes
+    index -= width
   }
-  return { text: chars.slice(start).join(''), truncated: true }
+  return { text: text.slice(index), truncated: true }
 }
 
 // Bound pending string fragments independently of deployment retention limits.
@@ -332,8 +347,9 @@ export class LocalPtySession implements TerminalBackendSession {
   private transportFailure: Error | undefined
   private emulatorWrites = Promise.resolve()
   private emulatorWriteDone: (() => void) | undefined
-  private emulatorBuffer = ''
+  private readonly emulatorBuffer: EmulatorBuffer
   private emulatorWriting = false
+  private outputPaused = false
   private responseWrites = Promise.resolve()
   private pendingResponseWrites = 0
   private emulatorClosed = false
@@ -343,6 +359,7 @@ export class LocalPtySession implements TerminalBackendSession {
     private readonly config: ResolvedConfig,
   ) {
     this.pid = terminal.pid
+    this.emulatorBuffer = new EmulatorBuffer(config.emulatorBacklogBytes, config.emulatorChunkBytes)
     const { Terminal: HeadlessTerminal } = requireHeadless()
     this.emulator = new HeadlessTerminal({ cols: config.cols, rows: config.rows, scrollback: 0 })
     this.emulatorData = this.emulator.onData((data) => {
@@ -739,28 +756,34 @@ export class LocalPtySession implements TerminalBackendSession {
   }
 
   private queueEmulatorData(data: string): void {
-    if (this.emulatorClosed) return
-    this.emulatorBuffer += data
-    if (this.emulatorWriteDone === undefined) {
-      const idle = Promise.withResolvers<undefined>()
-      this.emulatorWrites = idle.promise
-      this.emulatorWriteDone = () => { idle.resolve(undefined) }
+    if (this.emulatorClosed || data.length === 0) return
+    const dropped = this.emulatorBuffer.append(data)
+    if (this.emulatorBuffer.bytes > 0) {
+      if (this.emulatorWriteDone === undefined) {
+        const idle = Promise.withResolvers<undefined>()
+        this.emulatorWrites = idle.promise
+        this.emulatorWriteDone = () => { idle.resolve(undefined) }
+      }
+      this.pumpEmulator()
     }
-    this.pumpEmulator()
+    if (this.emulatorWriting && (dropped > 0 || this.emulatorBuffer.bytes >= this.config.emulatorBacklogBytes)) {
+      this.pauseOutput()
+    }
   }
 
   private pumpEmulator(): void {
     if (this.emulatorWriting || this.emulatorClosed) return
-    if (this.emulatorBuffer.length === 0) {
+    if (this.emulatorBuffer.bytes === 0) {
       const done = this.emulatorWriteDone
       this.emulatorWriteDone = undefined
       done?.()
       this.releaseSettledActive()
+      this.resumeOutput()
       return
     }
-    const data = this.emulatorBuffer
-    this.emulatorBuffer = ''
+    const data = this.emulatorBuffer.shift()
     this.emulatorWriting = true
+    if (this.emulatorBuffer.bytes <= Math.floor(this.config.emulatorBacklogBytes / 2)) this.resumeOutput()
     try {
       this.emulator.write(data, () => {
         this.emulatorWriting = false
@@ -768,13 +791,26 @@ export class LocalPtySession implements TerminalBackendSession {
       })
     } catch (error: unknown) {
       this.emulatorWriting = false
-      this.emulatorBuffer = ''
+      this.emulatorBuffer.clear()
+      this.resumeOutput()
       const done = this.emulatorWriteDone
       this.emulatorWriteDone = undefined
       done?.()
       this.releaseSettledActive()
       if (!this.closing) this.onTransportFailure(error)
     }
+  }
+
+  private pauseOutput(): void {
+    if (this.outputPaused) return
+    this.outputPaused = true
+    this.terminal.output.pause()
+  }
+
+  private resumeOutput(): void {
+    if (!this.outputPaused) return
+    this.outputPaused = false
+    this.terminal.output.resume()
   }
 
   private finishResponseWrite(): void {
@@ -792,7 +828,8 @@ export class LocalPtySession implements TerminalBackendSession {
   private closeEmulator(): void {
     if (this.emulatorClosed) return
     this.emulatorClosed = true
-    this.emulatorBuffer = ''
+    this.emulatorBuffer.clear()
+    this.resumeOutput()
     this.emulatorWriting = false
     const done = this.emulatorWriteDone
     this.emulatorWriteDone = undefined

@@ -11,6 +11,7 @@
     "src/remote-events.ts",
     "src/session-resource.ts",
     "src/agent.ts",
+    "src/residency.ts",
     "src/assistant-stream.ts",
     "src/catalog.ts",
     "src/commands.ts",

@@ -232,13 +232,15 @@ describe('package dependency scope', () => {
     expect(PACKAGE_DEPENDENCY_POLICY.duplicateSafePackages).toEqual([
       '@deepseek-ai/dsh-brand',
       '@deepseek-ai/dsh-lazy-require',
+      '@deepseek-ai/dsh-memory-profile',
       '@deepseek-ai/dsh-typert-protocol',
+      '@deepseek-ai/dsh-util-a2ui-protocol',
       '@deepseek-ai/dsh-util-code-language',
       '@deepseek-ai/dsh-util-crypto',
       '@deepseek-ai/dsh-util-text-search',
       '@deepseek-ai/dsh-util-values',
     ])
-    expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-deque']).toEqual(['Deque'])
+    expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-deque']).toBeUndefined()
     expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/schemastery']).toEqual(['default'])
     expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-session/types']).toBeUndefined()
     expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-typert-protocol']).toBeUndefined()

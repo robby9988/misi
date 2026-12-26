@@ -24,7 +24,9 @@ const access = z.enum(['read', 'write'])
 /** Requests carry logical records; SQL and native resources stay inside the worker. */
 export const workerOperationSchema = z.discriminatedUnion('method', [
   z.object({ method: z.literal('create'), header, inheritedEventCount: offset.transform(SessionLogOffset).optional(),
-    parentSource: z.object({ sessionId, endSeq: offset.transform(SessionLogOffset), events }).strict().optional() }).strict(),
+    parentSource: z.object({
+      sessionId, endSeq: offset.transform(SessionLogOffset), events, tailOnly: z.literal(true).optional(),
+    }).strict().optional() }).strict(),
   z.object({ method: z.literal('open'), id: sessionId, access }).strict(),
   z.object({ method: z.literal('stat'), id: sessionId }).strict(),
   z.object({ method: z.literal('list') }).strict(),

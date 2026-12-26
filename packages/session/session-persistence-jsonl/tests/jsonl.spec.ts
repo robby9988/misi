@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { type MessageId, createMessage } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -399,6 +400,15 @@ describe('JsonlSessionPersistence: format helpers', () => {
     }
   })
 
+  it('refuses future versions before validating current fields or reading event rows', () => {
+    const future = fc.integer({ min: SESSION_FORMAT_VERSION + 1, max: Number.MAX_SAFE_INTEGER })
+    fc.assert(fc.property(future, fc.oneof(fc.nat(), fc.string()), fc.jsonValue(), (version, id, futureOnly) => {
+      const line = JSON.stringify({ type: 'session', version, id, futureOnly })
+      const read = () => scanLog(Buffer.from(`${line}\ninvalid event\n`))
+      expect(read).toThrow(`session "${String(id)}" uses log format v${version}`)
+    }), { examples: [[SESSION_FORMAT_VERSION + 1, 123, null]] })
+  })
+
   it('ignores retired-header checks for non-object values', () => {
     expect(() => { assertNoRetiredHeaderFields(null) }).not.toThrow()
     expect(() => { assertNoRetiredHeaderFields('header') }).not.toThrow()
@@ -422,16 +432,19 @@ describe('JsonlSessionPersistence: format helpers', () => {
     expect(encodeSegment('a~b')).toBe('a~007Eb') // ~ itself is escaped
   })
 
-  it('encodeSegment is injective over UTF-16, incl. lone surrogates', () => {
-    // Distinct lone surrogates must NOT collide (Buffer.from would normalize
-    // both to U+FFFD; code-unit escaping keeps them distinct).
-    const hi = encodeSegment(String.fromCharCode(0xD800))
-    const lo = encodeSegment(String.fromCharCode(0xDC00))
-    expect(hi).toBe('~D800')
-    expect(lo).toBe('~DC00')
-    expect(hi).not.toBe(lo)
-    // A literal "~002F" input cannot collide with the encoding of "/".
-    expect(encodeSegment('~002F')).not.toBe(encodeSegment('/'))
+  it('round-trips nonempty UTF-16 ids and bounds project keys after separator normalization', () => {
+    const units = fc.array(fc.integer({ min: 0, max: 0xffff }), { minLength: 1, maxLength: 300 })
+    fc.assert(fc.property(units, (codes) => {
+      const raw = String.fromCharCode(...codes)
+      const segment = encodeSegment(raw)
+      expect(segment).toMatch(/^[A-Za-z0-9._~-]+$/)
+      expect(['.', '..']).not.toContain(segment)
+      const decoded = segment.replace(/~([0-9A-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+      expect(decoded).toBe(raw)
+      const key = projectKey(raw)
+      expect(key).toMatch(/^--[A-Za-z0-9._~-]{1,251}--$/)
+      expect(projectKey(raw.replace(/[/:\\]+/g, '/'))).toBe(key)
+    }), { examples: [[[0xd800]], [[0xdc00]], [[46]], [[46, 46]], [[97, 58, 92, 47, 98]], [Array<number>(260).fill(65)]] })
   })
 
   it('encodeSegment rejects an empty id', () => {
@@ -456,15 +469,14 @@ describe('JsonlSessionPersistence: format helpers', () => {
       })),
       { type: 'session/end-seed', seq: 3, time: 4, data: { inherited: true } },
     ]
-    const scan = scanLog(Buffer.from(
-      `${[toHeaderLine(full, SessionLogOffset(3)), ...events].map(value => JSON.stringify(value)).join('\n')}\n`,
-    ))
-    expect(scan.meta).toEqual(full)
-    expect(scan.inheritedEventCount).toBe(3)
-    const side: SessionHeader = { ...full, origin: 'side' }
-    expect(scanLog(Buffer.from(
-      `${[toHeaderLine(side, SessionLogOffset(3)), ...events].map(value => JSON.stringify(value)).join('\n')}\n`,
-    )).meta).toEqual(side)
+    const origins = fc.constantFrom('subagent' as const, 'side' as const)
+    fc.assert(fc.property(origins, fc.nat(64), (origin, delegationDepth) => {
+      const header = { ...full, origin, delegationDepth }
+      const lines = [toHeaderLine(header, SessionLogOffset(3)), ...events]
+      const scan = scanLog(Buffer.from(lines.map(value => JSON.stringify(value)).join('\n') + '\n'))
+      expect(scan.meta).toEqual(header)
+      expect(scan.inheritedEventCount).toBe(3)
+    }), { numRuns: 20, examples: [['subagent', 2], ['side', 2]] })
   })
 
   it.each([
@@ -1574,9 +1586,39 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     await otherCtx.fiber.dispose()
   })
 
-
-
-
+  it('reuses only a matching current header and detaches every observation', async () => {
+    const store = ctx.sessionPersistence
+    const m = meta('memo-header', '/memo')
+    const path = rawLogPath(root, m.cwd, m.id)
+    await writeLog(store, m, oneTurnLog())
+    const probe = await open(path, 'r')
+    const handles = Object.getPrototypeOf(probe) as Pick<FileHandle, 'read'>
+    await probe.close()
+    const reads = vi.spyOn(handles, 'read')
+    let revision = 0
+    await fc.assert(fc.asyncProperty(fc.nat(), fc.string(), async (createdAt, agentPreset) => {
+      const expected = { ...m, createdAt, agentPreset, delegationDepth: 0 }
+      await rewriteHeader(path, (header) => { Object.assign(header, { createdAt, agentPreset }) })
+      revision++
+      const stamp = new Date(1_700_000_000_000 + revision * 10_000)
+      await utimes(path, stamp, stamp)
+      const before = await store.stat(m.id)
+      expect(before?.header).toEqual(expected)
+      const listed = await store.list()
+      const loaded = await readAll(store, m.id)
+      expect(loaded.meta).toEqual(expected)
+      reads.mockClear()
+      const warm = await store.stat(m.id)
+      expect(warm).toEqual(before)
+      for (const header of [warm!.header, listed[0]!.header, loaded.meta]) {
+        mutableHeader(header).createdAt = -1
+      }
+      expect((await store.list())[0]?.header).toEqual(expected)
+      expect(await store.stat(m.id)).toEqual(before)
+      expect((await readAll(store, m.id)).meta).toEqual(expected)
+      expect(reads).not.toHaveBeenCalled()
+    }), { numRuns: 10, examples: [[0, ''], [1, 'a'], [2, 'b']] })
+  })
 
   it('an unchanged cold log parses once across an observe-then-resume handoff', async () => {
     const m = meta('memo-handoff', '/work')
@@ -1986,13 +2028,24 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
   it('stat reports absence for an artifact vanishing before its identity stat and surfaces other faults', async () => {
     const m = meta('stat-fault', '/work')
     await writeLog(ctx.sessionPersistence, m, oneTurnLog())
-    // The header read succeeds; the identity stat then loses the file (a
-    // concurrent removal) or hits a storage fault.
     statFailure.path = rawLogPath(root, '/work', m.id)
     statFailure.error = Object.assign(new Error('ENOENT: vanished'), { code: 'ENOENT' })
     expect(await ctx.sessionPersistence.stat(m.id)).toBeUndefined()
     statFailure.error = Object.assign(new Error('EACCES: denied'), { code: 'EACCES' })
     await expect(ctx.sessionPersistence.stat(m.id)).rejects.toThrow(/EACCES/)
+  })
+
+  it('reports absence if the header disappears after its revision was observed', async () => {
+    const header = meta('vanishing-header')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    const probe = await open(rawLogPath(root, header.cwd, header.id), 'r')
+    const handles = Object.getPrototypeOf(probe) as Pick<FileHandle, 'read'>
+    await probe.close()
+    const vanished = Object.assign(new Error('header removed'), { code: 'ENOENT' })
+    const read = vi.spyOn(handles, 'read').mockRejectedValueOnce(vanished)
+    expect(await ctx.sessionPersistence.stat(header.id)).toBeUndefined()
+    expect(read).toHaveBeenCalledOnce()
+    expect((await ctx.sessionPersistence.stat(header.id))?.header.id).toBe(header.id)
   })
 
   it('an empty append batch is a no-op that does not materialize', async () => {
@@ -2258,45 +2311,26 @@ describe('JsonlSessionPersistence: scanLog unit', () => {
     expect(() => scanLog(Buffer.from('{"type":"event"}\n'))).toThrow(/session header/)
   })
 
-  it.each([
-    ['fractional', 1.5],
-    ['negative', -1],
-    ['unsafe', Number.MAX_SAFE_INTEGER + 1],
-  ])('rejects a session header with a %s createdAt', (_label, createdAt) => {
-    const log = JSON.stringify({
-      type: 'session',
-      version: SESSION_FORMAT_VERSION,
-      id: 'invalid-created-at',
-      createdAt,
-      delegationDepth: 0,
-    }) + '\n'
-    expect(() => scanLog(Buffer.from(log))).toThrow(/session header/)
-  })
-
-  it('rejects a session header with negative-zero createdAt', () => {
-    const log = `{"type":"session","version":${SESSION_FORMAT_VERSION},"id":"invalid-created-at","createdAt":-0,"delegationDepth":0}\n`
-    expect(() => scanLog(Buffer.from(log))).toThrow(/session header/)
-  })
-
-  it.each([
-    ['missing', undefined],
-    ['a string', '1'],
-    ['fractional', 1.5],
-    ['negative', -1],
-  ])('rejects a session header with %s delegationDepth', (_label, delegationDepth) => {
-    const log = JSON.stringify({
-      type: 'session',
-      version: SESSION_FORMAT_VERSION,
-      id: 'invalid-depth',
-      createdAt: 1,
-      ...delegationDepth === undefined ? {} : { delegationDepth },
-    }) + '\n'
-    expect(() => scanLog(Buffer.from(log))).toThrow(/session header/)
-  })
-
-  it('rejects a session header with negative-zero delegationDepth', () => {
-    const log = `{"type":"session","version":${SESSION_FORMAT_VERSION},"id":"invalid-depth","createdAt":1,"delegationDepth":-0}\n`
-    expect(() => scanLog(Buffer.from(log))).toThrow(/session header/)
+  it('accepts precisely the non-negative safe integer encodings of header counts', () => {
+    const field = fc.constantFrom('createdAt', 'delegationDepth')
+    const valid = fc.integer({ min: 0, max: Number.MAX_SAFE_INTEGER })
+    const invalid = fc.constantFrom('-0', '-1', '1.5', '9007199254740992', '"1"', 'null')
+    fc.assert(fc.property(field, valid, invalid, (name, value, token) => {
+      const line = toHeaderLine(meta('header-count'))
+      const good = JSON.stringify({ ...line, [name]: value })
+      const decode = (json: string) => scanLog(Buffer.from(`${json}\n`))
+      expect(decode(good).meta[name]).toBe(value)
+      // JSON.stringify would normalize a negative zero to zero.
+      const bad = good.replace(`"${name}":${value}`, `"${name}":${token}`)
+      expect(() => decode(bad)).toThrow(/session header/)
+      expect(() => decode(JSON.stringify({ ...line, [name]: undefined }))).toThrow(/session header/)
+    }), {
+      examples: [
+        ['createdAt', 0, '-0'],
+        ['delegationDepth', 0, '-0'],
+        ['createdAt', Number.MAX_SAFE_INTEGER, '9007199254740992'],
+      ],
+    })
   })
 
   it('round-trips the agent preset a session was composed from', () => {
@@ -2781,20 +2815,37 @@ describe('JsonlSessionPersistence: edge cases', () => {
     await expect(ctx.sessionPersistence.list()).rejects.toThrow(/and cwd identify/)
   })
 
-  it('accepts an alternate project path only when it identifies the same physical log', async () => {
+  it('rechecks path aliases against the same physical log after a read', async () => {
     const m = meta('physical-alias', '/stored')
-    await writeLog(ctx.sessionPersistence, m, oneTurnLog())
+    const store = ctx.sessionPersistence
+    await writeLog(store, m, oneTurnLog())
     const path = rawLogPath(root, m.cwd, m.id)
-    const aliasCwd = '/alias'
-    await symlink(
-      projectDir(root, m.cwd),
-      projectDir(root, aliasCwd),
-      process.platform === 'win32' ? 'junction' : 'dir',
-    )
-    await rewriteHeader(path, (header) => { header.cwd = aliasCwd })
+    const alias = '/alias'
+    const link = projectDir(root, alias)
+    const wrong = projectDir(root, '/unrelated')
+    await mkdir(wrong, { recursive: true })
+    await rewriteHeader(path, (header) => { header.cwd = alias })
 
-    expect((await readAll(ctx.sessionPersistence, m.id)).meta.cwd).toBe(aliasCwd)
-    expect((await ctx.sessionPersistence.list()).map(s => s.header.id)).toContain(m.id)
+    const target = projectDir(root, m.cwd)
+    const aliases = fc.array(fc.boolean(), { maxLength: 3 })
+    await fc.assert(fc.asyncProperty(aliases, async (steps) => {
+      for (const matches of [true, ...steps]) {
+        await symlink(matches ? target : wrong, link, process.platform === 'win32' ? 'junction' : 'dir')
+        try {
+          if (matches) {
+            expect((await readAll(store, m.id)).meta.cwd).toBe(alias)
+            expect((await store.stat(m.id))?.header.cwd).toBe(alias)
+            expect((await store.list()).map(entry => entry.header.id)).toContain(m.id)
+          } else {
+            await expect(store.stat(m.id)).rejects.toThrow(/and cwd identify/)
+            await expect(store.open(m.id, 'read')).rejects.toThrow(/and cwd identify/)
+            await expect(store.list()).rejects.toThrow(/and cwd identify/)
+          }
+        } finally {
+          await rm(link)
+        }
+      }
+    }), { numRuns: 4, examples: [[[false, true]]] })
   })
 
   it('list rejects a session header whose id cannot name a storage path', async () => {
@@ -2808,17 +2859,30 @@ describe('JsonlSessionPersistence: edge cases', () => {
     await expect(ctx.sessionPersistence.list()).rejects.toThrow(/header id cannot name a storage path/)
   })
 
-  it('open and list reject one id materialized in multiple project directories', async () => {
+  it('rejects duplicate ids across projects without changing either generation', async () => {
+    const store = ctx.sessionPersistence
     const id = brandString<SessionId>('duplicate')
-    for (const cwd of ['/a', '/b']) {
-      const m = meta(id, cwd)
-      await mkdir(sessionDir(root, cwd, id), { recursive: true })
-      const content = [JSON.stringify(toHeaderLine(m)), ...oneTurnLog().map(event => JSON.stringify(event))].join('\n') + '\n'
-      await writeFile(rawLogPath(root, cwd, id), content)
-    }
-
-    await expect(ctx.sessionPersistence.open(id, 'read')).rejects.toThrow(/appears in multiple project directories/)
-    await expect(ctx.sessionPersistence.list()).rejects.toThrow(/appears in multiple project directories/)
+    const dirs = fc.uniqueArray(fc.nat(4), { minLength: 2, maxLength: 4 })
+    await fc.assert(fc.asyncProperty(dirs, async (projects) => {
+      const files = projects.map((project) => {
+        const m = meta(id, `/work-${project}`)
+        return { path: rawLogPath(root, m.cwd, id), body: `${JSON.stringify(toHeaderLine(m))}\n` }
+      })
+      try {
+        for (const { path, body } of files) {
+          await mkdir(dirname(path), { recursive: true })
+          await writeFile(path, body)
+        }
+        const conflict = /appears in multiple project directories/
+        await expect(store.stat(id)).rejects.toThrow(conflict)
+        await expect(store.open(id, 'read')).rejects.toThrow(conflict)
+        await expect(store.open(id, 'write')).rejects.toThrow(conflict)
+        await expect(store.list()).rejects.toThrow(conflict)
+        for (const { path, body } of files) expect(await readFile(path, 'utf8')).toBe(body)
+      } finally {
+        for (const { path } of files) await rm(path, { force: true })
+      }
+    }), { numRuns: 4, examples: [[[1, 2]]] })
   })
 
   it('create rejects an id already on disk under a different project directory', async () => {
@@ -2866,6 +2930,16 @@ describe('JsonlSessionPersistence: edge cases', () => {
     const backend = ctx.sessionPersistence as unknown as { exists(path: string): Promise<boolean> }
 
     await expect(backend.exists(join(blocker, 'child.jsonl'))).rejects.toThrow(/ENOTDIR/)
+
+    const header = meta('probe-error', '/project')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    const fault = vi.spyOn(backend, 'exists')
+    await fc.assert(fc.asyncProperty(fc.constantFrom('EIO', 'EACCES', 'EMFILE'), fc.boolean(), async (code, compressed) => {
+      const error = Object.assign(new Error(code), { code })
+      if (!compressed) fault.mockResolvedValueOnce(false)
+      fault.mockRejectedValueOnce(error)
+      await expect(ctx.sessionPersistence.stat(header.id)).rejects.toBe(error)
+    }), { numRuns: 6, examples: [['EIO', true], ['EACCES', false]] })
   })
 
   it('a project-directory storage fault surfaces at the first materializing write', async () => {

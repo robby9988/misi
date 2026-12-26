@@ -178,6 +178,7 @@ interface ScopeRecord {
   binding: SessionBinding
   session: Session
   retention: SessionRetainInfo
+  nextTouchAt: number
   live: boolean
 }
 
@@ -276,13 +277,25 @@ export class ClientSessions implements ISessions {
    */
   constructor(
     private readonly rootCtx: Context,
-    remote: SessionRemotes,
+    private readonly remote: SessionRemotes,
   ) {
     this.manager = new SessionManager(remote)
     this.list = createSnapshotStore<SessionListState>({
       ids: [], byId: {}, phase: 'pending', projectionsBySession: {},
     })
     const disposeManagerProjection = this.manager.subscribe(() => { this.projectList() })
+    if (typeof window !== 'undefined') {
+      rootCtx.effect(() => {
+        const target = window
+        const focus = (): void => {
+          for (const record of this.scopes.values()) {
+            if (record.retention.retainedBy.mainView !== undefined) void this.touch(record)
+          }
+        }
+        target.addEventListener('focus', focus)
+        return () => { target.removeEventListener('focus', focus) }
+      }, 'session-controller.client.focus')
+    }
     rootCtx.effect(() => async () => {
       this.closed = true
       disposeManagerProjection()
@@ -599,7 +612,24 @@ export class ClientSessions implements ISessions {
       this.projectList()
     }
     this.publishRetention(id)
+    if (source === 'mainView' && connected) void this.touch(record)
     return reference
+  }
+
+  /** A heartbeat is advisory. A failed call leaves the next focus eligible to retry. */
+  private async touch(record: ScopeRecord): Promise<void> {
+    const id = record.binding.sessionId
+    const now = Date.now()
+    if (now < record.nextTouchAt || this.manager.subagentAddress(id) !== undefined) return
+    record.nextTouchAt = Number.POSITIVE_INFINITY
+    try {
+      const response = await this.remote.session.touch(id)
+      if (!response.ok) throw response.error
+      record.nextTouchAt = now + response.value
+    } catch (error) {
+      record.nextTouchAt = 0
+      console.warn('[session-controller] Session focus heartbeat failed', error)
+    }
   }
 
   private retentionSnapshot(id: SessionId): SessionRetainInfo {
@@ -645,6 +675,7 @@ export class ClientSessions implements ISessions {
       binding,
       session,
       retention: EMPTY_RETAIN_INFO,
+      nextTouchAt: 0,
       live: true,
     }
     this.scopes.set(id, record)

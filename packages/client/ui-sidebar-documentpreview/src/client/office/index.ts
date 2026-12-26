@@ -17,7 +17,8 @@ import { OfficeFontAction } from './OfficeFontAction.tsx'
 import { officeFallback } from './fallback.ts'
 import { officeFace } from './face.ts'
 import { createOfficeStore } from './store.ts'
-import type { OfficeLimits } from '../../types.ts'
+import { PDF_DEFAULTS } from '../../defaults.ts'
+import type { OfficeLimits, PdfLimits } from '../../types.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
@@ -29,8 +30,9 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
  * Register Office previews with versioned PDF reuse and missing-font notices.
  * @param ctx - Client renderer registry, localized copy, and optional Host Remotes.
  * @param config - Resolved Office preview cache limits.
+ * @param pdfLimits - Resolved PDF viewport preload and release limits.
  */
-export function apply(ctx: Context, config: OfficeLimits): void {
+export function apply(ctx: Context, config: OfficeLimits, pdfLimits: PdfLimits = PDF_DEFAULTS): void {
   const id = '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/office'
   const extensions = ['doc', 'docx', 'ppt', 'pptx', 'xlsx', 'xls']
   ctx.effect(() => ctx.locale.register('sidebarOffice', { zh, en, ja, es, fr, de, ru, pt }))
@@ -75,7 +77,7 @@ export function apply(ctx: Context, config: OfficeLimits): void {
       retainTab: (tabId, signal) => { retainTab(tabId, signal, actions.forget) },
     }),
   }, OfficeBody)))
-  const pdfPresentation = pdfBodyRegistration(ctx)
+  const pdfPresentation = pdfBodyRegistration(ctx, pdfLimits)
   ctx.effect(() => ctx.slots.inject('sidebar.right.tab.document.office.pdf', () => ctx.slots.register({
     name: 'sidebar.right.tab.document.office.pdf', key: id, locale: 'sidebarPdf', ...pdfPresentation,
   }, LazyPdfBody)))

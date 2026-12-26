@@ -139,7 +139,10 @@ describe('plugin records', () => {
 
     const restored = Session.create(brandString<SessionId>('restored'), events)
     const reopened = Session.fromRestore(brandString<SessionId>('source'), events, session.header, SessionLogOffset(0), 'shared-frozen')
-    const child = Session.create(brandString<SessionId>('child'), buildForkSeed(events, SessionSeq(2)))
+    const childId = brandString<SessionId>('child')
+    const child = Session.create(childId, buildForkSeed(events, SessionSeq(2)), {
+      ...session.header, id: childId, parentSession: session.id, isSeeded: true,
+    }, session.seq)
 
     for (const copy of [restored, reopened, child]) {
       expect(pluginRecordOf(copy.snapshotEvents()[2] as SessionEvent))

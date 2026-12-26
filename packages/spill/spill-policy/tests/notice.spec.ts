@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import type { SpillLocator } from '@deepseek-ai/dsh-spill'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -13,12 +14,20 @@ describe('persisted spill notice', () => {
     expect(hasSpillNotice(`failed\n[exit code: 7]\n\n${historical}`)).toBe(true)
   })
 
-  it('recognizes every omission form the producer can format', () => {
-    for (const omitted of [{ kind: 'none' }, { kind: 'unknown' }, { kind: 'exact', count: 0 }] as const) {
-      const notice = formatSpillNotice(omitted, ref)
+  it('recognizes every omission form with arbitrary locator and retrieval text', () => {
+    const omissions = fc.oneof(
+      fc.constant({ kind: 'none' } as const),
+      fc.constant({ kind: 'unknown' } as const),
+      fc.nat().map(count => ({ kind: 'exact' as const, count })),
+    )
+    const opaque = fc.array(fc.oneof(fc.string(), fc.constantFrom('报告', '\n\n(', '. ', ')'))).map(parts => parts.join(''))
+    fc.assert(fc.property(omissions, fc.nat(), opaque, opaque, (omitted, images, name, guidance) => {
+      const notice = formatSpillNotice(omitted, {
+        locator: brandString<SpillLocator>('/spill/' + name), retrievalHint: 'Read ' + guidance,
+      }, images)
       expect(hasSpillNotice(notice)).toBe(true)
       expect(hasSpillNotice(`preview\n\n${notice}`)).toBe(true)
-    }
+    }), { examples: [[{ kind: 'exact', count: 0 }, 0, '报告 (1).txt', 'it.\n\n(additional guidance)']] })
   })
 
   it('reports whole-image omissions while recognizing historical text-only notices', () => {

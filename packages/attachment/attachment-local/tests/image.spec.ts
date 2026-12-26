@@ -1,6 +1,7 @@
 import sharp from 'sharp'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { detectImage, probeImage } from '../src/image.ts'
+import { requireSharp } from '../src/sharp.ts'
 
 async function raster(format: 'png' | 'jpeg' | 'webp' | 'gif'): Promise<Uint8Array> {
   const image = sharp({
@@ -10,6 +11,14 @@ async function raster(format: 'png' | 'jpeg' | 'webp' | 'gif'): Promise<Uint8Arr
 }
 
 describe('raster decoding', () => {
+  it('bounds the native operation cache on the first raster load', () => {
+    const loaded = requireSharp()
+    expect(loaded.cache()).toMatchObject({ memory: { max: 16 }, files: { max: 16 }, items: { max: 64 } })
+    using configure = vi.spyOn(loaded, 'cache')
+    expect(requireSharp()).toBe(loaded)
+    expect(configure).not.toHaveBeenCalled()
+  })
+
   it('decodes every supported format and its intrinsic dimensions', async () => {
     for (const [format, mediaType] of [
       ['png', 'image/png'],

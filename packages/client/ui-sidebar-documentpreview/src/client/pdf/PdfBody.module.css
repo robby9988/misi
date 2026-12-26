@@ -37,6 +37,7 @@
   width: 100%;
   max-width: none;
   height: auto;
+  aspect-ratio: var(--pdf-page-aspect, auto);
   margin-inline: auto;
 }
 

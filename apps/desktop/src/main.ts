@@ -57,6 +57,7 @@ import { DesktopBackgroundNotice } from './background-notice.ts'
 import { DesktopMultimodalController } from './multimodal.ts'
 import { DesktopVoiceCapsuleController } from './voice-capsule.ts'
 import { DesktopSnapOverlayController } from './snap-overlay.ts'
+import { applyDesktopChromiumMemorySwitches, resolveDesktopMemoryProfile } from './memory-limits.ts'
 
 let focusPrimaryWindow = (): void => {}
 let stopForRecovery = async (): Promise<void> => { await stopOperationReports() }
@@ -79,6 +80,11 @@ const rendererConsole = new RendererConsoleTail()
 // Platform-conventional logs directory (macOS ~/Library/Logs/<name>, otherwise under userData);
 // set before ready so the first fatal report already resolves under it.
 app.setAppLogsPath()
+
+const desktopMemoryProfile = resolveDesktopMemoryProfile(process.env)
+// `app.commandLine.appendSwitch('js-flags', ...)` bounds Chromium renderer and webview processes;
+// the Electron main process requires `--js-flags` at process startup.
+applyDesktopChromiumMemorySwitches(app.commandLine, desktopMemoryProfile)
 
 function currentDesktopLocale(): ReturnType<typeof resolveDesktopLocale> {
   return resolveDesktopLocale(windowsLanguage ?? app.getLocale())
@@ -370,6 +376,7 @@ async function main(): Promise<void> {
     let disconnectTransport = (): void => {}
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject, {
       inspectPort: developmentHostInspectPort(development),
+      hostHeapMb: desktopMemoryProfile.hostHeapMb,
       environment: { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() },
       primaryRuntime,
       packageManager: resources,

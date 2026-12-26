@@ -6,6 +6,7 @@ function config(overrides: Partial<Config> = {}): Config {
   return {
     backendType: 'shell', shellDialect: 'bash', shellPath: '/bin/bash', shellArgs: [], rows: 40, cols: 160,
     scrollbackLines: 100, scrollbackMaxBytes: 1024, maxReadBytes: 512,
+    emulatorBacklogBytes: 1024 * 1024, emulatorChunkBytes: 64 * 1024,
     pollIntervalMs: 10, exactProbeAfterMs: 20, idleSilenceMs: 100, handoffGraceMs: 50, promptTailGraceMs: 0, timeoutMs: 1000,
     disposeGraceMs: 100,
     ...overrides,
@@ -15,6 +16,28 @@ function config(overrides: Partial<Config> = {}): Config {
 describe('terminal-bash config', () => {
   it('accepts resolved positive bounds', () => {
     expect(() => { validateConfig(config()) }).not.toThrow()
+  })
+
+  it('resolves the emulator budgets and accepts both inclusive limits', () => {
+    expect(resolveConfig({})).toMatchObject({ emulatorBacklogBytes: 1024 * 1024, emulatorChunkBytes: 64 * 1024 })
+    const min = 64 * 1024
+    const max = 64 * 1024 * 1024
+    for (const [backlog, chunk] of [[min, 1024], [min, min], [max, max]] as const) {
+      const resolved = resolveConfig({ emulatorBacklogBytes: backlog, emulatorChunkBytes: chunk })
+      validateConfig(resolved)
+      expect(resolved).toMatchObject({ emulatorBacklogBytes: backlog, emulatorChunkBytes: chunk })
+    }
+  })
+
+  it('rejects out-of-range, fractional and incompatible emulator budgets', () => {
+    for (const emulatorBacklogBytes of [65_535, 64 * 1024 * 1024 + 1, 65_536.5]) {
+      expect(() => resolveConfig({ emulatorBacklogBytes })).toThrow()
+    }
+    for (const emulatorChunkBytes of [1023, 1024.5]) {
+      expect(() => resolveConfig({ emulatorChunkBytes })).toThrow()
+    }
+    const oversized = resolveConfig({ emulatorBacklogBytes: 65_536, emulatorChunkBytes: 65_537 })
+    expect(() => { validateConfig(oversized) }).toThrow('emulatorChunkBytes must not exceed emulatorBacklogBytes')
   })
 
   it('rejects empty names, invalid numbers, and a read cap above retention', () => {

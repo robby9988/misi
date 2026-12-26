@@ -400,6 +400,7 @@
     { "path": "./packages/util/http-proxy" },
     { "path": "./packages/util/launch-environment" },
     { "path": "./packages/util/lazy-require" },
+    { "path": "./packages/util/memory-profile" },
     { "path": "./packages/util/native-command" },
     { "path": "./packages/util/ripgrep" },
     { "path": "./packages/util/home-paths" },

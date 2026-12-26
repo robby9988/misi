@@ -107,6 +107,9 @@ A successful `selectModel` response acknowledges the recorded Session selection 
 |---|---:|---|
 | `nativeOpen` | platform-detected | Whether Session workspace paths can be handed to a native desktop opener |
 | `listWorkSliceMs` | `16` | Positive integral list-work time slice in milliseconds; checks occur between complete rows |
+| `idleReleaseMs` | `900000` | Minimum foreground inactivity in milliseconds before flushing and hibernating an idle persisted Web Agent; `0` disables automatic hibernation |
+| `residencySweepMs` | `60000` | Interval in milliseconds between idle Web Agent sweeps (at least `1000`) |
+| `touchThrottleMs` | `30000` | Minimum interval in milliseconds between Client foreground heartbeats (`session.touch`) for one Session; `0` disables throttling |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-api-session-controller) is the exhaustive source for accepted fields and their JSDoc.
 

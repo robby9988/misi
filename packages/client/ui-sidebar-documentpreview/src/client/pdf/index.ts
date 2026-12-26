@@ -9,6 +9,8 @@ import type { BoundActions } from '@deepseek-ai/dsh-client-store'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { createPdfStore, type PdfStore } from './store.ts'
 import { ZoomViewport, zoomSurfaceClass } from '../zoom/ZoomViewport.tsx'
+import { PDF_DEFAULTS } from '../../defaults.ts'
+import type { PdfLimits } from '../../types.ts'
 import { en, ja, es, fr, de, ru, pt, zh } from './locales.ts'
 
 /** PDF metadata and keyed body share this package-local implementation identity. */
@@ -23,12 +25,15 @@ export function pdfBodyDefinition(title: () => string): DocumentPreviewDefinitio
   return { id: PDF_BODY_ID, extensions: ['pdf'], binaryExtensions: ['pdf'], priority: 'builtin', title, loading: 'bytes-complete', wrap: false }
 }
 
-/** @param ctx - context carrying the locale, document registry, and slot registry. */
-export function apply(ctx: Context): void {
+/**
+ * @param ctx - context carrying the locale, document registry, and slot registry.
+ * @param limits - viewport preload and release distances for rendered pages.
+ */
+export function apply(ctx: Context, limits: PdfLimits = PDF_DEFAULTS): void {
   ctx.effect(() => ctx.locale.register('sidebarPdf', { zh, en, ja, es, fr, de, ru, pt }))
   const t = ctx.locale.bind('sidebarPdf')
   ctx.effect(() => ctx.documentPreviews.register(pdfBodyDefinition(() => t('title'))))
-  const presentation = pdfBodyRegistration(ctx)
+  const presentation = pdfBodyRegistration(ctx, limits)
   ctx.effect(() => ctx.slots.inject('sidebar.right.tab.document', () => ctx.slots.register({
     name: 'sidebar.right.tab.document', key: PDF_BODY_ID, locale: 'sidebarPdf', ...presentation,
   }, LazyPdfBody)))
@@ -37,9 +42,10 @@ export function apply(ctx: Context): void {
 /**
  * Retain PDF viewing state for a document entry's tab lifetime.
  * @param ctx - owning registration context.
+ * @param limits - viewport preload and release distances for rendered pages.
  * @returns the store and injection shared by ordinary and Office PDF registrations.
  */
-export function pdfBodyRegistration(ctx: Context): {
+export function pdfBodyRegistration(ctx: Context, limits: PdfLimits = PDF_DEFAULTS): {
   store: PdfStore
   inject: (sessionId: SessionId, actions: BoundActions<PdfStore>) => PdfBodyInjected
 } {
@@ -51,6 +57,7 @@ export function pdfBodyRegistration(ctx: Context): {
       retainTab: (tabId, signal) => { retainTab(tabId, signal, actions.forget) },
       ZoomViewport,
       zoomSurfaceClass,
+      pdfLimits: limits,
     }),
   }
 }

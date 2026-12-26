@@ -185,6 +185,10 @@ export interface SidebarRightTabActions {
 export interface SidebarRightTabInfo {
   readonly sidebar: {
     readonly expanded: boolean
+    /** The Session occupies the Conversation column, even when collapsed. Absent on older Sidebar hosts. */
+    readonly foreground?: boolean
+    /** The docked column is on screen. Floating tabs have independent visibility. Absent on older Sidebar hosts. */
+    readonly visible?: boolean
     /** Presentation selected by manual mode or viewport width; preserved while collapsed. */
     readonly fullscreen: boolean
   }

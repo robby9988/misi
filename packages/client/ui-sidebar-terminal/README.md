@@ -51,7 +51,7 @@ This plugin registers the `terminal` type and body/title seats with the right si
 
 The terminal controller saves each globally unique content identity's Host association independently and owns content recovery; the sidebar owns layout persistence. A recovered view cannot allocate a replacement process. The sidebar's close handler schedules cleanup through the [terminal controller](../../api/terminal-controller/README.md#understand-the-implementation) and returns synchronously. Browser component cleanup and the tab's abort signal only detach browser work.
 
-At plugin startup, terminal-kind entries in the sidebar's complete open-tab inventory retain matching saved Host identities, including dormant Sessions. This window hold remains independent of React mounts and screen subscriptions. Removing the last matching occurrence releases it; collapsing or switching views does not. The [terminal controller](../../api/terminal-controller/README.md#use-this-package) owns unattended idle reclamation and long-command protection.
+At plugin startup, only terminal tabs in the visible foreground Session acquire immediate window holds; dormant saved Sessions do not open holds until selected. When the sidebar hides or switches Sessions, active holds stay warm for the sidebar's configured `retention.closedGraceMs` window and then release so the [terminal controller](../../api/terminal-controller/README.md#use-this-package) can observe shell activity, protect running commands, and reclaim idle shells. Removing the last matching occurrence releases its hold immediately.
 
 </details>
 

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { z } from 'zod'
 import type { PlatformSession } from '@deepseek-ai/dsh-deepseek-account'
 import { desktopNodeEnvironment } from './node-environment.ts'
+import { resolveDesktopMemoryProfile } from './memory-limits.ts'
 import { parsePluginOperationRecord, type PluginOperationRecord, type PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 
 /** The parts of a spawned Host process a {@link DesktopHostChannel} uses; a `ChildProcess` satisfies it. */
@@ -186,6 +187,8 @@ export class DesktopHostFatalError extends Error {
 export interface DesktopHostProcessOptions {
   /** Loopback inspector port for workspace development. */
   readonly inspectPort?: number | undefined
+  /** Maximum V8 old-space size for the spawned Host process in MB; defaults to the resolved memory profile ceiling. */
+  readonly hostHeapMb?: number | undefined
   /** Environment inherited by the Host and its plugin subprocesses. Defaults to the current process environment. */
   readonly environment?: NodeJS.ProcessEnv
   /** Dependency payload exposed to the profile as `DSH_PRIMARY_RUNTIME`. */
@@ -246,9 +249,11 @@ export class DesktopHostProcess {
   async start(): Promise<DesktopHostReady> {
     if (this.child !== undefined) return this.readyPromise
     const entry = join(this.runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js')
-    const { inspectPort, primaryRuntime, packageManager, frameReceiverPath, environment = process.env, channels = [] } = this.options
+    const { inspectPort, hostHeapMb, primaryRuntime, packageManager, frameReceiverPath, environment = process.env, channels = [] } = this.options
+    const effectiveHostHeapMb = hostHeapMb ?? resolveDesktopMemoryProfile(environment).hostHeapMb
     const child = spawn(this.node, [
       '--expose-internals',
+      `--max-old-space-size=${String(effectiveHostHeapMb)}`,
       ...(inspectPort === undefined ? [] : [`--inspect=127.0.0.1:${String(inspectPort)}`]),
       entry,
       this.runtimeDir,

@@ -33,7 +33,7 @@ Choose Browser for a Web page that should remain beside the current Session. Cho
 
 ### Minimal configuration
 
-The package has no plugin configuration. A Web profile enables the shipped entry through its profile patch:
+Configure `webview.maxLive` (default `4`) to bound simultaneous live Electron `<webview>` guests across right-Sidebar tabs; hidden least-recently-used guests detach automatically when capacity is reached. A Web profile enables the shipped entry through its profile patch:
 
 ```yaml
 - id: ui-sidebar-browser

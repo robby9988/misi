@@ -7,7 +7,7 @@ import { setImmediate } from 'node:timers/promises'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { SESSION_FORMAT_VERSION, SessionId, SessionSeq, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
-import { SessionAlreadyOwnedError } from '@deepseek-ai/dsh-session-persistence'
+import { SessionAlreadyOwnedError, SessionReadOnlyError } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionPersistenceCreateOptions } from '@deepseek-ai/dsh-session-persistence'
 import { SqliteStore } from '../src/sqlite.ts'
 import type { SqliteStoreOptions } from '../src/sqlite.ts'
@@ -323,6 +323,21 @@ it('releases child creation ownership when another store owns the unflushed pare
   expect((await child.read()).events).toEqual(seedFor(history))
   await child.close()
   await parent.close()
+})
+
+it('enforces writer ownership and read limits when a direct fork shares its parent prefix', async () => {
+  const { logs } = await fixture()
+  await using parent = await logs.create(header('direct-source'))
+  await expect(logs.open(parent.id, 'write')).rejects.toBeInstanceOf(SessionAlreadyOwnedError)
+  const prefix = [event(0), event(1)]
+  await parent.append(prefix)
+  await using child = await logs.create(header('direct-child', true), forkOptions(parent.id, prefix))
+  await using reader = await logs.open(child.id, 'read')
+  await expect(reader.read(-1, 1)).rejects.toBeInstanceOf(RangeError)
+  await expect(reader.read(0, -1)).rejects.toBeInstanceOf(RangeError)
+  await expect(reader.append([event(3)])).rejects.toBeInstanceOf(SessionReadOnlyError)
+  await expect(reader.flush()).rejects.toBeInstanceOf(SessionReadOnlyError)
+  expect((await reader.read()).events).toEqual(seedFor(prefix))
 })
 
 it('allows read handles during writes and transfers exclusive ownership between store instances', async () => {

@@ -184,6 +184,8 @@ export class LocalAttachmentStore extends AttachmentStore {
   private readonly requestImageResizePolicy: Readonly<RequestImageResizePolicy>
   private readonly cacheRoot: string
   private readonly compression: CompressionLimiter
+  /** One immutable object is enough to compare a retry, including a renamed upload. */
+  private lastFile?: FileAttachmentRef
   private readonly requestInflight = new Map<string, SharedRequest<RequestImageAttachment>>()
 
   constructor(ctx: Context, config: Config) {
@@ -255,11 +257,15 @@ export class LocalAttachmentStore extends AttachmentStore {
   }
 
   override async saveFile(input: SaveFileAttachment): Promise<FileAttachmentRef> {
-    return saveFileVerbatim(this.root, input)
+    const ref = await saveFileVerbatim(this.root, input)
+    this.lastFile = { ...ref }
+    return ref
   }
 
   override async saveFileStream(input: SaveFileStreamAttachment): Promise<FileAttachmentRef> {
-    return saveFileStreamVerbatim(this.root, input)
+    const ref = await saveFileStreamVerbatim(this.root, input, this.lastFile)
+    this.lastFile = { ...ref }
+    return ref
   }
 
   override readFileStream(ref: FileAttachmentRef, signal?: AbortSignal): AsyncIterable<Uint8Array> {

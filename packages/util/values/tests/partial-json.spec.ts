@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it, vi } from 'vitest'
 import { type JsonValue, PartialArguments } from '../src/index.ts'
 
@@ -94,19 +95,24 @@ function appendAndRefresh(view: PartialArguments, fragment: string): boolean {
 
 describe('PartialArguments', () => {
   describe('sealed views', () => {
-    it('reports sealing independently of object closure and preserves append rejection', () => {
-      const view = streamed(['{"a":"value"}'])
-      expect(view.closed()).toBe(true)
-      expect(view.isSealed).toBe(false)
-      view.append(' ')
-      expect(view.settle('{"a":"value"} ')).toBe(view)
-      expect(view.isSealed).toBe(true)
-      expect(() => { view.append('') }).toThrow('cannot append to a sealed view')
+    it('seals exactly the matching stream and returns a separate view for a different final text', () => {
+      fc.assert(fc.property(fc.string(), fc.nat(), fc.boolean(), (value, cut, matches) => {
+        const text = JSON.stringify({ a: value })
+        const split = cut % (text.length + 1)
+        const view = streamed([text.slice(0, split), text.slice(split)])
+        expect(view.closed()).toBe(true)
+        expect(view.isSealed).toBe(false)
+        view.append(' ')
+        const final = matches ? text + ' ' : JSON.stringify({ a: value + '!' })
+        const settled = view.settle(final)
+        expect(settled === view).toBe(matches)
+        expect(view.isSealed).toBe(matches)
+        expect(settled.isSealed).toBe(true)
+        expect(settled.text('a')).toBe(matches ? value : value + '!')
+        expect(() => { settled.append('') }).toThrow('cannot append to a sealed view')
+      }), { examples: [['a', 1, true], ['😀', 7, false]] })
       expect(PartialArguments.EMPTY.isSealed).toBe(true)
       expect(PartialArguments.fromText('{"a":"unfinished').isSealed).toBe(true)
-      const partial = streamed(['{"a":"old'])
-      expect(partial.settle('{"a":"new"}').isSealed).toBe(true)
-      expect(partial.isSealed).toBe(false)
     })
 
     it('reads sealing without scanning or observing streamed text', () => {

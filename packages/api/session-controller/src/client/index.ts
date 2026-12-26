@@ -78,6 +78,8 @@ export type {
 
 /** Consumer-owned reference labels; extend this map through the package's canonical /client entry. */
 export interface SessionReferenceSourceMap {
+  /** Foreground conversation selected by the user. */
+  mainView: unknown
   /** Temporary Client Controller work, including fork-title preparation. */
   controllerOperation: unknown
   /** A Client Gateway invocation's synchronous Context ownership. */

@@ -1,5 +1,16 @@
-/** Type-only Electron bridge declarations shared by the desktop shell and browser provider. */
+/** Browser configuration and Electron bridge declarations. */
+import type { Volatile } from '@deepseek-ai/cordis'
 import type { Branded } from '@deepseek-ai/dsh-brand'
+
+/** Desktop guest budget across all Sessions in a Client. */
+export interface WebviewLimits {
+  readonly maxLive: number
+}
+
+/** The Client reads these settings once per plugin activation. */
+export interface SidebarBrowserConfig {
+  webview: Volatile<WebviewLimits>
+}
 
 /** Main-issued identity of one guest reservation. */
 export type DesktopBrowserLeaseId = Branded<'DesktopBrowserLeaseId'>

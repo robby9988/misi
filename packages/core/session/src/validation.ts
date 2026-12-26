@@ -424,7 +424,8 @@ function isInheritedSeedMarker(event: SessionEvent | undefined): boolean {
  * @param log - accepted seed events.
  * @param mode - construction mode; only `snapshot` requires a fresh seeded seed to equal its inherited prefix or mark its cut.
  * @returns the inherited event count, 0 when omitted for an unseeded header.
- * @throws when the cut is missing, inconsistent with `isSeeded`, beyond the log, or not the final inherited marker.
+ * @throws when the cut is missing, inconsistent with `isSeeded`, or beyond the log,
+ * or when an inherited marker occurs in an unseeded log or after the cut.
  */
 export function validateInheritedCut(
   header: SessionHeader,
@@ -440,17 +441,23 @@ export function validateInheritedCut(
     throw new Error('seeded session requires an inherited event count')
   }
   const inheritedEventCount = SessionLogOffset(supplied ?? 0)
-  if (!header.isSeeded && inheritedEventCount !== 0) {
-    throw new Error('unseeded session inherited event count must be 0')
+  if (!header.isSeeded) {
+    if (inheritedEventCount !== 0) {
+      throw new Error('unseeded session inherited event count must be 0')
+    }
+    if (log.some(isInheritedSeedMarker)) {
+      throw new Error('unseeded session cannot contain an inherited seed marker')
+    }
+    return inheritedEventCount
   }
   if (inheritedEventCount > log.length) {
     throw new Error('session inherited event count exceeds its event log')
   }
   const markedSeed = isInheritedSeedMarker(log[inheritedEventCount])
-  if (mode === 'snapshot' && header.isSeeded && inheritedEventCount !== log.length && !markedSeed) {
+  if (mode === 'snapshot' && inheritedEventCount !== log.length && !markedSeed) {
     throw new Error('seeded session constructor seed must equal its inherited prefix or mark its inherited cut')
   }
-  if (markedSeed && log.slice(inheritedEventCount + 1).some(isInheritedSeedMarker)) {
+  if (log.slice(inheritedEventCount + 1).some(isInheritedSeedMarker)) {
     throw new Error('session inherited event count must identify the final inherited marker')
   }
   return inheritedEventCount

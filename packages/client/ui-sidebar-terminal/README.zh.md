@@ -51,7 +51,7 @@ Agent 打开的终端会自动出现。Session 的标题栏显示期间，provid
 
 终端 controller 独立保存每个全局唯一内容身份与 Host 的关联，并负责内容恢复；侧栏负责布局持久化。恢复视图不能分配替代进程。侧栏关闭 handler 通过[终端 controller](../../api/terminal-controller/README.zh.md#understand-the-implementation)安排清理并同步返回。浏览器组件清理和 tab 的 abort signal 只停止浏览器工作。
 
-插件启动时，侧栏完整打开标签清单中的 terminal 条目会持有相匹配的已保存 Host 身份，包括非当前 Session。窗口持有关系独立于 React 挂载和屏幕订阅。删除最后一个匹配的 occurrence 会释放持有关系；折叠或切换视图不会释放。[终端控制器](../../api/terminal-controller/README.zh.md#use-this-package) 负责无人持有时的空闲回收和长命令保护。
+插件启动时，只有可见侧栏中当前前台 Session 的 terminal 标签页会立即建立窗口持有；未访问的休眠 Session 在选中前不会建立持有。侧栏折叠或切换 Session 后，已有持有关系在侧栏配置的 `retention.closedGraceMs` 宽限期内保持，期满后释放，使[终端控制器](../../api/terminal-controller/README.zh.md#use-this-package)得以观察 shell 活动、保护运行中的命令并回收空闲 shell。删除最后一个匹配的 occurrence 会立即释放其持有关系。
 
 </details>
 

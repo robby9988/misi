@@ -38,23 +38,18 @@ let defaultSpillDir: string | undefined
  * the collector degrades to its in-memory tail. At a JavaScript-observable
  * process exit the directory is removed only when it holds no completed spill
  * file (spill files are retained as full-output recovery artifacts until an
- * external cleanup).
+ * external cleanup). Only the binding that creates this directory registers
+ * its exit listener.
  */
 function privateSpillDir(): string {
-  defaultSpillDir ??= mkdtempSync(join(tmpdir(), 'dsh-subprocess-'))
-  return defaultSpillDir
+  if (defaultSpillDir !== undefined) return defaultSpillDir
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-subprocess-'))
+  process.once('exit', () => {
+    try { rmdirSync(dir) } catch (_spillDirKept) { /* ENOENT, ENOTEMPTY, EBUSY, or EPERM keeps the directory; exit continues. */ }
+  })
+  defaultSpillDir = dir
+  return dir
 }
-
-// The per-process spill directory is removed at process exit when it holds no
-// completed spill file: a directory that never spilled is empty and is safe to
-// remove, while a directory holding completed spill files keeps them (their
-// content is retained until an external cleanup). A SIGKILLed process cannot
-// run this at all; its residue is left to OS temp hygiene.
-/* v8 ignore next 4 -- exit listeners run after the coverage dump; removal is verified by the CI /tmp residue measurement. */
-process.once('exit', () => {
-  if (defaultSpillDir === undefined) return
-  try { rmdirSync(defaultSpillDir) } catch (_spillDirKept) { /* ENOENT, ENOTEMPTY, EBUSY, or EPERM keeps the directory; exit continues. */ }
-})
 
 /**
  * The stderr reporter used when no owner supplies one: a bare

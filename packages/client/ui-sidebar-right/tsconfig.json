@@ -12,6 +12,15 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../util/timeout"
+    },
+    {
+      "path": "../config"
+    },
+    {
       "path": "../../api/session-controller/tsconfig.client.json"
     },
     {

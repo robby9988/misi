@@ -27,10 +27,25 @@ export const inject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs', 'w
  */
 export function apply(ctx: Context): void {
   ctx.effect(() => {
-    const sync = (): void => { ctx.webTerminals.retainTabs(ctx.sidebarRight.openTabs.getSnapshot().filter(tab => tab.kind === 'terminal')) }
-    const unsubscribe = ctx.sidebarRight.openTabs.subscribe(sync)
+    const sync = (): void => {
+      const activeSession = ctx.sidebarRight.visible.getSnapshot() ? ctx.sidebarRight.mounted.getSnapshot() : undefined
+      ctx.webTerminals.retainTabs(
+        ctx.sidebarRight.openTabs.getSnapshot()
+          .filter(tab => tab.kind === 'terminal')
+          .map(tab => ({ ...tab, foreground: activeSession !== undefined && tab.sessionId === activeSession })),
+        { backgroundGraceMs: ctx.sidebarRight.retention.closedGraceMs },
+      )
+    }
+    const unsubscribeTabs = ctx.sidebarRight.openTabs.subscribe(sync)
+    const unsubscribeMounted = ctx.sidebarRight.mounted.subscribe(sync)
+    const unsubscribeVisible = ctx.sidebarRight.visible.subscribe(sync)
     sync()
-    return () => { unsubscribe(); ctx.webTerminals.retainTabs([]) }
+    return () => {
+      unsubscribeTabs()
+      unsubscribeMounted()
+      unsubscribeVisible()
+      ctx.webTerminals.retainTabs([])
+    }
   }, 'ui-sidebar-terminal.window-holds')
   const target = (sessionId: SessionId, key: string): SidebarRightTabParamsMap['terminal'] | undefined =>
     ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: key as TabId }).navigation.getSnapshot().params

@@ -87,6 +87,9 @@ export class BrowserController implements HostObservable<BrowserControllerState>
     return this.page.presentation.mount(viewportId)
   }
 
+  /** @param visible - whether the mounted body is on screen. */
+  setVisible(visible: boolean): void { this.page.frame.setVisible?.(visible) }
+
   /**
    * Consume initial navigation once; a saved checkpoint alone never starts a page.
    * @param initialUrl - explicit typed-open address, or absence.
@@ -186,6 +189,8 @@ export interface BrowserInjected {
   }
   /** @param request - committed tab and container. @returns ends physical attachment without closing the tab. */
   mount(request: BrowserMountRequest): () => void
+  /** @param tabId - owning tab. @param visible - whether its body is on screen. */
+  setVisible(tabId: TabId, visible: boolean): void
   /** @returns after every page has been disposed. */
   dispose(): Promise<void>
   /** @param actions - writer from a recreated Session binding. */
@@ -257,6 +262,7 @@ export function createBrowserControllers(actions: BoundActions<BrowserStore>, cr
       currentActions = actions
       for (const { controller } of controllers.values()) controller.rebind(actions)
     },
+    setVisible: (id, visible) => { controller(id)?.setVisible(visible) },
     loadUrl: (id, value) => { controller(id)?.loadUrl(value) },
     restore: (id) => { controller(id)?.restore() },
     goBack: (id) => { controller(id)?.goBack() },

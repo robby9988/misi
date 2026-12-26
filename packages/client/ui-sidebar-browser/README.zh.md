@@ -33,7 +33,7 @@ Browser 在 Web profile 中默认禁用，在 Desktop 中默认启用。Web 用�
 
 ### 最小配置
 
-本包没有插件配置字段。Web profile 通过其 profile patch 启用随附条目：
+通过 `webview.maxLive`（默认 `4`）限制右侧栏中同时存活的 Electron `<webview>` 来宾数量；达到上限时自动卸载最久未使用的隐藏来宾。Web profile 通过其 profile patch 启用随附条目：
 
 ```yaml
 - id: ui-sidebar-browser

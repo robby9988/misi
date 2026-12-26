@@ -12,7 +12,9 @@ import { isAbsolute, join, parse, relative, resolve } from 'node:path'
 import { createServer } from 'node:net'
 import {
   applyLiteralEdit,
+  canReuseFile,
   listDirectory,
+  matchesFileContent,
   probe,
   probeNoFollow,
   readByteWindow,
@@ -377,6 +379,45 @@ describe('readWholeText', () => {
     const pending = readWholeText(localTarget(file), ac.signal)
     ac.abort()
     await expect(pending).rejects.toMatchObject({ code: 'FS_ABORTED' })
+  })
+})
+
+describe('overwrite comparison', () => {
+  it('rejects a version observed before an external replacement', async () => {
+    const path = join(dir, 'target')
+    await writeFile(path, 'old')
+    const original = await probe(path)
+    if (!original) throw new Error('missing original file')
+    await writeFile(path, 'updated')
+    await expect(canReuseFile(localTarget(path), original.version)).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
+  })
+
+  it('treats invalid UTF-8 and a missing comparison file as a miss', async () => {
+    const path = join(dir, 'target')
+    expect(await matchesFileContent(path, 'abc', 3)).toBe(false)
+    await writeFile(path, Buffer.from([0xff, 0xff, 0xff]))
+    expect(await matchesFileContent(path, '�', 3)).toBe(false)
+  })
+
+  it('propagates cancellation after opening the comparison stream', async () => {
+    const path = join(dir, 'target')
+    await writeFile(path, 'old')
+    const controller = new AbortController()
+    const pending = matchesFileContent(path, 'old', 3, controller.signal)
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ code: 'FS_ABORTED' })
+  })
+
+  it('propagates unexpected decoder failures', async () => {
+    const path = join(dir, 'target')
+    await writeFile(path, 'abc')
+    const defect = new Error('decoder failed')
+    const decode = vi.spyOn(TextDecoder.prototype, 'decode').mockImplementationOnce(() => { throw defect })
+    try {
+      await expect(matchesFileContent(path, 'abc', 3)).rejects.toBe(defect)
+    } finally {
+      decode.mockRestore()
+    }
   })
 })
 

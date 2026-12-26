@@ -102,7 +102,9 @@ export class StorageWorker {
       case 'create':
         return this.retain(await this.provider.create(operation.header, { signal,
           ...operation.inheritedEventCount === undefined ? {} : { inheritedEventCount: operation.inheritedEventCount },
-          ...operation.parentSource === undefined ? {} : { parentSource: operation.parentSource },
+          ...operation.parentSource === undefined ? {} : { parentSource: {
+            ...operation.parentSource, tailOnly: operation.parentSource.tailOnly === true,
+          } },
         }))
       case 'open': return this.retain(await this.provider.open(operation.id, operation.access, { signal }))
       case 'stat': return this.provider.stat(operation.id, { signal })

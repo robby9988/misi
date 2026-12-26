@@ -60,7 +60,10 @@ class IntersectionObserverStub {
   readonly observed = new Set<Element>()
   disconnected = false
 
-  constructor(private readonly callback: IntersectionObserverCallback) {
+  constructor(
+    private readonly callback: IntersectionObserverCallback,
+    readonly options?: IntersectionObserverInit,
+  ) {
     IntersectionObserverStub.instances.push(this)
   }
 
@@ -454,5 +457,59 @@ describe('PDF body', () => {
     await act(async () => { h.instance.actions.zoom(h.tabId, { kind: 'fixed', scale: 2 }) })
     expect(screen.queryByRole('alert')).toBeNull()
     expect(canvas.width).toBe(200)
+  })
+
+  it('releases far-offscreen canvas bitmaps while preserving layout dimensions and re-renders smoothly on return', async () => {
+    IntersectionObserverStub.instances = []
+    vi.stubGlobal('IntersectionObserver', IntersectionObserverStub)
+    const pdfPage = { pageNumber: 1 } as PDFPageProxy
+    const viewport = { width: 100, height: 150, scale: 1 } as PageViewport
+    overlay.render.mockReturnValue({ promise: Promise.resolve(), cancel: overlay.cancel })
+    engine.render.mockImplementation(async (_document, _page, canvas, _signal, ratio, renderText) => {
+      canvas.width = 100 * ratio
+      canvas.height = 150 * ratio
+      await renderText?.(pdfPage, viewport).promise
+      return { width: 100, height: 150 }
+    })
+    const h = harness()
+    const view = render(<h.View />)
+    await act(async () => { loads[0]!.deferred.resolve(documentOf(5)) })
+    const first = view.container.querySelector('[data-pdf-page="1"]') as HTMLElement
+    const firstCanvas = first.querySelector('canvas')!
+    const textHost = first.querySelector('[data-pdf-text]') as HTMLDivElement
+    textHost.append(document.createElement('span'))
+    const observers = IntersectionObserverStub.instances.filter(instance => instance.observed.has(firstCanvas))
+    expect(observers.map(observer => observer.options?.rootMargin)).toEqual(['100% 0px', '300% 0px'])
+    const [preloadObserver, releaseObserver] = observers as [IntersectionObserverStub, IntersectionObserverStub]
+
+    expect(firstCanvas.width).toBe(100 * window.devicePixelRatio)
+    expect(firstCanvas.height).toBe(150 * window.devicePixelRatio)
+    expect(firstCanvas.style.getPropertyValue('--pdf-page-aspect')).toBe('100 / 150')
+
+    // Intersecting inside the release band keeps the rendered bitmap intact.
+    act(() => { releaseObserver.intersect(firstCanvas, true) })
+    expect(firstCanvas.width).toBe(100 * window.devicePixelRatio)
+
+    // Scrolling beyond releaseViewports drops the bitmap and text layer while preserving CSS box dimensions.
+    act(() => { preloadObserver.intersect(firstCanvas, false); releaseObserver.intersect(firstCanvas, false) })
+    expect(firstCanvas.width).toBe(0)
+    expect(firstCanvas.height).toBe(0)
+    expect(firstCanvas.style.getPropertyValue('--pdf-page-width')).toBe('100px')
+    expect(firstCanvas.style.getPropertyValue('--pdf-page-height')).toBe('150px')
+    expect(firstCanvas.style.getPropertyValue('--pdf-page-aspect')).toBe('100 / 150')
+    expect(textHost.childElementCount).toBe(0)
+    expect(overlay.cancel).toHaveBeenCalledOnce()
+
+    // Repeated offscreen notifications are no-ops once released.
+    act(() => { releaseObserver.intersect(firstCanvas, false) })
+    expect(overlay.cancel).toHaveBeenCalledOnce()
+
+    // Scrolling back into the preload window re-renders cleanly at the current zoom.
+    await act(async () => { h.instance.actions.zoom(h.tabId, { kind: 'fixed', scale: 2 }) })
+    expect(firstCanvas.width).toBe(0)
+    await act(async () => { preloadObserver.intersect(firstCanvas, true) })
+    expect(firstCanvas.width).toBe(200 * window.devicePixelRatio)
+    expect(firstCanvas.height).toBe(300 * window.devicePixelRatio)
+    expect(overlay.render).toHaveBeenCalledTimes(2)
   })
 })

@@ -110,11 +110,13 @@ export async function saveFileVerbatim(
  * Commit one file byte-for-byte from bounded chunks below a versioned attachment root.
  * @param root - absolute `DSH_HOME/attachments/v1` root.
  * @param input - ordered exact bytes, optional cancellation, and display name.
+ * @param previous - most recent committed file to compare while consuming a retry.
  * @returns the durable content-addressed file reference.
  */
 export async function saveFileStreamVerbatim(
   root: string,
   input: SaveFileStreamAttachment,
+  previous?: FileAttachmentRef,
 ): Promise<FileAttachmentRef> {
   const name = fileLeafName(input.name)
   const stored = await publishImmutableObjectStream(
@@ -122,6 +124,7 @@ export async function saveFileStreamVerbatim(
     input.data,
     sha256 => storedFileObjectPath(root, sha256),
     input.signal,
+    previous && storedFileObjectPath(root, ensureFileReference(previous)),
   )
   const ref: FileAttachmentRef = {
     attachmentId: brandString<AttachmentId>(`sha256:${stored.sha256}`),

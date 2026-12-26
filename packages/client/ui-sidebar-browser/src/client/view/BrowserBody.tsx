@@ -45,7 +45,7 @@ function useBrowserDraft(url: string | undefined, revision: number): readonly [s
 
 /** Render provider-neutral navigation state and optional controls. */
 export function BrowserBody(props: BrowserBodyProps): ReactNode {
-  const { mount, loadUrl, restore, goBack, goForward, reload, setSandbox, useBrowserState, useStore, useTabInfo, t } = props
+  const { mount, setVisible, loadUrl, restore, goBack, goForward, reload, setSandbox, useBrowserState, useStore, useTabInfo, t } = props
   const { tab } = useTabInfo()
   useEffect(() => tab.actions.bindCommands({ refresh: () => { reload(tab.id) } }), [tab.actions, tab.id, reload])
   const saved = useStore(state => state.byTab[tab.id])
@@ -68,6 +68,8 @@ export function BrowserBody(props: BrowserBodyProps): ReactNode {
     setMountEpoch(value => value + 1)
     return hide
   }, [mount, tab.id, tab.signal, tab.actions, viewportId, props.actions])
+
+  useLayoutEffect(() => { setVisible(tab.id, tab.visible) }, [setVisible, tab.id, tab.signal, tab.visible])
 
   const unknown = frame.address === 'unknown'
   const externalUrl = unknown ? undefined : target?.url

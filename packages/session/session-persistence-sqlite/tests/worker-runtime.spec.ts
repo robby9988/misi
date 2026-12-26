@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import * as JsonlPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
-import { SessionAlreadyOwnedError, SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
-import { SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SessionAlreadyExistsError, SessionAlreadyOwnedError, SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
+import { buildForkSeed, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import { StorageWorker } from '../src/worker-runtime.ts'
 import { decodeWorkerError, encodeWorkerError } from '../src/worker-errors.ts'
 import { workerInputSchema, workerOutputSchema, workerResults } from '../src/worker-protocol.ts'
@@ -88,6 +88,26 @@ it('executes logical operations and retains typed handle ownership across the pr
   await expect(f.request({ method: 'open', id: meta('absent').id, access: 'read' })).rejects.toBeInstanceOf(SessionPersistenceNotFoundError)
   expect((await f.request({ method: 'compact' })).checkpointPending).toBe(false)
   expect(await f.stop()).toEqual({ kind: 'stopped' })
+})
+
+it('commits a fork tail once and refuses a duplicate while the child writer is open', async () => {
+  const f = await runtimeFixture()
+  const parent = await f.request({ method: 'create', header: meta('tail-source') })
+  const events = oneTurnLog()
+  await f.request({ method: 'append', handle: parent.handle, events })
+  const endSeq = SessionLogOffset(2)
+  const fork = buildForkSeed(events, SessionSeq(endSeq - 1))
+  const create = {
+    method: 'create',
+    header: { ...meta('tail-target'), isSeeded: true, parentSession: parent.header.id },
+    inheritedEventCount: endSeq,
+    parentSource: { sessionId: parent.header.id, endSeq, tailOnly: true, events: fork.slice(endSeq) },
+  } satisfies WorkerOperation
+  const child = await f.request(create)
+  await expect(f.request(create)).rejects.toBeInstanceOf(SessionAlreadyExistsError)
+  const read = await f.request({ method: 'read', handle: child.handle, offset: 0, length: 100 })
+  expect(read.events).toEqual(fork)
+  expect(child.inheritedEventCount).toBe(endSeq)
 })
 
 it('admits whole live batches and rejects requests cancelled before their first storage checkpoint', async () => {

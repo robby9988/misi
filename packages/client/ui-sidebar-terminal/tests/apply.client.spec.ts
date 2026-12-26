@@ -70,11 +70,14 @@ async function mountPlugin() {
   const tabsIn = vi.fn(() => [...sidebarTabs])
   const closeIn = vi.fn((_sessionId: SessionId, tabId: string) => { sidebarTabs.splice(sidebarTabs.findIndex(tab => tab.id === tabId), 1) })
   const openTabs = createSnapshotStore<readonly SidebarRightOpenTab[]>([])
+  const mounted = createSnapshotStore<SessionId | undefined>(undefined)
+  const visible = createSnapshotStore<boolean>(true)
+  const retention = { closedGraceMs: 180_000, maxBackgroundSessions: 3 }
   const commandTarget = vi.fn(), openTabFromTarget = vi.fn()
   const commands: ShortcutCommand[] = []
   ctx.provide('webTerminals', terminals as never)
   ctx.provide('sidebarRight', {
-    tabDomain: { occurrence }, openTabIn, tabsIn, closeIn, openTabs, commandTarget, openTabFromTarget,
+    tabDomain: { occurrence }, openTabIn, tabsIn, closeIn, openTabs, mounted, visible, retention, commandTarget, openTabFromTarget,
     registerCloseHandler: (kind: string, handler: SidebarRightCloseHandler) => { expect(kind).toBe('terminal'); closeHandler = handler; return () => { closeHandler = undefined } },
   } as never)
   ctx.provide('slots', {
@@ -93,7 +96,7 @@ async function mountPlugin() {
   ctx.provide('theme', {} as never)
   const fiber = await ctx.plugin({ inject, apply })
   return {
-    tabs, entries, dictionaries, terminals, model, occurrence, openTabIn, tabsIn, closeIn, sidebarTabs, openTabs,
+    tabs, entries, dictionaries, terminals, model, occurrence, openTabIn, tabsIn, closeIn, sidebarTabs, openTabs, mounted, visible, retention,
     commandTarget, openTabFromTarget, commands, represented, rosterListeners, releaseRoster,
     setAdopted(next: boolean) { adopted = next },
     get closeHandler() { return closeHandler },
@@ -182,15 +185,28 @@ it('loads the terminal body implementation when its registered wrapper mounts', 
   await waitFor(() => { expect(renderedTerminal).toHaveBeenCalledOnce() })
 })
 
-it('retains terminal metadata from dormant layouts and releases its inventory subscription on unload', async () => {
+it('marks only the visible foreground Session as foreground and releases inventory subscriptions on unload', async () => {
   const h = await mountPlugin()
-  const terminal = { sessionId: 'inactive' as SessionId, tabId: 't', kind: 'terminal', contentId: 'terminal' } as SidebarRightOpenTab
-  h.openTabs.set([terminal, { ...terminal, kind: 'documentPreview', contentId: 'file' }])
-  await expect.poll(() => h.terminals.retainTabs).toHaveBeenLastCalledWith([terminal])
+  const active = { sessionId: 'active' as SessionId, tabId: 't1', kind: 'terminal', contentId: 'terminal-1' } as SidebarRightOpenTab
+  const inactive = { sessionId: 'inactive' as SessionId, tabId: 't2', kind: 'terminal', contentId: 'terminal-2' } as SidebarRightOpenTab
+  h.mounted.set(active.sessionId)
+  h.visible.set(true)
+  h.openTabs.set([active, inactive, { ...inactive, kind: 'documentPreview', contentId: 'file' }])
+  await expect.poll(() => h.terminals.retainTabs).toHaveBeenLastCalledWith(
+    [{ ...active, foreground: true }, { ...inactive, foreground: false }],
+    { backgroundGraceMs: 180_000 },
+  )
+  h.visible.set(false)
+  await expect.poll(() => h.terminals.retainTabs).toHaveBeenLastCalledWith(
+    [{ ...active, foreground: false }, { ...inactive, foreground: false }],
+    { backgroundGraceMs: 180_000 },
+  )
   await h.dispose()
   expect(h.terminals.retainTabs).toHaveBeenLastCalledWith([])
   const calls = h.terminals.retainTabs.mock.calls.length
-  h.openTabs.set([terminal])
+  h.openTabs.set([active])
+  h.mounted.set(inactive.sessionId)
+  h.visible.set(true)
   await Promise.resolve()
   expect(h.terminals.retainTabs).toHaveBeenCalledTimes(calls)
 })

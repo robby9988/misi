@@ -39,7 +39,7 @@ export const tabInfoFactory: SlotHookFactory<'sidebar.right.pane.tab', UseSideba
       }
       const pane = findTabPane(layout, tabId)
       return {
-        sidebar: { expanded: layout.expanded, fullscreen },
+        sidebar: { expanded: layout.expanded, fullscreen, foreground: active, visible: active && layout.expanded },
         panel: { id: pane.id, isFloating: pane.host === 'float' },
         tab: {
           ...tab,

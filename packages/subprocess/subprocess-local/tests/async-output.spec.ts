@@ -1,5 +1,6 @@
+import fc from 'fast-check'
 import { once } from 'node:events'
-import { open, unlink, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises'
+import { open, unlink, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,7 +8,7 @@ import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AsyncOutputCollector } from '../src/async-output.ts'
 import { OutputTail } from '../src/output-tail.ts'
-import { OutputCollector } from '../src/output.ts'
+import { logSpillFailure, OutputCollector } from '../src/output.ts'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -73,6 +74,45 @@ async function finish(input: Buffer | string, value = collection()) {
   await value.collector.seal(true)
   return { ...value, output: value.collector.readFrom(0) }
 }
+
+it.each([false, true])('cleans only its own empty spill directory at exit (file=%s)', async (file) => {
+  vi.resetModules()
+  const before = process.listeners('exit')
+  const { prepareManagedProcessBinding } = await import('../src/output.ts')
+  const custom = prepareManagedProcessBinding({ spillDir: root })
+  expect(custom.spillDir).toBe(root)
+  expect(process.listeners('exit')).toEqual(before)
+  const { spillDir } = prepareManagedProcessBinding()
+  const added = process.listeners('exit').filter(listener => !before.includes(listener))
+  const path = join(spillDir, 'output')
+  try {
+    expect(prepareManagedProcessBinding().spillDir).toBe(spillDir)
+    expect(process.listeners('exit')).toEqual([...before, ...added])
+    expect(added).toHaveLength(1)
+    if (file) await writeFile(path, 'collected')
+    added[0]!(0)
+    if (file) expect(await readFile(path, 'utf8')).toBe('collected')
+    else await expect(stat(spillDir)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect((await stat(root)).isDirectory()).toBe(true)
+  } finally {
+    for (const listener of added) process.off('exit', listener)
+    await rm(spillDir, { force: true, recursive: true })
+    vi.resetModules()
+  }
+})
+
+it('identifies a missing spill directory only for ENOENT and reports the original failure', () => {
+  fc.assert(fc.property(fc.string(), fc.constantFrom('stdout', 'stderr'), (code, label) => {
+    const error = Object.assign(new Error('spill unavailable'), { code })
+    const logger = { error: vi.fn<(message: string, detail: unknown) => void>() }
+    logSpillFailure(logger, 'owner')(error, label)
+    expect(logger.error).toHaveBeenCalledOnce()
+    const [message, detail] = logger.error.mock.calls[0]!
+    expect(message).toContain('owner could not write the complete ' + label + ' stream')
+    expect(message.includes('temporary-file cleaner')).toBe(code === 'ENOENT')
+    expect(detail).toBe(error)
+  }), { examples: [['ENOENT', 'stdout'], ['ENOSPC', 'stderr']] })
+})
 
 describe('asynchronous output collection', () => {
   it.each(['', 'abcd'])('keeps an untruncated stream without opening a file: %j', async (input) => {
@@ -216,6 +256,73 @@ describe('asynchronous output collection', () => {
     expect(tail.snapshot().bytes.toString()).toBe('aaaaaaz')
   })
 
+  it('preserves the raw tail and publishes a complete spill only when the byte budget permits', async () => {
+    const chunks = fc.array(fc.uint8Array({ maxLength: 32 }), { maxLength: 12 })
+    await fc.assert(fc.asyncProperty(chunks, fc.nat(48), fc.nat(160), fc.boolean(), async (parts, cap, spill, missing) => {
+      const failures: unknown[] = []
+      const reader = new OutputCollector(cap, 'stdout', {
+        maxBytes: spill, dir: missing ? join(root, 'missing') : root,
+        onFailure: (error) => { failures.push(error) },
+      })
+      const all = Buffer.concat(parts)
+      let length = 0
+      let firstOverflow: number | undefined
+      try {
+        for (const part of parts) {
+          reader.push(Buffer.from(part))
+          length += part.length
+          if (length > cap) firstOverflow ??= length
+        }
+      } finally {
+        reader.seal()
+      }
+      const start = Math.max(0, all.length - cap)
+      expect(reader.snapshot()).toEqual({ bytes: all.subarray(start), totalBytes: length })
+      const result = reader.readFrom(0)
+      expect(result).toMatchObject({ text: all.toString('utf8', start), nextOffset: length, lossy: start > 0 })
+      if (start > 0 && !missing && length <= spill) {
+        expect(await readFile(result.spillPath!)).toEqual(all)
+      } else {
+        expect(result.spillPath).toBeUndefined()
+      }
+      if (missing && firstOverflow !== undefined && firstOverflow <= spill) {
+        expect(failures).toEqual([expect.objectContaining({ code: 'ENOENT' })])
+      } else {
+        expect(failures).toEqual([])
+      }
+    }), {
+      numRuns: 40,
+      examples: [
+        [[Buffer.from('aaaa'), Buffer.from('bbbbbb'), Buffer.from('cc')], 10, 12, false],
+        [[Buffer.from('abcd'), Buffer.from('ef'), Buffer.from('g')], 4, 8, true],
+        [[Buffer.from('😀'), Buffer.from('中')], 0, 6, false],
+      ],
+    })
+  })
+
+  it('retains the suffix after the synchronous spill reporter itself throws', () => {
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    fc.assert(fc.property(fc.nat(24), fc.uint8Array({ maxLength: 80 }), (cap, data) => {
+      stderr.mockClear()
+      const report = vi.fn(() => { throw new Error('report failure') })
+      const reader = new OutputCollector(cap, 'stdout', {
+        maxBytes: cap + data.length + 1, dir: join(root, 'missing'), onFailure: report,
+      })
+      const initial = Buffer.alloc(cap + 1, 97)
+      try {
+        reader.push(initial)
+        reader.push(Buffer.from(data))
+      } finally {
+        reader.seal()
+      }
+      const all = Buffer.concat([initial, data])
+      expect(reader.snapshot().bytes).toEqual(all.subarray(all.length - cap))
+      expect(report).toHaveBeenCalledOnce()
+      expect(stderr).toHaveBeenCalledOnce()
+      expect(String(stderr.mock.calls[0]![0])).toContain('spill failure reporter threw')
+    }), { numRuns: 12, examples: [[0, Uint8Array.of(0)], [4, Uint8Array.of(98, 99)]] })
+  })
+
   it('preserves independent snapshots through the synchronous collector facade', () => {
     const collector = new OutputCollector(4, 'stdout', undefined)
     collector.push(Buffer.from('abcdef'))
@@ -257,7 +364,7 @@ describe('asynchronous output collection', () => {
     expect(await readFile(value.collector.readFrom(0).spillPath!, 'utf8')).toBe('abcdefgh')
   })
 
-  it('withdraws a forced stop while an open is pending and still joins its cleanup', async () => {
+  it.each([false, true])('discards a pending spill with unread bytes on seal(%s) and joins cleanup', async (complete) => {
     const opening = barrier()
     const release = barrier()
     vi.mocked(open).mockImplementationOnce(async (...args) => {
@@ -268,13 +375,16 @@ describe('asynchronous output collection', () => {
     const value = collection()
     value.source.write('abcdefghijkl')
     await opening.promise
+    expect(value.source.readableLength).toBe(4)
     let settled = false
-    const stopped = value.collector.seal(false).then(() => { settled = true })
+    const stopped = value.collector.seal(complete).then(() => { settled = true })
     expect(settled).toBe(false)
     expect(value.collector.readFrom(0).spillPath).toBeUndefined()
     release.resolve(undefined)
     await stopped
     expect(value.collector.readFrom(0)).toEqual({ text: 'efgh', nextOffset: 8, lossy: true })
+    expect(value.collector.readFrom(0)).not.toHaveProperty('spillPath')
+    expect(unlink).toHaveBeenCalledOnce()
     expect(await readdir(root)).toEqual([])
   })
 

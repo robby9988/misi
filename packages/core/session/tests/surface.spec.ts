@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import type { SessionEvent, SurfaceEvent, SurfaceEventType } from '@deepseek-ai/dsh-session'
 import {
@@ -280,6 +281,66 @@ describe('foldSurface tool-result rewrites', () => {
 })
 
 describe('SurfaceManager', () => {
+  it('folds replacements at absolute offsets identically in batches and incremental windows', () => {
+    const steps = fc.array(fc.boolean(), { minLength: 1, maxLength: 30 })
+    fc.assert(fc.property(fc.nat(1_000_000), steps, (base, replace) => {
+      const log: SessionEvent[] = []
+      const manager = new SurfaceManager(log, SessionLogOffset(base))
+      const visible: number[] = []
+      const events = replace.map((overwrite, i) => {
+        const seq = base + i
+        const target = visible.at(-1)
+        if (target === undefined || !overwrite) {
+          visible.push(seq)
+          return sourceEventReferenceEvent(SessionSeq(seq), undefined)
+        }
+        visible[visible.length - 1] = seq
+        return {
+          ...sourceEventReferenceEvent(SessionSeq(seq), [target]),
+          surfaceOp: surfaceOp({ op: 'replace', startSeq: target, endSeq: target }),
+        } as SessionEvent
+      })
+      const publish = manager.prepareBatch(events)
+      expect(manager.nodes).toEqual([])
+      log.push(...events)
+      publish()
+      expect(manager.nodes).toEqual(visible)
+      expect(manager.replaceGeneration).toBe(log.length - visible.length)
+      expect(Object.hasOwn(manager['_state'], 'replacements')).toBe(false)
+      const streamed: SessionEvent[] = []
+      const incremental = new SurfaceManager(streamed, SessionLogOffset(base))
+      for (const event of events) {
+        streamed.push(event)
+        expect(incremental.nodes).toEqual(new SurfaceManager([...streamed], SessionLogOffset(base)).nodes)
+      }
+      expect(incremental.nodes).toEqual(visible)
+    }), { numRuns: 50, examples: [[400_000, [false, false, true, true]], [0, [false, true]]] })
+  })
+
+  it('rejects a sparse citation anywhere in a batch before publishing any of its nodes', () => {
+    fc.assert(fc.property(fc.integer({ min: 1, max: 16 }), fc.nat(), (length, position) => {
+      const prefix = Array.from({ length }, (_, i) => sourceEventReferenceEvent(SessionSeq(i), undefined))
+      const sources = Array.from({ length }, (_, i) => i)
+      const index = position % length
+      const sparse = Array<number>(length)
+      for (const source of sources) {
+        if (source !== index) sparse[source] = source
+      }
+      const candidate = sourceEventReferenceEvent(SessionSeq(length), sparse)
+      const log: SessionEvent[] = []
+      const manager = new SurfaceManager(log)
+      const batch = [...prefix, candidate]
+      expect(() => foldSurface(batch)).toThrow(/densely contain/)
+      expect(() => manager.prepareBatch(batch)).toThrow(/densely contain/)
+      expect(manager.nodes).toEqual([])
+      const valid = [...prefix, sourceEventReferenceEvent(SessionSeq(length), sources)]
+      const publish = manager.prepareBatch(valid)
+      log.push(...valid)
+      publish()
+      expect(manager.nodes).toEqual([...sources, length])
+    }), { examples: [[1, 0], [3, 1]] })
+  })
+
   it('folds a contiguous window without materializing earlier event sequences', () => {
     const baseSeq = 400_000
     const events = [

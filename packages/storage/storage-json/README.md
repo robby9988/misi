@@ -71,9 +71,9 @@ The two layouts share atomic publication but assign state ownership differently.
 
 ### Design concept
 
-- **`single` keeps memory authoritative.** Each write changes the in-memory unit, serializes its complete state, and atomically replaces `<unit>.json`. A batch delete publishes once. Serialization failures restore every affected in-memory value; uncertain I/O outcomes require reopening instead of continuing from that snapshot.
-- **`per-record` keeps the directory authoritative.** Each put or delete changes one `<unit>/<table>/<key>.json` document, and `loadAll()` rereads the tree. A batch delete renames the batch's documents out of the readable set, syncs the directory on POSIX, then unlinks the staged copies. A failed staging or sync restores the documents and syncs the restored directory. If that restoration or sync fails, the unit rejects with `unknown-state` and every later operation on it except `close()` rejects. Each document stamps the unit version and carries one record value.
-- **Publication is durable per call.** A write uses a temporary file, fsync, atomic `rename()` replacement, and a parent-directory fsync on POSIX. The domain layer's write chain supplies ordering across calls.
+- **`single` keeps memory authoritative.** Each write serializes the complete in-memory unit for `<unit>.json`. A batch delete publishes once. Serialization failures restore every affected in-memory value. Uncertain I/O outcomes require reopening.
+- **`per-record` keeps the directory authoritative.** Each put or delete targets one `<unit>/<table>/<key>.json` document, and `loadAll()` rereads the tree. A batch delete renames the batch's documents out of the readable set, syncs the directory on POSIX, then unlinks the staged copies. A failed staging or sync restores the documents and syncs the restored directory. If that restoration or sync fails, the unit rejects with `unknown-state` and every later operation on it except `close()` rejects. Each document stamps the unit version and carries one record value.
+- **Publication is durable per call.** Both layouts compare equal-length documents in chunks, including their version stamps. A stable single-link regular file with matching bytes and the required POSIX permissions is synced in place. Changes use a synced temporary file and atomic `rename()`. Both paths sync the parent directory on POSIX. The domain layer orders calls and emits completion events.
 
 ### File formats
 

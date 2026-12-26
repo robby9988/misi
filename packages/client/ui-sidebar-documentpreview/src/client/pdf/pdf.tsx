@@ -11,6 +11,8 @@ import { PdfWorkerFailure } from './errors.ts'
 import { pdfTextRenderer } from './text.ts'
 import type { ZoomViewportProps } from '../zoom/ZoomViewport.tsx'
 import type { ZoomLabels, ZoomPreference } from '../zoom/types.ts'
+import { PDF_DEFAULTS } from '../../defaults.ts'
+import type { PdfLimits } from '../../types.ts'
 import type {} from './locales.ts'
 import css from './PdfBody.module.css'
 
@@ -26,6 +28,8 @@ export interface PdfBodyInjected {
   readonly ZoomViewport: ComponentType<ZoomViewportProps>
   /** Main-bundle class implementing fit-width and fixed-size surfaces. */
   readonly zoomSurfaceClass: string
+  /** Viewport distances controlling page preloading and offscreen bitmap reclamation. */
+  readonly pdfLimits?: PdfLimits
 }
 
 /** Standard document props plus the PDF entry's locale, viewing store, and lifetime callback. */
@@ -50,7 +54,7 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode }): 
   const [attempt, setAttempt] = useState(0)
   const [pageWidth, setPageWidth] = useState<number>()
   const [renderZoom, setRenderZoom] = useState(1)
-  const { retainTab, actions, t, ZoomViewport, zoomSurfaceClass } = props
+  const { retainTab, actions, t, ZoomViewport, zoomSurfaceClass, pdfLimits = PDF_DEFAULTS } = props
   const preference = view.zoom ?? FIT_WIDTH
   const labels: ZoomLabels = {
     controls: t('zoomControls'), menu: t('zoomMenu'), out: t('zoomOut'), into: t('zoomIn'),
@@ -93,7 +97,8 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode }): 
     {Array.from({ length: load.document.numPages }, (_, index) => (
       <PdfPage key={index} document={load.document} page={index + 1}
         requested={index === 0 || view.page === index + 1} onVisible={pageVisible} signal={tab.signal}
-        onWidth={index === 0 ? setPageWidth : undefined} zoom={renderZoom} zoomSurfaceClass={zoomSurfaceClass} t={t} />
+        onWidth={index === 0 ? setPageWidth : undefined} zoom={renderZoom} zoomSurfaceClass={zoomSurfaceClass}
+        preloadViewports={pdfLimits.preloadViewports} releaseViewports={pdfLimits.releaseViewports} t={t} />
     ))}
   </section>
   return <ZoomViewport preference={preference} intrinsicWidth={pageWidth} horizontalInset={24} labels={labels}
@@ -102,7 +107,10 @@ export function PdfBody(props: PdfBodyProps & { readonly loading: ReactNode }): 
   </ZoomViewport>
 }
 
-function PdfPage({ document, page, requested: initiallyRequested, onVisible, signal, onWidth, zoom, zoomSurfaceClass, t }: {
+function PdfPage({
+  document, page, requested: initiallyRequested, onVisible, signal, onWidth, zoom, zoomSurfaceClass,
+  preloadViewports, releaseViewports, t,
+}: {
   readonly document: PdfDocument
   readonly page: number
   readonly requested: boolean
@@ -111,6 +119,8 @@ function PdfPage({ document, page, requested: initiallyRequested, onVisible, sig
   readonly onWidth: ((width: number) => void) | undefined
   readonly zoom: number
   readonly zoomSurfaceClass: string
+  readonly preloadViewports: number
+  readonly releaseViewports: number
 } & PropsLocale<'sidebarPdf'>): ReactNode {
   const host = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -134,20 +144,36 @@ function PdfPage({ document, page, requested: initiallyRequested, onVisible, sig
       return
     }
     let disposed = false
-    const observer = new IntersectionObserver((entries) => {
+    const preloadObserver = new IntersectionObserver((entries) => {
       if (disposed) return
       const intersects = entries.some(entry => entry.isIntersecting)
       setVisible(intersects)
       if (!intersects) return
       setRequested(true)
       onVisible(page)
-    }, { rootMargin: '100% 0px' })
-    observer.observe(node)
+    }, { rootMargin: `${preloadViewports * 100}% 0px` })
+    preloadObserver.observe(node)
+    let releaseObserver: IntersectionObserver | undefined
+    if (state === 'ready') {
+      const target = canvas.current as HTMLCanvasElement
+      releaseObserver = new IntersectionObserver((entries) => {
+        if (disposed || entries.some(entry => entry.isIntersecting) || renderedZoom.current === undefined) return
+        target.width = target.height = 0
+        renderedZoom.current = undefined
+        textTask.current?.cancel()
+        textTask.current = undefined
+        text.current?.replaceChildren()
+        setVisible(false)
+        setRequested(false)
+      }, { rootMargin: `${releaseViewports * 100}% 0px` })
+      releaseObserver.observe(target)
+    }
     return () => {
       disposed = true
-      observer.disconnect()
+      preloadObserver.disconnect()
+      releaseObserver?.disconnect()
     }
-  }, [page, onVisible, state])
+  }, [page, onVisible, state, preloadViewports, releaseViewports])
   useEffect(() => () => { textTask.current?.cancel() }, [])
   useEffect(() => {
     if (!requested) return
@@ -175,6 +201,7 @@ function PdfPage({ document, page, requested: initiallyRequested, onVisible, sig
         node.height = buffer.height
         node.style.setProperty('--pdf-page-width', `${size.width}px`)
         node.style.setProperty('--pdf-page-height', `${size.height}px`)
+        node.style.setProperty('--pdf-page-aspect', `${size.width} / ${size.height}`)
         context.drawImage(buffer, 0, 0)
         textTask.current ??= newText
         newText = undefined

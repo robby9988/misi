@@ -1,7 +1,7 @@
 /**
  * One opened JSON unit in `single` layout: the whole unit is one document at
  * `<root>/<name>.json`. The in-memory state is authoritative; every write
- * primitive mutates it and republishes the whole file atomically, including a
+ * primitive serializes it and atomically replaces a changed file, including a
  * batch delete, which changes several records but publishes once. Writes are
  * NOT queued here — per the backend contract, write ordering belongs to the
  * caller (the domain layer's write chain); this unit only guarantees that

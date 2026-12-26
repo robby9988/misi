@@ -117,6 +117,35 @@ it('releases a handle when cancellation arrives after worker admission but befor
   expect((await restored.read()).events).toEqual(oneTurnLog())
 })
 
+it('transfers only the fork tail and checks its sequence against the durable prefix', async () => {
+  const f = await fixture()
+  await using parent = await f.persistence.create(meta('tail-parent'))
+  const prefix = oneTurnLog()
+  await parent.append(prefix)
+  const endSeq = SessionLogOffset(prefix.length)
+  const events = buildForkSeed(prefix, SessionSeq(prefix.length - 1))
+  const source = events.slice()
+  const readPrefix = vi.fn(() => events[0])
+  Object.defineProperty(source, 0, { get: readPrefix })
+  const header = { ...meta('tail-child'), isSeeded: true, parentSession: parent.id }
+  const request = vi.spyOn(f.client, 'request')
+  await using child = await f.persistence.create(header, {
+    inheritedEventCount: endSeq, parentSource: { sessionId: parent.id, endSeq, events: source },
+  })
+  expect(readPrefix).not.toHaveBeenCalled()
+  expect(request.mock.calls[0]?.[0]).toMatchObject({
+    method: 'create', parentSource: { sessionId: parent.id, endSeq, tailOnly: true, events: events.slice(endSeq) },
+  })
+  expect((await child.read()).events).toEqual(events)
+  expect(child.inheritedEventCount).toBe(endSeq)
+
+  const gap = { ...events[endSeq]!, seq: SessionSeq(endSeq + 1) }
+  await expect(f.persistence.create({ ...header, id: SessionId('tail-gap') }, {
+    inheritedEventCount: endSeq, parentSource: { sessionId: parent.id, endSeq, events: [...prefix, gap] },
+  })).rejects.toThrow(`append seq mismatch for "tail-gap": expected ${endSeq} at index 0, got ${gap.seq}`)
+  expect(await f.persistence.stat(SessionId('tail-gap'))).toBeUndefined()
+})
+
 it('drains parent live admission before creating shared-prefix forks', async () => {
   const f = await fixture()
   const session = f.context.sessions.create(SessionId('live-parent'))

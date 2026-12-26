@@ -1286,15 +1286,13 @@
     "e87443b2dcbfcd641eba56e2afb1b9daaa697f89df846c40cdea6bfb9b8a7ef3": 2
   },
   "packages/session-query/session-query/tests/session-query.spec.ts": {
-    "2bdad1f3e0357a990cb03d23a59f400ba91a2e03beb997cae9bd20c443ac7ca7": 1,
     "61e32016eabd1cb73e1f9d9adf79d7438eee12afe8b7773e22308b4c7e84cf7d": 1,
     "d4baef9e39ba3c2a9e3fd8d9eb1458d71653ad6f904fd4986873d665bcf222f2": 1,
     "e22c55620a1b2007b048929a55ff55f4fb6f2ee10b24510d8cc486e60b63f590": 1,
     "e2d1ad3ef68f20ad8a3e9cc5c9f6ce3252dd1aa6ef0db1cc3b65bc65d16df14b": 1
   },
   "packages/session-query/session-query/tests/tracing.spec.ts": {
-    "09a269bed9b7eb21c5d84c1826987ceed50b4d193728e8cd1d01015088762f08": 1,
-    "4cb55fef1f53567526f153fbdf22f46c3e83bb3f6be77d5b42baddbae0b07344": 1
+    "09a269bed9b7eb21c5d84c1826987ceed50b4d193728e8cd1d01015088762f08": 1
   },
   "packages/session/session-format-catalog/src/current.ts": {
     "78513aa5d7c79ad177457f8902a0d30bd6929ea63fb912944db22a2a7a538b88": 1,
@@ -1561,10 +1559,10 @@
     "8497f236582c842e59edf49dce625d59d16a828048731d7c2b9625bb1270f32f": 1
   },
   "packages/subprocess/subprocess-local/tests/local.spec.ts": {
-    "0ca5676e14b671bceb337514bccb41aa9c6366c63ac773fb679d420497201fc6": 7,
+    "0ca5676e14b671bceb337514bccb41aa9c6366c63ac773fb679d420497201fc6": 5,
     "66048a226c852102b112fbadd277def1f98e451839d13f7402da857dafc60305": 1,
     "e60937a2f2d3f2c16b27967d2be507580124e529785f5617453b84e1184a98fc": 1,
-    "e87443b2dcbfcd641eba56e2afb1b9daaa697f89df846c40cdea6bfb9b8a7ef3": 5
+    "e87443b2dcbfcd641eba56e2afb1b9daaa697f89df846c40cdea6bfb9b8a7ef3": 4
   },
   "packages/subprocess/subprocess-local/tests/spawn-runner.spec.ts": {
     "2fa68f8e2787fcadf2060ccb77166544895d544a78f167818162a3c956f31b63": 1,

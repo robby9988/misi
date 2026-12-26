@@ -38,6 +38,21 @@ export interface TerminalCloseFailure {
   readonly message: string
 }
 
+/** Open terminal tab metadata supplied by the sidebar layout owner. */
+export interface RetainedTerminalTab {
+  readonly sessionId: SessionId
+  readonly tabId: string
+  readonly contentId: string
+  /** Whether this tab belongs to the active foreground Session while its sidebar is visible. Defaults to `true`. */
+  readonly foreground?: boolean
+}
+
+/** Timing policy for releasing background or hidden terminal window holds. */
+export interface TerminalHoldOptions {
+  /** Milliseconds to retain an already-active hold after leaving the foreground or hiding the sidebar (`0` releases immediately). */
+  readonly backgroundGraceMs?: number
+}
+
 /** Session and occurrence lookup, independent tab and terminal identities and background cleanup. */
 export class ClientTerminals extends Service {
   /** Failed cleanup tasks; successful and in-progress closes have no visible notification. */
@@ -50,11 +65,13 @@ export class ClientTerminals extends Service {
   private readonly inventories = new Map<SessionId, TerminalInventory>()
   private readonly bindings = new TerminalBindings()
   private readonly holds = new Map<SessionId, Map<WebTerminalId, TerminalWindowHold>>()
+  private readonly holdTimers = new Map<SessionId, Map<WebTerminalId, ReturnType<typeof setTimeout>>>()
   private readonly releasing = new Set<Promise<void>>()
   private readonly rosters: TerminalRosters
   /** Terminals this window bound to a tab before any view mounted. */
   private readonly adopted = new Set<WebTerminalId>()
-  private openTabs: readonly { sessionId: SessionId; tabId: string; contentId: string }[] = []
+  private openTabs: readonly RetainedTerminalTab[] = []
+  private backgroundGraceMs = 0
 
   /**
    * @param ctx - Client root Context with Gateway and terminal Remote namespace.
@@ -85,6 +102,10 @@ export class ClientTerminals extends Service {
       const detaching = [...this.views.values()].flatMap(views => [...views.values()].map(view => view.dispose()))
       this.views.clear()
       this.bindings.clear()
+      for (const timers of this.holdTimers.values()) {
+        for (const timer of timers.values()) clearTimeout(timer)
+      }
+      this.holdTimers.clear()
       const holds = [...this.holds.values()].flatMap(holds => [...holds.values()].map(hold => hold.dispose()))
       this.holds.clear()
       await Promise.all([...listing, ...detaching, ...holds, this.rosters.dispose(), ...this.releasing, ...this.closing.values()])
@@ -213,11 +234,16 @@ export class ClientTerminals extends Service {
   }
 
   /**
-   * Reconcile this window's open terminal occurrences, including dormant saved Sessions.
+   * Reconcile this window's open terminal occurrences with foreground and sidebar visibility.
+   * Foreground tabs hold immediately; previously held tabs that move to the background or hide stay held for
+   * `backgroundGraceMs` before releasing so Host idle reclamation can observe shell activity. Dormant unvisited
+   * tabs never acquire a hold until they enter the foreground.
    * @param tabs - terminal-kind membership supplied by the sidebar layout owner.
+   * @param options - optional background grace duration in milliseconds.
    */
-  retainTabs(tabs: readonly { sessionId: SessionId; tabId: string; contentId: string }[]): void {
+  retainTabs(tabs: readonly RetainedTerminalTab[], options?: TerminalHoldOptions): void {
     this.openTabs = tabs
+    this.backgroundGraceMs = options?.backgroundGraceMs ?? 0
     this.reconcileHolds()
   }
 
@@ -233,15 +259,48 @@ export class ClientTerminals extends Service {
     return hold
   }
 
+  private clearHoldTimer(sessionId: SessionId, id: WebTerminalId): void {
+    const timers = this.holdTimers.get(sessionId)
+    if (timers === undefined) return
+    const timer = timers.get(id)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    timers.delete(id)
+    if (timers.size === 0) this.holdTimers.delete(sessionId)
+  }
+
+  private scheduleHoldRelease(sessionId: SessionId, id: WebTerminalId): void {
+    let timers = this.holdTimers.get(sessionId)
+    if (timers?.has(id) === true) return
+    if (timers === undefined) { timers = new Map(); this.holdTimers.set(sessionId, timers) }
+    const timer = setTimeout(() => {
+      this.clearHoldTimer(sessionId, id)
+      const holds = this.holds.get(sessionId) as Map<WebTerminalId, TerminalWindowHold>
+      const hold = holds.get(id) as TerminalWindowHold
+      holds.delete(id)
+      if (holds.size === 0) this.holds.delete(sessionId)
+      this.release(hold)
+    }, this.backgroundGraceMs)
+    timers.set(id, timer)
+  }
+
   private reconcileHolds(): void {
     if (this.disposed) return
-    const wanted = new Map<SessionId, Set<WebTerminalId>>()
+    const foreground = new Map<SessionId, Set<WebTerminalId>>()
+    const background = new Map<SessionId, Set<WebTerminalId>>()
     for (const tab of this.openTabs) {
       const id = this.bindings.get(tab.sessionId, tab.contentId)
       if (id === undefined || this.closed.has(id)) continue
-      let ids = wanted.get(tab.sessionId)
-      if (ids === undefined) { ids = new Set(); wanted.set(tab.sessionId, ids) }
+      if (tab.foreground === false) {
+        let ids = background.get(tab.sessionId)
+        if (ids === undefined) { ids = new Set(); background.set(tab.sessionId, ids) }
+        ids.add(id)
+        continue
+      }
+      let ids = foreground.get(tab.sessionId)
+      if (ids === undefined) { ids = new Set(); foreground.set(tab.sessionId, ids) }
       ids.add(id)
+      this.clearHoldTimer(tab.sessionId, id)
       const view = this.views.get(tab.sessionId)?.get(tab.tabId)
       if (view === undefined || view.state.getSnapshot().info !== undefined) {
         if (!this.holds.get(tab.sessionId)?.has(id)) this.hold(tab.sessionId, id)
@@ -249,7 +308,14 @@ export class ClientTerminals extends Service {
     }
     for (const [sessionId, holds] of this.holds) {
       for (const [id, hold] of holds) {
-        if (!wanted.get(sessionId)?.has(id)) { holds.delete(id); this.release(hold) }
+        if (foreground.get(sessionId)?.has(id) === true) continue
+        if (background.get(sessionId)?.has(id) === true && this.backgroundGraceMs > 0) {
+          this.scheduleHoldRelease(sessionId, id)
+          continue
+        }
+        this.clearHoldTimer(sessionId, id)
+        holds.delete(id)
+        this.release(hold)
       }
       if (holds.size === 0) this.holds.delete(sessionId)
     }

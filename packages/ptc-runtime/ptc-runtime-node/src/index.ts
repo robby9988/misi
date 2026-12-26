@@ -6,7 +6,7 @@ import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-fs'
 import { resolveLaunch } from './launch.ts'
-import { NodeConfig, resolveReplScoped, validateConfig } from './config.ts'
+import { NodeConfig, resolveReplScoped, resolveWorkerBounds, validateConfig } from './config.ts'
 import { createExecution } from './execution.ts'
 import { PolicyProcesses } from './policy-processes.ts'
 import type { Config, ResolvedConfig } from './config.ts'
@@ -46,7 +46,13 @@ export class NodePtcRuntime extends PtcRuntime {
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
-    this.config = { ...config, replScoped: resolveReplScoped(config), launch: resolveLaunch(config.launch) } as ResolvedConfig
+    const bounds = resolveWorkerBounds(config)
+    this.config = {
+      ...config,
+      ...bounds,
+      replScoped: resolveReplScoped(config),
+      launch: resolveLaunch(config.launch),
+    } as ResolvedConfig
     validateConfig(this.config)
     this.processes = new PolicyProcesses(ctx)
     this.execution = createExecution(ctx, this.config, this.processes)
@@ -54,6 +60,20 @@ export class NodePtcRuntime extends PtcRuntime {
       this.disposed = true
       await this.drain('runtime disposed')
     }, 'Node ptc-runtime cleanup')
+  }
+
+  /** Active dynamic worker cap for diagnostics and testing. */
+  get currentWorkerCap(): number { return this.execution.currentWorkerCap }
+
+  /**
+   * Pre-warm a standby Node worker for the resolved sandbox policy within the active tier cap.
+   * @param request - Optional sandbox policy and cwd; omitted fields resolve from `ctx.sandboxPolicy`.
+   */
+  async preload(request: Pick<PtcRunRequest, 'sandboxPolicy' | 'cwd'> = {}): Promise<void> {
+    if (this.disposed) throw new PtcRuntimeError('ptc-runtime-node: preload after disposal', 'PTC_RUNTIME_UNAVAILABLE')
+    const policy = request.sandboxPolicy ?? this.ctx.sandboxPolicy.resolve()
+    const cwd = request.cwd ?? policy.workspaceRoot
+    await this.execution.preload(policy, cwd, this.initializer?.program)
   }
 
   private async drain(reason: string): Promise<void> {

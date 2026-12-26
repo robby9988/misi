@@ -1,5 +1,5 @@
 /** Default preview limits, shared by the Host schema and the browser's fallback for an absent synced value. */
-import type { ExcelLimits, OfficeLimits } from './types.ts'
+import type { ExcelLimits, OfficeLimits, PdfLimits } from './types.ts'
 
 /** Office cache limits a Config without `office` keys resolves to. */
 export const OFFICE_DEFAULTS: Readonly<OfficeLimits> = Object.freeze({
@@ -14,4 +14,10 @@ export const EXCEL_DEFAULTS: Readonly<ExcelLimits> = Object.freeze({
   maxBytes: 16 * 1024 * 1024,
   maxCells: 250_000,
   timeoutMs: 15_000,
+})
+
+/** PDF viewport preload and release distances a Config without `pdf` keys resolves to. */
+export const PDF_DEFAULTS: Readonly<PdfLimits> = Object.freeze({
+  preloadViewports: 1,
+  releaseViewports: 3,
 })

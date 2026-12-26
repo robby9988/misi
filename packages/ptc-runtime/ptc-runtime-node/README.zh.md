@@ -56,11 +56,18 @@ kind: "package-reference"
 | `timeoutMs` | `120,000` | 默认经过时间截止，包括嵌套工具与审批等待 |
 | `maxTimeoutMs` | `600,000` | 解析器应用的经过时间截止上限 |
 | `maxOutputBytes` | `67,108,864` | 序列化日志与完成值或诊断的合计预算 |
-| `maxOldGenerationSizeMb` | `512` | V8 老生代堆上限，单位 MiB |
+| `maxOldGenerationSizeMb` | 按硬件内存档位推导（`256` / `512` / `1024`） | V8 老生代堆上限，单位 MiB |
 | `maxMessageBytes` | `134,217,728` | 控制消息、未完成绑定参数字节和排队控制写入的上限 |
 | `maxPendingCalls` | `128` | 同时进行的 Host 绑定调用数量上限 |
 | `stopGraceMs` | `3,000` | 终止进程前等待协作式停止确认的时间 |
 | `graceMs` | `3,000` | 受管终止与输出排空宽限时间 |
+| `memoryTier` | 由 `DSH_MEMORY_TIER` 或宿主内存推导（`low`、`balanced`、`high`） | 用于推导默认堆上限与 worker 池上限的硬件内存档位 |
+| `initialMaxWorkers` | `low` 下为 `1`，`balanced`/`high` 下为 `2` | 稳态起始 worker 数量档位，多次承压后逐级上调；受硬件上限钳制 |
+| `maxWorkers` | 按宿主内存与 CPU 并行度推导 | worker 数量硬上限；始终受硬件上限钳制 |
+| `escalationThreshold` | `3` | 在 `escalationWindowMs` 内触发 worker 上限上调一级所需的承压次数 |
+| `escalationWindowMs` | `60,000` | 动态上调 worker 上限的滑动时间窗口（毫秒） |
+| `idleTimeoutMs` | `300,000` | 基础档位下回收闲置持久 worker 的空闲超时（毫秒，`0` 表示禁用） |
+| `elevatedIdleTimeoutMs` | `60,000` | 存活 worker 超过基础档位时采用的更快空闲回收超时（毫秒） |
 | `launch` | 本地载体 | 子进程环境中显式的 `{ kind: "node-script", executable, bootstrapPath? }` 或 `{ kind: "embedded", executable }` |
 
 [配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-ptc-runtime-node)定义可接受的配置字段。`resolve(request)` 将 cwd 默认设为沙箱策略的工作区根目录，并补全数值或 null 截止选择与执行策略；`run(spec)` 接受这些已解析输入，不补缺省值。

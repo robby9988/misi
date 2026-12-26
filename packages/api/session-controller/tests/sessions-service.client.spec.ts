@@ -1216,4 +1216,50 @@ describe('coverage tails (branch duals)', () => {
     expect(b.svc.binding(sid('ghost'))).toBeUndefined()
     expect(b.svc.binding(sid('s1'))).toBe(reference.binding)
   })
+
+  it('sends throttled focus heartbeats for mainView ordinary Sessions, retries after failures, and skips subagents', async ({ bench }) => {
+    const fakeWindow = new EventTarget()
+    vi.stubGlobal('window', fakeWindow)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const b = bench()
+    try {
+      await feedList(b, [{ id: 's1' }, { id: 'child', parentId: 's1', origin: 'subagent' }])
+      b.mock.remote.session.touch
+        .mockResolvedValueOnce(ok(30_000))
+        .mockResolvedValueOnce(err(new RemoteError('gateway/internal', 'touch failed', {})))
+        .mockResolvedValueOnce(ok(0))
+
+      // Ordinary mainView retain sends an immediate heartbeat; throttled window focus does not re-send.
+      using main = b.svc.retain(sid('s1'), { source: 'mainView' })
+      await main.ready
+      await vi.waitFor(() => { expect(b.mock.remote.session.touch).toHaveBeenCalledTimes(1) })
+      fakeWindow.dispatchEvent(new Event('focus'))
+      await Promise.resolve()
+      expect(b.mock.remote.session.touch).toHaveBeenCalledTimes(1)
+
+      // Subagent mainView retain skips touch completely.
+      using sub = b.svc.retain(
+        { kind: 'subagent', parentSessionId: sid('s1'), childSessionId: sid('child') },
+        { source: 'mainView' },
+      )
+      await sub.ready
+      expect(b.mock.remote.session.touch).toHaveBeenCalledTimes(1)
+
+      // Advance clock past throttle; a failed touch logs a warning and resets nextTouchAt so the next focus retries immediately.
+      const now = Date.now()
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(now + 31_000)
+      try {
+        fakeWindow.dispatchEvent(new Event('focus'))
+        await vi.waitFor(() => { expect(warn).toHaveBeenCalledOnce() })
+        expect(b.mock.remote.session.touch).toHaveBeenCalledTimes(2)
+        fakeWindow.dispatchEvent(new Event('focus'))
+        await vi.waitFor(() => { expect(b.mock.remote.session.touch).toHaveBeenCalledTimes(3) })
+      } finally {
+        nowSpy.mockRestore()
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      warn.mockRestore()
+    }
+  })
 })

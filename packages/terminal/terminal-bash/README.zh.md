@@ -58,6 +58,8 @@ kind: "package-reference"
 | `shellDialect` | `bash` | 交互式 shell 栈：`bash` 或 `pwsh` |
 | `shellPath` / `shellArgs` | 按方言 | shell 可执行文件与参数；为空时选择方言默认值 |
 | `maxReadBytes` | `262144` | 一次读取或一次结算发送返回的最大 UTF-8 字节数 |
+| `emulatorBacklogBytes` | `1048576` | 触发 PTY 背压前允许排队的终端模拟器 UTF-8 字节上限（`65536`–`67108864`） |
+| `emulatorChunkBytes` | `65536` | 单次写入终端模拟器的最大 UTF-8 字节数（`1024` 至 `emulatorBacklogBytes`） |
 | `timeoutMs` | `30000` | 一次发送等待的绝对上限 |
 | `disposeGraceMs` | `3000` | 清理升级到 `SIGKILL` 前的宽限时间 |
 

@@ -452,6 +452,33 @@ process.send({ type: 'starting', runId: randomUUID() })
   })
 
   it.each([
+    ['low', 1536],
+    ['balanced', 3072],
+    ['high', 4096],
+  ] as const)('passes --max-old-space-size=%i in spawn argv for DSH_MEMORY_TIER=%s', async (tier, expectedHeapMb) => {
+    const runtime = projectWithHost(HTTP_HOST.replace(
+      'internals: process.execArgv.includes(\'--expose-internals\')',
+      'execArgv: process.execArgv, internals: process.execArgv.includes(\'--expose-internals\')',
+    ))
+    const host = hostProcess(runtime, runtime, undefined, { ...process.env, DSH_MEMORY_TIER: tier })
+    const { url } = await host.start()
+    const spawnArgs = vi.mocked(childProcess.spawn).mock.lastCall?.[1]
+    expect(spawnArgs?.slice(0, 2)).toEqual(['--expose-internals', `--max-old-space-size=${String(expectedHeapMb)}`])
+    expect(await (await fetch(url)).json()).toMatchObject({
+      execArgv: expect.arrayContaining(['--expose-internals', `--max-old-space-size=${String(expectedHeapMb)}`]),
+    })
+  })
+
+  it('honors an explicit hostHeapMb override in spawn argv', async () => {
+    const runtime = projectWithHost()
+    const host = new DesktopHostProcess(process.execPath, runtime, runtime, { hostHeapMb: 2048 })
+    hosts.push(host)
+    await host.start()
+    const spawnArgs = vi.mocked(childProcess.spawn).mock.lastCall?.[1]
+    expect(spawnArgs?.slice(0, 2)).toEqual(['--expose-internals', '--max-old-space-size=2048'])
+  })
+
+  it.each([
     ["process.send({ type: 'fatal', message: 'startup failed' }); process.disconnect()", 'startup failed'],
     ["process.send({ type: 'ready', url: 4 })", 'invalid IPC event'],
     ["process.send({ type: 'fatal', message: 'startup failed', diagnostic: 42 })", 'invalid IPC event'],

@@ -261,15 +261,27 @@ export function requestFingerprint(request: NormalizedSessionRequest | Normalize
 }
 
 /**
+ * Measure a document using JavaScript string iteration without retaining the characters.
+ * @param text - indexed document text.
+ * @returns Unicode code points, including one for each unpaired surrogate.
+ */
+export function countCodePoints(text: string): number {
+  let count = 0
+  for (let index = 0; index < text.length; count++) {
+    index += (text.codePointAt(index) as number) > 0xffff ? 2 : 1
+  }
+  return count
+}
+
+/**
  * Build a whitespace-normalized excerpt no longer than `maxChars`.
  * @param markedText - complete document with FTS5 `highlight()` markers.
  * @param maxChars - maximum result length in Unicode code points.
  * @returns bounded plain-text snippet.
  */
 export function makeSnippet(markedText: string, maxChars: number): string {
-  const { text: clean, matchStart } = normalizeMarkedText(markedText)
-  const characters = Array.from(clean)
-  if (characters.length <= maxChars) return clean
+  const { characters, matchStart } = normalizeMarkedText(markedText)
+  if (characters.length <= maxChars) return characters.join('')
   if (maxChars === 1) return '…'
   const matchedIndex = Math.min(matchStart, characters.length - 1)
   let start = Math.max(0, matchedIndex - Math.floor(maxChars / 3))
@@ -293,7 +305,7 @@ export function makeSnippet(markedText: string, maxChars: number): string {
   return `${prefix}${characters.slice(start, end).join('')}${suffix}`
 }
 
-function normalizeMarkedText(markedText: string): { text: string; matchStart: number } {
+function normalizeMarkedText(markedText: string): { characters: string[]; matchStart: number } {
   const characters: string[] = []
   let matchStart: number | undefined
   for (const character of markedText) {
@@ -310,7 +322,7 @@ function normalizeMarkedText(markedText: string): { text: string; matchStart: nu
   }
   if (characters.at(-1) === ' ') characters.pop()
   return {
-    text: characters.join(''),
+    characters,
     matchStart: matchStart ?? 0,
   }
 }
@@ -451,14 +463,13 @@ function canonicalFilters(filters: readonly (SessionResultFilter | SessionEventM
       from: filter.from ?? null,
       to: filter.to ?? null,
     }
-  }).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+  }).sort((a, b) => compareNullable(JSON.stringify(a), JSON.stringify(b)))
 }
 
 function compareNullable(a: string | null, b: string | null): number {
-  if (a === b) return 0
-  if (a === null) return -1
+  if (a === null) return b === null ? 0 : -1
   if (b === null) return 1
-  return a.localeCompare(b)
+  return a < b ? -1 : a > b ? 1 : 0
 }
 
 function unknownAvailability(value: never): never {

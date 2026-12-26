@@ -10,7 +10,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import z from '@deepseek-ai/schemastery'
-import type { Session, SessionEvent, SessionHeader, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import type { Session, SessionHeader, SessionId, SessionLogOffset, SessionOrigin } from '@deepseek-ai/dsh-session'
 import type SessionPersistence from '@deepseek-ai/dsh-session-persistence'
 import type {
   SessionPersistenceRevision,
@@ -50,6 +50,7 @@ import {
   assertPortableBindingCount,
   buildEventWhere,
   buildSessionWhere,
+  countCodePoints,
   makeSnippet,
   normalizeEventRequest,
   normalizeSessionRequest,
@@ -130,17 +131,20 @@ interface ResolvedConfig {
   preparedSessionCacheSize: number
 }
 
-interface ObservedSession {
+interface ObservedPersistedContent {
   header: SessionHeader
   inheritedEventCount: SessionLogOffset
   documents: SessionEventSearchDocument[]
+}
+
+interface ObservedSession extends ObservedPersistedContent {
   fingerprint: string
 }
 
 interface ObservedPersistedSession {
   header: SessionHeader
   revision: SessionPersistenceRevision
-  loaded?: ObservedSession
+  loaded?: ObservedPersistedContent
 }
 
 interface PersistenceBinding {
@@ -174,6 +178,7 @@ interface SessionHeaderRow {
   cwd: string | null
   parent_session: string | null
   seed_length: number | null
+  origin: SessionOrigin | null
   delegation_depth: number | null
   agent_preset: string | null
 }
@@ -227,6 +232,11 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   readonly config: ResolvedConfig
 
   private readonly _instance = randomUUID()
+  private readonly _liveObservations = new WeakMap<Session, {
+    seq: SessionLogOffset
+    inheritedEventCount: SessionLogOffset
+    observed: ObservedSession
+  }>()
   private _ready: Promise<void> | undefined
   private _db: DatabaseSync | undefined
   private _persistenceBinding: PersistenceBinding = { identity: Symbol() }
@@ -523,7 +533,11 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
             const loaded = await readColdSessionLog(persistence, entry.header.id, signal)
             assertNotAborted(signal)
             assertSessionHeadersCompatible(entry.header, loaded.header)
-            entry.loaded = observeSession(loaded.header, loaded.inheritedEventCount, loaded.events)
+            entry.loaded = {
+              header: structuredClone(loaded.header),
+              inheritedEventCount: loaded.inheritedEventCount,
+              documents: buildSessionEventSearchDocuments(loaded.header.id, loaded.events),
+            }
           }
           assertNotAborted(signal)
           const afterSnapshots = await persistence.list(listOptions)
@@ -548,7 +562,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       }
       const live = new Map<SessionId, ObservedSession>()
       for (const session of this.ctx.sessions.list()) {
-        const observed = observeLive(session)
+        const observed = this._observeLive(session)
         const durable = persisted.get(session.id)
         if (durable !== undefined) assertSessionHeadersCompatible(observed.header, durable.header)
         live.set(session.id, observed)
@@ -560,6 +574,26 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       'session-search persistence observation did not stabilize after one retry',
       'SESSION_QUERY_PERSISTENCE_FAILED',
     )
+  }
+
+  private _observeLive(session: Session): ObservedSession {
+    const { seq, inheritedEventCount, header } = session
+    const cached = this._liveObservations.get(session)
+    if (cached?.seq === seq && cached.inheritedEventCount === inheritedEventCount) return cached.observed
+
+    // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
+    const events = session.snapshotEvents()
+    const hash = createHash('sha256').update(JSON.stringify(header)).update('\n')
+      .update(JSON.stringify(inheritedEventCount)).update('\n')
+    for (const event of events) hash.update(JSON.stringify(event)).update('\n')
+    const observed = {
+      header,
+      inheritedEventCount,
+      documents: buildSessionEventSearchDocuments(header.id, events),
+      fingerprint: hash.digest('base64url'),
+    }
+    this._liveObservations.set(session, { seq, inheritedEventCount, observed })
+    return observed
   }
 
   private _mainGeneration(): number {
@@ -581,7 +615,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   }
 
   private _replacePersistedSession(
-    entry: ObservedSession,
+    entry: ObservedPersistedContent,
     revision: SessionPersistenceRevision,
     generation: number,
   ): void {
@@ -589,8 +623,8 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     const db = this._requireDb()
     db.prepare(`
       INSERT INTO persisted_sessions
-        (id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, revision, generation)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, version, created_at, cwd, parent_session, seed_length, origin, delegation_depth, agent_preset, revision, generation)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       ...headerBindings(entry.header, entry.inheritedEventCount),
       revision,
@@ -609,7 +643,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         document.type,
         document.time,
         document.surface,
-        Array.from(text).length,
+        countCodePoints(text),
       )
     }
   }
@@ -619,8 +653,8 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     const db = this._requireDb()
     db.prepare(`
       INSERT INTO temp.live_sessions
-        (id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, fingerprint, persisted, generation)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, version, created_at, cwd, parent_session, seed_length, origin, delegation_depth, agent_preset, fingerprint, persisted, generation)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       ...headerBindings(entry.header, entry.inheritedEventCount),
       entry.fingerprint,
@@ -640,7 +674,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         document.type,
         document.time,
         document.surface,
-        Array.from(text).length,
+        countCodePoints(text),
       )
     }
   }
@@ -715,7 +749,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     const db = this._requireDb()
     const live = db.prepare(
       `SELECT
-        id AS session_id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, generation
+        id AS session_id, version, created_at, cwd, parent_session, seed_length, origin, delegation_depth, agent_preset, generation
       FROM temp.live_sessions
       WHERE id = ?`,
     ).get(sessionId) as (SessionHeaderRow & { generation: number }) | undefined
@@ -725,7 +759,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     if (persistenceBinding.service !== undefined) {
       const persisted = db.prepare(
         `SELECT
-          id AS session_id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, generation
+          id AS session_id, version, created_at, cwd, parent_session, seed_length, origin, delegation_depth, agent_preset, generation
         FROM persisted_sessions
         WHERE id = ?`,
       ).get(sessionId) as (SessionHeaderRow & { generation: number }) | undefined
@@ -790,6 +824,7 @@ function headerBindings(
     header.cwd ?? null,
     header.parentSession ?? null,
     header.isSeeded ? inheritedEventCount : null,
+    header.origin ?? null,
     header.delegationDepth ?? null,
     header.agentPreset ?? null,
   ]
@@ -805,6 +840,7 @@ function selectedDocumentsSql(): { sql: string } {
         ps.cwd AS cwd,
         ps.parent_session AS parent_session,
         ps.seed_length AS seed_length,
+        ps.origin AS origin,
         ps.delegation_depth AS delegation_depth,
         ps.agent_preset AS agent_preset,
         0 AS live,
@@ -828,6 +864,7 @@ function selectedDocumentsSql(): { sql: string } {
         ls.cwd AS cwd,
         ls.parent_session AS parent_session,
         ls.seed_length AS seed_length,
+        ls.origin AS origin,
         ls.delegation_depth AS delegation_depth,
         ls.agent_preset AS agent_preset,
         1 AS live,
@@ -867,28 +904,6 @@ function selectedDocumentsParams(query: string, persistenceVisible: boolean): Ar
     FTS_HIGHLIGHT_START,
     Buffer.byteLength(FTS_HIGHLIGHT_START, 'utf8'),
   ]
-}
-
-function observeLive(session: Session): ObservedSession {
-  // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-  return observeSession(session.header, session.inheritedEventCount, session.snapshotEvents())
-}
-
-function observeSession(
-  header: SessionHeader,
-  inheritedEventCount: SessionLogOffset,
-  events: readonly SessionEvent[],
-): ObservedSession {
-  const detachedHeader = structuredClone(header)
-  const detachedEvents = events.map(event => structuredClone(event))
-  return {
-    header: detachedHeader,
-    inheritedEventCount,
-    documents: buildSessionEventSearchDocuments(detachedHeader.id, detachedEvents),
-    fingerprint: createHash('sha256')
-      .update(JSON.stringify({ header: detachedHeader, inheritedEventCount, events: detachedEvents }))
-      .digest('base64url'),
-  }
 }
 
 function materializePersistenceSnapshots(
@@ -942,6 +957,7 @@ function sameHeader(a: SessionHeader, b: SessionHeader): boolean {
     && a.cwd === b.cwd
     && a.parentSession === b.parentSession
     && a.isSeeded === b.isSeeded
+    && a.origin === b.origin
     && (a.delegationDepth ?? 0) === (b.delegationDepth ?? 0)
     && a.agentPreset === b.agentPreset
 }
@@ -954,6 +970,7 @@ function rowHeader(row: SessionHeaderRow): SessionHeader {
     ...row.cwd === null ? {} : { cwd: row.cwd },
     ...row.parent_session === null ? {} : { parentSession: row.parent_session as SessionId },
     isSeeded: row.seed_length !== null,
+    ...row.origin === null ? {} : { origin: row.origin },
     ...row.delegation_depth === null ? {} : { delegationDepth: row.delegation_depth },
     ...row.agent_preset === null ? {} : { agentPreset: row.agent_preset },
   }

@@ -4,6 +4,7 @@ import type { DesktopBrowserBridge, DesktopBrowserLeaseId } from '../../types.ts
 import type { ElectronWebviewPresentation, WebviewElement } from './ElectronWebviewPresentation.ts'
 import { emptyBrowserFrame, type BrowserFrame, type BrowserFrameState, type BrowserLoadError } from '../browser/BrowserFrame.ts'
 import type { BrowserPageOptions } from '../browser/BrowserPage.ts'
+import type { WebviewBudget } from '../browser/WebviewBudget.ts'
 import { browserAddressCheckpoint, currentBrowserTarget } from '../browser/BrowserPersistence.ts'
 import { parseBrowserAddress, type BrowserTarget } from '../browser/url.ts'
 
@@ -30,16 +31,19 @@ export class ElectronWebViewImpl implements BrowserFrame {
   private disposal: Promise<void> | undefined
   private attachment: AbortController | undefined
   private readonly releases = new Set<Promise<void>>()
+  /** Only hidden guests may lose their native page under memory pressure. */
+  visible = true
 
   /**
    * @param options - saved address, persistence and source-tab opening callback.
    * @param bridge - main-process guest operations.
    * @param workspace - resolves the storage account once for this frame lifetime.
    * @param presentation - tag and Sidebar placement adapter.
+   * @param budget - shared Client capacity for live and acquiring guests.
    */
   constructor(private readonly options: BrowserPageOptions, private readonly bridge: DesktopBrowserBridge,
     private readonly workspace: (signal: AbortSignal) => Promise<string>,
-    private readonly presentation: ElectronWebviewPresentation) {
+    private readonly presentation: ElectronWebviewPresentation, private readonly budget: WebviewBudget) {
     this.checkpoint = currentBrowserTarget(options.initial)
     this.store = createSnapshotStore(emptyBrowserFrame())
   }
@@ -49,7 +53,14 @@ export class ElectronWebViewImpl implements BrowserFrame {
   /** @param listener - state invalidation. @returns unsubscribe callback. */
   subscribe = (listener: () => void): (() => void) => this.store.subscribe(listener)
 
-  /** A physical mount may recreate a lost guest; ordinary Sidebar hiding never calls this. */
+  /** @param visible - visibility of the committed tab body, including its Session and pane. */
+  setVisible(visible: boolean): void {
+    this.visible = visible
+    if (visible && this.attachment === undefined) this.attach()
+    else this.budget.visibilityChanged(this)
+  }
+
+  /** Physical mounting, reveal after eviction and queued admission all resume the last requested page. */
   attach(): void {
     if (this.lifetime.signal.aborted) return
     this.attachment = new AbortController()
@@ -61,7 +72,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
     }
   }
 
-  /** Invalidate pending attachment before the containing DOM is removed. */
+  /** Cancel pending attachment and retain the current address across unmount or eviction. */
   detach(): void {
     this.attachment?.abort()
     this.attachment = undefined
@@ -131,6 +142,7 @@ export class ElectronWebViewImpl implements BrowserFrame {
   private initialize(): void {
     const attachment = this.attachment
     if (attachment === undefined || this.initializing !== undefined || this.element !== undefined || this.lifetime.signal.aborted) return
+    if (!this.budget.reserve(this)) return
     const signal = AbortSignal.any([this.lifetime.signal, attachment.signal])
     this.initializing = this.createGuest(signal).catch(async (error: unknown) => {
       await this.dropGuest()
@@ -258,7 +270,9 @@ export class ElectronWebViewImpl implements BrowserFrame {
     this.firstDocument = true
     const lease = this.lease
     this.lease = undefined
-    return lease === undefined ? Promise.resolve() : this.release(lease)
+    const released = lease === undefined ? Promise.resolve() : this.release(lease)
+    this.budget.release(this)
+    return released
   }
 
   private release(lease: DesktopBrowserLeaseId): Promise<void> {

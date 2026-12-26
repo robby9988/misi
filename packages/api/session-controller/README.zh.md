@@ -107,6 +107,9 @@ GUI 模型选择要求确切提供方／模型对出现在可用目录中；不�
 |---|---:|---|
 | `nativeOpen` | 平台探测 | 是否能把 Session 工作区路径交给原生桌面打开器 |
 | `listWorkSliceMs` | `16` | 列表工作时间片，单位为毫秒，取正整数；在完整条目之间检查 |
+| `idleReleaseMs` | `900000` | 持久化 Web Agent 处于空闲且无前台活动多久（毫秒）后落盘休眠；`0` 禁用自动休眠 |
+| `residencySweepMs` | `60000` | 检查闲置 Web Agent 的扫描周期（毫秒，至少 `1000`） |
+| `touchThrottleMs` | `30000` | 同一 Session 的客户端前台心跳（`session.touch`）最小间隔（毫秒）；`0` 禁用节流 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-api-session-controller)是所有受支持字段及其 JSDoc 的完整来源。
 

@@ -204,10 +204,6 @@ export class CheckpointStore {
     }
     return this.enqueue(async () => {
       await this.expire()
-      for (const oldest of this.history.values()) {
-        if (this.history.size < this.config.maxCheckpoints) break
-        await this.discard(oldest)
-      }
       const record: Capture = { id: brandString<FsCheckpointId>(this.internals().id?.() ?? randomUUID()), owner,
         createdAt: this.now(), phase: 'active', state: 'ready', entries: new Map(), mutations: Promise.resolve(), bytes: 0 }
       let value: T
@@ -221,7 +217,13 @@ export class CheckpointStore {
             if (entry.backup) { record.bytes -= entry.backup.original.size; await this.remove(entry.backup.directory) }
           }
         }
-        if (record.entries.size > 0) this.history.set(record.id, record)
+        if (record.entries.size > 0) {
+          for (const oldest of this.history.values()) {
+            if (this.history.size < this.config.maxCheckpoints) break
+            await this.discard(oldest)
+          }
+          this.history.set(record.id, record)
+        }
       }
       return record.entries.size > 0 ? { value, checkpoint: this.summary(record) } : { value }
     })
@@ -231,13 +233,13 @@ export class CheckpointStore {
    * Protect an admitted mutation inside the provider's existing target locks.
    * @param targets - canonical paths affected by the operation.
    * @param locked - acquires and releases the provider's ordered target locks.
-   * @param action - original provider mutation.
+   * @param action - checks the observed versions and awaits backup immediately before its first file change.
    * @param published - authoritative versions returned by the successful operation.
    * @param signal - cancellation while capturing originals.
    * @returns the unchanged provider mutation result.
    */
   mutation<T>(targets: readonly FsTarget[], locked: (action: () => Promise<T>) => Promise<T>,
-    action: (captured: Versions | undefined) => Promise<T>,
+    action: (originals: readonly (PathInfo | null)[] | undefined, backup?: () => Promise<void>) => Promise<T>,
     published: (value: T, before: Versions) => Versions, signal?: AbortSignal): Promise<T> {
     if (!this.config.enabled) return locked(() => action(undefined))
     const record = this.scope.getStore()
@@ -247,12 +249,30 @@ export class CheckpointStore {
     const run = record.mutations.then(() => locked(async () => {
       cancelled(signal)
       if (record.state === 'unknown') throw new FsError('A previous mutation has an unknown result; re-read the files before continuing.', 'FS_CHECKPOINT_CONFLICT')
+      const originals: { target: FsTarget; original: PathInfo | null }[] = []
+      for (const target of targets) {
+        const original = await this.current(target)
+        const existing = record.entries.get(target.targetKey)
+        if (existing && original?.version !== existing.expected) {
+          throw new FsError(`cannot modify "${target.displayPath}": file changed outside this capture`, 'FS_CHECKPOINT_CONFLICT')
+        }
+        originals.push({ target, original })
+      }
       const entries: Entry[] = []
-      for (const target of targets) entries.push(await this.prepare(record, target, signal))
-      const before = entries.map(entry => entry.expected)
+      const backup = async () => {
+        for (const { target, original } of originals) {
+          entries.push(await this.prepare(record, target, original, signal))
+        }
+        for (const entry of entries) {
+          if ((await probe(entry.target.targetKey))?.version !== entry.expected) {
+            throw new FsError(`cannot modify "${entry.target.displayPath}": file changed after its checkpoint was captured`, 'FS_CHECKPOINT_CONFLICT')
+          }
+        }
+        cancelled(signal)
+      }
       try {
-        const value = await action(before)
-        const versions = published(value, before)
+        const value = await action(originals.map(file => file.original), backup)
+        const versions = published(value, entries.map(entry => entry.expected))
         for (const [index, entry] of entries.entries()) entry.expected = versions[index]
         return value
       } catch (error) {
@@ -306,13 +326,9 @@ export class CheckpointStore {
     cancelled(signal)
   }
 
-  private async prepare(record: Capture, target: FsTarget, signal?: AbortSignal): Promise<Entry> {
+  private async prepare(record: Capture, target: FsTarget, original: PathInfo | null, signal?: AbortSignal): Promise<Entry> {
     const existing = record.entries.get(target.targetKey)
-    const original = await this.current(target)
-    if (existing) {
-      if (original?.version !== existing.expected) throw new FsError(`cannot modify "${target.displayPath}": file changed outside this capture`, 'FS_CHECKPOINT_CONFLICT')
-      return existing
-    }
+    if (existing) return existing
     if (record.entries.size >= this.config.maxFiles || (original && original.size > this.config.maxTotalBytes - record.bytes)) {
       throw new FsError('File checkpoint exceeds its file-count or total-byte budget.', 'FS_CHECKPOINT_LIMIT')
     }

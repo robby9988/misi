@@ -23,10 +23,20 @@ export interface ExcelLimits {
   timeoutMs: number
 }
 
+/** Viewport-distance bounds for PDF page preloading and offscreen bitmap release. */
+export interface PdfLimits {
+  /** Viewport heights around the scrollport that preload and re-render PDF pages. */
+  preloadViewports: number
+  /** Viewport heights beyond which rendered PDF pages drop their canvas bitmap while keeping layout height. */
+  releaseViewports: number
+}
+
 /** Preview limits; the browser receives each object through its synced Config and reads it once when the plugin activates. */
 export interface DocumentPreviewConfig {
   /** Transient Office conversion reuse within one Client connection. */
   office: Volatile<OfficeLimits>
   /** Browser spreadsheet parser limits. */
   excel: Volatile<ExcelLimits>
+  /** Viewport bounds for PDF page preloading and offscreen canvas reclamation. */
+  pdf: Volatile<PdfLimits>
 }

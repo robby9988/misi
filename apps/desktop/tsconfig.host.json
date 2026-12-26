@@ -49,6 +49,9 @@
     },
     {
       "path": "../../packages/util/values"
+    },
+    {
+      "path": "../../packages/util/memory-profile"
     }
   ],
   "exclude": [

@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import type { MenuItemConstructorOptions, MessageBoxOptions } from 'electron'
 import { DESKTOP_IPC } from '../src/ipc.ts'
+import { GIB } from '@deepseek-ai/dsh-memory-profile'
 import { DesktopHostFatalError } from '../src/host-process.ts'
 import { en, zh } from '../src/locale.ts'
 import { writeCrashReport } from '../src/crash-report.ts'
@@ -167,9 +168,15 @@ const harness = await vi.hoisted(async () => {
       readonly options: DesktopHostProcessOptions = {},
     ) { hosts.push(this) }
   }
+  const hostMemory = vi.fn(() => ({ totalMemoryBytes: 16 * 1024 ** 3, availableParallelism: 8 }))
+  const commandLine = {
+    appendSwitch: vi.fn<(name: string, value?: string) => void>(),
+    getSwitchValue: vi.fn<(name: string) => string>(() => ''),
+  }
   const app = Object.assign(new EventEmitter(), {
     isPackaged: true,
     name: 'Desktop test',
+    commandLine,
     whenReady: () => Promise.resolve(),
     getLocale: (): string => 'en-US',
     getPreferredSystemLanguages: () => ['en-US'],
@@ -210,7 +217,7 @@ const harness = await vi.hoisted(async () => {
   const shellDialog = { isOpen: false, focus: vi.fn() }
   return {
     failWindow(error: Error) { windowFailure = error },
-    windows, views, hosts, handlers, app, FakeWindow, FakeView, FakeHost, powerMonitor, nativeTheme,
+    windows, views, hosts, handlers, app, commandLine, hostMemory, FakeWindow, FakeView, FakeHost, powerMonitor, nativeTheme,
     trays, FakeTray, backgroundNotice, shellDialog,
     menu, popup, socketHeaders: vi.fn(), connectWelcome: vi.fn(), removeLegacyHostCookies: vi.fn(async () => {}), hostCookies: {},
     loginShell, readLoginShell,
@@ -253,6 +260,9 @@ const harness = await vi.hoisted(async () => {
       shellDialog.isOpen = false
       powerMonitor.removeAllListeners()
       app.isPackaged = true
+      commandLine.appendSwitch.mockReset()
+      commandLine.getSwitchValue.mockReset().mockReturnValue('')
+      hostMemory.mockReset().mockReturnValue({ totalMemoryBytes: 16 * 1024 ** 3, availableParallelism: 8 })
       windowFailure = undefined
       pluginsEnabled = false
       closeWindowsOnQuit = false
@@ -318,6 +328,10 @@ vi.mock('../src/login-shell-environment.ts', async importOriginal => ({
   readDesktopLoginShellEnvironment: harness.loginShell,
 }))
 vi.mock('../src/paths.ts', () => ({ resolveDesktopPaths: () => ({ profile: 'desktop-test-profile' }) }))
+vi.mock('@deepseek-ai/dsh-memory-profile', async importOriginal => ({
+  ...await importOriginal<typeof import('@deepseek-ai/dsh-memory-profile')>(),
+  readHostMemoryInput: harness.hostMemory,
+}))
 vi.mock('../src/project-manager.ts', () => ({
   DesktopProjectManager: class {
     readonly applyRelease = harness.applyRelease
@@ -406,6 +420,7 @@ beforeEach(() => {
   vi.stubGlobal('process', { ...process, platform: 'win32', arch: 'x64', resourcesPath: 'desktop-test-resources' })
   vi.stubEnv('DSH_DESKTOP_HOST_INSPECT_PORT', undefined)
   vi.stubEnv('DSH_DESKTOP_DEV_PROJECT_DIR', undefined)
+  vi.stubEnv('DSH_MEMORY_TIER', undefined)
   vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3')
 })
 
@@ -1696,4 +1711,66 @@ it.each([['light', false], ['dark', true]] as const)('opens Platform authorizati
   harness.publishAccount(state)
   harness.publishAccount(state)
   expect(harness.openExternal).toHaveBeenCalledExactlyOnceWith(`https://platform.deepseek.com/dsh/authorize?state=state-1&theme=${theme}`)
+})
+
+describe('desktop startup memory limits', () => {
+  async function readyHost() {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    harness.hosts[0]!.ready.resolve()
+    await harness.navigated.promise
+    return harness.hosts[0]!
+  }
+
+  it.each([
+    [8, 1024, 1536, '67108864'],
+    [16, 2048, 3072, undefined],
+    [32, 4096, 4096, undefined],
+  ] as const)('configures renderer switches and Host heap ceiling for %i GiB hosts', async (gib, rendererHeapMb, hostHeapMb, diskCache) => {
+    harness.hostMemory.mockReturnValue({ totalMemoryBytes: gib * GIB, availableParallelism: 8 })
+    const host = await readyHost()
+    expect(harness.commandLine.appendSwitch).toHaveBeenCalledWith('js-flags', `--max-old-space-size=${String(rendererHeapMb)}`)
+    if (diskCache === undefined) {
+      expect(harness.commandLine.appendSwitch).not.toHaveBeenCalledWith('disk-cache-size', expect.anything())
+    } else {
+      expect(harness.commandLine.appendSwitch).toHaveBeenCalledWith('disk-cache-size', diskCache)
+    }
+    expect(host.options.hostHeapMb).toBe(hostHeapMb)
+  })
+
+  it('preserves existing Chromium js-flags when appending the renderer heap limit', async () => {
+    harness.hostMemory.mockReturnValue({ totalMemoryBytes: 16 * GIB, availableParallelism: 8 })
+    harness.commandLine.getSwitchValue.mockReturnValue('--expose-gc')
+    await readyHost()
+    expect(harness.commandLine.appendSwitch).toHaveBeenCalledWith('js-flags', '--expose-gc --max-old-space-size=2048')
+  })
+
+  it.each([
+    ['low', 32, 1024, 1536, '67108864'],
+    ['balanced', 8, 2048, 3072, undefined],
+    ['high', 8, 4096, 4096, undefined],
+  ] as const)('applies DSH_MEMORY_TIER=%s over %i GiB host detection', async (tier, gib, rendererHeapMb, hostHeapMb, diskCache) => {
+    harness.hostMemory.mockReturnValue({ totalMemoryBytes: gib * GIB, availableParallelism: 8 })
+    vi.stubEnv('DSH_MEMORY_TIER', tier)
+    const host = await readyHost()
+    expect(harness.commandLine.appendSwitch).toHaveBeenCalledWith('js-flags', `--max-old-space-size=${String(rendererHeapMb)}`)
+    if (diskCache === undefined) {
+      expect(harness.commandLine.appendSwitch).not.toHaveBeenCalledWith('disk-cache-size', expect.anything())
+    } else {
+      expect(harness.commandLine.appendSwitch).toHaveBeenCalledWith('disk-cache-size', diskCache)
+    }
+    expect(host.options.hostHeapMb).toBe(hostHeapMb)
+  })
+
+  it('warns and falls back to host memory detection when DSH_MEMORY_TIER is invalid', async () => {
+    harness.hostMemory.mockReturnValue({ totalMemoryBytes: 8 * GIB, availableParallelism: 8 })
+    vi.stubEnv('DSH_MEMORY_TIER', 'invalid-tier')
+    const host = await readyHost()
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('DSH_MEMORY_TIER="invalid-tier"'))
+    expect(harness.commandLine.appendSwitch).toHaveBeenCalledWith('js-flags', '--max-old-space-size=1024')
+    expect(harness.commandLine.appendSwitch).toHaveBeenCalledWith('disk-cache-size', '67108864')
+    expect(host.options.hostHeapMb).toBe(1536)
+  })
 })

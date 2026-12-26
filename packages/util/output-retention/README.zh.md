@@ -112,11 +112,11 @@ const footer = formatRetentionNotice(
 
 ### 两个 retainer，两种资源模型
 
-`ItemRetainer` 限制有序逻辑单元，只保留前 `maxItems` 个；调用方持续送入每个已观察单元，因此省略计数是精确的。`TextRetainer` 用同一个前缀/后缀累加器限制字节：`head` 只留前缀，`tail` 只留后缀，`headTail` 两者都留；累加器在内存中至多持有 `headBytes + tailBytes + 一个分片`，因此大流不会无界累积。
+`ItemRetainer` 每次调用 `finish()` 都返回一个新数组，其中包含前 `maxItems` 个条目的原始引用。`TextRetainer` 将输入字节复制到按需增长的缓冲区，容量上限为 `headBytes + tailBytes`。调用方可在 `push()` 返回后复用输入分片。前缀位置固定。能覆盖整个尾窗的分片一次写入后缀，较短分片在缓冲区末尾回绕。
 
 ### 预算事实如何保持诚实
 
-`push()` 返回 `kept`（该单元或分片是否完整保留）与 `truncated`（是否已丢弃任何内容）。`finish()` 按实际返回的字节报告省略，因此丢弃部分码点字节的 UTF-8 边界修剪也会被计入——仅按预算推导的通知会高估保留文本。`describeOmitted` 只为 `exact` 打印计数；`unknown` 不打印计数，因为调用方没有提供。
+`push()` 返回的 `kept` 表示本次写入是否保留了全部数据，包括先前的字节。只要发生过丢弃，`truncated` 就为真。`finish()` 将两个截断处去掉的不完整 UTF-8 序列也计入省略字节数。`describeOmitted` 只在 `exact` 时输出数量。
 
 ### read 渲染的排除
 

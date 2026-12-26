@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -21,6 +22,11 @@ declare module '@deepseek-ai/dsh-llm' {
     'test': { kind: 'test' } & ContextFormed
     'watcher': { kind: 'watcher' } & ContextFormed
   }
+}
+
+function dispatchFailure(message: string): Error {
+  const errors: unknown = expect.arrayContaining([new Error(message)])
+  return expect.objectContaining({ errors }) as Error
 }
 
 describe('Session', () => {
@@ -887,46 +893,31 @@ describe('Session', () => {
     }
   })
 
-  it('snapshots the seed: mutating the original after construction does not affect session.snapshotEvents()', () => {
-    const seed = [
-      { type: 'turn/start' as const, seq: 0, time: 1, data: { turn: 1 } },
-      { type: 'user/message' as const, seq: 1, time: 2, data: {
-        id: brandString<MessageId>('seed-input'),
+  it('detaches seed and append data from later caller mutations', () => {
+    fc.assert(fc.property(fc.string(), fc.string(), (text, later) => {
+      const input = (id: string) => ({
+        id: brandString<MessageId>(id),
         role: 'user' as const,
-        content: [{ type: 'text' as const, text: 'original' }], source: { kind: 'user' as const },
-      }, surfaceOp: 'append' as const },
-      { type: 'turn/end' as const, seq: 2, time: 3, data: { turn: 1, reason: { kind: 'completed' as const } } },
-    ] as SessionEvent[]
-    const session = Session.create(brandString<SessionId>('seed-snapshot'), seed)
-    // Mutate the ORIGINAL seed objects after construction: a shared reference
-    // would let this rewrite the forked log (or reintroduce non-serializable
-    // data past validation). The snapshot must shield session.snapshotEvents().
-    const um = seed[1]!
-    ;(um.data as { content: { type: 'text'; text: string }[] }).content[0]!.text = 'HACKED'
-    ;(um.data as Record<string, unknown>)['injected'] = 1n // would have failed validation
-    const logged = session.snapshotEvents()[1]!
-    expect(logged.type === 'user/message' && (logged.data.content[0] as { text: string }).text).toBe('original')
-    expect((logged.data as Record<string, unknown>)['injected']).toBeUndefined()
-  })
-
-  it('snapshots append data: mutating the passed object after append does not affect session.snapshotEvents()', () => {
-    const session = Session.create(brandString<SessionId>('append-snapshot'))
-    const data = {
-      id: brandString<MessageId>('append-input'),
-      role: 'user' as const,
-      content: [{ type: 'text' as const, text: 'original' }],
-      source: { kind: 'user' as const },
-    }
-    const event = session.append('user/message', data, { surfaceOp: 'append' })
-    // Mutate the caller's object after append returns. A shared reference would
-    // make session.snapshotEvents() diverge from the value that passed validation.
-    data.content[0]!.text = 'HACKED'
-    ;(data as Record<string, unknown>)['injected'] = 1n
-    const logged = session.snapshotEvents()[0]!
-    expect(logged.type === 'user/message' && (logged.data.content[0] as { text: string }).text).toBe('original')
-    expect((logged.data as Record<string, unknown>)['injected']).toBeUndefined()
-    // The returned event carries the same snapshot, not the caller's input.
-    expect((event.data.content[0] as { text: string }).text).toBe('original')
+        content: [{ type: 'text' as const, text }],
+        source: { kind: 'user' as const },
+      })
+      const seed = input('seed-input')
+      const session = Session.create(brandString<SessionId>('snapshot'), [
+        { type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } },
+        { type: 'user/message', seq: SessionSeq(1), time: 2, data: seed, surfaceOp: 'append' },
+        { type: 'turn/end', seq: SessionSeq(2), time: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+      ])
+      const append = input('append-input')
+      const event = session.append('user/message', append, { surfaceOp: 'append' })
+      for (const data of [seed, append]) {
+        data.content[0]!.text = later
+        Object.assign(data, { injected: 1n })
+      }
+      const log = session.snapshotEvents()
+      expect(log[1]?.data).toEqual(input('seed-input'))
+      expect(log[event.seq]?.data).toEqual(input('append-input'))
+      expect(event.data).toEqual(input('append-input'))
+    }), { numRuns: 32, examples: [['original', 'changed']] })
   })
 
   it('reads a nested append-data getter once and stores its first JSON value', () => {
@@ -1616,9 +1607,7 @@ describe('SessionStore', () => {
 
     expect(() => session.append('turn/start', {
       turn: 1,
-    })).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('reject first candidate') })]),
-    }))
+    })).toThrow(dispatchFailure('reject first candidate'))
     expect(session.snapshotEvents()).toEqual([])
     expect(observed).toEqual([])
 
@@ -1660,9 +1649,7 @@ describe('SessionStore', () => {
     }), {
       surfaceOp: { op: 'replace', startSeq: SessionSeq(2), endSeq: SessionSeq(2) },
       sourceEventSeqs: [SessionSeq(2)],
-    })).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('reject surface candidate') })]),
-    }))
+    })).toThrow(dispatchFailure('reject surface candidate'))
     expect(session.snapshotEvents()).toHaveLength(3)
     expect(surface.nodes).toEqual([2])
     expect(surface.replaceGeneration).toBe(0)
@@ -1687,9 +1674,7 @@ describe('SessionStore', () => {
 
     expect(() => session.append('turn/start', {
       turn: 1,
-    })).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('dispatch instrumentation rejected the carrier') })]),
-    }))
+    })).toThrow(dispatchFailure('dispatch instrumentation rejected the carrier'))
     expect(session.snapshotEvents()).toEqual([])
     expect(observed).toEqual([])
   })

@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment/types'
@@ -210,20 +211,18 @@ describe('compactJson', () => {
     expect(rootArray).toBe('[0,1,"... (4 more items omitted; total 8)",6,7]')
   })
 
-  it('preserves __proto__ as an own key, caps recursion depth, and skips expanding strings', () => {
-    const protoJson = '{"__proto__":{"polluted":true},"pad":"' + 'p'.repeat(80) + '"}'
-    const protoOut = compactJson(protoJson, 4, 32)
-    expect(protoOut).not.toBeNull()
-    expect(protoOut).toContain('"__proto__":')
-    expect(({} as { polluted?: boolean }).polluted).toBeUndefined()
-
-    // String slightly over maxStringChars where marker would make it longer stays unchanged.
-    const almost = `{"s":"${'a'.repeat(35)}"}`
-    expect(compactJson(almost, 4, 32)).toBeNull()
-
-    // Deeply nested JSON beyond MAX_JSON_DEPTH stops recursing without throwing.
-    const nested = `${'['.repeat(80)}1${']'.repeat(80)}`
-    expect(compactJson(nested, 4, 32)).toBeNull()
+  it('preserves literal keys and skips truncations that would expand a field or exceed the depth limit', () => {
+    const limit = fc.integer({ min: 32, max: 128 })
+    const depth = fc.integer({ min: 64, max: 256 })
+    fc.assert(fc.property(limit, depth, fc.integer({ min: 1, max: 12 }), (cap, levels, extra) => {
+      const almost = 'a'.repeat(cap + extra)
+      const pad = 'p'.repeat(cap + 80)
+      const content = { ['__proto__']: { literal: true }, almost, pad }
+      const compacted = compactJson(JSON.stringify(content), 4, cap)
+      expect(compacted).toBe(JSON.stringify({ ...content, pad: 'p'.repeat(cap) + '... (80 more chars truncated)' }))
+      const nested = '['.repeat(levels) + JSON.stringify(content) + ']'.repeat(levels)
+      expect(compactJson(nested, 4, cap)).toBeNull()
+    }), { examples: [[32, 64, 3]] })
   })
 })
 

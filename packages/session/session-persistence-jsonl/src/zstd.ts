@@ -39,8 +39,8 @@ export interface ZstdFrameScan {
 }
 
 /**
- * Locate complete frames without decompressing their blocks. Invalid complete
- * structure rejects; EOF inside the final frame returns its start for repair.
+ * Locate complete frames without decompressing their blocks. EOF inside the
+ * final frame returns its start for repair. Invalid magic rejects even at EOF.
  * @param buffer - complete bytes currently present in the session artifact.
  * @param maxFrames - optional complete-frame limit for metadata-only readers.
  * @returns complete frame ranges and an optional incomplete-final-frame start.
@@ -51,13 +51,16 @@ export function scanZstdFrames(buffer: Buffer, maxFrames = Number.POSITIVE_INFIN
 
   while (offset < buffer.length) {
     const start = offset
-    if (buffer.length - offset < 4) return { frames, tornStart: start }
-    if (buffer.readUInt32LE(offset) !== ZSTD_MAGIC) {
+    const remaining = buffer.length - offset
+    const validMagic = remaining < 4
+      ? buffer.subarray(offset).every((byte, index) => byte === ((ZSTD_MAGIC >>> (index * 8)) & 0xff))
+      : buffer.readUInt32LE(offset) === ZSTD_MAGIC
+    if (!validMagic) {
       throw new Error(`corrupt Zstandard session log: invalid frame magic at byte ${offset}`)
     }
+    if (remaining <= 4) return { frames, tornStart: start }
     offset += 4
 
-    if (offset === buffer.length) return { frames, tornStart: start }
     const descriptor = buffer.readUInt8(offset)
     offset += 1
     if ((descriptor & 0x18) !== 0) {

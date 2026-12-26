@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { fileMediaUrl } from '../src/index.ts'
 
@@ -16,11 +17,13 @@ describe('fileMediaUrl', () => {
   )
   it.each(['dsh-app://app/', 'dsh-app://app/index.html'])(
     'serves decoded native paths through the Desktop application %s', (base) => {
-      for (const path of ['/work/测试 文件#100%.png', 'C:\\work\\测试 文件.png']) {
+      const filename = fc.array(fc.constantFrom('a', ' ', '雪', '💡', '%', '#', '+', '&')).map(items => items.join(''))
+      fc.assert(fc.property(fc.constantFrom('/work/', 'C:\\work\\'), filename, (root, name) => {
+        const path = root + name + '.png'
         const url = new URL(fileMediaUrl(base, path)!)
         expect(url.href.split('?')[0]).toBe('dsh-app://app/api/file')
         expect(url.searchParams.get('path')).toBe(path)
-      }
+      }), { examples: [['/work/', '测试 文件#100%'], ['C:\\work\\', '测试 文件']] })
     },
   )
   it.each(['file:///app/', 'dsh-app://shell/', 'dsh-app://app.example/', 'dsh-app://app:80/',

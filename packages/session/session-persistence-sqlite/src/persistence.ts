@@ -9,12 +9,12 @@ import { z } from 'zod'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { SessionPersistence, SessionAlreadyExistsError, SessionPersistenceNotFoundError, materializeCreateHeader } from '@deepseek-ai/dsh-session-persistence'
-import type { SessionAccess, SessionPersistenceCreateOptions, SessionPersistenceOpenOptions,
+import type { SessionAccess, SessionPersistenceOpenOptions,
   SessionPersistenceStatOptions, SessionPersistenceListOptions, SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionHeader } from '@deepseek-ai/dsh-session'
 import { publishNewFileWin32, ensureDurableDirectoryWin32 } from './win32.ts'
-import { SqliteStore, isAbsent } from './sqlite.ts'
+import { SqliteStore, isAbsent, type SqliteCreateOptions } from './sqlite.ts'
 import type { SessionStorageCompaction } from './vacuum.ts'
 import { builtinDerivations } from './derivations.ts'
 import { SqlFiles } from './sql.ts'
@@ -192,7 +192,7 @@ export class SqliteSessionPersistence extends SessionPersistence {
     try { await directory.sync() } finally { await directory.close() }
   }
 
-  async create(header: SessionHeader, options?: SessionPersistenceCreateOptions) {
+  async create(header: SessionHeader, options?: SqliteCreateOptions) {
     options?.signal?.throwIfAborted()
     const snapshot = materializeCreateHeader(header)
     await this.start()

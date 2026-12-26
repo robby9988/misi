@@ -38,6 +38,18 @@ async function setup(diffBasisMaxBytes = 1024) {
 }
 
 describe('patchText', () => {
+  it('reuses the original version only when line-ending restoration reproduces the stored bytes', async () => {
+    const { fs, file, bytes, version } = await setup()
+    const target = await file('a', 'old\r\n')
+    const initial = await version(target)
+    const result = { before: 'old\n', after: 'old\n', version: initial }
+    expect(await fs.patchText(target, hunks('old', 'old'))).toEqual(result)
+    expect(await fs.editText(target, { oldString: 'old\n', newString: 'old\r\n', replaceAll: false })).toEqual(result)
+    await file('a', 'old\r\ntail\n')
+    await fs.patchText(target, hunks('old', 'old'))
+    expect(await bytes('a')).toBe('old\ntail\n')
+  })
+
   it.each(['\n', '\r\n'])('keeps storage ending %j and returns LF bases', async (ending) => {
     const { fs, file, bytes, version } = await setup()
     const target = await file('a', `old${ending}tail${ending}`)

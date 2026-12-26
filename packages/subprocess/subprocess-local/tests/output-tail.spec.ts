@@ -1,8 +1,43 @@
 /** Tail ownership and whole-stream byte coordinates independent of input chunking. */
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { OutputTail } from '../src/output-tail.ts'
 
 describe('OutputTail', () => {
+  it('reads the exact retained byte interval for independent cursors after every append', () => {
+    const operations = fc.array(fc.record({
+      bytes: fc.uint8Array({ maxLength: 32 }), owned: fc.boolean(), cursor: fc.nat(128),
+    }), { maxLength: 24 })
+    fc.assert(fc.property(fc.nat(64), fc.boolean(), operations, (cap, copy, pushes) => {
+      const tail = new OutputTail(cap, copy)
+      let all = Buffer.alloc(0)
+      for (const { bytes, owned, cursor } of pushes) {
+        const chunk = Buffer.from(bytes)
+        const previous = all.length
+        all = Buffer.concat([all, chunk])
+        if (owned) tail.pushOwned(chunk)
+        else tail.push(chunk)
+        if (copy && !owned) chunk.fill(0)
+
+        const start = Math.max(0, all.length - cap)
+        expect(tail.buffers().every(buffer => buffer.length > 0)).toBe(true)
+        expect(Buffer.concat(tail.buffers())).toEqual(all.subarray(start))
+        for (const offset of [cursor, previous, start, all.length]) {
+          expect(tail.readFrom(offset)).toEqual({
+            text: all.toString('utf8', Math.max(start, offset)),
+            nextOffset: all.length,
+            lossy: offset < start,
+          })
+        }
+        expect(tail.snapshot()).toEqual({ bytes: all.subarray(start), totalBytes: all.length })
+      }
+    }), {
+      examples: [[4, true, Array.from({ length: 12 }, (_, i) => ({
+        bytes: Uint8Array.of(65 + i), owned: i % 2 === 0, cursor: i,
+      }))]],
+    })
+  })
+
   it.each([false, true])('starts empty and keeps the exact cap without reporting loss (copy=%s)', (copy) => {
     const tail = new OutputTail(4, copy)
     expect(tail.readFrom(0)).toEqual({ text: '', nextOffset: 0, lossy: false })

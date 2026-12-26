@@ -1,184 +1,94 @@
-/** Lossless terminal-control cleanup for collected tool output text. @module @deepseek-ai/dsh-spill-policy/compact/normalize */
+/** Terminal-control cleanup for collected tool output text. @module @deepseek-ai/dsh-spill-policy/compact/normalize */
 
-/** Input parsing states for the single-pass terminal-control state machine. */
-type NormalizeState = 'ground' | 'escape' | 'escapeIntermediate' | 'csiParam' | 'csiIntermediate' | 'osc' | 'string'
+/** A line feed alone preserves the input. */
+const TRIGGER = /[\x07\b\r\x1b\x90\x98\x9b-\x9f]/
 
-/** Terminal-control trigger code units; without any of them cleanup is a zero-copy no-op. */
-const TRIGGER_CODES = new Set([0x1b, 0x9b, 0x9d, 0x90, 0x98, 0x9e, 0x9f, 0x9c, 0x07, 0x08, 0x0d])
-
-/** Whether a UTF-16 code unit is a high surrogate. */
-function isHighSurrogate(code: number): boolean {
-  return code >= 0xd800 && code <= 0xdbff
+/** Consume an ESC or C1 control, leaving a malformed sequence's first ordinary character for the caller. */
+function skipControl(text: string, start: number): number {
+  let code = text.charCodeAt(start)
+  let index = start + 1
+  if (code === 0x1b) {
+    const next = text.charCodeAt(index)
+    if (next >= 0x40 && next <= 0x5f) {
+      // The seven-bit spelling of a C1 control is ESC followed by its code minus 0x40.
+      code = next + 0x40
+      index++
+    } else {
+      while (text.charCodeAt(index) >= 0x20 && text.charCodeAt(index) <= 0x2f) index++
+      const final = text.charCodeAt(index)
+      return final >= 0x30 && final <= 0x7e ? index + 1 : index
+    }
+  }
+  if (code === 0x9b) {
+    while (text.charCodeAt(index) >= 0x30 && text.charCodeAt(index) <= 0x3f) index++
+    while (text.charCodeAt(index) >= 0x20 && text.charCodeAt(index) <= 0x2f) index++
+    const final = text.charCodeAt(index)
+    return final >= 0x40 && final <= 0x7e ? index + 1 : index
+  }
+  if (code === 0x9d || code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f) {
+    // OSC also accepts BEL. A line break ends an unterminated string and belongs to the output.
+    while (index < text.length) {
+      const unit = text.charCodeAt(index)
+      if (unit === 0x9c || (code === 0x9d && unit === 0x07)) return index + 1
+      if (unit === 0x1b && text.charCodeAt(index + 1) === 0x5c) return index + 2
+      if (unit === 0x0a || unit === 0x0d) break
+      index++
+    }
+  }
+  return index
 }
 
-/** Whether a UTF-16 code unit is a low surrogate. */
-function isLowSurrogate(code: number): boolean {
-  return code >= 0xdc00 && code <= 0xdfff
-}
-
-/** Finish the current logical line, retaining the final non-empty carriage-return frame. */
-function finalizeLine(out: string[], line: string[], lastFrame: string | undefined, newline: boolean): void {
-  const current = line.join('')
-  out.push(current.length > 0 ? current : lastFrame ?? '')
-  if (newline) out.push('\n')
+/** Erase a single code point within the last uninterrupted text span. */
+function backspace(line: string[]): void {
+  const last = line.pop()
+  if (last === undefined) return
+  const cut = last.length - 1
+  const previous = last.charCodeAt(cut - 1)
+  const current = last.charCodeAt(cut)
+  const pair = previous >= 0xd800 && previous <= 0xdbff && current >= 0xdc00 && current <= 0xdfff
+  const end = pair ? cut - 1 : cut
+  if (end > 0) line.push(last.slice(0, end))
 }
 
 /**
- * Strip terminal control sequences and apply terminal line semantics without losing text.
- * Escape/CSI/OSC/DCS/SOS/PM/APC sequences, bare BEL/ST, backspaces, and carriage-return
- * progress frames are removed in one linear pass; CRLF terminates a line with LF, and
- * ordinary blank lines pass through unchanged.
+ * Strip terminal controls and keep the last nonempty carriage-return frame of each line.
+ * Plain runs stay together so storage scales with control sequences and lines.
  * @param text - raw output text captured from a tool.
- * @returns cleaned text, or the original string when no trigger code unit exists.
+ * @returns cleaned text, or the original string when no control needs processing.
  */
 export function stripTerminalControl(text: string): string {
-  let hasTrigger = false
-  for (let index = 0; index < text.length; index += 1) {
-    if (TRIGGER_CODES.has(text.charCodeAt(index))) {
-      hasTrigger = true
-      break
-    }
-  }
-  if (!hasTrigger) return text
+  if (!TRIGGER.test(text)) return text
 
+  // CSI-only output can be stripped in bulk. Backspaces and control strings need the original spans.
+  const plain = text.replace(/(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]?/g, '')
+  if (!TRIGGER.test(plain)) return plain
+
+  const control = /[\x07\b\n\r\x1b\x90\x98\x9b-\x9f]/g
   const out: string[] = []
-  let line: string[] = []
-  let lastFrame: string | undefined
-  let state: NormalizeState = 'ground'
-  let index = 0
-
-  while (index < text.length) {
+  const line: string[] = []
+  let lastFrame = ''
+  let start = 0
+  while (start < text.length) {
+    control.lastIndex = start
+    if (!control.test(text)) break
+    const index = control.lastIndex - 1
+    if (index > start) line.push(text.slice(start, index))
     const code = text.charCodeAt(index)
-    if (state === 'ground') {
-      if (code === 0x1b) {
-        state = 'escape'
-        index += 1
-      } else if (code === 0x9b) {
-        state = 'csiParam'
-        index += 1
-      } else if (code === 0x9d) {
-        state = 'osc'
-        index += 1
-      } else if (code === 0x90 || code === 0x98 || code === 0x9e || code === 0x9f) {
-        state = 'string'
-        index += 1
-      } else if (code === 0x9c || code === 0x07) {
-        index += 1
-      } else if (code === 0x08) {
-        line.pop()
-        index += 1
-      } else if (code === 0x0d) {
-        const frame = line.join('')
-        if (frame.length > 0) lastFrame = frame
-        line = []
-        index += 1
-      } else if (code === 0x0a) {
-        finalizeLine(out, line, lastFrame, true)
-        line = []
-        lastFrame = undefined
-        index += 1
-      } else {
-        const next = text.charCodeAt(index + 1)
-        if (isHighSurrogate(code) && isLowSurrogate(next)) {
-          line.push(text.slice(index, index + 2))
-          index += 2
-        } else {
-          line.push(text.charAt(index))
-          index += 1
-        }
-      }
-      continue
-    }
-
-    if (state === 'escape') {
-      if (code === 0x5b) {
-        state = 'csiParam'
-        index += 1
-      } else if (code === 0x5d) {
-        state = 'osc'
-        index += 1
-      } else if (code === 0x50 || code === 0x58 || code === 0x5e || code === 0x5f) {
-        state = 'string'
-        index += 1
-      } else if (code >= 0x20 && code <= 0x2f) {
-        state = 'escapeIntermediate'
-        index += 1
-      } else if (code >= 0x30 && code <= 0x7e) {
-        state = 'ground'
-        index += 1
-      } else {
-        state = 'ground'
-      }
-      continue
-    }
-
-    if (state === 'escapeIntermediate') {
-      if (code >= 0x20 && code <= 0x2f) {
-        index += 1
-      } else if (code >= 0x30 && code <= 0x7e) {
-        state = 'ground'
-        index += 1
-      } else {
-        state = 'ground'
-      }
-      continue
-    }
-
-    if (state === 'csiParam') {
-      if (code >= 0x30 && code <= 0x3f) {
-        index += 1
-      } else if (code >= 0x20 && code <= 0x2f) {
-        state = 'csiIntermediate'
-        index += 1
-      } else if (code >= 0x40 && code <= 0x7e) {
-        state = 'ground'
-        index += 1
-      } else {
-        state = 'ground'
-      }
-      continue
-    }
-
-    if (state === 'csiIntermediate') {
-      if (code >= 0x20 && code <= 0x2f) {
-        index += 1
-      } else if (code >= 0x40 && code <= 0x7e) {
-        state = 'ground'
-        index += 1
-      } else {
-        state = 'ground'
-      }
-      continue
-    }
-
-    if (state === 'osc') {
-      if (code === 0x07 || code === 0x9c) {
-        state = 'ground'
-        index += 1
-      } else if (code === 0x1b && text.charCodeAt(index + 1) === 0x5c) {
-        state = 'ground'
-        index += 2
-      } else if (code === 0x0a || code === 0x0d) {
-        state = 'ground'
-      } else {
-        index += 1
-      }
-      continue
-    }
-
-    if (code === 0x9c) {
-      state = 'ground'
-      index += 1
-    } else if (code === 0x1b && text.charCodeAt(index + 1) === 0x5c) {
-      state = 'ground'
-      index += 2
-    } else if (code === 0x0a || code === 0x0d) {
-      state = 'ground'
+    if (code === 0x08) {
+      backspace(line)
+    } else if (code === 0x0d) {
+      if (line.length > 0) lastFrame = line.join('')
+      line.length = 0
+    } else if (code === 0x0a) {
+      out.push(line.length > 0 ? line.join('') : lastFrame, '\n')
+      line.length = 0
+      lastFrame = ''
     } else {
-      index += 1
+      control.lastIndex = skipControl(text, index)
     }
+    start = control.lastIndex
   }
-
-  finalizeLine(out, line, lastFrame, false)
+  if (start < text.length) line.push(text.slice(start))
+  out.push(line.length > 0 ? line.join('') : lastFrame)
   return out.join('')
 }

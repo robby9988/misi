@@ -36,7 +36,7 @@ import { CodeBody } from '../src/client/code/CodeBody.tsx'
 import { en, ja, zh, es, fr, de, ru, pt } from '../src/client/locales.ts'
 import type { textFace } from '../src/client/face.ts'
 import type { TextStore } from '../src/client/store.ts'
-import { EXCEL_DEFAULTS, OFFICE_DEFAULTS } from '../src/defaults.ts'
+import { EXCEL_DEFAULTS, OFFICE_DEFAULTS, PDF_DEFAULTS } from '../src/defaults.ts'
 import type { DocumentPreviewConfig } from '../src/types.ts'
 import { FILE, SESSION, TAB_ID, byteResult, createResources, page } from './fixtures.client.ts'
 
@@ -50,7 +50,7 @@ interface Recorded {
   children?: Record<string, unknown>
 }
 
-async function boot(values: SyncedConfigValues = { office: OFFICE_DEFAULTS, excel: EXCEL_DEFAULTS }) {
+async function boot(values: SyncedConfigValues = { office: OFFICE_DEFAULTS, excel: EXCEL_DEFAULTS, pdf: PDF_DEFAULTS }) {
   const ctx = new Context()
   ctx.provide('fileDrag', { actions: { prepare: async () => ({ start: () => true, release: () => {} }), reportFailure: () => {} }, read: () => undefined } satisfies import('@deepseek-ai/cordis').Context['fileDrag'])
   ctx.provide('contextMenus', { open: vi.fn() } as never)

@@ -18,6 +18,7 @@ flowchart TD
     pkg_http_proxy["http-proxy"]
     pkg_launch_environment["launch-environment"]
     pkg_lazy_require["lazy-require"]
+    pkg_memory_profile["memory-profile"]
     pkg_native_command["native-command"]
     pkg_official_bundles["official-bundles"]
     pkg_output_retention["output-retention"]
@@ -1753,6 +1754,7 @@ flowchart TD
 | [`http-proxy`](../packages/util/http-proxy) | `util` | — |
 | [`launch-environment`](../packages/util/launch-environment) | `util` | — |
 | [`lazy-require`](../packages/util/lazy-require) | `util` | — |
+| [`memory-profile`](../packages/util/memory-profile) | `util` | — |
 | [`native-command`](../packages/util/native-command) | `util` | — |
 | [`official-bundles`](../packages/util/official-bundles) | `util` | — |
 | [`output-retention`](../packages/util/output-retention) | `util` | — |

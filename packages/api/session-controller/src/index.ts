@@ -13,6 +13,7 @@ import { canOpenNativePath, nativeFileManager, nativeFileApplications, openNativ
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { Remote, RemoteError, TypertRemoteService, principalOf } from '@deepseek-ai/dsh-typert-protocol'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
@@ -85,10 +86,16 @@ export interface Config {
   readonly nativeOpen?: boolean
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /** Minimum idle time in milliseconds before releasing a persisted Web Agent. Zero disables release. */
+  readonly idleReleaseMs?: number
+  /** Interval in milliseconds between idle Web Agent sweeps, at least one second. */
+  readonly residencySweepMs?: number
+  /** Minimum interval in milliseconds between Client focus heartbeats for one Session. Zero disables throttling. */
+  readonly touchThrottleMs?: number
 }
 
 /** Deployment policy after schema defaults have been applied. */
-type ResolvedConfig = Config & { readonly listWorkSliceMs: number }
+type ResolvedConfig = Config & Required<Omit<Config, 'nativeOpen'>>
 
 /** Host integrations replaceable by direct unit tests. */
 export interface SessionControllerInternals {
@@ -125,6 +132,9 @@ export class SessionController extends TypertRemoteService {
   static Config: z<Config, ResolvedConfig> = z.object({
     nativeOpen: z.boolean(),
     listWorkSliceMs: z.natural().min(1).default(16),
+    idleReleaseMs: z.natural().max(MAX_TIMER_DELAY_MS).default(15 * 60_000),
+    residencySweepMs: z.natural().min(1000).max(MAX_TIMER_DELAY_MS).default(60_000),
+    touchThrottleMs: z.natural().default(30_000),
   })
 
   private historyController!: HistoryController
@@ -140,17 +150,17 @@ export class SessionController extends TypertRemoteService {
   private readonly openFileApplication: typeof openNativeFileApplication
   private readonly revealPath: (path: string, signal: AbortSignal) => Promise<void>
   private readonly canOpenPath: () => boolean
-  private readonly listWorkSliceMs: number
+  private readonly policy: ResolvedConfig
   private readonly promotions = new Set<Promise<void>>()
 
   /**
    * @param ctx - Host context containing the Session capability assembly.
-   * @param config - native-opener and list-scheduling deployment policy.
+   * @param config - native-opener, list-scheduling and Agent residency policy.
    * @param internals - host integrations replaceable by direct unit tests.
    */
   constructor(ctx: Context, config: Config, internals: SessionControllerInternals = {}) {
     super(ctx, 'sessionController', { namespace: 'session' })
-    this.listWorkSliceMs = SessionController.Config(config).listWorkSliceMs
+    this.policy = SessionController.Config(config)
     this.fileApplications = internals.fileApplications ?? nativeFileApplications
     this.openFileApplication = internals.openFileApplication ?? openNativeFileApplication
     this.openPath = internals.openPath ?? openNativeAssociatedPath
@@ -181,7 +191,7 @@ export class SessionController extends TypertRemoteService {
     this.historyController = new HistoryController(ctx)
     this.stateController = new StateController(ctx, this.historyController)
     this.webController = new WebController(ctx, this.historyController, (observation) => { this.promote(observation) })
-    this.listState = new ApiSessionList(ctx, this.listWorkSliceMs)
+    this.listState = new ApiSessionList(ctx, this.policy.listWorkSliceMs)
     await this.commands.initialize()
     ctx.fiber.assertActive()
     await this.listState.initialize()
@@ -198,7 +208,9 @@ export class SessionController extends TypertRemoteService {
       ctx.emit('api-session/added', this.listState.summaryFor(session))
     })
     ctx.on('session/disposed', (session) => {
-      ctx.emit('api-session/removed', session.id)
+      // agent/disposed already published the final attached row with agentAvailable: false.
+      if (this.agents.isHibernating(session)) this.webController.endFollow(session.id)
+      else ctx.emit('api-session/removed', session.id)
     })
     const publishAgentAvailability = ({ agent }: { agent: Agent }): undefined => {
       if (ctx.sessions.get(agent.id) === agent.session) {
@@ -208,6 +220,7 @@ export class SessionController extends TypertRemoteService {
     ctx.on('agent/created', publishAgentAvailability)
     ctx.on('agent/disposed', publishAgentAvailability)
     ctx.on('agent/status', ({ agent, status }) => {
+      this.agents.residency.touch(agent.id)
       ctx.emit('api-session/status', agent.id, status === 'running')
     })
     ctx.on('agent/error', ({ agent, error }) => {
@@ -217,6 +230,7 @@ export class SessionController extends TypertRemoteService {
       if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
       ctx.emit('api-session/activity', session.id, event.time)
     })
+    this.agents.residency.start(this.policy.idleReleaseMs, this.policy.residencySweepMs)
   }
 
   /**
@@ -243,6 +257,17 @@ export class SessionController extends TypertRemoteService {
    */
   resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult> {
     return this.agents.resolveAgent(sessionId)
+  }
+
+  /**
+   * Refresh foreground activity for an already-live Web Agent.
+   * @param sessionId - Session receiving focus, including a passive history view.
+   * @returns the minimum Client interval in milliseconds before the next heartbeat.
+   */
+  @Remote
+  touch(sessionId: SessionId): number {
+    this.agents.residency.touch(sessionId)
+    return this.policy.touchThrottleMs
   }
 
   /**
@@ -425,6 +450,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('fork')
   fork(request: SessionForkRequest): Promise<SessionForkValue> {
+    this.agents.residency.touch(request.sessionId)
     return this.commands.fork(request)
   }
 
@@ -478,6 +504,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('updateQueue')
   updateQueue(request: SessionUpdateQueueRequest): Promise<SessionUpdateQueueValue> {
+    this.agents.residency.touch(request.sessionId)
     return this.commands.updateQueue(request)
   }
 
@@ -488,6 +515,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('cancel')
   cancel(request: SessionCancelRequest): SessionCancelValue {
+    this.agents.residency.touch(request.sessionId)
     return this.commands.cancel(request)
   }
 

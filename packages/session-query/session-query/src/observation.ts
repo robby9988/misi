@@ -69,7 +69,7 @@ interface PreparedEntry {
   readonly session: Session
   /** Immutable balanced log (stored events plus in-memory interrupted-turn closers). */
   readonly events: readonly SessionEvent[]
-  /** Active observation leases; a pinned entry (`refs > 0`) is never evicted. */
+  /** Active observation leases pin this entry against capacity eviction. */
   refs: number
 }
 
@@ -93,7 +93,9 @@ export class SessionObservationReader {
   constructor(
     private readonly ctx: Context,
     private readonly cacheCapacity: number = SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
-  ) {}
+  ) {
+    this.ctx.on('session/created', (session) => { this.cache.delete(session.id) })
+  }
 
   /**
    * Observe one live-preferred Session and retain a cold preparation until disposal.
@@ -114,11 +116,12 @@ export class SessionObservationReader {
       const persistence = this.ctx.get('sessionPersistence')
       if (persistence === undefined) throw notFound(sessionId)
 
-      const snapshot = await this.statSource(persistence, sessionId, signal)
+      const snapshot = await statSessionSource(persistence, sessionId, signal, 'observation')
       const attachedDuringStat = this.ctx.sessions.get(sessionId)
       if (attachedDuringStat !== undefined) {
         return this.live(attachedDuringStat, projectionMode)
       }
+      if (snapshot === undefined) throw notFound(sessionId)
       let entry = this.cachedEntry(persistence.identity, sessionId, snapshot.revision)
       if (entry === undefined) {
         const loaded = await this.loadSource(persistence, sessionId, signal)
@@ -170,30 +173,6 @@ export class SessionObservationReader {
       }
       return this.preparedLease(sessionId, entry, projections)
     }
-  }
-
-  /** Observe the stored snapshot, mapping absence and backend failures to the query taxonomy. */
-  private async statSource(
-    persistence: SessionPersistence,
-    sessionId: SessionId,
-    signal: AbortSignal | undefined,
-  ): Promise<SessionPersistenceSnapshot> {
-    let snapshot: SessionPersistenceSnapshot | undefined
-    try {
-      snapshot = await persistence.stat(sessionId, signal === undefined ? undefined : { signal })
-    } catch (error: unknown) {
-      throwIfObservationAborted(signal)
-      throw mapPersistenceFailure(sessionId, error)
-    }
-    throwIfObservationAborted(signal)
-    if (snapshot === undefined) throw notFound(sessionId)
-    if (snapshot.header.id !== sessionId) {
-      throw new SessionQueryError(
-        `session persistence returned "${snapshot.header.id}" for "${sessionId}"`,
-        'SESSION_QUERY_SOURCE_CONFLICT',
-      )
-    }
-    return snapshot
   }
 
   /** Read the complete balanced cold log, mapping backend failures to the query taxonomy. */
@@ -287,6 +266,8 @@ export class SessionObservationReader {
     session: Session,
     projectionMode: NonNullable<SessionObservationOptions['projectionMode']>,
   ): SessionObservation {
+    // An entered Session is visible to readers before its creation announcement.
+    this.cache.delete(session.id)
     // The cut is the log length now. The log only appends, so the prefix
     // below `seq` is the same array whenever a consumer first reads `events`.
     const seq = session.seq
@@ -334,6 +315,45 @@ export class SessionObservationReader {
       ? registry.hydrate(entry.session, {}, entry.events, SessionLogOffset(0))
       : cache.hydratePrepared(entry.session, entry.events)
   }
+}
+
+/**
+ * Look up one stored header and check the requested identity before opening a log.
+ * @param persistence - current persistence provider.
+ * @param sessionId - requested Session.
+ * @param signal - cancellation shared with the subsequent log read.
+ * @param mode - corpus reads follow listing visibility and propagate the caller's abort reason.
+ * @returns the stored snapshot, or undefined so the caller can recheck live ownership.
+ * @throws SessionQueryError for conflicting data, observation cancellation, or provider failure.
+ */
+export async function statSessionSource(
+  persistence: SessionPersistence,
+  sessionId: SessionId,
+  signal: AbortSignal | undefined,
+  mode: 'corpus' | 'observation',
+): Promise<SessionPersistenceSnapshot | undefined> {
+  const checkAbort = () => {
+    if (mode === 'corpus') signal?.throwIfAborted()
+    else throwIfObservationAborted(signal)
+  }
+  let snapshot: SessionPersistenceSnapshot | undefined
+  try {
+    snapshot = await persistence.stat(sessionId, signal === undefined ? undefined : { signal })
+  } catch (error: unknown) {
+    checkAbort()
+    // Both storage providers omit unreadable headers from list(). Body failures come from the read handle.
+    if (mode === 'corpus' && (hasErrorName(error, 'SessionPersistenceCorruptionError')
+      || hasErrorName(error, 'SessionFormatUnsupportedError'))) return undefined
+    throw mapPersistenceFailure(sessionId, error)
+  }
+  checkAbort()
+  if (snapshot !== undefined && snapshot.header.id !== sessionId) {
+    throw new SessionQueryError(
+      `session persistence returned "${snapshot.header.id}" for "${sessionId}"`,
+      'SESSION_QUERY_SOURCE_CONFLICT',
+    )
+  }
+  return snapshot
 }
 
 function throwIfObservationAborted(signal: AbortSignal | undefined): void {

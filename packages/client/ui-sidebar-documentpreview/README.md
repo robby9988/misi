@@ -87,6 +87,8 @@ Configure `excel` on the same `ui-sidebar-documentpreview` entry. These limits c
 | `excel.maxBytes` | `16777216` (16 MiB) | Maximum source file bytes |
 | `excel.maxCells` | `250000` | Maximum combined rectangular worksheet area, including empty cells |
 | `excel.timeoutMs` | `15000` | Maximum parser Worker lifetime in milliseconds |
+| `pdf.preloadViewports` | `1` | Viewport heights beyond the scrollport within which PDF pages preload |
+| `pdf.releaseViewports` | `3` | Viewport heights beyond the scrollport past which rendered PDF canvases release their backing bitmaps while retaining layout aspect ratio (must be strictly greater than `pdf.preloadViewports`) |
 
 The lazy Excel chunk bundles FortuneSheet, ExcelJS for XLSX, SheetJS CE for XLS, and PapaParse for CSV/TSV. Package-local, React-independent adapters map parser output directly to FortuneSheet cells and share cell formatting and initial selection. Third-party license texts remain in the published chunk; SheetJS CE retains its Apache-2.0 terms. Each parse owns a disposable Worker and transfers a copy of retained file bytes; replacement, unmount, failure, and timeout terminate that Worker. The stylesheet is scoped to the Excel preview. Charts, drawings/images, pivot tables, conditional formatting, editing, recalculation, and export are unsupported; font availability, Excel column-width approximation, and theme-tint approximation can affect fidelity. Hyperlinks display as text without loading their targets. ExcelJS decodes entity spellings in cached XLSX string formula results again; a saved literal `&lt;` is displayed as `<`.
 

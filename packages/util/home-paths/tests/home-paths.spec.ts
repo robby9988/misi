@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import fc from 'fast-check'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AGENTS_HOME_DIR_NAME,
@@ -45,26 +46,28 @@ describe('misi home path helpers', () => {
     expect(expandHomePath('~other/.misi')).toBe('~other/.misi')
   })
 
-  it('resolves explicit path before MISI_HOME, DSH_HOME, and the default', () => {
-    const misiEnvHome = join(homedir(), 'env-misi')
-    const dshEnvHome = join(homedir(), 'env-dsh')
-
-    expect(resolveDshHome('/tmp/explicit-misi', { MISI_HOME: '~/env-misi', DSH_HOME: '~/env-dsh' })).toBe(resolve('/tmp/explicit-misi'))
-    expect(resolveDshHome(undefined, { MISI_HOME: '~/env-misi', DSH_HOME: '~/env-dsh' })).toBe(misiEnvHome)
-    expect(resolveDshHome(undefined, { MISI_HOME: '   ', DSH_HOME: '~/env-dsh' })).toBe(dshEnvHome)
-    expect(resolveDshHome(undefined, { DSH_HOME: '~/env-dsh' })).toBe(dshEnvHome)
+  it('prefers explicit directories over MISI_HOME and DSH_HOME and treats blank overrides as unset', () => {
+    const spaces = fc.array(fc.constantFrom(' ', '\t', '\n', '\u00a0', '\u3000')).map(chars => chars.join(''))
+    fc.assert(fc.property(spaces, fc.nat(), (blank, suffix) => {
+      const explicit = `/tmp/config-${suffix}`
+      const misiEnv = { MISI_HOME: `~/misi-${suffix}`, DSH_HOME: `~/env-${suffix}` }
+      const dshOnlyEnv = { MISI_HOME: blank, DSH_HOME: `~/env-${suffix}` }
+      expect(resolveDshHome(explicit, misiEnv)).toBe(resolve(explicit))
+      expect(resolveDshHome(undefined, misiEnv)).toBe(join(homedir(), `misi-${suffix}`))
+      expect(resolveDshHome(undefined, dshOnlyEnv)).toBe(join(homedir(), `env-${suffix}`))
+      expect(resolveDshHome(undefined, { MISI_HOME: blank, DSH_HOME: blank })).toBe(defaultDshHome())
+    }), { examples: [['', 0], ['   ', 1]] })
     expect(resolveDshHome(undefined, {})).toBe(defaultDshHome())
-  })
-
-  it('treats empty or whitespace-only MISI_HOME and DSH_HOME as unset', () => {
-    expect(resolveDshHome(undefined, { MISI_HOME: '', DSH_HOME: '' })).toBe(defaultDshHome())
-    expect(resolveDshHome(undefined, { MISI_HOME: '   ', DSH_HOME: '   ' })).toBe(defaultDshHome())
   })
 
   it('joins child segments onto the resolved home', () => {
     vi.stubEnv('MISI_HOME', '~/env-misi')
     expect(dshHomePath()).toBe(join(homedir(), 'env-misi'))
     expect(dshHomePath('storages', 'cache')).toBe(join(homedir(), 'env-misi', 'storages', 'cache'))
+    vi.stubEnv('MISI_HOME', '')
+    vi.stubEnv('DSH_HOME', '~/env-dsh')
+    expect(dshHomePath()).toBe(join(homedir(), 'env-dsh'))
+    expect(dshHomePath('storages', 'cache')).toBe(join(homedir(), 'env-dsh', 'storages', 'cache'))
   })
 
   it('labels a resolved home by whether it is the default root', () => {
@@ -155,12 +158,15 @@ describe('misi home path helpers', () => {
       await mkdir(target)
       await symlink(target, alias, process.platform === 'win32' ? 'junction' : 'dir')
       await expect(canonicalizeWatchPath(alias)).resolves.toBe(await realpath(target))
-      await expect(canonicalizeWatchPath(join(alias, 'later', 'config.yml'))).resolves.toBe(
-        join(await realpath(target), 'later', 'config.yml'),
-      )
       const file = join(root, 'file')
       await writeFile(file, 'not a directory')
-      await expect(canonicalizeWatchPath(join(file, 'child'))).rejects.toMatchObject({ code: 'ENOTDIR' })
+      const canonical = await realpath(target)
+      const parts = fc.array(fc.constantFrom('later', 'nested', 'file name', '目录'), { maxLength: 4 })
+      await fc.assert(fc.asyncProperty(parts, async (dirs) => {
+        const suffix = [...dirs, 'config.yml']
+        await expect(canonicalizeWatchPath(join(alias, ...suffix))).resolves.toBe(join(canonical, ...suffix))
+        await expect(canonicalizeWatchPath(join(file, ...suffix))).rejects.toMatchObject({ code: 'ENOTDIR' })
+      }), { numRuns: 12, examples: [[['later']], [[]]] })
     } finally {
       await rm(root, { recursive: true, force: true })
     }

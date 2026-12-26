@@ -87,7 +87,11 @@ This section explains the durability and verification design behind the storage,
 
 ### Write and read paths
 
-Objects land at `<DSH_HOME>/attachments/v1/objects/<sha256-prefix>/<sha256>`; equal bytes deduplicate to one object and one `sha256:` id. Before the first write, the process syncs every ancestor directory of the home down to the filesystem root once, so a directory another process created but has not yet synced is never mistaken for a safe boundary. Writes then stage bytes in `v1/tmp`, sync the temporary file, publish with an atomic exclusive hard link, and sync the publication directories — on Windows, filesystem metadata journaling owns entry durability. Once the save resolves, the reported reference is durable.
+The first raster operation loads Sharp and sets the process-wide libvips operation cache limits to 16 MiB, 16 open files, and 64 operations.
+
+Images land at `<DSH_HOME>/attachments/v1/objects/<sha256-prefix>/<sha256>`. For images and complete file inputs the store checks the existing object's length and digest before staging. A verified duplicate reuses the object. New objects pass through a synced private file in `v1/tmp` and an exclusive hard link. The process establishes the home directory's durability up to the filesystem root once and syncs publication directories even on reuse. Windows relies on filesystem metadata journaling for directory entries.
+
+For streamed files the store remembers one reference to the last successful file upload. It compares incoming chunks with that object using a 64 KiB buffer while computing the new digest. An exact retry can reuse the object even under another name. If the stream differs or ends early, the store copies the matching prefix into staging and verifies it against the incoming prefix digest before publication. A changed prefix fails with `ATTACHMENT_CORRUPT`. A missing previous object falls back to ordinary streaming.
 
 Image reads receive a complete reference with a canonical `sha256:` ID, derive the object path within this storage tree, verify the complete digest, and probe the image header. The actual format, byte length, width, and height must match the supplied reference. The returned reference preserves optional `name` and `originalDimensions` as caller-supplied display information; these fields are not verified against the object. Reads neither consult Session history nor reapply admission limits; a missing object or failed verification rejects the read.
 

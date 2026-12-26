@@ -41,6 +41,8 @@ import { activeDockPaneId, canSplit, findContentTab, findPaneContentTab, dockPan
 import type { BoundActions } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SidebarRightNavigationParams, SidebarRightResourceParams, SidebarRightTabParamsFor, SidebarRightTabParamsMap } from './contract/params.ts'
+import { RETENTION_DEFAULTS } from '../defaults.ts'
+import type { SidebarRetention } from '../types.ts'
 import { contentPrefix, pageAddress } from './contract/seed.ts'
 import type { SidebarRightDestination } from './contract/slots.ts'
 import type { SidebarRightTabClaim, SidebarRightTabRegistry } from './tab-registry.ts'
@@ -76,6 +78,10 @@ interface SidebarRightSessions {
   readonly rooms: ReadonlyMap<SessionId, RoomRule>
   /** The Session the plugin names as on screen. */
   readonly onScreen: ObservableSnapshot<SessionId | undefined>
+  /** Whether the on-screen Session shows the dock or any floating pane. */
+  readonly visible: ObservableSnapshot<boolean>
+  /** Active view retention policy synced from Host Config. */
+  readonly retention: SidebarRetention
   /** Open tab metadata across saved and adopted Sessions. */
   readonly openTabs: SidebarTabInventory['source']
   /** Each Session's flash source, created on first use and released when the Session is forgotten. */
@@ -84,25 +90,35 @@ interface SidebarRightSessions {
 
 /**
  * Create the public controller and the plugin-private Session callbacks.
- * Adoption reconciles restored records before any seat renders, then follows commits.
+ * Adoption reconciles restored records before any seat renders, then follows commits. The optional listener runs
+ * after each subsequent store commit. Showing a Session returns whether it needs a visible or initial view.
  * @param tabs - registered tab types.
  * @param pin - resource retention for an occurrence's lifetime.
  * @param host - the viewport rule and focus continuity the commands use.
+ * @param retention - active view retention policy; defaults to {@link RETENTION_DEFAULTS}.
  * @returns the controller; store adoption and scope removal; naming the on-screen Session; and recording a seat's room rule.
  */
-export function createSidebarRightController(tabs: SidebarRightTabRegistry, pin: PinResource, host: SidebarRightHost): {
+export function createSidebarRightController(
+  tabs: SidebarRightTabRegistry,
+  pin: PinResource,
+  host: SidebarRightHost,
+  retention: SidebarRetention = RETENTION_DEFAULTS,
+): {
   controller: SidebarRightController
-  adopt: (sessionId: SessionId, store: SidebarRightSurfaceStore) => () => void
+  adopt: (sessionId: SessionId, store: SidebarRightSurfaceStore, onCommit?: () => void) => () => void
   forget: (sessionId: SessionId) => void
-  show: (sessionId: SessionId | undefined) => void
+  show: (sessionId: SessionId | undefined) => boolean
   measure: (sessionId: SessionId, canSplitPane: RoomRule) => void
 } {
   const adopted = new Map<SessionId, Adoption>()
   const rooms = new Map<SessionId, RoomRule>()
   const onScreen = createSnapshotStore<SessionId | undefined>(undefined)
+  const visible = createSnapshotStore(false)
   const inventory = new SidebarTabInventory()
   const flashes = new Map<SessionId, SnapshotStore<SidebarRightFlash | undefined>>()
-  const controller = new SidebarRightController(tabs, pin, host, { adopted, rooms, onScreen, openTabs: inventory.source, flashes })
+  const controller = new SidebarRightController(tabs, pin, host, {
+    adopted, rooms, onScreen, visible, retention, openTabs: inventory.source, flashes,
+  })
   return {
     controller,
     forget: (sessionId) => {
@@ -110,16 +126,30 @@ export function createSidebarRightController(tabs: SidebarRightTabRegistry, pin:
       rooms.delete(sessionId)
       flashes.delete(sessionId)
     },
-    show: (sessionId) => { if (onScreen.getSnapshot() !== sessionId) onScreen.set(sessionId) },
+    show: (sessionId) => {
+      if (onScreen.getSnapshot() !== sessionId) onScreen.set(sessionId)
+      if (sessionId === undefined) {
+        if (visible.getSnapshot()) visible.set(false)
+        return false
+      }
+      const layout = adopted.get(sessionId)?.store.getSnapshot().bySession[sessionId]?.layout
+      // The first seat materializes an unadopted Session's layout.
+      const nextVisible = layout === undefined || layout.expanded || layout.floats.length > 0
+      if (visible.getSnapshot() !== nextVisible) visible.set(nextVisible)
+      return nextVisible
+    },
     measure: (sessionId, canSplitPane) => { rooms.set(sessionId, canSplitPane) },
-    adopt(sessionId, store) {
+    adopt(sessionId, store, onCommit) {
       adopted.get(sessionId)?.unsubscribe()
       const sync = (): void => {
         const surface = store.getSnapshot().bySession[sessionId]
         inventory.update(sessionId, Object.values(surface?.layout.tabs ?? {}))
         if (surface !== undefined) controller.tabDomain.sync(sessionId, surface.layout)
       }
-      const adoption: Adoption = { store, unsubscribe: store.subscribe(sync) }
+      const adoption: Adoption = { store, unsubscribe: store.subscribe(() => {
+        sync()
+        if (onScreen.getSnapshot() === sessionId) onCommit?.()
+      }) }
       adopted.set(sessionId, adoption)
       sync()
       return () => {
@@ -328,6 +358,10 @@ export class SidebarRightController implements ISidebarRight {
   readonly openTabs: SidebarTabInventory['source']
   /** The on-screen Session; see {@link ISidebarRight.mounted}. */
   readonly mounted: ObservableSnapshot<SessionId | undefined>
+  /** Whether the on-screen Session currently displays the right Sidebar or any floating pane. */
+  readonly visible: ObservableSnapshot<boolean>
+  /** Active view retention policy synced from Host Config. */
+  readonly retention: SidebarRetention
   private readonly adopted: ReadonlyMap<SessionId, Adoption>
   private readonly rooms: ReadonlyMap<SessionId, RoomRule>
   private readonly closeHandlers = new Map<string, SidebarRightCloseHandler>()
@@ -366,6 +400,8 @@ export class SidebarRightController implements ISidebarRight {
     this.adopted = sessions.adopted
     this.rooms = sessions.rooms
     this.mounted = sessions.onScreen
+    this.visible = sessions.visible
+    this.retention = sessions.retention
     this.openTabs = sessions.openTabs
     this.flashes = sessions.flashes
     this.tabDomain = new TabDomain(this, pin)

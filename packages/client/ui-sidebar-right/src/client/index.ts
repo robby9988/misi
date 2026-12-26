@@ -28,6 +28,9 @@ import type {} from '@deepseek-ai/dsh-client-shortcuts/client'
 import { observeSidebarFocus } from './focus.ts'
 import { registerSidebarShortcuts } from './shortcuts.ts'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
+import type { SyncedConfig } from '@deepseek-ai/dsh-client-config/types'
+import type { SidebarRightConfig } from '../types.ts'
+import { RETENTION_DEFAULTS } from '../defaults.ts'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
@@ -109,8 +112,9 @@ declare module '@deepseek-ai/cordis' {
  * register the guide type through the same public two-stage path any other type
  * uses.
  * @param ctx - client root context carrying the slot registry, the frame's face, and copy.
+ * @param config - synced limits read at activation. Direct mounts without a synced value use the schema defaults.
  */
-export function apply(ctx: ClientContext): void {
+export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarRightConfig>): void {
   // The registry and the face it backs are built here, at apply's top level,
   // and never inside an effect. A registry other packages register into cannot
   // have an effect-internal scope as its host: `register()` adds an effect to
@@ -120,14 +124,8 @@ export function apply(ctx: ClientContext): void {
   // its own apply top level for the same reason.
   const t = ctx.locale.bind(NS)
   const tabs = new SidebarRightTabRegistry(ctx)
-  const views = new SidebarSessionViews(ctx.sessions)
-  ctx.effect(() => {
-    const current = ctx.uiSession.adapter.current
-    const sync = (): void => { views.select(current.getSnapshot().key as SessionId | undefined) }
-    const unsubscribe = current.subscribe(sync)
-    sync()
-    return () => { unsubscribe(); views.dispose() }
-  }, 'ui-sidebar-right: retained Session views')
+  const retention = config?.retention.get() ?? RETENTION_DEFAULTS
+  const views = new SidebarSessionViews(ctx.sessions, retention)
   const layout: ILayout = ctx.layout
   // The automatic fullscreen rule as the seats last rendered it: the frame
   // hands them its width as owner props, and every seat reports the same rule.
@@ -140,6 +138,7 @@ export function apply(ctx: ClientContext): void {
       openWithFocus: (sessionId, open) => { openWithPaneFocus(document, sessionId, open) },
       closeWithFocus: (sessionId, paneId, close) => { closeWithPaneFocus(document, sessionId, paneId, close) },
     },
+    retention,
   )
   ctx.effect(() => ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
     name: 'contextMenu.icon', key: 'sidebar.close',
@@ -167,24 +166,24 @@ export function apply(ctx: ClientContext): void {
     children: { 'sidebar.right.tab.menu.item': { kind: 'list', scope: 'session' } },
     inject: () => ({ hooks: { views: views.source } }),
   }, TabMenuContent)), 'sidebar: menu extensions')
-  // The Session on screen: the selected one while the Conversation fills the
-  // main column. Both sources notify before React renders their change, so the
-  // service names the arriving Session before any component of that commit
-  // reads it, and its seat mints the Session's store in the same render.
+  // The header and keyboard commands can reopen a Session after its view has retired.
+  const current = ctx.uiSession.adapter.current
+  const syncViews = (): void => {
+    const sessionId = current.getSnapshot().key as SessionId | undefined
+    const visible = show(layout.panelInfo.getSnapshot().activePanelId === null ? sessionId : undefined)
+    views.select(sessionId, visible)
+  }
   ctx.effect(() => {
-    const sync = (): void => {
-      const selected = views.source.getSnapshot().find(view => view.selected)
-      show(layout.panelInfo.getSnapshot().activePanelId === null ? selected?.sessionId : undefined)
-    }
-    const unsubscribeViews = views.source.subscribe(sync)
-    const unsubscribePanel = layout.panelInfo.subscribe(sync)
-    sync()
+    const unsubscribeCurrent = current.subscribe(syncViews)
+    const unsubscribePanel = layout.panelInfo.subscribe(syncViews)
+    syncViews()
     return () => {
-      unsubscribeViews()
+      unsubscribeCurrent()
       unsubscribePanel()
       show(undefined)
+      views.dispose()
     }
-  }, 'ui-sidebar-right: on-screen Session')
+  }, 'ui-sidebar-right: foreground and retained Session views')
   const disposeRegistry = ctx.reflect.provide('sidebarRightTabs', tabs)
   const disposeService = ctx.reflect.provide('sidebarRight', controller)
   // Registered first, so it tears down last: the faces outlive every seat and
@@ -218,7 +217,7 @@ export function apply(ctx: ClientContext): void {
         if (scopeKey !== undefined) {
           const sessionId = scopeKey as SessionId
           adoptions.get(sessionId)?.()
-          adoptions.set(sessionId, adopt(sessionId, instance))
+          adoptions.set(sessionId, adopt(sessionId, instance, syncViews))
         }
         return { ...instance, clearPersisted() {
           instance.clearPersisted()
@@ -245,7 +244,12 @@ export function apply(ctx: ClientContext): void {
         children: { 'rightbar.session': { kind: 'single', scope: 'session' } },
         inject: (): RightbarRootInjected => ({
           hooks: { views: views.source },
-          mountView: reference => views.mount(reference),
+          mountView: reference => {
+            const unmount = views.mount(reference)
+            // A layout restored during this render can already be collapsed.
+            syncViews()
+            return unmount
+          },
         }),
       }, RightbarRoot)
       yield ctx.slots.register({

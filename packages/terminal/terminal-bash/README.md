@@ -58,6 +58,8 @@ Mount the terminal service, a subprocess provider, the sandbox and policy servic
 | `shellDialect` | `bash` | Interactive shell stack: `bash` or `pwsh` |
 | `shellPath` / `shellArgs` | per dialect | Shell executable and arguments; empty selects the dialect defaults |
 | `maxReadBytes` | `262144` | Maximum UTF-8 bytes returned by one read or settled send |
+| `emulatorBacklogBytes` | `1048576` | UTF-8 bytes queued for the terminal emulator before applying PTY backpressure (`65536`–`67108864`) |
+| `emulatorChunkBytes` | `65536` | Maximum UTF-8 bytes per emulator write (`1024` through `emulatorBacklogBytes`) |
 | `timeoutMs` | `30000` | Absolute bound on one send wait |
 | `disposeGraceMs` | `3000` | Grace before teardown escalates to `SIGKILL` |
 

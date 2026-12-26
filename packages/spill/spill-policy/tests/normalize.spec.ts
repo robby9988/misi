@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { stripTerminalControl } from '../src/compact/normalize.ts'
 
@@ -31,10 +32,28 @@ describe('stripTerminalControl', () => {
     expect(stripTerminalControl('\x1b \nnext')).toBe('\nnext')
     expect(stripTerminalControl('\x1b[3\nnext')).toBe('\nnext')
     expect(stripTerminalControl('\x1b[3  \nnext')).toBe('\nnext')
+    expect(stripTerminalControl('start\x1b[3  \r\nnext')).toBe('start\nnext')
     expect(stripTerminalControl('before\x1b]8;;unterminated')).toBe('before')
     expect(stripTerminalControl('before\x1bPunterminated')).toBe('before')
-    expect(stripTerminalControl('before\x1b]8;;unterminated\nafter')).toBe('before\nafter')
-    expect(stripTerminalControl('before\x1bPunterminated\r\nafter')).toBe('before\nafter')
+  })
+
+  it('resumes at the next line after an unterminated control string', () => {
+    const control = fc.constantFrom('\x1b]', '\x1bP', '\x1bX', '\x1b^', '\x1b_', '\x9d', '\x90', '\x98', '\x9e', '\x9f')
+    const ending = fc.constantFrom('\n', '\r\n')
+    fc.assert(fc.property(control, fc.string(), ending, fc.string(), (open, body, newline, next) => {
+      const raw = 'before' + open + body + newline + next
+      expect(stripTerminalControl(raw)).toBe('before\n' + next)
+    }), { examples: [['\x1b]', '8;;unterminated', '\n', 'after'], ['\x1bP', 'unterminated', '\r\n', 'after']] })
+  })
+
+  it('erases complete code points across color changes without crossing line breaks', () => {
+    const run = fc.array(fc.constantFrom('A', '雪', '😀', ' '), { maxLength: 12 })
+    fc.assert(fc.property(run, run, fc.nat(25), (left, right, count) => {
+      const points = [...left, ...right]
+      const raw = 'first\n' + left.join('') + '\x1b[32m' + right.join('') + '\b'.repeat(count)
+      expect(stripTerminalControl(raw)).toBe('first\n' + points.slice(0, Math.max(0, points.length - count)).join(''))
+    }), { examples: [[['😀'], ['A'], 2], [[], [], 1], [['x', '😀'], [], 1]] })
+    expect(stripTerminalControl('\ud800\x07\udc00\b')).toBe('\ud800')
   })
 
   it('handles bare BEL/ST, backspaces with surrogate pairs, CRLF, and carriage-return progress frames', () => {

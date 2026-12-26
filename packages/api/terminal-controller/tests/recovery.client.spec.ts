@@ -943,3 +943,70 @@ it('reopens a failed roster stream when the connection resets', async () => {
   expect(seen).toHaveBeenCalledWith([agentTerminal])
   expect(h.remote.watch).toHaveBeenCalledTimes(2)
 })
+
+it('skips dormant unvisited Sessions at startup and releases background holds after backgroundGraceMs unless foreground returns', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  cleanups.push(() => { vi.useRealTimers() })
+  storage()
+  const dormantSession = 'dormant-session' as SessionId
+  const dormantId = 'dormant-terminal' as WebTerminalId
+  const secondId = 'second-terminal' as WebTerminalId
+  const bindings = new TerminalBindings()
+  bindings.set(sessionId, 'fg-a', info.id)
+  bindings.set(sessionId, 'fg-b', secondId)
+  bindings.set(dormantSession, 'bg', dormantId)
+
+  const h = fixture()
+  const { service, dispose } = await h.service()
+
+  // Startup: only foreground Session opens holds; dormant saved Session gets none.
+  service.retainTabs([
+    { sessionId, tabId: 'fg-a', contentId: 'fg-a', foreground: true },
+    { sessionId, tabId: 'fg-b', contentId: 'fg-b', foreground: true },
+    { sessionId: dormantSession, tabId: 'bg', contentId: 'bg', foreground: false },
+  ], { backgroundGraceMs: 180_000 })
+  expect(h.remote.retain).toHaveBeenCalledTimes(2)
+  const calls = vi.mocked(h.remote.retain).mock.calls
+  expect(calls.some(call => call[0] === dormantSession)).toBe(false)
+
+  // User hides sidebar or switches Sessions: existing holds remain warm during the 3-minute grace window.
+  service.retainTabs([
+    { sessionId, tabId: 'fg-a', contentId: 'fg-a', foreground: false },
+    { sessionId, tabId: 'fg-b', contentId: 'fg-b', foreground: false },
+    { sessionId: dormantSession, tabId: 'bg', contentId: 'bg', foreground: false },
+  ], { backgroundGraceMs: 180_000 })
+  // Re-submitting background state while timer is already armed keeps the same timer without duplicating holds.
+  service.retainTabs([
+    { sessionId, tabId: 'fg-a', contentId: 'fg-a', foreground: false },
+    { sessionId, tabId: 'fg-b', contentId: 'fg-b', foreground: false },
+  ], { backgroundGraceMs: 180_000 })
+  await vi.advanceTimersByTimeAsync(120_000)
+  expect(calls.every(call => call[2]?.aborted === false)).toBe(true)
+
+  // Returning fg-a to foreground cancels its release timer; a second foreground call for fg-a while fg-b is still timed hits clearHoldTimer with an untimed id.
+  service.retainTabs([
+    { sessionId, tabId: 'fg-a', contentId: 'fg-a', foreground: true },
+    { sessionId, tabId: 'fg-b', contentId: 'fg-b', foreground: false },
+  ], { backgroundGraceMs: 180_000 })
+  service.retainTabs([
+    { sessionId, tabId: 'fg-a', contentId: 'fg-a', foreground: true },
+    { sessionId, tabId: 'fg-b', contentId: 'fg-b', foreground: false },
+  ], { backgroundGraceMs: 180_000 })
+  await vi.advanceTimersByTimeAsync(60_000)
+  expect(calls.find(call => call[1] === info.id)?.[2]?.aborted).toBe(false)
+  expect(calls.find(call => call[1] === secondId)?.[2]?.aborted).toBe(true)
+
+  // Moving fg-a to background and letting grace expire releases the last hold and empties the session map.
+  service.retainTabs([
+    { sessionId, tabId: 'fg-a', contentId: 'fg-a', foreground: false },
+  ], { backgroundGraceMs: 100 })
+  await vi.advanceTimersByTimeAsync(100)
+  expect(calls.find(call => call[1] === info.id)?.[2]?.aborted).toBe(true)
+
+  // Re-entering foreground reacquires hold; backgroundGraceMs: 0 releases immediately, and dispose clears armed timers.
+  service.retainTabs([{ sessionId, tabId: 'fg-a', contentId: 'fg-a', foreground: true }], { backgroundGraceMs: 100 })
+  expect(h.remote.retain).toHaveBeenCalledTimes(3)
+  service.retainTabs([{ sessionId, tabId: 'fg-a', contentId: 'fg-a', foreground: false }], { backgroundGraceMs: 100 })
+  await dispose()
+  expect(vi.mocked(h.remote.retain).mock.calls[2]?.[2]?.aborted).toBe(true)
+})
