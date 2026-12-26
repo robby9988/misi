@@ -116,6 +116,7 @@ export function apiSessionSubagentOwnershipError(sessionId: SessionId): ApiSessi
 
 /** Owns every operation that may create, resume, or configure a Web Agent. */
 export class ApiSessionAgentController {
+  /** Foreground activity and idle release policy for Web-owned Agents. */
   readonly residency: ApiSessionResidency
   private readonly handles = new Map<SessionId, AgentHandle>()
   private readonly hibernating = new Map<SessionId, { session: Session; done: Promise<void> }>()
@@ -168,6 +169,7 @@ export class ApiSessionAgentController {
   }
 
   /**
+   * Distinguish idle release from removal of a Session's list entry.
    * @param session - exact Session leaving the store.
    * @returns whether idle release owns this disposal.
    */

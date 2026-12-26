@@ -4,11 +4,13 @@ import type { Branded } from '@deepseek-ai/dsh-brand'
 
 /** Desktop guest budget across all Sessions in a Client. */
 export interface WebviewLimits {
+  /** Maximum number of Electron guests, including pending acquisitions and releases. */
   readonly maxLive: number
 }
 
 /** The Client reads these settings once per plugin activation. */
 export interface SidebarBrowserConfig {
+  /** Shared Electron guest limits for the entire Client. */
   webview: Volatile<WebviewLimits>
 }
 

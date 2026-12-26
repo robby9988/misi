@@ -1,7 +1,7 @@
 /** Idle release of ordinary Web Agents with a resumable Session log. */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { agentCarrier, type Agent } from '@deepseek-ai/dsh-agent'
 import { errorChain } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ApiSessionAgentController } from './agent.ts'
@@ -37,19 +37,28 @@ export class ApiSessionResidency {
     }, 'session-controller.residency')
   }
 
-  /** @param agent - newly created, forked or resumed Web Agent. */
+  /**
+   * Start the idle clock for a resumable Session.
+   * @param agent - newly created, forked or resumed Web Agent.
+   */
   track(agent: Agent): void {
     // A memory-only Agent or a header without a working directory cannot be resumed.
     if (this.ctx.get('sessionPersistence') !== undefined && agent.session.header.cwd !== undefined
       && agent.session.header.origin !== 'subagent') this.lastForegroundAt.set(agent, Date.now())
   }
 
-  /** @param agent - exact Agent leaving the live registry. */
+  /**
+   * End idle tracking for one generation.
+   * @param agent - exact Agent leaving the live registry.
+   */
   forget(agent: Agent): void {
     this.lastForegroundAt.delete(agent)
   }
 
-  /** @param sessionId - existing Agent to refresh without opening or resuming the Session. */
+  /**
+   * Refresh foreground activity without opening a cold Session.
+   * @param sessionId - existing Agent to refresh.
+   */
   touch(sessionId: SessionId): void {
     const agent = this.ctx.agents.get(sessionId)
     if (agent !== undefined && this.lastForegroundAt.has(agent)) this.lastForegroundAt.set(agent, Date.now())
@@ -60,6 +69,7 @@ export class ApiSessionResidency {
     return last !== undefined && Date.now() - last >= idleReleaseMs
       && this.ctx.agents.get(agent.id) === agent && agent.status === 'idle'
       && agent.inbox.nextTurn.length === 0 && agent.inbox.nextStep.length === 0
+      && this.ctx.bail(agentCarrier(agent), 'agent/retain-idle', { agent }) !== true
       && !this.ctx.typertGateway.getPendingRemoteEvents().some(event => String(event.agentId) === agent.id)
   }
 

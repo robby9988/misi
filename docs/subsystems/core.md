@@ -1065,6 +1065,27 @@ Types: [LlmFailure](llm-streaming.md) · [ResolvedRetryPolicy](llm-streaming.md)
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 
+<a id="agentretain-idle--bail"></a>
+
+#### `agent/retain-idle` — bail
+
+A resource owner returns true while automatic idle disposal would lose live state. Explicit disposal still closes the Agent and its resources.
+
+```ts cordis-catalog
+/**
+ * A resource owner returns true while automatic idle disposal would lose live state.
+ * Explicit disposal still closes the Agent and its resources.
+ * @param payload.agent - idle Agent being considered for automatic release.
+ * @returns true to keep the Agent resident, or undefined to consult other owners.
+ * @mode bail
+ */
+'agent/retain-idle'(this: Scoped<Agent>, payload: { agent: Agent }): true | undefined
+```
+
+Types: [Scoped](scope.md)
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
 <a id="agentstatus--emit"></a>
 
 #### `agent/status` — emit

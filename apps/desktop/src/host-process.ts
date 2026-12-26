@@ -249,7 +249,9 @@ export class DesktopHostProcess {
   async start(): Promise<DesktopHostReady> {
     if (this.child !== undefined) return this.readyPromise
     const entry = join(this.runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js')
-    const { inspectPort, hostHeapMb, primaryRuntime, packageManager, frameReceiverPath, environment = process.env, channels = [] } = this.options
+    const {
+      inspectPort, hostHeapMb, primaryRuntime, packageManager, frameReceiverPath, environment = process.env, channels = [],
+    } = this.options
     const effectiveHostHeapMb = hostHeapMb ?? resolveDesktopMemoryProfile(environment).hostHeapMb
     const child = spawn(this.node, [
       '--expose-internals',

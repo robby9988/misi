@@ -57,6 +57,7 @@ async function measure(capacityBytes: number, mode: string): Promise<TerminalIoR
   const session = new LocalPtySession(terminal, {
     backendType: 'shell', shellDialect: 'bash', shellPath: '/bin/bash', shellArgs: [],
     rows: 40, cols: 160, scrollbackLines: 10_000, scrollbackMaxBytes: capacityBytes,
+    emulatorBacklogBytes: MIB, emulatorChunkBytes: 64 * 1024,
     maxReadBytes: Math.min(256 * 1024, capacityBytes),
     pollIntervalMs: 1, exactProbeAfterMs: 150, idleSilenceMs: 1,
     handoffGraceMs: 1, promptTailGraceMs: 0, timeoutMs: 120_000, disposeGraceMs: 1,

@@ -135,6 +135,11 @@ export class TerminalController extends TypertRemoteService {
    */
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'terminalController', { namespace: 'terminal' })
+    ctx.on('agent/retain-idle', ({ agent }) => {
+      const owner = this.owners.get(agent.id)
+      if (owner === undefined) return undefined
+      return owner.pending.size || owner.allocations.size || owner.terminals.size ? true : undefined
+    })
     ctx.effect(() => async () => {
       this.lifetime.abort(new Error('Terminal controller disposed'))
       const results = await Promise.allSettled([...this.owners].map(([id, owner]) => this.disposeOwner(id, owner)))

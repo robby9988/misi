@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { PassThrough } from 'node:stream'
+import type { Terminal as HeadlessTerminal } from '@xterm/headless'
 import fc from 'fast-check'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SubprocessOutcome, SubprocessTerminalHandle } from '@deepseek-ai/dsh-subprocess'
@@ -312,7 +313,8 @@ describe('LocalPtySession incremental output compatibility', () => {
     const pause = vi.spyOn(producer.output, 'pause')
     const resume = vi.spyOn(producer.output, 'resume')
     const callbacks: Array<() => void> = []
-    vi.spyOn(session['emulator'], 'write').mockImplementation((_data: string | Uint8Array, cb?: () => void) => {
+    const emulator: Pick<HeadlessTerminal, 'write'> = session['emulator']
+    vi.spyOn(emulator, 'write').mockImplementation((_data, cb) => {
       if (cb !== undefined) callbacks.push(cb)
     })
 

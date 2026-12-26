@@ -258,6 +258,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'subagents/interruptByUser': 'owner-only', // owner subagents
   'subagents/prompt': 'owner-only', // owner subagents
   'subagents/selectModelByUser': 'owner-only', // owner selects a subagent model
+  'session/touch': 'owner-only', // foreground residency heartbeat belongs to the Host owner
   'a2ui/dispatchAction': 'owner-only', // interactive surface actions mutate Session state and trigger agent turns; only the owner may dispatch them
   'a2ui/listCatalogs': 'owner-only', // owner inspects available A2UI catalogs
 

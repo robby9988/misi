@@ -70,6 +70,19 @@ function fixture(overrides: Partial<Config> = {}) {
 }
 
 describe('TerminalController', () => {
+  it('keeps the owning Agent resident from terminal allocation through terminal close', async () => {
+    const { ctx, controller, agent } = fixture()
+    const retained = () => ctx.bail('agent/retain-idle', { agent })
+    expect(retained()).toBeUndefined()
+    const creating = controller.create(agent, request, signal())
+    expect(retained()).toBe(true)
+    await creating
+    expect(retained()).toBe(true)
+    expect(ctx.bail('agent/retain-idle', { agent: owner(ctx, 'other') })).toBeUndefined()
+    await controller.close(agent, id)
+    expect(retained()).toBeUndefined()
+  })
+
   it('resolves execution services from an Agent plugin context without consumer injections', async () => {
     const { ctx, controller } = fixture()
     let agent: Agent | undefined

@@ -7,6 +7,7 @@ import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { clampTimeout } from '@deepseek-ai/dsh-timeout'
 import type { ResolvedConfig } from './config.ts'
 import { validateBindings } from './bindings.ts'
+import { OutputLedger } from './output-ledger.ts'
 import type { PolicyProcesses } from './policy-processes.ts'
 import { ProgramWorker } from './worker.ts'
 import { quietRuntimeCall } from './environment.ts'
@@ -112,7 +113,10 @@ class NodeExecution {
     const worker = this.createWorker(policy, this.mode.retainsState, initialization, undefined, true)
     this.standby = worker
     await worker.warmup(cwd)
+    // A run can claim the starting process and take ownership of its idle timer.
+    if (this.standby !== worker) return
     if (worker.closed) {
+      await worker.dispose()
       this.removeWorker(worker)
       return
     }
@@ -152,9 +156,23 @@ class NodeExecution {
     // Retained processes keep their launch-time directory grants until release.
     if (!worker || worker.closed) {
       if (worker) this.removeWorker(worker)
+      if (spec.signal?.aborted) {
+        const reason: unknown = spec.signal.reason
+        const message = owner === undefined
+          ? (reason instanceof Error ? reason.message : String(reason))
+          : 'execution canceled; retained variables were cleared'
+        const result = new OutputLedger(this.config.maxOutputBytes).failure([], { kind: 'abort', message })
+        return { ...result, sandbox: { mode: spec.sandboxPolicy.mode, denied: false } }
+      }
       worker = this.claimStandby(spec.sandboxPolicy, initialization, owner)
       if (worker === undefined) {
-        await this.ensureCapacity(owner !== undefined)
+        const victim = this.capacityVictim(owner !== undefined)
+        if (victim !== undefined) {
+          await this.evictWorker(victim)
+          // A concurrent preload can occupy the slot before this continuation runs.
+          const limit = owner === undefined ? this.pool.hardMaxWorkers : this.pool.currentCap
+          if (this.workers.size >= limit) throw this.capacityError(limit)
+        }
         worker = this.createWorker(spec.sandboxPolicy, owner !== undefined, initialization, owner, false)
       }
     } else {
@@ -226,7 +244,15 @@ class NodeExecution {
     return candidate
   }
 
-  private async ensureCapacity(forRetained: boolean): Promise<void> {
+  private capacityError(limit: number): PtcRuntimeError {
+    return new PtcRuntimeError(
+      `ptc-runtime-node: worker capacity (${limit}) reached; wait for an active run or release an idle owner`,
+      'PTC_RUNTIME_UNAVAILABLE',
+    )
+  }
+
+  /** Free slots must be consumed synchronously. Only idle process cleanup can suspend admission. */
+  private capacityVictim(forRetained: boolean): ProgramWorker | undefined {
     if (forRetained) {
       if (this.workers.size < this.pool.currentCap) return
       this.pool.recordPressure(Date.now())
@@ -235,27 +261,17 @@ class NodeExecution {
       return
     }
     const limit = forRetained ? this.pool.currentCap : this.pool.hardMaxWorkers
-    const victim = this.pickIdleVictim()
-    if (victim === undefined) {
-      throw new PtcRuntimeError(
-        `ptc-runtime-node: worker capacity (${limit}) reached; wait for an active run or release an idle owner`,
-        'PTC_RUNTIME_UNAVAILABLE',
-      )
-    }
-    await this.evictWorker(victim)
-  }
-
-  private pickIdleVictim(): ProgramWorker | undefined {
     let victim: ProgramWorker | undefined
     let oldest = Number.POSITIVE_INFINITY
     for (const [worker, record] of this.workers) {
-      if (worker.isRunning) continue
-      if (record.standby) return worker
+      if (worker.isRunning || (worker.closed && !worker.cleanupComplete)) continue
+      if (worker.cleanupComplete || record.standby) return worker
       if (record.lastUsedAt < oldest) {
         oldest = record.lastUsedAt
         victim = worker
       }
     }
+    if (victim === undefined) throw this.capacityError(limit)
     return victim
   }
 

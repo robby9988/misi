@@ -18,7 +18,7 @@ interface ScriptedWorker {
   readonly terminate: ReturnType<typeof vi.fn<() => void>>
   readonly waitForExit: ReturnType<typeof vi.fn<() => Promise<boolean>>>
   readonly emit: (message: unknown) => void
-  readonly completePending: (value?: unknown) => void
+  readonly completePending: (value?: number) => void
   readonly hasPendingRun: () => boolean
   readonly close: () => Promise<void>
 }
@@ -225,6 +225,58 @@ describe('NodePtcRuntime config validation for worker-budget options', () => {
 })
 
 describe('NodePtcRuntime user-perspective worker pool', () => {
+  it.each([false, true])('admits one concurrent request for the last slot, including eviction (occupied: %s)', async (occupied) => {
+    const h = await mountPool({ initialMaxWorkers: 1, maxWorkers: 1, idleTimeoutMs: 0 })
+    const run = () => h.runtime.run(h.runtime.resolve({ program: '1', bindings: [], stateOwner: {} }))
+    if (occupied) await run()
+    const results = await Promise.allSettled([run(), run()])
+    expect(results).toMatchObject([
+      { status: 'fulfilled', value: { value: 1 } },
+      { status: 'rejected', reason: { code: 'PTC_RUNTIME_UNAVAILABLE' } },
+    ])
+    expect(h.spawn).toHaveBeenCalledTimes(occupied ? 2 : 1)
+  })
+
+  it('rejects concurrent first calls for the same owner before starting a second process', async () => {
+    const h = await mountPool({ initialMaxWorkers: 2, maxWorkers: 2, idleTimeoutMs: 0 })
+    const spec = h.runtime.resolve({ program: '1', bindings: [], stateOwner: {} })
+    const results = await Promise.allSettled([h.runtime.run(spec), h.runtime.run(spec)])
+    expect(results[1]).toMatchObject({ status: 'rejected', reason: { code: 'PTC_RUNTIME_CONFLICT' } })
+    expect(h.spawn).toHaveBeenCalledOnce()
+  })
+
+  it('leaves retained state intact when an already cancelled call reaches a full pool', async () => {
+    const h = await mountPool({ maxWorkers: 1, idleTimeoutMs: 0 })
+    const spec = h.runtime.resolve({ program: '1', bindings: [], stateOwner: {} })
+    await h.runtime.run(spec)
+    for (const options of [{ stateOwner: {} }, {}]) {
+      const result = await h.runtime.run(h.runtime.resolve({ program: '1', bindings: [], ...options, signal: AbortSignal.abort('cancelled') }))
+      expect(result.error?.kind).toBe('abort')
+    }
+    await h.runtime.run(spec)
+    expect(h.spawn).toHaveBeenCalledOnce()
+  })
+
+  it('starts the idle timer only after a run that claimed a warming process finishes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const h = await mountPool({ maxWorkers: 1, idleTimeoutMs: 100 }, { autoReady: false, autoComplete: false })
+    const preload = h.runtime.preload()
+    await expect.poll(() => h.workers.length).toBe(1)
+    const worker = h.workers[0] as ScriptedWorker
+    const running = h.runtime.run(h.runtime.resolve({ program: '1', bindings: [], stateOwner: {} }))
+    await vi.advanceTimersByTimeAsync(0)
+    worker.emit({ t: 'q', m: 'ready', a: [PROGRAM_PROTOCOL_VERSION] })
+    await preload
+    await expect.poll(worker.hasPendingRun).toBe(true)
+    await vi.advanceTimersByTimeAsync(100)
+    worker.completePending()
+    expect((await running).error).toBeUndefined()
+    expect(worker.terminate).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(worker.terminate).toHaveBeenCalledOnce()
+  })
+
   it('preloads a standby worker, reuses it on a matching owner run, and skips incompatible or over-cap claims', async () => {
     const h = await mountPool({ memoryTier: 'high', initialMaxWorkers: 2, maxWorkers: 2, idleTimeoutMs: 0 })
     const policy = h.ctx.sandboxPolicy.resolve()
@@ -407,7 +459,7 @@ describe('NodePtcRuntime user-perspective worker pool', () => {
       { memoryTier: 'balanced', initialMaxWorkers: 1, maxWorkers: 2, idleTimeoutMs: 0 },
       { autoReady: false },
     )
-    vi.spyOn(hFail.ctx.subprocess, 'resolveExecutable').mockRejectedValueOnce(new SandboxUnavailableError('no sandbox'))
+    vi.spyOn(hFail.ctx.subprocess, 'resolveExecutable').mockRejectedValueOnce(new SandboxUnavailableError('read-only'))
     await hFail.runtime.preload()
     expect(hFail.spawn).not.toHaveBeenCalled()
 

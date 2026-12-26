@@ -12,16 +12,17 @@ import type { SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
 import * as persistence from '@deepseek-ai/dsh-session-persistence-sqlite'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SqliteSessionHandle } from '../../../session/session-persistence-sqlite/src/sqlite.ts'
+import * as inlinePersistence from '../../../session/session-persistence-sqlite/tests/fixtures/inline-plugin.ts'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { createSessionTestRemote } from './test-remote.ts'
 
-async function fixture() {
+async function fixture(provider: typeof persistence | typeof inlinePersistence = persistence) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-remote-fork-source-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context()
   onTestFinished(() => ctx.fiber.dispose())
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(persistence, { root, compression: 'none' })
+  await ctx.plugin(provider, { root, compression: 'none' })
   const harness = await mountAgentLoopTestHarness(ctx)
   ctx.llm.registerAdapter(['mock'], new MockAdapter([textResponse('parent reply')]))
   ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] } as never)
@@ -70,7 +71,7 @@ it('publishes the identity requested from the creation factory', async () => {
 })
 
 it('waits for parent durability and retains the selected cut while the parent continues', async () => {
-  const { ctx, parent, remote, root } = await fixture()
+  const { ctx, parent, remote, root } = await fixture(inlinePersistence)
   parent.session.append('session/title', { title: 'selected title', messageSeqs: [], source: { kind: 'user' } })
   const selected = parent.session.snapshotEvents()
   const entered = Promise.withResolvers<undefined>()
@@ -113,7 +114,7 @@ it('waits for parent durability and retains the selected cut while the parent co
 })
 
 it('does not publish a child after a parent flush failure and allows a later fork', async () => {
-  const { ctx, parent, remote } = await fixture()
+  const { ctx, parent, remote } = await fixture(inlinePersistence)
   const failure = new Error('parent write failed')
   parent.session.append('session/title', { title: 'unflushed title', messageSeqs: [], source: { kind: 'user' } })
   const flushing = vi.spyOn(SqliteSessionHandle.prototype, 'flush').mockImplementation(async function (this: SqliteSessionHandle) {

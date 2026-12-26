@@ -71,6 +71,9 @@ export class NodePtcRuntime extends PtcRuntime {
    */
   async preload(request: Pick<PtcRunRequest, 'sandboxPolicy' | 'cwd'> = {}): Promise<void> {
     if (this.disposed) throw new PtcRuntimeError('ptc-runtime-node: preload after disposal', 'PTC_RUNTIME_UNAVAILABLE')
+    if (this.initializer?.removing) {
+      throw new PtcRuntimeError('ptc-runtime-node: environment initialization cleanup is incomplete', 'PTC_RUNTIME_UNAVAILABLE')
+    }
     const policy = request.sandboxPolicy ?? this.ctx.sandboxPolicy.resolve()
     const cwd = request.cwd ?? policy.workspaceRoot
     await this.execution.preload(policy, cwd, this.initializer?.program)
@@ -163,10 +166,10 @@ export class NodePtcRuntime extends PtcRuntime {
       throw new PtcRuntimeError('ptc-runtime-node: environment initialization cleanup is incomplete', 'PTC_RUNTIME_UNAVAILABLE')
     }
     const owner = this.retainsState ? spec.stateOwner : undefined
+    if (owner !== undefined && [...this.live].some(run => run.owner === owner)) {
+      throw new PtcRuntimeError('persistent PTC does not accept concurrent runs for one state owner', 'PTC_RUNTIME_CONFLICT')
+    }
     if (owner !== undefined && this.releasing.has(owner)) {
-      if ([...this.live].some(run => run.owner === owner)) {
-        throw new PtcRuntimeError('persistent PTC does not accept concurrent runs for one state owner', 'PTC_RUNTIME_CONFLICT')
-      }
       throw new PtcRuntimeError('persistent PTC environment cleanup is incomplete; release the owner before running another program', 'PTC_RUNTIME_UNAVAILABLE')
     }
     this.admitted = true

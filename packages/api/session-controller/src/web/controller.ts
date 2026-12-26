@@ -25,7 +25,10 @@ export class WebController {
     private readonly promote: (observation: SessionObservation) => void,
   ) {}
 
-  /** @param sessionId - hibernated Session whose followers need a fresh assistant baseline. */
+  /**
+   * End active streams so followers reopen with a fresh Assistant baseline.
+   * @param sessionId - hibernated Session.
+   */
   endFollow(sessionId: SessionId): void {
     const followers = this.followers.get(sessionId)
     if (followers === undefined) return

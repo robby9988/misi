@@ -1,4 +1,4 @@
-/** User-perspective Host Session residency: passive browsing stays cold, active chats stay warm, idle chats hibernate and resume seamlessly. */
+/** Host Session residency: passive browsing stays cold, active chats stay warm, idle chats hibernate and resume seamlessly. */
 
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -10,6 +10,7 @@ import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionSeq, type Session, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SessionRequestId } from '../src/types.ts'
 import { createSessionTestController, testSessionPersistence } from './test-remote.ts'
 
 const contexts: Context[] = []
@@ -71,7 +72,7 @@ async function residencyHarness(options: ResidencyHarnessOptions = {}) {
     vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(true)
   }
 
-  let disposeBarrier: PromiseWithResolvers<void> | undefined
+  let disposeBarrier: PromiseWithResolvers<undefined> | undefined
   const disposedIds: SessionId[] = []
 
   const makeHandle = async (session: Session): Promise<AgentHandle> => {
@@ -94,7 +95,7 @@ async function residencyHarness(options: ResidencyHarnessOptions = {}) {
       agent,
       dispose: async () => {
         if (options.holdDispose) {
-          disposeBarrier = Promise.withResolvers<void>()
+          disposeBarrier = Promise.withResolvers<undefined>()
           await disposeBarrier.promise
         }
         disposedIds.push(session.id)
@@ -150,7 +151,7 @@ async function residencyHarness(options: ResidencyHarnessOptions = {}) {
     removed,
     disposedIds,
     pendingRemoteEvents,
-    releaseDispose: () => { disposeBarrier?.resolve() },
+    releaseDispose: () => { disposeBarrier?.resolve(undefined) },
   }
 }
 
@@ -173,7 +174,7 @@ describe('ApiSessionResidency user-perspective lifecycle', () => {
       const iter = stream[Symbol.asyncIterator]()
       const first = await iter.next()
       expect(first.done).toBe(false)
-      expect(first.value?.type).toBe('snapshot')
+      if (!first.done) expect(first.value.type).toBe('snapshot')
       ac.abort()
       await iter.return?.()
     }
@@ -200,8 +201,9 @@ describe('ApiSessionResidency user-perspective lifecycle', () => {
     // User sends a prompt -> promotes the cold session to a live Agent.
     await h.controller.prompt({
       sessionId: id,
+      mode: 'queue',
       content: [{ type: 'text', text: 'follow-up question' }],
-      requestId: 'req-1',
+      requestId: brandString<SessionRequestId>('req-1'),
     }, new AbortController().signal)
     expect(h.ctx.agents.get(id)).toBeDefined()
 
@@ -230,11 +232,30 @@ describe('ApiSessionResidency user-perspective lifecycle', () => {
     // User comes back and sends another prompt -> resumes seamlessly from persisted log.
     await h.controller.prompt({
       sessionId: id,
+      mode: 'queue',
       content: [{ type: 'text', text: 'back after break' }],
-      requestId: 'req-2',
+      requestId: brandString<SessionRequestId>('req-2'),
     }, new AbortController().signal)
     expect(h.ctx.agents.get(id)).toBeDefined()
     followAbort.abort()
+  })
+
+  it('keeps a resource acquired during the flush alive until its owner releases it', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    const h = await residencyHarness({ idleReleaseMs: 1_000, residencySweepMs: 1_000 })
+    const { sessionId } = await h.controller.create({ cwd: h.cwd })
+    const owner = h.ctx.agents.get(sessionId)
+    let retained = false
+    const release = h.ctx.on('agent/retain-idle', ({ agent }) => agent === owner && retained ? true : undefined)
+    vi.spyOn(h.ctx.sessions, 'flush').mockImplementationOnce(async () => {
+      retained = true
+      return true
+    })
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(h.disposedIds).toEqual([])
+    release()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(h.disposedIds).toEqual([sessionId])
   })
 
   it('protects busy, queued, pending-remote, workspace-active, unflushed, and mutating sessions from hibernation', async () => {
@@ -267,7 +288,7 @@ describe('ApiSessionResidency user-perspective lifecycle', () => {
     // 3. Active workspace/session-activity waterfall blocks hibernation.
     let activeWork = true
     const stopActivity = h.ctx.on('workspace/session-activity', async ({ sessionId }, next) =>
-      sessionId === id && activeWork ? [{ kind: 'turn' as never }] : next(),
+      sessionId === id && activeWork ? [{ kind: 'turn' }] : next(),
     )
     await vi.advanceTimersByTimeAsync(2_000)
     expect(h.ctx.agents.get(id)?.id).toBe(id)

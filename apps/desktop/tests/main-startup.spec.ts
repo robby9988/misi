@@ -1714,7 +1714,8 @@ it.each([['light', false], ['dark', true]] as const)('opens Platform authorizati
 })
 
 describe('desktop startup memory limits', () => {
-  async function readyHost() {
+  async function bootHostWithMemory(gib: number) {
+    harness.hostMemory.mockReturnValue({ totalMemoryBytes: gib * GIB, availableParallelism: 8 })
     await import('../src/main.ts')
     await harness.preparing.promise
     harness.prepared.resolve()
@@ -1729,8 +1730,7 @@ describe('desktop startup memory limits', () => {
     [16, 2048, 3072, undefined],
     [32, 4096, 4096, undefined],
   ] as const)('configures renderer switches and Host heap ceiling for %i GiB hosts', async (gib, rendererHeapMb, hostHeapMb, diskCache) => {
-    harness.hostMemory.mockReturnValue({ totalMemoryBytes: gib * GIB, availableParallelism: 8 })
-    const host = await readyHost()
+    const host = await bootHostWithMemory(gib)
     expect(harness.commandLine.appendSwitch).toHaveBeenCalledWith('js-flags', `--max-old-space-size=${String(rendererHeapMb)}`)
     if (diskCache === undefined) {
       expect(harness.commandLine.appendSwitch).not.toHaveBeenCalledWith('disk-cache-size', expect.anything())
@@ -1741,9 +1741,8 @@ describe('desktop startup memory limits', () => {
   })
 
   it('preserves existing Chromium js-flags when appending the renderer heap limit', async () => {
-    harness.hostMemory.mockReturnValue({ totalMemoryBytes: 16 * GIB, availableParallelism: 8 })
     harness.commandLine.getSwitchValue.mockReturnValue('--expose-gc')
-    await readyHost()
+    await bootHostWithMemory(16)
     expect(harness.commandLine.appendSwitch).toHaveBeenCalledWith('js-flags', '--expose-gc --max-old-space-size=2048')
   })
 
@@ -1752,9 +1751,8 @@ describe('desktop startup memory limits', () => {
     ['balanced', 8, 2048, 3072, undefined],
     ['high', 8, 4096, 4096, undefined],
   ] as const)('applies DSH_MEMORY_TIER=%s over %i GiB host detection', async (tier, gib, rendererHeapMb, hostHeapMb, diskCache) => {
-    harness.hostMemory.mockReturnValue({ totalMemoryBytes: gib * GIB, availableParallelism: 8 })
     vi.stubEnv('DSH_MEMORY_TIER', tier)
-    const host = await readyHost()
+    const host = await bootHostWithMemory(gib)
     expect(harness.commandLine.appendSwitch).toHaveBeenCalledWith('js-flags', `--max-old-space-size=${String(rendererHeapMb)}`)
     if (diskCache === undefined) {
       expect(harness.commandLine.appendSwitch).not.toHaveBeenCalledWith('disk-cache-size', expect.anything())
@@ -1765,9 +1763,8 @@ describe('desktop startup memory limits', () => {
   })
 
   it('warns and falls back to host memory detection when DSH_MEMORY_TIER is invalid', async () => {
-    harness.hostMemory.mockReturnValue({ totalMemoryBytes: 8 * GIB, availableParallelism: 8 })
     vi.stubEnv('DSH_MEMORY_TIER', 'invalid-tier')
-    const host = await readyHost()
+    const host = await bootHostWithMemory(8)
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('DSH_MEMORY_TIER="invalid-tier"'))
     expect(harness.commandLine.appendSwitch).toHaveBeenCalledWith('js-flags', '--max-old-space-size=1024')
     expect(harness.commandLine.appendSwitch).toHaveBeenCalledWith('disk-cache-size', '67108864')

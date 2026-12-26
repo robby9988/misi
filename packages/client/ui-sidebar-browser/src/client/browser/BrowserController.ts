@@ -87,7 +87,10 @@ export class BrowserController implements HostObservable<BrowserControllerState>
     return this.page.presentation.mount(viewportId)
   }
 
-  /** @param visible - whether the mounted body is on screen. */
+  /**
+   * Update guest eviction eligibility.
+   * @param visible - whether the mounted body is on screen.
+   */
   setVisible(visible: boolean): void { this.page.frame.setVisible?.(visible) }
 
   /**

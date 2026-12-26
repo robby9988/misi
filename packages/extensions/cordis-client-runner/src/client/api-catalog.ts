@@ -969,7 +969,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionReferenceSourceMap',
-    declaration: 'export interface SessionReferenceSourceMap {\n    controllerOperation: unknown;\n    gateway: unknown;\n}',
+    declaration: 'export interface SessionReferenceSourceMap {\n    mainView: unknown;\n    controllerOperation: unknown;\n    gateway: unknown;\n}',
   },
   {
     name: 'SessionRemote',

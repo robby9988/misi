@@ -3867,6 +3867,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the live Agent or the stable Session-domain failure.',
       },
       {
+        signature: '@Remote touch(sessionId: SessionId): number',
+        description: 'Refresh foreground activity for an already-live Web Agent.',
+        parameters: [{ name: 'sessionId', description: 'Session receiving focus, including a passive history view.' }],
+        returns: 'the minimum Client interval in milliseconds before the next heartbeat.',
+      },
+      {
         signature: '@Remote(\'list\') async list(_request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue>',
         description: 'Read all visible Session rows without resuming an Agent.',
         parameters: [{ name: '_request', description: 'reserved empty list request.' }, { name: 'signal', description: 'cancellation for persistence reads and summary generation.' }],
@@ -6280,6 +6286,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Handle one failed model-request attempt before the loop retries or closes its step.',
     description: 'Handle one failed model-request attempt before the loop retries or closes its step. A listener returns `{ kind: \'retry\' }` without calling `next()` when it owns recovery, or calls `next()` to delegate. The default `undefined` leaves the failure terminal.',
     parameters: [{ name: 'payload', description: '.signal - the turn abort signal. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
+  },
+  {
+    name: 'agent/retain-idle',
+    mode: 'bail',
+    signature: '\'agent/retain-idle\'(this: Scoped<Agent>, payload: { agent: Agent }): true | undefined',
+    summary: 'A resource owner returns true while automatic idle disposal would lose live state.',
+    description: 'A resource owner returns true while automatic idle disposal would lose live state. Explicit disposal still closes the Agent and its resources.',
+    parameters: [{ name: 'payload', description: '.agent - idle Agent being considered for automatic release.' }],
   },
   {
     name: 'agent/status',

@@ -96,8 +96,8 @@ async function mountPlugin() {
   ctx.provide('theme', {} as never)
   const fiber = await ctx.plugin({ inject, apply })
   return {
-    tabs, entries, dictionaries, terminals, model, occurrence, openTabIn, tabsIn, closeIn, sidebarTabs, openTabs, mounted, visible, retention,
-    commandTarget, openTabFromTarget, commands, represented, rosterListeners, releaseRoster,
+    tabs, entries, dictionaries, terminals, model, occurrence, openTabIn, tabsIn, closeIn, sidebarTabs, openTabs,
+    mounted, visible, retention, commandTarget, openTabFromTarget, commands, represented, rosterListeners, releaseRoster,
     setAdopted(next: boolean) { adopted = next },
     get closeHandler() { return closeHandler },
     setParams(next: typeof params) { params = next },

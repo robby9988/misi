@@ -28,7 +28,7 @@ function retainedTail(data: Buffer, limit: number): Buffer {
       }
     }
   }
-  while (cut < data.length && continuation(data[cut]!)) cut++
+  while (cut < data.length && continuation(data[cut] as number)) cut++
   controls.push(data.subarray(cut))
   return Buffer.concat(controls)
 }
@@ -37,6 +37,7 @@ function retainedTail(data: Buffer, limit: number): Buffer {
 export class EmulatorBuffer {
   private readonly chunks: Buffer[] = []
   private tailUsed = 0
+  /** UTF-8 bytes waiting for the next emulator write. */
   bytes = 0
 
   constructor(private readonly limit: number, private readonly chunkBytes: number) {}
@@ -56,9 +57,9 @@ export class EmulatorBuffer {
         const drop = this.bytes + data.length - this.limit
         if (drop < head.length) {
           let start = drop
-          while (start < head.length && continuation(head[start]!)) start++
+          while (start < head.length && continuation(head[start] as number)) start++
           if (start < head.length) {
-            this.chunks[0] = this.chunks[0]!.subarray(start)
+            this.chunks[0] = (this.chunks[0] as Buffer).subarray(start)
             if (this.chunks.length === 1) this.tailUsed -= start
             this.bytes -= start
             break
@@ -70,7 +71,7 @@ export class EmulatorBuffer {
       }
       if (this.bytes + data.length > this.limit) {
         if (this.chunks.length > 0) {
-          this.chunks[this.chunks.length - 1] = this.chunks.at(-1)!.subarray(0, this.tailUsed)
+          this.chunks[this.chunks.length - 1] = (this.chunks.at(-1) as Buffer).subarray(0, this.tailUsed)
           data = Buffer.concat([...this.chunks, data])
           this.clear()
         }
@@ -81,14 +82,14 @@ export class EmulatorBuffer {
     while (data.length > 0) {
       let tail = this.chunks.at(-1)
       let count = tail === undefined ? 0 : Math.min(data.length, tail.length - this.tailUsed)
-      while (count > 0 && count < data.length && continuation(data[count]!)) count--
+      while (count > 0 && count < data.length && continuation(data[count] as number)) count--
       if (tail === undefined || count === 0) {
         if (tail !== undefined) this.chunks[this.chunks.length - 1] = tail.subarray(0, this.tailUsed)
         tail = Buffer.allocUnsafe(this.chunkBytes)
         this.chunks.push(tail)
         this.tailUsed = 0
         count = Math.min(data.length, this.chunkBytes)
-        while (count < data.length && continuation(data[count]!)) count--
+        while (count < data.length && continuation(data[count] as number)) count--
       }
       data.copy(tail, this.tailUsed, 0, count)
       this.tailUsed += count
@@ -98,7 +99,7 @@ export class EmulatorBuffer {
   }
 
   private head(): Buffer {
-    const first = this.chunks[0]!
+    const first = this.chunks[0] as Buffer
     return this.chunks.length === 1 ? first.subarray(0, this.tailUsed) : first
   }
 

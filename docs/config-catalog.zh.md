@@ -258,7 +258,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:83`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:84`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -267,6 +267,12 @@ export interface Config {
   readonly nativeOpen?: boolean
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
+  /** Minimum idle time in milliseconds before releasing a persisted Web Agent. Zero disables release. */
+  readonly idleReleaseMs?: number
+  /** Interval in milliseconds between idle Web Agent sweeps, at least one second. */
+  readonly residencySweepMs?: number
+  /** Minimum interval in milliseconds between Client focus heartbeats for one Session. Zero disables throttling. */
+  readonly touchThrottleMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-session-controller -->
@@ -811,6 +817,32 @@ export interface ModelsConfig {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-settings-models -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-sidebar-browser -->
+<a id="deepseek-aidsh-client-ui-sidebar-browser"></a>
+
+## `@deepseek-ai/dsh-client-ui-sidebar-browser`
+
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/client/ui-sidebar-browser/src/index.ts:8`](../packages/client/ui-sidebar-browser/src/index.ts)
+
+```ts config-catalog
+/** Desktop guest budget synced to the browser. */
+export type Config = SidebarBrowserConfig
+
+/** The Client reads these settings once per plugin activation. */
+export interface SidebarBrowserConfig {
+  /** Shared Electron guest limits for the entire Client. */
+  webview: Volatile<WebviewLimits>
+}
+
+/** Desktop guest budget across all Sessions in a Client. */
+export interface WebviewLimits {
+  /** Maximum number of Electron guests, including pending acquisitions and releases. */
+  readonly maxLive: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-sidebar-browser -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-sidebar-documentpreview -->
 <a id="deepseek-aidsh-client-ui-sidebar-documentpreview"></a>
 
@@ -829,6 +861,8 @@ export interface DocumentPreviewConfig {
   office: Volatile<OfficeLimits>
   /** Browser spreadsheet parser limits. */
   excel: Volatile<ExcelLimits>
+  /** Viewport bounds for PDF page preloading and offscreen canvas reclamation. */
+  pdf: Volatile<PdfLimits>
 }
 
 /** Retained PDF limits; pending conversions share cancellation by reader lifetime. */
@@ -852,8 +886,44 @@ export interface ExcelLimits {
   /** Maximum parser Worker lifetime in milliseconds. */
   timeoutMs: number
 }
+
+/** Viewport-distance bounds for PDF page preloading and offscreen bitmap release. */
+export interface PdfLimits {
+  /** Viewport heights around the scrollport that preload and re-render PDF pages. */
+  preloadViewports: number
+  /** Viewport heights beyond which rendered PDF pages drop their canvas bitmap while keeping layout height. */
+  releaseViewports: number
+}
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-sidebar-documentpreview -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-sidebar-right -->
+<a id="deepseek-aidsh-client-ui-sidebar-right"></a>
+
+## `@deepseek-ai/dsh-client-ui-sidebar-right`
+
+- `refs`: `Volatile` (`@deepseek-ai/cordis`)
+- `source`: [`packages/client/ui-sidebar-right/src/index.ts:9`](../packages/client/ui-sidebar-right/src/index.ts)
+
+```ts config-catalog
+/** View retention limits synced to the browser. */
+export type Config = SidebarRightConfig
+
+/** The Client reads these settings once per plugin activation. */
+export interface SidebarRightConfig {
+  /** Hidden view lifetime and background Session limit for the right Sidebar. */
+  retention: Volatile<SidebarRetention>
+}
+
+/** Limits for mounted Sidebar Session views. */
+export interface SidebarRetention {
+  /** Milliseconds to keep hidden views. Zero releases them immediately. */
+  readonly closedGraceMs: number
+  /** Number of background Sessions allowed to keep initialized bodies. */
+  readonly maxBackgroundSessions: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-client-ui-sidebar-right -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-client-ui-theme -->
 <a id="deepseek-aidsh-client-ui-theme"></a>
@@ -2085,7 +2155,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-fs-local`
 
-- `source`: [`packages/fs/fs-local/src/index.ts:66`](../packages/fs/fs-local/src/index.ts)
+- `source`: [`packages/fs/fs-local/src/index.ts:69`](../packages/fs/fs-local/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for the local filesystem backend. */
@@ -3814,7 +3884,8 @@ export interface Config {
 ## `@deepseek-ai/dsh-ptc-runtime-node`
 
 - `inject`: `fs` · `subprocess` · `sandbox` · `sandboxPolicy`
-- `source`: [`packages/ptc-runtime/ptc-runtime-node/src/config.ts:8`](../packages/ptc-runtime/ptc-runtime-node/src/config.ts)
+- `refs`: [`MemoryTier`](../packages/util/memory-profile/src/index.ts)
+- `source`: [`packages/ptc-runtime/ptc-runtime-node/src/config.ts:10`](../packages/ptc-runtime/ptc-runtime-node/src/config.ts)
 
 ```ts config-catalog
 /** Deployment-varying runtime bounds and launch choices. */
@@ -3855,6 +3926,20 @@ export interface Config {
   stopGraceMs?: number
   /** Managed process termination and output-drain grace in milliseconds. */
   graceMs?: number
+  /** Optional hardware memory tier override (`low`, `balanced`, `high`); defaults to `DSH_MEMORY_TIER` or host RAM. */
+  memoryTier?: MemoryTier
+  /** Starting worker-count tier before repeated pressure scales up; clamped to the hardware ceiling. */
+  initialMaxWorkers?: number
+  /** Upper worker-count limit; always clamped to the hardware ceiling derived from host RAM and CPU parallelism. */
+  maxWorkers?: number
+  /** Cap-pressure attempts within `escalationWindowMs` before stepping the worker cap up by one tier. */
+  escalationThreshold?: number
+  /** Sliding window in milliseconds for dynamic worker-cap escalation. */
+  escalationWindowMs?: number
+  /** Base-tier idle timeout in milliseconds before reclaiming an unused persistent worker (`0` disables). */
+  idleTimeoutMs?: number
+  /** Faster idle timeout in milliseconds when live workers exceed the base tier. */
+  elevatedIdleTimeoutMs?: number
 }
 
 /** Deployment-owned worker invocation in the subprocess execution world. */
@@ -5242,6 +5327,10 @@ export interface Config {
   scrollbackMaxBytes?: number
   /** Maximum bytes returned by one read or settled viewport. */
   maxReadBytes?: number
+  /** UTF-8 bytes queued for the terminal emulator before pausing PTY output (64 KiB to 64 MiB). */
+  emulatorBacklogBytes?: number
+  /** Maximum UTF-8 bytes per emulator write, from 1 KiB through `emulatorBacklogBytes`. */
+  emulatorChunkBytes?: number
   /** Readiness polling interval. */
   pollIntervalMs?: number
   /** Delay before Linux exact syscall probes. */
@@ -6731,9 +6820,7 @@ export interface Config {
 | `@deepseek-ai/dsh-client-ui-settings-web-search` | — | [`packages/client/ui-settings-web-search/src/index.ts`](../packages/client/ui-settings-web-search/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-shortcuts` | — | [`packages/client/ui-shortcuts/src/index.ts`](../packages/client/ui-shortcuts/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-sidebar` | — | [`packages/client/ui-sidebar/src/index.ts`](../packages/client/ui-sidebar/src/index.ts) |
-| `@deepseek-ai/dsh-client-ui-sidebar-browser` | — | [`packages/client/ui-sidebar-browser/src/index.ts`](../packages/client/ui-sidebar-browser/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-sidebar-files` | — | [`packages/client/ui-sidebar-files/src/index.ts`](../packages/client/ui-sidebar-files/src/index.ts) |
-| `@deepseek-ai/dsh-client-ui-sidebar-right` | — | [`packages/client/ui-sidebar-right/src/index.ts`](../packages/client/ui-sidebar-right/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-sidebar-terminal` | — | [`packages/client/ui-sidebar-terminal/src/index.ts`](../packages/client/ui-sidebar-terminal/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-sidechat` | — | [`packages/experimental/client-ui-sidechat/src/index.ts`](../packages/experimental/client-ui-sidechat/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-skill` | — | [`packages/client/ui-skill/src/index.ts`](../packages/client/ui-skill/src/index.ts) |
@@ -6859,6 +6946,7 @@ export interface Config {
 | `@deepseek-ai/dsh-llm-deepseek` | — | [`packages/llm/llm-deepseek/src/index.ts`](../packages/llm/llm-deepseek/src/index.ts) |
 | `@deepseek-ai/dsh-llm-mock-server` | — | [`packages/test-support/llm-mock-server/src/index.ts`](../packages/test-support/llm-mock-server/src/index.ts) |
 | `@deepseek-ai/dsh-loader-smoke` | — | [`packages/test-support/loader-smoke/src/index.ts`](../packages/test-support/loader-smoke/src/index.ts) |
+| `@deepseek-ai/dsh-memory-profile` | — | [`packages/util/memory-profile/src/index.ts`](../packages/util/memory-profile/src/index.ts) |
 | `@deepseek-ai/dsh-native-command` | — | [`packages/util/native-command/src/index.ts`](../packages/util/native-command/src/index.ts) |
 | `@deepseek-ai/dsh-office-frame-forwarding-bundle` | — | [`packages/experimental/office-frame-forwarding-bundle/src/index.ts`](../packages/experimental/office-frame-forwarding-bundle/src/index.ts) |
 | `@deepseek-ai/dsh-official-bundles` | — | [`packages/util/official-bundles/src/index.ts`](../packages/util/official-bundles/src/index.ts) |

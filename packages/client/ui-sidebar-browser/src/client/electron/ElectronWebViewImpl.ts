@@ -271,7 +271,8 @@ export class ElectronWebViewImpl implements BrowserFrame {
     const lease = this.lease
     this.lease = undefined
     const released = lease === undefined ? Promise.resolve() : this.release(lease)
-    this.budget.release(this)
+    // An aborted bridge acquisition may still deliver a lease that createGuest must release.
+    this.budget.release(this, Promise.all([this.initializing, released]).then(() => {}))
     return released
   }
 

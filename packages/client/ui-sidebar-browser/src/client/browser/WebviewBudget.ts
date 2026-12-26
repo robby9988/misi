@@ -11,6 +11,7 @@ interface Guest {
 export class WebviewBudget {
   private readonly live = new Set<Guest>()
   private readonly waiting = new Set<Guest>()
+  private releasing = 0
 
   /** @param maxLive - maximum simultaneous guest acquisitions and attached pages. */
   constructor(private readonly maxLive: number) {}
@@ -22,15 +23,16 @@ export class WebviewBudget {
    * @returns whether acquisition can start now.
    */
   reserve(guest: Guest): boolean {
-    if (this.live.size === this.maxLive) {
+    if (this.live.size + this.releasing >= this.maxLive) {
       const victim = [...this.live].find(page => !page.visible)
-      if (victim === undefined) {
-        if (guest.visible) this.waiting.add(guest)
-        else guest.detach()
-        return false
-      }
-      victim.detach()
+      victim?.detach()
     }
+    if (this.live.size + this.releasing >= this.maxLive) {
+      if (guest.visible) this.waiting.add(guest)
+      else guest.detach()
+      return false
+    }
+    this.waiting.delete(guest)
     this.live.add(guest)
     return true
   }
@@ -50,10 +52,24 @@ export class WebviewBudget {
   /**
    * Cancel a queued request or return the guest's slot to the next visible pane.
    * @param guest - page being detached, disposed or recovered from a failed acquisition.
+   * @param cleanup - outstanding acquisition and lease release, when present.
    */
-  release(guest: Guest): void {
+  release(guest: Guest, cleanup?: Promise<void>): void {
     this.waiting.delete(guest)
     if (!this.live.delete(guest)) return
+    if (cleanup === undefined) {
+      this.wakeNext()
+      return
+    }
+    this.releasing++
+    const finished = (): void => {
+      this.releasing--
+      this.wakeNext()
+    }
+    void cleanup.then(finished, finished)
+  }
+
+  private wakeNext(): void {
     const [next] = this.waiting
     if (next !== undefined) {
       this.waiting.delete(next)

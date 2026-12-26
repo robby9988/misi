@@ -2,11 +2,12 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { DesktopBrowserReservation } from '../src/types.ts'
 import { electronFixture } from './electron-harness.client.ts'
+import { WebviewBudget } from '../src/client/browser/WebviewBudget.ts'
 
 const target = { kind: 'https' as const, url: 'https://example.test/', title: 'Example' }
 const fixtures: ReturnType<typeof electronFixture>[] = []
-function fixture() {
-  const h = electronFixture()
+function fixture(budget?: WebviewBudget) {
+  const h = electronFixture(undefined, budget)
   fixtures.push(h)
   return h
 }
@@ -67,6 +68,29 @@ it('waits for a mounted container and observes native history, titles and new-ta
   expect(h.openRequested).toHaveBeenCalledOnce()
   expect(h.opens.size).toBe(0)
   expect(h.bridge.release).toHaveBeenCalledExactlyOnceWith(h.reservation.lease)
+})
+
+it('keeps the guest slot until an evicted acquisition returns its lease', async () => {
+  const budget = new WebviewBudget(1)
+  const first = fixture(budget)
+  const second = fixture(budget)
+  const pending = Promise.withResolvers<DesktopBrowserReservation>()
+  first.bridge.acquire.mockReturnValueOnce(pending.promise)
+  first.mount()
+  first.frame.loadUrl(target)
+  try {
+    await vi.waitFor(() => { expect(first.bridge.acquire).toHaveBeenCalledOnce() })
+    first.frame.setVisible?.(false)
+    second.mount()
+    second.frame.loadUrl(target)
+    expect(second.workspace).not.toHaveBeenCalled()
+  } finally {
+    pending.resolve(first.reservation)
+  }
+  await second.guest()
+  expect(first.bridge.release).toHaveBeenCalledExactlyOnceWith(first.reservation.lease)
+  expect(first.guests).toHaveLength(0)
+  expect(second.bridge.acquire).toHaveBeenCalledOnce()
 })
 
 it('releases an acquisition that finishes after attachment cancellation', async () => {

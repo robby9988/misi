@@ -875,6 +875,13 @@ Host service backing the generated `ctx.remote.session` namespace.
 resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>
 
 /**
+ * Refresh foreground activity for an already-live Web Agent.
+ * @param sessionId - Session receiving focus, including a passive history view.
+ * @returns the minimum Client interval in milliseconds before the next heartbeat.
+ */
+@Remote touch(sessionId: SessionId): number
+
+/**
  * Read all visible Session rows without resuming an Agent.
  * @param _request - reserved empty list request.
  * @param signal - cancellation for persistence reads and summary generation.

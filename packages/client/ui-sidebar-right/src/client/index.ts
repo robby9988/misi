@@ -244,7 +244,7 @@ export function apply(ctx: ClientContext, config?: SyncedConfig<SidebarRightConf
         children: { 'rightbar.session': { kind: 'single', scope: 'session' } },
         inject: (): RightbarRootInjected => ({
           hooks: { views: views.source },
-          mountView: reference => {
+          mountView: (reference) => {
             const unmount = views.mount(reference)
             // A layout restored during this render can already be collapsed.
             syncViews()

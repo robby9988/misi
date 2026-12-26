@@ -92,10 +92,11 @@ export class PtcWorkerTierController {
    * @returns Whether the active cap stepped up by one tier.
    */
   recordPressure(now: number): boolean {
+    if (this.cap === this.hardMaxWorkers) return false
     const cutoff = now - this.escalationWindowMs
     while (this.pressure.length > 0 && (this.pressure[0] as number) <= cutoff) this.pressure.shift()
     this.pressure.push(now)
-    if (this.cap < this.hardMaxWorkers && this.pressure.length >= this.escalationThreshold) {
+    if (this.pressure.length >= this.escalationThreshold) {
       this.cap += 1
       this.pressure.length = 0
       return true

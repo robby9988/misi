@@ -11,5 +11,6 @@ export interface SidebarRetention {
 
 /** The Client reads these settings once per plugin activation. */
 export interface SidebarRightConfig {
+  /** Hidden view lifetime and background Session limit for the right Sidebar. */
   retention: Volatile<SidebarRetention>
 }

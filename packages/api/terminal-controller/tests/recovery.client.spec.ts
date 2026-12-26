@@ -983,7 +983,7 @@ it('skips dormant unvisited Sessions at startup and releases background holds af
   await vi.advanceTimersByTimeAsync(120_000)
   expect(calls.every(call => call[2]?.aborted === false)).toBe(true)
 
-  // Returning fg-a to foreground cancels its release timer; a second foreground call for fg-a while fg-b is still timed hits clearHoldTimer with an untimed id.
+  // Returning fg-a cancels its release timer; repeating foreground while fg-b stays timed covers clearHoldTimer's untimed branch.
   service.retainTabs([
     { sessionId, tabId: 'fg-a', contentId: 'fg-a', foreground: true },
     { sessionId, tabId: 'fg-b', contentId: 'fg-b', foreground: false },

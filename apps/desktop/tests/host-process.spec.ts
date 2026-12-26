@@ -464,9 +464,8 @@ process.send({ type: 'starting', runId: randomUUID() })
     const { url } = await host.start()
     const spawnArgs = vi.mocked(childProcess.spawn).mock.lastCall?.[1]
     expect(spawnArgs?.slice(0, 2)).toEqual(['--expose-internals', `--max-old-space-size=${String(expectedHeapMb)}`])
-    expect(await (await fetch(url)).json()).toMatchObject({
-      execArgv: expect.arrayContaining(['--expose-internals', `--max-old-space-size=${String(expectedHeapMb)}`]),
-    })
+    const payload = await (await fetch(url)).json() as { execArgv: string[] }
+    expect(payload.execArgv).toEqual(expect.arrayContaining(['--expose-internals', `--max-old-space-size=${String(expectedHeapMb)}`]))
   })
 
   it('honors an explicit hostHeapMb override in spawn argv', async () => {
