@@ -1239,7 +1239,7 @@ describe('coverage tails (branch duals)', () => {
 
       // Subagent mainView retain skips touch completely.
       using sub = b.svc.retain(
-        { kind: 'subagent', parentSessionId: sid('s1'), childSessionId: sid('child') },
+        { parentSessionId: sid('s1'), childSessionId: sid('child'), mode: 'continuable' },
         { source: 'mainView' },
       )
       await sub.ready
