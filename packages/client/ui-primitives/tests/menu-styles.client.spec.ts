@@ -19,6 +19,15 @@ function maxHeights(): string[] {
 }
 
 describe('Menu.module.css', () => {
+  it('keeps anchor insets linear for scroll compensation and tries vertical bounds before clearing alignment', () => {
+    const insets = [...css.matchAll(/(?:top|bottom|left|right):\s*([^;]*anchor\([^;]+);/g)]
+    expect(insets.length).toBeGreaterThan(0)
+    for (const [, value] of insets) expect(value).not.toMatch(/\b(?:min|max|clamp)\(/)
+    expect(css).toMatch(/\.portal \{[^}]*position-try-fallbacks:[^;]*--dsh-menu-window, --dsh-menu-wide-window;/)
+    expect(css).toMatch(/@position-try --dsh-menu-window \{\s*top: var\(--dsh-menu-window-top\);\s*bottom: 12px;/)
+    expect(css).toMatch(/\[data-submenu-layout='side'\] \{[^}]*position-try-fallbacks: --dsh-submenu-left, --dsh-submenu-low, --dsh-submenu-low-left;/)
+  })
+
   it('caps the scrolling list against the dynamic viewport, with a plain-vh fallback', () => {
     // The fallback first: a browser that drops `dvh` keeps the layout-viewport
     // cap, and mobile browser chrome can then only hide the card's far edge.

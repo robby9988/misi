@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import * as yaml from 'js-yaml'
 import { describe, expect, it } from 'vitest'
+import { rustAddonFiles, rustAddons } from './rust-addons.ts'
 
 function evaluateRunsOn(selector: unknown, context: Record<string, unknown>): unknown {
   if (typeof selector !== 'string') throw new TypeError('Runner selector must be a string')
@@ -1690,7 +1691,7 @@ describe('npm release workflows', () => {
     }
   })
 
-  it('requires both Windows native artifacts before either DSH pack can run', () => {
+  it('requires both Windows Job owners and the x64 accelerators before either DSH pack can run', () => {
     for (const file of ['release.yml', 'release-publish.yml']) {
       const workflow = loadWorkflow(`.github/workflows/${file}`)
       const native = workflowJob(workflow, 'native-windows')
@@ -1702,6 +1703,12 @@ describe('npm release workflows', () => {
       const steps = pack.steps.filter(isRecord)
       const buildIndex = steps.findIndex(step => step.name === 'Build')
       const packIndex = steps.findIndex(step => step.name === 'Pack release tarballs')
+      const accelerators = steps.findIndex(step => isRecord(step.with) && step.with.name === 'windows-rust-addons-x64')
+      expect(accelerators).toBeGreaterThan(buildIndex)
+      expect(accelerators).toBeLessThan(packIndex)
+      expect(steps[accelerators]).toMatchObject({
+        uses: 'actions/download-artifact@v8.0.1', with: { path: 'packages' },
+      })
       for (const arch of ['x64', 'arm64']) {
         const index = steps.findIndex(step => isRecord(step.with) && step.with.name === `windows-process-native-${arch}`)
         expect(index).toBeGreaterThan(buildIndex)
@@ -1747,6 +1754,16 @@ describe('npm release workflows', () => {
       name: 'windows-process-native-${{ matrix.arch }}',
       path: 'packages/subprocess/win32-process/native/prebuilds/win32-${{ matrix.arch }}/*',
       'if-no-files-found': 'error',
+    })
+    const rustBuild = steps.findIndex(step => step.run === 'node scripts/build-rust-addons.ts')
+    const rustUpload = steps.findIndex(step => isRecord(step.with) && step.with.name === 'windows-rust-addons-x64')
+    expect(rustBuild).toBeGreaterThan(-1)
+    expect(rustUpload).toBeGreaterThan(rustBuild)
+    expect(steps[rustBuild]?.if).toBe("matrix.arch == 'x64'")
+    const files = rustAddons.flatMap(addon => rustAddonFiles(addon).map(file => `${addon.directory}/${file}`))
+    expect(steps[rustUpload]).toMatchObject({
+      if: "matrix.arch == 'x64'", uses: 'actions/upload-artifact@v7.0.1',
+      with: { path: files.join('\n') + '\n', 'if-no-files-found': 'error' },
     })
     for (const step of steps) expect(step).not.toHaveProperty('continue-on-error', true)
   })

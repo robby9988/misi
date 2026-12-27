@@ -393,8 +393,17 @@
   padding-bottom: 16px;
 }
 
+/* Blockify the focus-aware inline HoverCard wrappers across the full row. */
+.flatList,
+.searchTree,
+.groupSection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+
 .flatList > * + *,
-.searchTree > [role='treeitem'] + [role='treeitem'],
+.searchTree > * + *,
 .groupSection > * + * {
   margin-top: 2px;
 }

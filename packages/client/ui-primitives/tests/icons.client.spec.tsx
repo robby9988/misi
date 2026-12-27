@@ -280,31 +280,77 @@ describe('product icon set', () => {
   })
 })
 
+const markPaths = [primitives.MISI_MS_MARK_M_PATH, primitives.MISI_MS_MARK_S_PATH]
+const mazePaths = [...primitives.MISI_LOGO_INK_PATHS, primitives.MISI_LOGO_BLUE_PATH]
+
+function pathData(container: Element) {
+  return [...container.querySelectorAll('path')].map(path => path.getAttribute('d'))
+}
+
 describe('MisiLogo & FishLogo', () => {
-  it('renders the compact LOD mark at <= 28px and full detail above 28px', () => {
-    const compact = render(<primitives.MisiLogo size={24} />)
-    const compactSvg = compact.container.querySelector('svg')!
-    expect(compactSvg.getAttribute('width')).toBe('24')
-    expect(compactSvg.getAttribute('height')).toBe('24')
-    expect(compactSvg.getAttribute('viewBox')).toBe('0 0 100 100')
-    expect(compact.container.querySelectorAll('path')).toHaveLength(primitives.MISI_LOGO_COMPACT_INK_PATHS.length + 1)
-    expect(compact.container.querySelector('circle')?.getAttribute('fill')).toBe('var(--dsh-brand-mark-spark, #e62e2d)')
-    compact.unmount()
+  it('joins the two colored strokes into one continuous M·S trace', () => {
+    const m = 'M 84 82 V 20 Q 84 16 80 18 L 53 33 Q 50 35 47 33 L 20 18 Q 16 16 16 20 V 78 Q 16 84 22 84'
+    const s = 'H 59 C 71 84 71 67 59 67 H 41 C 29 67 29 50 41 50 H 68'
+    expect(markPaths).toEqual([m, `M 22 84 ${s}`])
+    expect(primitives.MISI_MS_MARK_PATH).toBe(`${m} ${s}`)
+    expect(primitives.MISI_MS_MARK_SPARK).toEqual({ cx: 50, cy: 17, r: 5.8 })
+    expect(primitives.MISI_MS_MARK_STROKE_WIDTH).toBe(6.8)
+  })
 
-    const full = render(<primitives.MisiLogo size={36} />)
-    expect(full.container.querySelectorAll('path')).toHaveLength(primitives.MISI_LOGO_INK_PATHS.length + 1)
-    full.unmount()
+  it('renders the 24px M·S mark with rounded strokes and a centered spark by default', () => {
+    const view = render(<primitives.MisiLogo />)
+    const svg = view.container.querySelector('svg')!
+    expect(svg.getAttribute('width')).toBe('24')
+    expect(svg.getAttribute('height')).toBe('24')
+    expect(svg.getAttribute('viewBox')).toBe('0 0 100 100')
+    expect(svg.getAttribute('aria-hidden')).toBe('true')
+    expect(pathData(svg)).toEqual(markPaths)
+    const strokes = [...svg.querySelectorAll('[stroke]')]
+    expect(strokes.map(stroke => stroke.getAttribute('stroke'))).toEqual([
+      'var(--dsh-brand-mark-ink, currentColor)', 'var(--dsh-brand-mark-path, #002fa7)',
+    ])
+    for (const stroke of strokes) {
+      expect(stroke.getAttribute('stroke-width')).toBe('6.8')
+      expect(stroke.getAttribute('stroke-linecap')).toBe('round')
+      expect(stroke.getAttribute('stroke-linejoin')).toBe('round')
+    }
+    const spark = svg.querySelector('circle')!
+    expect(spark.getAttribute('fill')).toBe('var(--dsh-brand-mark-spark, #e62e2d)')
+    expect(spark.getAttribute('cx')).toBe('50')
+    expect(spark.getAttribute('cy')).toBe('17')
+    expect(spark.getAttribute('r')).toBe('5.8')
+  })
 
-    const mono = render(<primitives.MisiLogo size={24} variant="full" tone="monochrome" />)
-    expect(mono.container.querySelectorAll('path')).toHaveLength(primitives.MISI_LOGO_INK_PATHS.length + 1)
-    expect(mono.container.querySelector('circle')?.getAttribute('fill')).toBe('currentColor')
-    mono.unmount()
+  it('switches from M·S to the full maze at 96px only in auto mode', () => {
+    const view = render(<primitives.MisiLogo size={95.5} />)
+    expect(pathData(view.container)).toEqual(markPaths)
+    view.rerender(<primitives.MisiLogo size={96} variant="auto" />)
+    expect(pathData(view.container)).toEqual(mazePaths)
+    expect(view.container.querySelector('circle')?.getAttribute('r')).toBe('2.8')
+    for (const variant of ['mark', 'compact'] as const) {
+      view.rerender(<primitives.MisiLogo size={128} variant={variant} />)
+      expect(pathData(view.container)).toEqual(markPaths)
+    }
+  })
 
+  it.each(['mark', 'full'] as const)('uses currentColor throughout the monochrome %s artwork', variant => {
+    const view = render(<primitives.MisiLogo size={24} variant={variant} tone="monochrome" />)
+    expect(pathData(view.container)).toEqual(variant === 'mark' ? markPaths : mazePaths)
+    expect(view.container.querySelectorAll('[stroke="currentColor"]')).toHaveLength(2)
+    expect(view.container.querySelector('circle')?.getAttribute('fill')).toBe('currentColor')
+  })
+
+  it('uses automatic sizing through FishLogo and retains its maze geometry exports', () => {
     const alias = render(<primitives.FishLogo />)
     const aliasSvg = alias.container.querySelector('svg')!
     expect(aliasSvg.getAttribute('width')).toBe('24')
     expect(aliasSvg.getAttribute('height')).toBe('24')
     expect(aliasSvg.getAttribute('viewBox')).toBe('0 0 100 100')
+    expect(pathData(aliasSvg)).toEqual(markPaths)
+    alias.rerender(<primitives.FishLogo size={120} />)
+    expect(pathData(alias.container)).toEqual(mazePaths)
+    expect(primitives.FISH_LOGO_VIEWBOX).toBe(primitives.MISI_LOGO_VIEWBOX)
+    expect(primitives.FISH_LOGO_PATH).toBe(primitives.MISI_LOGO_BLUE_PATH)
   })
 })
 
@@ -314,11 +360,13 @@ describe('BrandWordmark', () => {
     const svg = view.container.querySelector('svg')!
     expect(svg.getAttribute('width')).toBe('96')
     expect(svg.getAttribute('viewBox')).toBe('0 0 96 24')
+    expect(pathData(svg)).toEqual([...markPaths, ...primitives.MISI_WORDMARK_PATHS])
     expect(view.container.querySelector('circle')).not.toBeNull()
 
     view.rerender(<primitives.BrandWordmark includeMark={false} />)
     expect(svg.getAttribute('width')).toBe('66')
     expect(svg.getAttribute('viewBox')).toBe('30 0 66 24')
+    expect(pathData(svg)).toEqual(primitives.MISI_WORDMARK_PATHS)
     expect(view.container.querySelector('circle')).toBeNull()
   })
 })

@@ -160,7 +160,7 @@ export class ToolsService extends Service implements ToolRegistry {
     ctx.systemPrompt.tools(({ scope, toolStep }) => {
       const declared = toolStep !== undefined && toolStep.agent === scope
         ? toolStep.declarations
-        : this.getAll(scope)
+        : this.getDeclarations(scope)
       return {
         schemas: declared.map(definition => projectToolSchema(definition, false)),
         knownNames: [...new Set([...declared.map(definition => definition.name), ...this.names(scope).known])],
@@ -390,8 +390,8 @@ export class ToolsService extends Service implements ToolRegistry {
   }
 
   /**
-   * List the entries of the root a scope selects, which its model steps
-   * declare: a native root lists the scope's registrations after shadowing and
+   * List the entries of the root a scope selects, including tools awaiting
+   * declaration. A native root lists the scope's registrations after shadowing and
    * restrictions, a PTC root only its program entry.
    * @param scope - the viewing scope (the agent); omitted reads the root the unscoped context selects.
    * @returns the root's entries.
@@ -401,6 +401,18 @@ export class ToolsService extends Service implements ToolRegistry {
    */
   getAll(scope?: ScopeKey): readonly ToolDefinition[] {
     return this.callRoot(() => resolveToolList(this.selectRoot(scope).getAll(scope)))
+  }
+
+  /**
+   * List the exact definitions a model step can declare after applying the root's loading policy.
+   * @param scope - viewing Agent or preset. Unscoped inventory includes all entries.
+   * @returns the selected entries in registration order.
+   */
+  getDeclarations(scope?: ScopeKey): readonly ToolDefinition[] {
+    return this.callRoot(() => {
+      const root = this.selectRoot(scope)
+      return resolveToolList(scope !== undefined && root.getDeclarations ? root.getDeclarations(scope) : root.getAll(scope))
+    })
   }
 
   /**

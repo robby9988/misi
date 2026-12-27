@@ -124,8 +124,12 @@ export function utcDay(timeMs: number): string {
   return new Date(timeMs).toISOString().slice(0, 10)
 }
 
-/** The usage one durable Assistant settlement reports for its attempt, if any. */
-function usageOf(event: SettlementEvent): TokenUsage | undefined {
+/**
+ * Read the final usage sample for one durable Assistant settlement.
+ * @param event - message or log-only attempt.
+ * @returns the settled usage or the final streamed sample, if available.
+ */
+export function usageOf(event: SettlementEvent): TokenUsage | undefined {
   const settled = event.type === 'assistant/message' ? event.data.usage : undefined
   return settled ?? lastAssistantStreamChunk(event.data.stream, 'usage')?.usage
 }

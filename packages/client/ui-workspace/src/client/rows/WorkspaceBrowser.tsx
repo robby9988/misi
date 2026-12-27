@@ -850,18 +850,21 @@ function SearchResults({
     [list, workspaces, query, archivedSessionIds, archivedFilter, statuses, currentRemote, resultLimit, index],
   )
   const pending = currentRemote.status === 'loading'
+  const now = Date.now()
   const currentId = panelActive
     ? undefined
     : currentRowSessionId(list)
 
   return (
-    <div className={clsx(css.treeBody, css.wide)}>
+    <HoverCardGroup className={clsx(css.treeBody, css.wide)}>
       <div className={css.list}>
         <div className={css.searchTree} role="tree" aria-label={t('search.results.aria')}>
           {results.items.map(result => (
             <SearchResultItem
               key={result.id}
               result={result}
+              updatedAt={list.byId[result.id]!.updatedAt}
+              now={now}
               currentId={currentId}
               onOpen={open}
               onUnarchive={onUnarchive}
@@ -894,7 +897,7 @@ function SearchResults({
           </div>
         )}
       </div>
-    </div>
+    </HoverCardGroup>
   )
 }
 

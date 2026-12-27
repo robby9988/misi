@@ -362,15 +362,15 @@ describe('the shipped Web composition', () => {
       // Plan, Office, and Team tools are absent until their providers add them for this Agent;
       // the Web tools are added when its creation finds the route ready.
       expect((await toolNames(ctx, handle.agent)).filter(name => name !== 'glob' && name !== 'grep')).toEqual([
-        'apply_patch', 'ask_user_question', 'bash', 'cordis_inspect', 'create_goal', 'edit',
+        'apply_patch', 'ask_user_question', process.platform === 'win32' ? 'pwsh' : 'bash', 'cordis_inspect', 'create_goal', 'edit',
         'get_goal', 'history_read', 'history_search', 'job_kill', 'job_list', 'job_output',
         'list_agents', 'list_subagent_models', 'memory_delete', 'memory_read', 'memory_search',
-        'memory_write', 'plugin_manager', 'present', 'read', 'read_image',
+        'memory_write', 'plugin_manager', 'present', 'read', 'read_image', 'render_ui',
         'schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view',
         'send_message', 'skill',
-        'subagent', 'subagent_fork', 'todo_write', 'update_goal', 'wait_agent', 'web_fetch', 'web_search',
+        'subagent', 'subagent_fork', 'todo_write', 'update_goal', 'update_ui', 'wait_agent', 'web_fetch', 'web_search',
         'workflow', 'write',
-      ])
+      ].sort())
       const searched = await executeToolFixture(ctx, {
         agent: handle.agent, callId: brandString<ToolCallId>('standard-search'), name: 'web_search',
         arguments: { queries: ['preset composition'] }, signal: new AbortController().signal,
@@ -382,6 +382,7 @@ describe('the shipped Web composition', () => {
       })
       expect(ctx.commands.find(handle.agent, 'goal')).toBeDefined()
       const assembly = await ctx.systemPrompt.assemble({ scope: handle.agent, agent: handle.agent })
+      expect(assembly.tools.some(tool => tool.name === 'load_tools')).toBe(false)
       expect(assembly.sections.find(section => section.name === 'deployment:persona-prefix')?.text.trimEnd()).toBe(CODING_PERSONA)
       expect(assembly.sections.find(section => section.name === 'harness:identity')?.text)
         .toBe('You are an AI agent powered by DeepSeek Harness.')
@@ -834,13 +835,17 @@ describe('the shipped Web composition', () => {
     try {
       // The host (global) view carries the deployment-level providers alone:
       // local discovery moved behind the presets with `skill-filesystem`.
-      expect((await ctx.skills.list({ cwd: proj })).map(skill => skill.name)).toEqual(['office'])
+      const bundled = [
+        ...process.platform === 'win32' ? ['diagnose-windows-sandbox-acl'] : [],
+        'office',
+        'pathfinder',
+      ]
+      expect((await ctx.skills.list({ cwd: proj })).map(skill => skill.name)).toEqual(bundled)
 
       // The standard agent's view merges the global layer with its preset's
       // own local discovery over the session cwd.
       const scoped = (await ctx.skills.list({ cwd: proj, scope: handle.agent })).map(skill => skill.name)
-      expect(scoped).toContain('office')
-      expect(scoped).toContain('project-proof')
+      expect(scoped).toEqual(expect.arrayContaining([...bundled, 'project-proof']))
 
       // The preset's own loader tool resolves the global-layer skill.
       const loaded = await executeToolFixture(ctx, {

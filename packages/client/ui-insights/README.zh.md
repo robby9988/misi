@@ -54,6 +54,7 @@ kind: "package-reference"
 | `src/client/InsightsView.tsx` | 统一会话视图，在「上下文」「性能」「舰队」间切换并消费一次性的 `insights-tab` 跳转请求 |
 | `src/client/ContextAction.tsx` | `conversation.context.actions` 按钮，关闭弹层并打开 `洞察 -> 上下文` |
 | `src/client/context/ContextSubView.tsx` | 压力占用仪表、启发式组成环图、最大条目轨迹跳转、系统提示词与工具折叠列表、压缩记录与扩展指标 |
+| `src/client/context/RequestInputs.tsx` | 所选模型请求的输入来源、日志版本与估算用量 |
 | `src/client/fleet/FleetSubView.tsx` | 父子智能体树，展示活跃状态、令牌总量、缓存命中率、估算成本与会话跳转 |
 | `src/client/dashboard/UsageDashboardPage.tsx` | 跨会话 KPI 卡片、时间/工作区/模型筛选器、模型/工作区/会话拆分表，以及定价目录页签切换 |
 | `src/client/dashboard/ActivityHeatmap.tsx` | 纯 SVG 52 周 UTC 活跃热力图，支持鼠标与键盘下钻查看当日会话 |
@@ -65,7 +66,9 @@ kind: "package-reference"
 | `src/client/performance/*` | 事件定义、折叠、聚合、压缩行、合计、格式化、偏好持久化、快照 builder 与 `StatsView` 表格 |
 | `src/client/locales.ts` | 全部可见文案，覆盖 8 种 shipped 语言（`zh`、`en`、`ja`、`es`、`fr`、`de`、`ru`、`pt`） |
 
-「上下文」子视图调用 `remote.insights.inspectContext`，不发送任何模型请求。「舰队」子视图调用 `remote.insights.getFleet`，并通过 `uiWorkspace.openSession` 打开父子或兄弟会话。当宿主未提供 Remote 服务或返回 `insights/unavailable`、`insights/sqlite-disabled` 时，两者都会降级为明确的不可用提示。
+输入 `/context` 或在输入框的用量弹层中选择「深度透视上下文」。在「请求输入」中用「上一次」「下一次」「最新」切换已记录的请求，包括同一步的重试。展开条目可查看来源、角色、日志序号、写入时间和内容类型。清单中的估算用量对应所选请求，上方的占用仪表反映当前会话。 展开「工具」可查看每项声明的加载方式和估算 token、待加载名称，以及声明总量相对上次请求的变化。
+
+「上下文」调用 `remote.insights.inspectContext`，不发送模型请求。「舰队」调用 `remote.insights.getFleet`，并通过 `uiWorkspace.openSession` 打开父子或兄弟会话。当宿主未提供 Remote 服务或返回 `insights/unavailable`、`insights/sqlite-disabled` 时，两者都会显示不可用提示。
 
 全局「用量洞察」仪表盘调用 `remote.insights.getOverview`、`remote.insights.getDaySessions` 与 `remote.insights.listPricingCatalog`。仅当 `useRemoteAccess('settings/update')` 通过且存在 `remote.settings` 时开放定价编辑；保存时会写入完整覆盖列表（优先级：用户覆盖 > 官方核实 > 目录回退），并立即重新计算概览成本。点击会话行会收起当前主面板、打开该会话并切换到 `洞察 -> 上下文`。
 

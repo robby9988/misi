@@ -17,6 +17,7 @@ import { createRelayAuthority } from './relay-authority.ts'
 import { createOwnerShareOperations } from './owner-share-operations.ts'
 import { registerOwnerHttpRoutes } from './owner-http-routes.ts'
 import { createTunnelSupervision } from './tunnel-supervision.ts'
+import type { TunnelWorker } from './tunnel-worker.ts'
 import { claimOwnerHost, OwnerHostClaimHeldError, type OwnerHostClaim } from './owner-host-claim.ts'
 import { activateSession, createSourceAccess, type SourceAccess } from './source-access.ts'
 import { LiveshareShares } from './share-remote.ts'
@@ -24,12 +25,13 @@ import type { OwnerRelayState } from '../share-api-types.ts'
 import type { OwnerShare } from './owner-types.ts'
 import {
   createViewerReadService,
+  type ViewerReadDeps,
   type ViewerReadGateway,
   type ViewerReadService,
 } from './viewer-read.ts'
 import { createViewerAccessPolicy, readerWriteRefusal, type ViewerAccessFacts } from './viewer-access-policy.ts'
 import { bundleTitlesOf, type BundleTitleEntry, type BundleTitleSource } from './bundle-titles.ts'
-import { createRelayTransport, processRelayEnvironment } from './relay-fetch.ts'
+import { createRelayTransport, processRelayEnvironment, type RelayEnvironment } from './relay-fetch.ts'
 import { readPluginMetadata, shareableViewerCatalog } from './shareable-catalog.ts'
 import { shareViewerOf } from './viewer-principal.ts'
 import { loadOwnerCredential } from './owner-credential-file.ts'
@@ -129,6 +131,23 @@ export function publishedShareState(share: OwnerShare): ForkShareState {
  * @returns Async disposer that stops the tunnel worker and releases share access.
  */
 export async function apply(ctx: Context, config: Config): Promise<() => Promise<void>> {
+  return await mountShareHost(ctx, config)
+}
+
+/**
+ * Mount the owner with a single, lazily started gateway supervisor.
+ * @param ctx Host context with the same services as the bundle entry.
+ * @param config Owner state and access settings.
+ * @param gatewayWorker Optional unstarted transport owned exclusively by this Host until disposal.
+ * @returns Disposer that stops the selected gateway and releases the owner claim.
+ */
+export async function mountShareHost(
+  ctx: Context, config: Config,
+  gatewayWorker?: TunnelWorker & {
+    checkRelayEnvironment?(environment: RelayEnvironment): void
+    batchWindow?: ViewerReadDeps['batchWindow']
+  },
+): Promise<() => Promise<void>> {
   // Configuration failures reject rather than throw, so every caller awaits one failure mode.
   await Promise.resolve()
   /** The launcher fills this slot before the share host mounts; compositions may omit it. */
@@ -136,12 +155,14 @@ export async function apply(ctx: Context, config: Config): Promise<() => Promise
     get(name: string): { readonly value: string } | undefined
   } | undefined
   /* v8 ignore start -- the slot is optional in composition fixtures; the adapter itself is unit-tested. */
-  const relayTransport = createRelayTransport(relayEnvironment === undefined
+  const lookup: RelayEnvironment = relayEnvironment === undefined
     ? processRelayEnvironment
     : (name) => {
       const entry = relayEnvironment.get(name)
       return entry === undefined ? undefined : { value: entry.value }
-    })
+    }
+  gatewayWorker?.checkRelayEnvironment?.(lookup)
+  const relayTransport = createRelayTransport(lookup)
   /* v8 ignore stop */
   const connection = ctx.connection
   // Optional service: read through ctx.get so profiles without the api gateway still load. The
@@ -223,6 +244,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => Promise
   })
   const tunnel = createTunnelSupervision({
     ctx,
+    gatewayWorker,
     relayFetch: relayTransport.fetch,
     ownerShares,
     pendingRemovals,
@@ -385,6 +407,7 @@ export async function apply(ctx: Context, config: Config): Promise<() => Promise
 
   const viewerRead: ViewerReadService = createViewerReadService({
     connection,
+    ...(gatewayWorker?.batchWindow === undefined ? {} : { batchWindow: gatewayWorker.batchWindow.bind(gatewayWorker) }),
     ...(gateway === undefined ? {} : { gateway }),
     sharedSessionIds: shareId => ownerShares.get(shareId)?.sessionIds,
     forks,

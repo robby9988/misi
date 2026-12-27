@@ -21,7 +21,7 @@ import {
   runPersistenceContract, meta, oneTurnLog, releasedV1OneTurnLog,
 } from '../../session-persistence/tests/contract.ts'
 import { runLiveWritePathContract } from '../../session-persistence/tests/live-write-contract.ts'
-import { LIVE_WRITE_BATCH_MAX_DELAY_MS, type JsonlSessionHandle, type JsonlHandleStorage } from '../src/storage.ts'
+import { LIVE_WRITE_BATCH_MAX_DELAY_MS, JsonlSessionHandle, type JsonlHandleStorage, type StorageHandleState } from '../src/storage.ts'
 import { JsonlGenerationSourceChangedError } from '../src/generation.ts'
 import SessionStore from '@deepseek-ai/dsh-session'
 
@@ -1492,6 +1492,49 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     const read = await reader.read()
     expect(read).toEqual({ eventState: 'shared-frozen', events: [] })
     await reader.close()
+  })
+
+  it('releases the restored prefix and recovered tail when a writer closes without appending', async () => {
+    const header = meta('retired-writer')
+    const events = oneTurnLog()
+    const state: StorageHandleState = {
+      cursor: events.length, materialized: true, inheritedEventCount: SessionLogOffset(0),
+      primed: { eventState: 'detached', events }, recoveredTail: events.slice(-1),
+    }
+    const storage = ctx.sessionPersistence as SessionPersistence & JsonlHandleStorage
+    const writer = new JsonlSessionHandle(storage, header.id, header, 'write', state)
+    const read = await writer.read()
+    const closing = writer.close()
+    expect(writer.close()).toBe(closing)
+    await closing
+    expect(state.primed).toBeUndefined()
+    expect(state.recoveredTail).toBeUndefined()
+    expect(read.events).toEqual(oneTurnLog())
+    expect(writer.inheritedEventCount).toBe(0)
+    await expect(writer.read()).rejects.toMatchObject({ name: 'SessionHandleClosedError' })
+  })
+
+  it('finishes a read admitted before close even if the current path resolves afterward', async () => {
+    const header = meta('closing-reader')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    const reader = await ctx.sessionPersistence.open(header.id, 'read')
+    const storage = ctx.sessionPersistence as SessionPersistence & JsonlHandleStorage
+    const gate = Promise.withResolvers<undefined>()
+    const resolveLog = storage.resolveCurrentLog.bind(storage)
+    const lookup = vi.spyOn(storage, 'resolveCurrentLog').mockImplementationOnce(async (...args) => {
+      await gate.promise
+      return resolveLog(...args)
+    })
+    const pending = reader.read(1, 2)
+    try {
+      expect(lookup).toHaveBeenCalledOnce()
+      await reader.close()
+      await expect(reader.read()).rejects.toMatchObject({ name: 'SessionHandleClosedError' })
+    } finally {
+      gate.resolve(undefined)
+      lookup.mockRestore()
+    }
+    await expect(pending).resolves.toMatchObject({ events: oneTurnLog().slice(1, 3) })
   })
 
   it('close drains a routed event that arrives while it waits for an in-flight append', async () => {

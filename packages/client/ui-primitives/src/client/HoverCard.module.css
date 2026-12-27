@@ -138,6 +138,12 @@
   width: max-content;
 }
 
+@media (forced-colors: active) {
+  .card {
+    border: 1px solid CanvasText;
+  }
+}
+
 .portal {
   display: contents;
 }

@@ -60,6 +60,8 @@
     "test:coverage": "pnpm run build:native-system && pnpm run build:native-windows && vitest run --coverage",
     "build:native-system": "node --import tsx/esm native/system/scripts/build.ts --host-addon-only",
     "build:native-windows": "node packages/subprocess/win32-process/scripts/build-native.mjs",
+    "build:native-rust": "node scripts/build-rust-addons.ts",
+    "verify:native-rust": "node scripts/build-rust-addons.ts --check",
     "test:coverage:partitioned": "tsx scripts/run-coverage-partitions.ts",
     "test:coverage:merge-shards": "tsx scripts/merge-coverage-shards.ts",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",

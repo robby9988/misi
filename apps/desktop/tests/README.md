@@ -8,6 +8,10 @@ The retained tests cover startup and recovery, normal Host shutdown, account/API
 
 Run focused tests for the changed behavior, then verify a real Windows x64 standalone installation when installer or native UI behavior changes. Automated results do not establish native rendering or retained-data acceptance.
 
+On Windows, pass the prepared `window-frame.dll` to [smoke-windows.ps1](../scripts/smoke-windows.ps1) with `-FrameLibrary` to exercise native extraction, directory replacement and failure reports. The check uses Node to generate NSIS strings from the installer translations in a private test directory.
+
+The packaged Host check uses an isolated profile and the ready message to connect to the loopback server. It disables printing the login URL and opening a browser.
+
 <a id="verification-diagnostics"></a>
 
 ## Fault-report verification

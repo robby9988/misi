@@ -47,6 +47,12 @@
   animation: modalDialogEnter var(--dsh-motion-normal) var(--dsh-ease-out);
 }
 
+@media (forced-colors: active) {
+  .dialog {
+    border: 1px solid CanvasText;
+  }
+}
+
 @keyframes modalMaskEnter {
   from { opacity: 0; }
   to { opacity: 1; }

@@ -275,16 +275,19 @@
   overflow: visible;
 }
 
-/* Brand group (figma I133:7632): the full wordmark rides the text ink
-   (figma flows: the main-screen instance is black; blue is brand
-   emphasis only). A button only in behavior (New Session shortcut): the
-   pointer cursor is the sole affordance — no hover chrome on the mark. */
+/* The brand shortcut covers the row except for independent copy buttons. */
 .brand {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: inline-flex;
   align-items: center;
   overflow: hidden;
+}
+
+.brandShortcut {
+  position: absolute;
+  inset: 0;
   padding: 0;
   border: none;
   background: transparent;
@@ -292,15 +295,16 @@
   cursor: pointer;
 }
 
-/* On macOS the brand is a window-drag surface, not a New Session button;
-   a pointer cursor would promise a click that drags the window instead. */
-:global([data-platform='darwin']) .brand {
-  cursor: default;
+.brandShortcut:focus-visible,
+.copyVersion:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
 }
 
 /* Mark and name are independent slots; the shell owns their shared baseline,
    spacing, and height so either occupant can vary in width. */
 .brandIdentity {
+  pointer-events: none;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -325,7 +329,7 @@
   min-width: 0;
   height: 24px;
   font-size: 18px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 24px;
   letter-spacing: 0.04em;
 }
@@ -337,7 +341,7 @@
 }
 
 .localBuildBrand {
-  flex: none;
+  min-width: 0;
   display: inline-flex;
   flex-direction: column;
   align-items: flex-start;
@@ -350,12 +354,23 @@
 /* Local-build fallbacks copy the version, also on macOS, where the
    surrounding brand is a window-drag surface. */
 .copyVersion {
+  position: relative;
+  pointer-events: auto;
   display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-xs);
+  background: transparent;
+  font: inherit;
+  color: inherit;
   cursor: pointer;
   -webkit-app-region: no-drag;
 }
 
 .localBuildTitle {
+  max-width: 100%;
+  overflow: hidden;
   font-size: 12px;
   line-height: 13px;
   letter-spacing: 0;
@@ -436,17 +451,13 @@
 }
 
 .buildVersion {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 10px;
-  padding: 0 3px;
-  border-radius: 2px;
-  color: var(--dsw-alias-label-primary-inverted);
-  background: var(--dsw-alias-label-primary);
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary);
   font-family: var(--ds-font-family-code);
-  font-size: 6px;
-  font-weight: 500;
+  font-size: 10px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
   line-height: 10px;
   white-space: nowrap;
 }
@@ -823,10 +834,18 @@
   grid-column: 2;
   grid-row: 2;
   flex: none;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 2px;
   margin-bottom: 8px;
+}
+
+.panelEntry {
+  grid-column: 1 / -1;
+}
+
+.panelEntry:has(+ .moreAnchor) {
+  grid-column: 1;
 }
 
 /* Panel entries use a 3px paint inset, the New Session bar's 12px radius,
@@ -863,10 +882,16 @@
   outline-offset: -2px;
 }
 
-/* The More launcher keeps the panel rows' geometry inside the menu's anchor wrapper. */
 .moreAnchor {
   display: flex;
-  flex-direction: column;
+  justify-self: end;
+}
+
+.moreAnchor .panelRow {
+  justify-content: center;
+  padding: 0;
+  width: 36px;
+  height: 32px;
 }
 
 .panelRow[aria-expanded='true'] {
@@ -893,6 +918,8 @@
 }
 
 .collapsed .panelList {
+  display: flex;
+  flex-direction: column;
   gap: 12px;
   margin-bottom: 12px;
 }

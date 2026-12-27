@@ -86,7 +86,7 @@ if (operation?.kind === 'update') {
 
 [解析器](src/parse.ts) 构建语法记录，不依赖 Session 或提供方。[文本更新器](src/apply.ts) 先在原文本中定位每个 hunk，再构建完整结果。[类型](src/types.ts) 携带语法位置与匹配失败；[文件系统参考](../../../docs/subsystems/filesystem.zh.md#patch-syntax-records) 维护公开类型定义。
 
-在具备 Rust 工具链的源码工作区中，`pnpm --filter @deepseek-ai/dsh-fs-patch build:native` 为当前平台构建可选加速器。启动新的 Node 进程即可加载它。二进制缺失或不兼容、`FAST_ANYTHING_DISABLE` 非空或输入包含未配对的 UTF-16 代理项时，调用会走 JS 路径。清空该变量会重新启用已加载的加速器。
+npm 包和 Desktop 随附 Windows x64 加速器。在源码工作区运行 `pnpm --filter @deepseek-ai/dsh-fs-patch build:native` 可为当前平台构建加速器。启动新的 Node 进程即可加载它。二进制缺失或不兼容、`FAST_ANYTHING_DISABLE` 非空或输入包含未配对的 UTF-16 代理项时，调用会走 JS 路径。清空该变量会重新启用已加载的加速器。
 
 [Rust 行对比实现](native/src/diff.rs) 通过 `tryDiffHunks` 返回各个差异块两侧带上下文的文本。它在匹配时保留行尾，合并上下文相接的区间，并从两侧的展示文本中各移除一个末尾 LF。需要由 JS 执行对比时，该函数返回 `undefined`，包括旧版扩展仅支持 `applyHunks` 的情况。
 

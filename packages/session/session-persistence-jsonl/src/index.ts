@@ -45,6 +45,7 @@ import {
 import {
   compressZstdFrame, createZstdFrameDecoder, decompressZstdFrame, decompressZstdPrefix, scanZstdFrames,
 } from './zstd.ts'
+import { CurrentFrameReader } from './zstd-batch.ts'
 import { ensureDurableDirectoryWin32, publishNewFileWin32 } from './win32.ts'
 import { verifyCurrentGenerationInWorker } from './migration-verifier.ts'
 import { prepareCatalogFacts } from './catalog-migration.ts'
@@ -331,6 +332,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
    * Queued tasks of a cancelled listing run and reject at their signal check.
    */
   private readonly listLimit: LimitFunction
+  private readonly frameReader = new CurrentFrameReader()
   private rootEncodingCheck: Promise<void> | undefined
   private readonly generationFormat: Omit<JsonlGenerationFormatAdapter, 'createRestore'>
   /**
@@ -1081,7 +1083,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     const decoder = createZstdFrameDecoder()
     let yieldDeadline = performance.now() + ZSTD_DECODE_YIELD_INTERVAL_MS
     try {
-      const decodedFrames = decoder.decode(buffer, frames)
+      const decodedFrames = this.frameReader.decode(buffer, frames, decoder)
       signal?.throwIfAborted()
       const headerFrame = decodedFrames.next()
       signal?.throwIfAborted()

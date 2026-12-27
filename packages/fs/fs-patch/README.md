@@ -86,7 +86,7 @@ The intentional differences from Codex are ownership and result reporting: the D
 
 The [parser](src/parse.ts) builds syntax records without a Session or provider dependency. The [text updater](src/apply.ts) locates every hunk against the original text before constructing a complete result. The [types](src/types.ts) carry syntax locations and match failures; the [filesystem reference](../../../docs/subsystems/filesystem.md#patch-syntax-records) owns the public type definitions.
 
-In a source checkout with a Rust toolchain, `pnpm --filter @deepseek-ai/dsh-fs-patch build:native` builds the optional accelerator for the current platform. Start a new Node process to load it. Missing or incompatible binaries, a nonempty `FAST_ANYTHING_DISABLE`, and inputs with unpaired UTF-16 surrogates select the JS path. Clearing the variable re-enables a loaded accelerator.
+The npm package and Desktop include the Windows x64 accelerator. In a source checkout, `pnpm --filter @deepseek-ai/dsh-fs-patch build:native` builds it for the current platform. Start a new Node process to load it. Missing or incompatible binaries, a nonempty `FAST_ANYTHING_DISABLE`, and inputs with unpaired UTF-16 surrogates select the JS path. Clearing the variable re-enables a loaded accelerator.
 
 The [Rust line comparison](native/src/diff.rs) returns both sides of each contextual hunk through `tryDiffHunks`. It keeps line endings during matching, merges touching context ranges and omits one final LF from each displayed side. The function returns `undefined` when JS must handle comparison, including with an older addon that only supports `applyHunks`.
 

@@ -400,7 +400,7 @@ Host service backing the generated `ctx.remote.insights` namespace. The namespac
 /**
  * Inspect the current context of one session.
  * @param sessionId - the live or persisted session to inspect.
- * @param options - the largest-items limit; omitted applies the service default.
+ * @param options - the largest-items limit and settlement sequence, defaulting to the latest request.
  * @param signal - caller lifetime; an aborted call returns no inspection.
  * @returns the inspection with every contributor's sections appended.
  * @throws RemoteError when the id or options are invalid, the session is unknown, no provider is active, or the call aborts.
@@ -457,9 +457,9 @@ async getDaySessions(request: InsightsDaySessionsRequest): Promise<InsightsDaySe
 /**
  * Inspect the context of one session.
  * @param sessionId - the live or persisted session to inspect.
- * @param options - the largest-items limit.
+ * @param options - the largest-items limit and optional assistant settlement sequence.
  * @returns the inspection with every contributor's sections appended.
- * @throws {InsightsError} `INSIGHTS_SESSION_NOT_FOUND` when the session is not in the logical corpus.
+ * @throws {InsightsError} `INSIGHTS_SESSION_NOT_FOUND` for a missing session or `INSIGHTS_INVALID_REQUEST` for an unknown settlement.
  */
 async inspectContext(sessionId: SessionId, options?: InspectContextOptions): Promise<ContextInspectionResult>
 
@@ -629,7 +629,7 @@ async traceEvent(request: SessionEventTraceRequest, signal?: AbortSignal): Promi
  * Read one full event plus a bounded raw-log context window.
  * @param request - target session/seq and context sizes.
  * @param signal - optional cancellation for persisted source resolution.
- * @returns cloned target and neighboring events.
+ * @returns one detached copy of each event in the window, with the target also referenced by `target`.
  */
 async readEvent(request: SessionEventReadRequest, signal?: AbortSignal): Promise<SessionEventWindow>
 ```

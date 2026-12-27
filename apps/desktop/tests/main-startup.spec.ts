@@ -625,18 +625,21 @@ describe('desktop main startup', () => {
     expect(harness.hosts).toHaveLength(0)
   })
 
-  it.each([[false, '#f9fafb'], [true, '#1b1b1c']] as const)('paints the Windows workspace in its startup palette (dark=%s)', async (dark, color) => {
+  it.each([[false, '#f1ede4', '#14161a'], [true, '#0d0e11', '#eceef2']] as const)('paints the Windows workspace in its startup palette (dark=%s)', async (dark, color, symbolColor) => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
     harness.nativeTheme.shouldUseDarkColors = dark
     await import('../src/main.ts')
     await harness.preparing.promise
-    expect(harness.windows[0]!.options).toMatchObject({ backgroundColor: color })
+    expect(harness.windows[0]!.options).toMatchObject({
+      backgroundColor: color,
+      titleBarOverlay: { color, symbolColor },
+    })
   })
 
   describe.each(['win32', 'darwin'] as const)('Host theme on %s', (platform) => {
     it.each([
-      ['light', true, '#f9fafb'], ['dark', false, '#1b1b1c'],
-      ['system', true, '#1b1b1c'], ['system', false, '#f9fafb'],
+      ['light', true, '#f1ede4'], ['dark', false, '#0d0e11'],
+      ['system', true, '#0d0e11'], ['system', false, '#f1ede4'],
     ] as const)('applies %s with system dark=%s before revealing the workspace', async (source, systemDark, color) => {
       vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
       harness.nativeTheme.systemDark = systemDark
@@ -667,7 +670,7 @@ describe('desktop main startup', () => {
     for (const dark of [true, false]) {
       harness.nativeTheme.systemDark = dark
       harness.nativeTheme.emit('updated')
-      expect(window.setBackgroundColor).toHaveBeenLastCalledWith(dark ? '#1b1b1c' : '#f9fafb')
+      expect(window.setBackgroundColor).toHaveBeenLastCalledWith(dark ? '#0d0e11' : '#f1ede4')
     }
     window.emit('closed')
     expect(harness.nativeTheme.listenerCount('updated')).toBe(0)
@@ -743,7 +746,7 @@ describe('desktop main startup', () => {
     window.minimized = true
     window.emit('minimize')
     expect(window.setVibrancy).toHaveBeenLastCalledWith(null)
-    expect(window.setBackgroundColor).toHaveBeenLastCalledWith('#f9fafb')
+    expect(window.setBackgroundColor).toHaveBeenLastCalledWith('#f1ede4')
     // Restoring re-requests the material and returns to the transparent base.
     window.minimized = false
     window.emit('restore')
@@ -754,7 +757,7 @@ describe('desktop main startup', () => {
     window.visible = false
     window.emit('hide')
     expect(window.setVibrancy).toHaveBeenLastCalledWith(null)
-    expect(window.setBackgroundColor).toHaveBeenLastCalledWith('#1b1b1c')
+    expect(window.setBackgroundColor).toHaveBeenLastCalledWith('#0d0e11')
     window.visible = true
     window.emit('show')
     expect(window.setBackgroundColor).toHaveBeenLastCalledWith('#00000000')

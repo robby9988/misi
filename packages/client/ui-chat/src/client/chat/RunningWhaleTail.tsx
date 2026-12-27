@@ -1,17 +1,17 @@
-/** Inline Misi pulsing Brain-Leaf-Maze vein indicator for the running Chat status. */
+/** Inline Misi M·S indicator for the running Chat status. */
 import {
-  MISI_LOGO_COMPACT_BLUE_PATH,
-  MISI_LOGO_COMPACT_INK_PATHS,
-  MISI_LOGO_COMPACT_RED_DOT,
   MISI_LOGO_VIEWBOX,
+  MISI_MS_MARK_M_PATH,
+  MISI_MS_MARK_PATH,
+  MISI_MS_MARK_S_PATH,
+  MISI_MS_MARK_SPARK,
+  MISI_MS_MARK_STROKE_WIDTH,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './ChatView.module.css'
 
 /**
- * Render the decorative running Misi vein indicator; CSS owns the Klein Blue
- * flow and Mecha Red exit pulse, collapsing cleanly under reduced motion and
- * forced-colors modes.
- * @returns inline SVG indicator with zero inline styles or SMIL elements.
+ * Render the running mark with a continuous trace over its two resting strokes.
+ * @returns a decorative SVG that stays static in reduced-motion and forced-colors modes.
  */
 export function RunningWhaleTail() {
   return (
@@ -22,29 +22,16 @@ export function RunningWhaleTail() {
         height="100%"
         viewBox={`0 0 ${MISI_LOGO_VIEWBOX.width} ${MISI_LOGO_VIEWBOX.height}`}
         fill="none"
+        strokeWidth={MISI_MS_MARK_STROKE_WIDTH}
+        strokeLinecap="round"
+        strokeLinejoin="round"
       >
-        <g className={css.runningVeins} strokeLinecap="round" strokeLinejoin="round">
-          {MISI_LOGO_COMPACT_INK_PATHS.map((d, index) => <path key={index} d={d} />)}
+        <g className={css.runningPathBase}>
+          <path d={MISI_MS_MARK_M_PATH} stroke="var(--dsh-brand-mark-ink, currentColor)" />
+          <path d={MISI_MS_MARK_S_PATH} stroke="var(--dsh-brand-mark-path, currentColor)" />
         </g>
-        <path
-          className={css.runningPathBase}
-          d={MISI_LOGO_COMPACT_BLUE_PATH}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <path
-          className={css.runningPathPulse}
-          d={MISI_LOGO_COMPACT_BLUE_PATH}
-          pathLength={100}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle
-          className={css.runningSpark}
-          cx={MISI_LOGO_COMPACT_RED_DOT.cx}
-          cy={MISI_LOGO_COMPACT_RED_DOT.cy}
-          r={MISI_LOGO_COMPACT_RED_DOT.r}
-        />
+        <path className={css.runningPathPulse} d={MISI_MS_MARK_PATH} pathLength={100} />
+        <circle className={css.runningSpark} {...MISI_MS_MARK_SPARK} />
       </svg>
     </span>
   )

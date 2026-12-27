@@ -8,6 +8,10 @@
 
 运行受改动影响的专项测试。修改安装器或原生界面时，另行验证真实 Windows x64 独立安装。自动测试结果不能证明原生渲染或历史数据保留已验收。
 
+在 Windows 上，用 `-FrameLibrary` 将准备好的 `window-frame.dll` 传给 [smoke-windows.ps1](../scripts/smoke-windows.ps1)，可验证原生解压、目录替换和故障报告。该检查使用 Node 从安装器译文生成 NSIS 字符串文件，保存在独立的测试目录中。
+
+打包后的 Host 检查使用独立 profile，收到就绪消息后连接本机回环服务。该 profile 关闭了登录地址打印和自动打开浏览器的功能。
+
 <a id="verification-diagnostics"></a>
 
 ## 故障报告验证

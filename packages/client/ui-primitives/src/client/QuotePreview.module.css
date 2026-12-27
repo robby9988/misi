@@ -99,6 +99,13 @@
   cursor: pointer;
 }
 
+@media (pointer: coarse) {
+  .remove {
+    width: 32px;
+    height: 32px;
+  }
+}
+
 .quoteMark,
 .closeMark {
   grid-area: 1 / 1;

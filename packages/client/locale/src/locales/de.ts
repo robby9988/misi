@@ -35,6 +35,8 @@ export const de = {
   'expand': 'Ausklappen',
   'back': 'Zurück',
   'brand.localBuild': 'Lokaler Misi-Build',
+  'layout.leftSidebar': 'Linke Seitenleiste',
+  'layout.rightSidebar': 'Rechte Seitenleiste',
   'workspace.defaultName': 'Standardarbeitsbereich',
   'unknown': 'Unbekannt',
   'none': 'Keine',

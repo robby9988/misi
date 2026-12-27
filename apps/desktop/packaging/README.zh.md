@@ -15,9 +15,11 @@ pnpm install --frozen-lockfile
 pnpm --dir apps/desktop run package:win:x64:unsigned --standalone
 ```
 
-此模式使用 fork 标识 `io.github.robby9988.misi.standalone`、产品名 **Misi**，生成未签名安装器。它不读取官方发布预设或签名凭据。输出位于 `apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/`。
+未签名安装器为 `apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/misi-<version>-win-x64-unsigned.exe`。发布工作流校验文件名、包内名称 `@robby9988/misi-desktop` 和应用标识 `io.github.robby9988.misi.standalone`。此模式构建 **Misi** 时无需读取官方发布预设或签名凭据。
 
 添加 `--check` 执行配置和工具链预检，添加 `--dir` 生成解包应用。保留的 [Windows 发布工作流](../../../.github/workflows/fork-windows-release.yml)构建同一分发版本；[发布恢复工作流](../../../.github/workflows/fork-windows-release-recover.yml)处理其保留产物。安装通过手动完成。
+
+Windows x64 构建使用[固定版本的 Rust 工具链](../../../packages/subprocess/win32-process/native/rust-toolchain.toml)编译补丁、终端和 Session 加速器。在仓库根目录运行 `pnpm run build:native-rust` 可单独构建这三项，运行 `pnpm run verify:native-rust` 可核对构建记录并加载二进制文件。Desktop 和 npm 打包时会在签名前校验各 DLL 的包版本、源码与二进制摘要以及目标平台。用户无需安装 Rust。
 
 ## 发布版本
 

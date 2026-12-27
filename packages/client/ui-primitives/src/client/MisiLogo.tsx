@@ -1,8 +1,27 @@
-/** Reusable Misi Brain-Leaf-Maze vector emblem with automatic compact LOD below 28px. */
+/** Shared artwork for the Misi M·S mark, Brain-Leaf-Maze emblem, and wordmark. */
+import clsx from 'clsx'
 import type { IconProps } from './icons/props.ts'
+import css from './MisiLogo.module.css'
 
-/** Native square viewBox of the Misi brain-leaf-maze mark. */
+/** Native square viewBox shared by both Misi emblems. */
 export const MISI_LOGO_VIEWBOX = { width: 100, height: 100 } as const
+
+/** The ink stroke runs from the right leg of the M to the start of the S at (22, 84). */
+export const MISI_MS_MARK_M_PATH = 'M 84 82 V 20 Q 84 16 80 18 L 53 33 Q 50 35 47 33 L 20 18 Q 16 16 16 20 V 78 Q 16 84 22 84'
+
+const S_STROKES = 'H 59 C 71 84 71 67 59 67 H 41 C 29 67 29 50 41 50 H 68'
+
+/** The Klein Blue S starts at the final point of the M. */
+export const MISI_MS_MARK_S_PATH = `M 22 84 ${S_STROKES}`
+
+/** One continuous subpath for a pulse that crosses the join without restarting. */
+export const MISI_MS_MARK_PATH = `${MISI_MS_MARK_M_PATH} ${S_STROKES}`
+
+/** Red spark centered above the inner vertex of the M. */
+export const MISI_MS_MARK_SPARK = { cx: 50, cy: 17, r: 5.8 } as const
+
+/** Rounded M·S stroke in viewBox units, just over one CSS pixel at 16px. */
+export const MISI_MS_MARK_STROKE_WIDTH = 6.8
 
 /** Full-detail outer contour, stem, and labyrinth leaf-vein paths in the 100×100 coordinate space. */
 export const MISI_LOGO_INK_PATHS: readonly string[] = [
@@ -43,7 +62,7 @@ export const MISI_LOGO_BLUE_PATH =
 /** Terminal Mecha Red exit dot geometry in the 100×100 coordinate space. */
 export const MISI_LOGO_RED_DOT = { cx: 82.4, cy: 17.4, r: 2.8 } as const
 
-/** Simplified small-size LOD contour and primary veins for 16px–28px icon footprints. */
+/** Legacy compact maze contour and veins retained for direct artwork consumers. */
 export const MISI_LOGO_COMPACT_INK_PATHS: readonly string[] = [
   'M 41.5 92.5 L 41.5 84.0 C 41.5 79.8 38.0 77.2 33.0 76.8 C 20.5 75.2 13.5 63.2 15.8 51.5 C 12.2 42.5 15.2 28.8 24.2 22.2 C 26.8 11.2 43.4 6.2 50.0 14.4 C 56.6 6.2 69.5 10.2 74.0 18.8',
   'M 80.2 29.6 C 86.6 38.6 87.2 51.4 81.8 60.8 C 80.0 71.0 73.0 76.4 67.0 76.8 C 62.0 77.2 58.5 79.8 58.5 84.0 L 58.5 92.5',
@@ -52,11 +71,11 @@ export const MISI_LOGO_COMPACT_INK_PATHS: readonly string[] = [
   'M 50.0 37.5 L 36.5 25.5',
 ]
 
-/** Simplified Klein Blue breakthrough path for compact 16px–28px renderings. */
+/** Klein Blue path of the legacy compact maze. */
 export const MISI_LOGO_COMPACT_BLUE_PATH =
   'M 50.0 92.5 L 50.0 74.5 Q 50.0 71.2 52.6 69.0 L 73.8 50.8 C 77.6 47.4 76.2 40.6 70.0 40.6 L 64.5 40.6 Q 61.2 40.6 61.2 37.4 L 61.2 33.6 Q 61.2 30.6 64.2 30.6 L 67.4 30.6 L 77.4 20.6'
 
-/** Enlarged Mecha Red exit dot for compact 16px–28px renderings. */
+/** Enlarged Mecha Red exit dot of the legacy compact maze. */
 export const MISI_LOGO_COMPACT_RED_DOT = { cx: 84.4, cy: 14.8, r: 6.2 } as const
 
 /** Native viewBox of {@link MISI_WORDMARK_PATHS}. */
@@ -70,28 +89,39 @@ export const MISI_WORDMARK_PATHS: readonly string[] = [
   'M 125.5 2 H 130 V 32 H 125.5 Z',
 ]
 
-/** Display options for the Misi brain-leaf-maze brand mark. */
+const MARK = {
+  inkPaths: [MISI_MS_MARK_M_PATH],
+  bluePath: MISI_MS_MARK_S_PATH,
+  spark: MISI_MS_MARK_SPARK,
+  strokeWidth: MISI_MS_MARK_STROKE_WIDTH,
+}
+
+const FULL = {
+  inkPaths: MISI_LOGO_INK_PATHS,
+  bluePath: MISI_LOGO_BLUE_PATH,
+  spark: MISI_LOGO_RED_DOT,
+  strokeWidth: 2.5,
+}
+
+/** Display options for the Misi brand mark. */
 export interface MisiLogoProps extends IconProps {
-  /** Level of detail: `auto` selects compact at `<= 28px` and full above it. */
-  variant?: 'auto' | 'full' | 'compact' | undefined
-  /** Color treatment: `brand` uses theme ink + Klein Blue + Mecha Red; `monochrome` uses `currentColor`. */
+  /** `auto` selects `mark` below 96px and `full` from 96px. `compact` is a compatibility alias for `mark`. */
+  variant?: 'auto' | 'mark' | 'full' | 'compact' | undefined
+  /** `brand` uses the theme palette. `monochrome` follows `currentColor`. */
   tone?: 'brand' | 'monochrome' | undefined
 }
 
 /**
- * Render the Misi brain-leaf-maze brand mark.
+ * Render the Misi M·S mark or the full Brain-Leaf-Maze emblem.
  * @param props.size - square edge in px (default 24).
  * @param props.className - extra class for layout placement.
- * @param props.variant - geometric detail level (`auto` selects compact at `<= 28px`).
+ * @param props.variant - artwork selection, defaulting to automatic sizing.
  * @param props.tone - palette mode (`brand` for dual-theme tri-color, `monochrome` for `currentColor`).
  * @returns the brand mark svg (aria-hidden; pair with the wordmark for accessibility).
  */
 export function MisiLogo({ size = 24, className, variant = 'auto', tone = 'brand' }: MisiLogoProps) {
-  const compact = variant === 'compact' || (variant === 'auto' && size <= 28)
-  const inkPaths = compact ? MISI_LOGO_COMPACT_INK_PATHS : MISI_LOGO_INK_PATHS
-  const bluePath = compact ? MISI_LOGO_COMPACT_BLUE_PATH : MISI_LOGO_BLUE_PATH
-  const redDot = compact ? MISI_LOGO_COMPACT_RED_DOT : MISI_LOGO_RED_DOT
-  const strokeWidth = compact ? 6.0 : 2.5
+  const useMark = variant === 'auto' ? size < 96 : variant === 'mark' || variant === 'compact'
+  const { inkPaths, bluePath, spark, strokeWidth } = useMark ? MARK : FULL
   const ink = tone === 'monochrome' ? 'currentColor' : 'var(--dsh-brand-mark-ink, currentColor)'
   const blue = tone === 'monochrome' ? 'currentColor' : 'var(--dsh-brand-mark-path, #002fa7)'
   const red = tone === 'monochrome' ? 'currentColor' : 'var(--dsh-brand-mark-spark, #e62e2d)'
@@ -100,16 +130,16 @@ export function MisiLogo({ size = 24, className, variant = 'auto', tone = 'brand
     <svg
       width={size}
       height={size}
-      className={className}
+      className={clsx(css.logo, className)}
       viewBox={`0 0 ${MISI_LOGO_VIEWBOX.width} ${MISI_LOGO_VIEWBOX.height}`}
       fill="none"
       aria-hidden="true"
     >
       <g stroke={ink} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
-        {inkPaths.map((d, index) => <path key={index} d={d} />)}
+        {inkPaths.map(d => <path key={d} d={d} />)}
       </g>
       <path d={bluePath} stroke={blue} strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx={redDot.cx} cy={redDot.cy} r={redDot.r} fill={red} />
+      <circle {...spark} fill={red} />
     </svg>
   )
 }

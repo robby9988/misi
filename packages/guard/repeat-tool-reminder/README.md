@@ -97,7 +97,9 @@ Reminders ride the post-execute decision's `additionalContexts` (source `{kind: 
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: `Config` schema, fail-loud validation, chain listeners |
+| [`src/index.ts`](src/index.ts) | Validate settings, reset on user input and attach notices to `additionalContexts` |
+| [`src/output/repeats.ts`](src/output/repeats.ts) | Compare complete arguments and track repeated direct calls per agent |
+| [`src/input/reminder.ts`](src/input/reminder.ts) | Render the next-step notice and cap its argument preview |
 
 </details>
 

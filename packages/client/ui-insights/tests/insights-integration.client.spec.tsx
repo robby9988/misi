@@ -28,6 +28,7 @@ const SID = brandString<SessionId>('insights-session-1')
 function emptyContext(): ContextInspectionResult {
   return {
     sessionId: SID,
+    requestInput: null,
     provider: 'deepseek',
     model: 'deepseek-v4-pro',
     pressure: { pressureTokens: 10_000, projectedTokens: null, contextWindow: 100_000, occupancyPercent: 10 },
@@ -211,6 +212,8 @@ describe('ui-insights slice 2B plugin wiring', () => {
     await expect(injected.loadContext!(SID, controller.signal)).resolves.toMatchObject({ sessionId: SID })
     await expect(injected.loadFleet!(SID, controller.signal)).resolves.toMatchObject({ targetSessionId: SID })
     expect(inspectContext).toHaveBeenCalledWith(SID, undefined, controller.signal)
+    await injected.loadContext!(SID, controller.signal, 42)
+    expect(inspectContext).toHaveBeenLastCalledWith(SID, { requestSeq: 42 }, controller.signal)
     expect(getFleet).toHaveBeenCalledWith(SID, controller.signal)
     injected.openSession!(SID)
     expect(openSession).toHaveBeenCalledWith(SID)

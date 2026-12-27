@@ -25,6 +25,8 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+With [native on-demand loading](../../core/tool-registry-native/README.md) enabled, user text mentioning `workflow` or `工作流` can preload the workflow declaration.
+
 The `workflow` tool runs a model-authored orchestration script that fans work out across many subagents and returns the script's final JSON value. Use it only when the user explicitly asks for a workflow or for large multi-agent orchestration — an audit over many files, a migration, multi-angle research; for one or two delegations, prefer plain subagent calls.
 
 ### Calling the tool

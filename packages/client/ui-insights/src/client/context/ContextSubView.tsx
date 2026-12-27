@@ -1,6 +1,6 @@
 /** Session context occupancy, heuristic composition, and largest-item inspection. */
 
-import type { ReactElement } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {
   ContextInspectionResult, ContextSurfaceItem, InsightsExtensionSection,
@@ -10,12 +10,13 @@ import { StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { StatsTranslate } from '../locales.ts'
 import { formatPercent, formatTokens } from '../performance/stats-format.ts'
 import { useInsightsResource, type InsightsResourceError } from '../use-insights-resource.ts'
+import { RequestInputs } from './RequestInputs.tsx'
 import css from './ContextSubView.module.css'
 
 /** Remote and navigation inputs for the Context sub-view. */
 export interface ContextSubViewProps {
   readonly sessionId: SessionId
-  readonly loadContext: ((sessionId: SessionId, signal: AbortSignal) => Promise<ContextInspectionResult>) | undefined
+  readonly loadContext: ((sessionId: SessionId, signal: AbortSignal, requestSeq?: number) => Promise<ContextInspectionResult>) | undefined
   readonly inspectCall: ConvViewOwnerProps['inspectCall']
   readonly inspectRequest: ConvViewOwnerProps['inspectRequest']
   readonly t: StatsTranslate
@@ -84,7 +85,13 @@ function ExtensionSection({ section }: { readonly section: InsightsExtensionSect
  * @returns context sections or the corresponding loading and failure state.
  */
 export function ContextSubView({ sessionId, loadContext, inspectCall, inspectRequest, t }: ContextSubViewProps): ReactElement {
-  const { data, error, loading, refresh } = useInsightsResource(sessionId, loadContext)
+  const [selection, setSelection] = useState<{ sessionId: SessionId; seq: number }>()
+  const requestSeq = selection?.sessionId === sessionId ? selection.seq : undefined
+  const load = useMemo(() => {
+    if (requestSeq === undefined || loadContext === undefined) return loadContext
+    return (id: SessionId, signal: AbortSignal) => loadContext(id, signal, requestSeq)
+  }, [loadContext, requestSeq])
+  const { data, error, loading, refresh } = useInsightsResource(sessionId, load)
   const pressure = data?.pressure
   const occupied = pressure === undefined ? null : pressure.projectedTokens ?? pressure.pressureTokens
   const occupancy = pressure === undefined
@@ -181,6 +188,13 @@ export function ContextSubView({ sessionId, loadContext, inspectCall, inspectReq
               </div>
             </div>
           </section>
+
+          <RequestInputs
+            input={data.requestInput}
+            loading={loading}
+            select={(seq) => { setSelection(seq === undefined ? undefined : { sessionId, seq }) }}
+            t={t}
+          />
 
           <section className={css.section}>
             <h3>{t('context.largestItems')}</h3>

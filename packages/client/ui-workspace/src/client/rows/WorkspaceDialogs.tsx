@@ -1,6 +1,6 @@
 /** Workspace rename and removal dialogs, keyed by their captured request. */
 import { useEffect, useRef, useState } from 'react'
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { Button, Modal, observeComposition } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { WorkspaceActionRequest, WorkspaceBrowserProps } from '../contract/slots.ts'
 import css from './WorkspaceBrowser.module.css'
@@ -12,7 +12,13 @@ type Props = Pick<WorkspaceBrowserProps, 'renameWorkspace' | 'deleteWorkspace' |
 
 /** @param props - captured request, current Workspace list, and existing mutations. @returns the active dialog. */
 export function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteWorkspace, settleWorkspaceAction, t }: Props) {
-  const composingRef = useRef(false)
+  const composition = useRef<ReturnType<typeof observeComposition> | null>(null)
+  useEffect(() => {
+    if (request.action !== 'rename') return
+    const observer = observeComposition(document)
+    composition.current = observer
+    return observer.dispose
+  }, [request.action])
   const renameTarget = request.action === 'rename' ? request : null
   const [renameDraft, setRenameDraft] = useState(request.displayTitle)
   const [renaming, setRenaming] = useState(false)
@@ -97,10 +103,9 @@ export function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteW
         disabled={renaming}
         onFocus={(e) => { e.target.select() }}
         onChange={(e) => { setRenameDraft(e.target.value); setRenameError(null) }}
-        onCompositionStart={() => { composingRef.current = true }}
-        onCompositionEnd={() => { composingRef.current = false }}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !composingRef.current) {
+          if (composition.current?.guards(e.nativeEvent)) return
+          if (e.key === 'Enter') {
             e.preventDefault()
             confirmRename()
           }

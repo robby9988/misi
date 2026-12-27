@@ -20,7 +20,7 @@ afterEach(async () => {
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
 })
 
-async function harness(adapter: MockAdapter) {
+async function harness(adapter: MockAdapter, onDemand = false) {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(LlmRuntime)
@@ -28,7 +28,7 @@ async function harness(adapter: MockAdapter) {
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt, { personaPrefix: '', personaSuffix: '' })
   await ctx.plugin(ToolRuntime)
-  await ctx.plugin(NativeToolRegistry)
+  await ctx.plugin(NativeToolRegistry, { onDemand })
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(AgentLoop, { agents: [] })
   ctx.llm.registerAdapter(['mock'], adapter)
@@ -70,6 +70,33 @@ const headerEvents = (agent: Agent) => agent.session.snapshotEvents().filter(eve
 const developerContent = (request: GenerateOptions) => request.messages.filter(message => message.role === 'developer').map(message => message.content)
 
 describe('tool update emission', () => {
+  it.each([undefined, 'addition-only'] as const)('declares matching tools before capture and requested tools on the following step (%s)', async (route) => {
+    const adapter = new MockAdapter([
+      toolCallResponse('load', 'load_tools', { tools: ['conditional'] }),
+      toolCallResponse('run', 'conditional', {}), textResponse('done'),
+      textResponse('later'),
+    ])
+    if (route) adapter.toolUpdate = route
+    const { ctx, agent } = await harness(adapter, true)
+    ctx.tools.register({ ...conditional('Full arguments.'), loading: { mode: 'on-demand', summary: 'Read a record.' } })
+    ctx.tools.register({
+      ...conditional('Automatic lookup.'), name: 'lookup',
+      loading: { mode: 'auto', summary: 'Look up a name.', matches: text => text.includes('find') },
+    })
+    await send(agent, 'find the matching record')
+    await send(agent, 'again')
+    const schemas = adapter.requests.map(request => request.tools?.map(schema => schema.name).sort())
+    const all = ['conditional', 'load_tools', 'lookup']
+    expect(schemas).toEqual([['load_tools', 'lookup'], all, all, all])
+    expect(adapter.requests[0]?.tools?.[0]?.description).toContain('conditional: Read a record.')
+    expect(adapter.requests[1]?.tools?.find(schema => schema.name === 'conditional')?.deferLoading).toBe(route ? true : undefined)
+    expect(headerEvents(agent)).toHaveLength(2)
+    expect(developerEvents(agent)[0]?.data.message.content).toEqual([{ type: 'tool-addition', toolName: 'conditional' }])
+    const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
+    expect(results[0]?.data.meta).toEqual({ loadedTools: ['conditional'] })
+    expect(results[1]?.data.message.content).toEqual([{ type: 'text', text: 'unused' }])
+  })
+
   it('logs additions bound to the new header and removals without one, after the first header', async () => {
     const adapter = new MockAdapter(Array.from({ length: 4 }, () => textResponse('ok')))
     const { ctx, agent } = await harness(adapter)

@@ -44,7 +44,7 @@
   box-sizing: border-box;
   border: none;
   border-radius: var(--dsw-radius-lg);
-  padding: 4px calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));
+  padding: 4px 8px 4px calc(var(--dsh-sidebar-row-padding) - var(--dsh-sidebar-paint-inset));
   border-inline: var(--dsh-sidebar-paint-inset) solid transparent;
   background: transparent;
   background-clip: padding-box;
@@ -70,13 +70,10 @@
 }
 
 .searchResultTitle {
-  flex: 0 1 auto;
+  flex: 1;
   min-width: 0;
   margin: 0 var(--dsh-sidebar-label-gap);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
+  font-size: 13px;
   line-height: 20px;
 }
 
@@ -91,7 +88,8 @@
 .searchResultWorkspace,
 .searchResultSnippet {
   overflow: hidden;
-  text-overflow: ellipsis;
+  padding-inline-end: 8px;
+  mask-image: linear-gradient(to right, currentColor calc(100% - 8px), transparent);
   white-space: nowrap;
   font-size: 12px;
   line-height: 17px;
@@ -114,7 +112,6 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-/* Compact one-line Workspace row after removing the session-count subtitle. */
 .projectRow {
   height: 32px;
   align-items: center;
@@ -163,6 +160,31 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+/* An installed schedule contribution may render an empty item until it has a task. */
+.slot:has(> [data-slot] > [data-slot-item] > *) {
+  --workspace-idle-display: none;
+}
+
+.idleIcon {
+  display: var(--workspace-idle-display, block);
+}
+
+.statusIcon {
+  display: inline-flex;
+}
+
+.statusIcon[data-state='warning'] {
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.statusIcon[data-state='done'] {
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.statusIcon[data-state='error'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+
 .visuallyHidden {
   position: absolute;
   width: 1px;
@@ -172,12 +194,29 @@
   white-space: nowrap;
 }
 
+.folder {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.initial {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 0.5px solid currentColor;
+  border-radius: var(--dsw-radius-xs);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 14px;
+  text-transform: uppercase;
+}
+
 .folderActive {
   color: var(--dsw-alias-state-business-primary);
 }
 
-
-/* Project leading slot: folder by default, expand arrow on row hover. */
+/* The disclosure arrow takes the initial's cell. */
 .projectRow .chevron { display: none; }
 @media (hover: hover) {
   .projectRow:hover .chevron { display: inline-flex; }
@@ -194,20 +233,17 @@
   transform: rotate(90deg);
 }
 
-.projectText {
+.title {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  font-size: 13px;
+  line-height: 20px;
 }
 
-.title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 14px;
+.projectText {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
   line-height: 20px;
 }
 
@@ -223,29 +259,23 @@
   outline: none;
 }
 
-/* Hovering a session row marquees a title wider than its cell: the shared
-   hover marquee carries it at a constant speed to its far edge while the
-   pointer rests on the row, holds it there, fades the edges that still hide
-   text, and returns it to the start in one step when the pointer leaves. */
-.sessionRow .title {
-  flex: 1;
-}
-
-.meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  line-height: 20px;
-  color: var(--dsw-alias-label-tertiary);
-}
-
 .time {
   flex: none;
+  order: 1;
+  font-family: var(--ds-font-family-code);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
   font-size: 10px;
   line-height: 16px;
   color: var(--dsw-alias-label-tertiary);
   margin-inline-end: -1px;
+}
+
+.timestamp,
+.count {
+  width: 44px;
+  min-width: max-content;
 }
 
 .pinIndicator {
@@ -270,10 +300,6 @@
   color: var(--dsw-alias-label-caption);
 }
 
-.dot {
-  flex: none;
-}
-
 /* The trailing strip keeps a shared gap between its fixed-size control boxes. */
 .rowActions {
   flex: none;
@@ -287,25 +313,8 @@
   margin-left: 1px;
 }
 
-@media (hover: hover) {
-  .projectRow:hover .rowActions,
-  .searchResultRow:hover .rowActions {
-    display: inline-flex;
-  }
-}
-
-.projectRow.menuOpen .rowActions {
-  display: inline-flex;
-}
-
 .rowQuickActions {
   display: contents;
-}
-
-/* The search heading has no trailing time cell, so the unarchive action
-   right-aligns itself. */
-.searchResultHeading .rowActions {
-  margin-left: auto;
 }
 
 .rowResting {
@@ -320,30 +329,41 @@
   margin-left: 0;
 }
 
-/* The unclipped hover state drops the ellipsis, which would otherwise cover
-   the characters the marquee reached. Guarded because a touch tap
-   latches `:hover` on the row after the title has already returned: an
-   unguarded rule would strand that row without its ellipsis. */
+.projectRow:focus-visible,
+.sessionRow:focus-visible,
+.searchResultRow:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+}
+
+.projectRow.menuOpen .rowActions,
+.sessionRow.menuOpen .rowActions,
+:global(html[data-input-modality='keyboard']) .projectRow:focus-within .rowActions,
+:global(html[data-input-modality='keyboard']) .sessionRow:focus-within .rowActions,
+:global(html[data-input-modality='keyboard']) .searchResultRow:focus-within .rowActions {
+  display: inline-flex;
+}
+
 @media (hover: hover) {
   .sessionRow:hover {
     background-color: var(--dsw-alias-interactive-bg-hover);
   }
 
   .sessionRow:hover .rowActions,
-  .sessionRow.menuOpen .rowActions,
-  :global(html[data-input-modality='keyboard']) .sessionRow:focus-within .rowActions {
+  .projectRow:hover .rowActions,
+  .searchResultRow:hover .rowActions {
     display: inline-flex;
   }
 
+  .projectRow:hover .count,
+  .projectRow.menuOpen .count,
+  :global(html[data-input-modality='keyboard']) .projectRow:focus-within .count,
+  .searchResultRow.archived:hover .timestamp,
+  :global(html[data-input-modality='keyboard']) .searchResultRow.archived:focus-within .timestamp,
   .sessionRow:hover .rowResting,
   .sessionRow.menuOpen .rowResting,
   :global(html[data-input-modality='keyboard']) .sessionRow:focus-within .rowResting {
     display: none;
-  }
-
-  .sessionRow:hover .title,
-  .sessionRow.menuOpen .title {
-    text-overflow: clip;
   }
 }
 
@@ -356,6 +376,7 @@
 
   /* Only update timestamps disappear; pending-interaction labels remain visible. */
   .sessionRow .timestamp,
+  .searchResultRow.archived .timestamp,
   .sessionRow:has(.pinnedAction) .pinIndicator,
   .projectRow[aria-expanded='false'] .rowActions {
     display: none;
@@ -424,31 +445,36 @@
   bottom: -7px;
 }
 
-/* Hover-card body (figma 169:16903): dark surface in both themes. */
+/* A narrow rule separates preview text from the edge of the shared card. */
 .hoverContent {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
+  margin: 4px;
+  border-inline-start: 0.5px solid var(--dsw-alias-border-l4);
+  padding-inline-start: 10px;
+  overflow-wrap: anywhere;
 }
 
 .hoverTitle {
-  font-size: 14px;
+  font-size: 13px;
   line-height: 20px;
-  color: var(--dsw-alias-hovercard-label-primary);
-  overflow-wrap: break-word;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
 }
 
 .hoverPath {
-  font-size: 12px;
+  font-family: var(--ds-font-family-code);
+  font-size: 11px;
   line-height: 16px;
-  color: var(--dsw-alias-hovercard-label-secondary);
-  word-break: break-all;
+  color: var(--dsw-alias-label-secondary);
 }
 
+.hoverSnippet,
 .hoverTime {
   font-size: 12px;
   line-height: 16px;
-  color: var(--dsw-alias-hovercard-label-secondary);
+  color: var(--dsw-alias-label-secondary);
 }
 
 .hoverStatus {
@@ -457,7 +483,7 @@
   gap: 8px;
   font-size: 12px;
   line-height: 20px;
-  color: var(--dsw-alias-hovercard-label-tertiary);
+  color: var(--dsw-alias-label-secondary);
 }
 
 /* Archive glyph rides the status row's text color; slight inset aligns it with the 6px status dots. */
@@ -507,10 +533,8 @@
   }
 }
 
-/* Chevrons ride the caption grey (#ADB2B8); the folder glyph stays one step
-   darker (tertiary, #81858C) per the cell spec. */
 .chevron {
-  color: var(--dsw-alias-label-caption);
+  color: var(--dsw-alias-label-secondary);
 }
 
 @media (prefers-reduced-motion: reduce) {

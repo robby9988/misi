@@ -46,8 +46,18 @@ interface PreparedToolRead {
 ```
 
 ```ts type-equiv
+/** Native declaration policy. Only an on-demand root uses the summary and the synchronous user-text matcher. */
+type ToolLoading =
+  | { readonly mode: 'eager' }
+  | { readonly mode: 'on-demand'; readonly summary: string }
+  | { readonly mode: 'auto'; readonly summary: string; readonly matches: (text: string) => boolean }
+```
+
+```ts type-equiv
 /** A registered tool: its schema plus the execution function. */
 interface ToolDefinition extends ToolSchema {
+  /** Host-only loading policy. Omission declares the tool eagerly. */
+  readonly loading?: ToolLoading
   /** Mandatory canonical output declaration. */
   readonly output: ToolOutputDefinition
   /**
@@ -320,6 +330,12 @@ interface ToolRegistry {
    * @throws ToolCompositionError when an inclusion cycles, or, for `ctx.tools`, when a name has several definitions.
    */
   getAll(scope?: ScopeKey): readonly ToolDefinition[]
+  /**
+   * Select entries for a model step from the scope's current tools. Omission declares every entry.
+   * @param scope - scope assembling the request.
+   * @returns exact entries also available to dispatch through `get()`.
+   */
+  getDeclarations?(scope: ScopeKey): readonly ToolDefinition[]
 }
 ```
 
@@ -327,7 +343,9 @@ Each scope selects one **root** registry with `ctx.tools.setRoot()`, and `ctx.to
 
 A tool section that is shown only while its tool is available is the definition's `guidance`; the filesystem, search, `apply_patch`, schedule, on-demand MCP catalog, and delegation sections are. `ctx.tools.register()` registers it in the same effect as the tool and renders it only while the viewing scope's registrations resolve that definition, which under the shipped Native and PTC roots means while the scope can call the tool directly or in programs, so a restriction or a nearer same-name definition hides it. Tools naming one `section` share it and must declare the same guidance, because the latest registration in the nearest registering scope decides it. Other tool sections, such as `tool:bash`, stay when their tool is restricted ([limitations](../../packages/core/tools/README.md#known-limitations-and-deferred-work)). New guidance is discouraged; a tool describes itself in its schema ([rationale](../../.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.md)). Guidance may mention another plugin's tool without checking whether it is registered.
 
-Before each model step, AgentLoop captures `ctx.tools.getAll(agent)` as a `ToolStep`. The step's prompt declares those entries; its batch and nested program calls execute only them, and a PTC root pins the bindings it declares for the step. Calls to a same-name replacement or to a tool added while the model responds therefore fail as `UNKNOWN_TOOL` until the next step, and so do calls to a declared tool that its provider removes or withdraws for the Agent. A model-direct call to a tool the root binds only in programs fails as `UNKNOWN_TOOL` before `tools/pre-execute`, approval, guards, and execution wrappers, and the message names the entries the step can call, so the model sees the program entry. Dispatch runs exactly the definition captured when the call was prepared. Providers that offer a tool to individual Agents include an `AgentToolRegistry` and call `set(agent, names)` when the Agent's state changes; a step captures the tools set before it starts. Web tools update when the Agent's model route, a credential, or the Web providers change; Plan, Office, and Team update on their own state changes.
+`ctx.tools.getDeclarations(agent)` selects the tools for a model step. With native `onDemand` enabled, `loading.mode` accepts `eager` (default), `on-demand` or `auto`. The latter two supply a short `summary`. An `auto` tool also supplies `matches(text)`. Host inventory uses `getAll()` for the complete scoped registrations.
+
+Before each model step, AgentLoop captures `ctx.tools.getDeclarations(agent)` as a `ToolStep`. The step's prompt declares those entries; its batch and nested program calls execute only them, and a PTC root pins the bindings it declares for the step. Calls to a same-name replacement or to a tool added while the model responds therefore fail as `UNKNOWN_TOOL` until the next step, and so do calls to a declared tool that its provider removes or withdraws for the Agent. A model-direct call to a tool the root binds only in programs fails as `UNKNOWN_TOOL` before `tools/pre-execute`, approval, guards, and execution wrappers, and the message names the entries the step can call, so the model sees the program entry. Dispatch runs exactly the definition captured when the call was prepared. Providers that offer a tool to individual Agents include an `AgentToolRegistry` and call `set(agent, names)` when the Agent's state changes; a step captures the tools set before it starts. Web tools update when the Agent's model route, a credential, or the Web providers change; Plan, Office, and Team update on their own state changes.
 
 `ctx.tools.execute()` runs a complete raw model-call batch against the entries of the Agent's selected root, or the deployment root for a standalone call; an accepted batch settles through the root it started with even if that root unloads. Each execution record carries the `definition` its call resolved, so policies read the definition instead of looking the name up again. A composition failure fails only its call. One met while the call is prepared fails it before policy; dispatch repeats the lookup, so one first met there fails the call after `tools/pre-execute`, approval, guards, and `tools/execute` wrappers, and `tools/post-execute` sees it. Either way the result tells the model the tool is misconfigured, and the deployment log records the failure's message, which names the conflicting definitions when the failure is an ambiguity. `agent` is absent for standalone service calls; `log` is absent for programmatic calls outside a model step, such as initialization hooks. An Agent without `log` still scopes tool access but produces no root call/result events. Tool-owned events may still use its Session.
 
@@ -806,8 +824,8 @@ restrict(filter: ToolRestriction): () => void
 get(name: string, scope?: ScopeKey): ToolDefinition | undefined
 
 /**
- * List the entries of the root a scope selects, which its model steps
- * declare: a native root lists the scope's registrations after shadowing and
+ * List the entries of the root a scope selects, including tools awaiting
+ * declaration. A native root lists the scope's registrations after shadowing and
  * restrictions, a PTC root only its program entry.
  * @param scope - the viewing scope (the agent); omitted reads the root the unscoped context selects.
  * @returns the root's entries.
@@ -816,6 +834,13 @@ get(name: string, scope?: ScopeKey): ToolDefinition | undefined
  * when the root or an included registry reads `ctx.tools`.
  */
 getAll(scope?: ScopeKey): readonly ToolDefinition[]
+
+/**
+ * List the exact definitions a model step can declare after applying the root's loading policy.
+ * @param scope - viewing Agent or preset. Unscoped inventory includes all entries.
+ * @returns the selected entries in registration order.
+ */
+getDeclarations(scope?: ScopeKey): readonly ToolDefinition[]
 
 /**
  * Select the root registry for the calling scope; an unscoped call selects

@@ -1,0 +1,22 @@
+[package]
+name = "dsh_session_zstd"
+version = "0.1.0"
+description = "Bounded Zstandard frame batches for @deepseek-ai/dsh-session-persistence-jsonl"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = "=3.16.3"
+napi-derive = "=3.7.2"
+zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }
+
+[build-dependencies]
+napi-build = "=2.7.0"
+
+[profile.release]
+strip = true
+
+[workspace]

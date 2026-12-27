@@ -114,6 +114,12 @@ export interface ArchiveSessionOptions {
 declare module '@deepseek-ai/cordis' {
   interface Context {
     workspaceRegistry: WorkspaceRegistry
+    /**
+     * Desktop Host lookup for first-use Workspace creation on Windows.
+     * @param signal - caller cancellation and shared directory lookup deadline.
+     * @returns the redirected Documents path, or undefined if Windows reports no path.
+     */
+    windowsDocumentsDirectory?: (signal: AbortSignal) => Promise<string | undefined>
   }
 
   interface Events {

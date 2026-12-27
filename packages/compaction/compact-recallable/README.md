@@ -70,7 +70,7 @@ Each pass runs Phase 1 off-surface: all non-code-only stub summarizations and th
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | `RecallableCompactionEngine` service, automatic pressure/model-switch/overflow listeners, and public entry-point dispatch |
+| [`src/index.ts`](src/index.ts) | `RecallableCompactionEngine` dispatch and [automatic listeners](../compaction/README.md#understand-the-implementation) registered after projection readiness |
 | [`src/config.ts`](src/config.ts) | Load-time validation and routed-model policy resolution |
 | [`src/projection.ts`](src/projection.ts) | Incremental `recallableCompaction` session projection |
 | [`src/planner.ts`](src/planner.ts) | Frozen-aware range selection, balanced turn-snapped chunking, and recall-only detection |

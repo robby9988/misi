@@ -10,14 +10,14 @@ import { readColdSessionLog, type ColdSessionLog } from './cold-read.ts'
 import { statSessionSource } from './observation.ts'
 import { assertSessionHeadersCompatible } from './sources.ts'
 
-/** Detached source selected for one exact read. */
+/** Stable source selected for one exact read. */
 export interface LogicalSession {
   /** Cloned source header. */
   header: SessionHeader
   /** Exact fork-inherited event count paired with {@link header}. */
   inheritedEventCount: SessionLogOffset
-  /** Cloned raw event log. */
-  events: SessionEvent[]
+  /** Live snapshots and persistence reads may share frozen events. Detach any events returned to callers. */
+  readonly events: readonly SessionEvent[]
 }
 
 /** Borrowed source visible only during one synchronous batch projection. */
@@ -73,13 +73,13 @@ export class SessionCorpus {
   }
 
   /**
-   * Load one logical source by id, preferring a detached live snapshot at each read.
+   * Load one logical source by id, preferring a stable live snapshot at each read.
    *
    * A known live target never consults persistence, so an optional backend's
    * failure cannot make current in-memory history unreadable.
    * @param sessionId - session to resolve.
    * @param signal - optional cancellation for persisted source resolution.
-   * @returns detached live-preferred header and events.
+   * @returns a detached header and read-only events from the same observation.
    */
   async load(sessionId: SessionId, signal?: AbortSignal): Promise<LogicalSession> {
     signal?.throwIfAborted()
@@ -100,7 +100,7 @@ export class SessionCorpus {
     const snapshot = {
       header: structuredClone(loaded.header),
       inheritedEventCount: loaded.inheritedEventCount,
-      events: loaded.events.map(event => structuredClone(event)),
+      events: loaded.events,
     }
     signal?.throwIfAborted()
     return snapshot
@@ -286,7 +286,7 @@ function snapshotLive(session: Session, signal?: AbortSignal): LogicalSession {
     header: structuredClone(session.header),
     inheritedEventCount: session.inheritedEventCount,
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-    events: session.snapshotEvents().map(event => structuredClone(event)),
+    events: session.snapshotEvents(),
   }
   signal?.throwIfAborted()
   return snapshot

@@ -45,6 +45,7 @@ interface WorkerRecord {
   owner: object | undefined
   lastUsedAt: number
   idleTimer: ReturnType<typeof setTimeout> | undefined
+  idleEviction?: Promise<void>
   standby: boolean
   readonly initialization: string | undefined
 }
@@ -137,6 +138,7 @@ class NodeExecution {
 
   /**
    * Evaluate in a temporary process or reuse an enabled state owner's process.
+   * A call during idle eviction waits for cleanup. Failed cleanup still requires explicit release.
    * @param spec - Resolved request; concurrent calls for one owner are rejected.
    * @param initialization - Type-erased source for new environments, or undefined when none is registered.
    * @returns Captured logs, JSON completion, or a structured execution failure.
@@ -147,6 +149,10 @@ class NodeExecution {
     const bindings = validateBindings(spec, this.mode.format)
     const owner = this.mode.retainsState ? spec.stateOwner : undefined
     let worker = owner === undefined ? undefined : this.owners.get(owner)
+    if (worker?.closed) {
+      const eviction = this.workers.get(worker)?.idleEviction
+      if (eviction !== undefined) await eviction
+    }
     worker?.assertIdle()
     if (worker && !worker.closed && (worker.policy.mode !== spec.sandboxPolicy.mode
       || worker.policy.workspaceRoot !== spec.sandboxPolicy.workspaceRoot
@@ -290,7 +296,7 @@ class NodeExecution {
     record.idleTimer = setTimeout(() => {
       record.idleTimer = undefined
       if (worker.closed) return
-      void this.evictWorker(worker).then(() => {
+      record.idleEviction = this.evictWorker(worker).then(() => {
         this.pool.stepDownIfUnderutilized(this.workers.size)
       }, (error: unknown) => {
         this.ctx.logger.warn(`ptc-runtime-node: idle worker eviction failed: ${String(error)}`)

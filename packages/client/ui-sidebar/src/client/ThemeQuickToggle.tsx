@@ -1,6 +1,6 @@
 /**
  * Sidebar footer Day/Night quick switcher. The wide column renders a two-item
- * segmented control naming each palette; the collapsed rail renders one icon
+ * palette switch with localized tooltips; the collapsed rail renders one icon
  * button that toggles to the other scheme. Selection follows the resolved
  * active color scheme, so `system` preference shows the scheme it resolved to;
  * the Appearance row in settings keeps the three-state preference.
@@ -59,16 +59,17 @@ export function ThemeQuickToggle({ wide, t, useTheme, setTheme }: ThemeQuickTogg
     >
       <span className={css.indicator} aria-hidden="true" />
       {SCHEMES.map(({ id, labelKey, Icon }) => (
-        <button
-          key={id}
-          type="button"
-          className={clsx(css.option, colorScheme === id && css.selected)}
-          aria-pressed={colorScheme === id}
-          onClick={() => { setTheme(id) }}
-        >
-          <Icon size={13} />
-          {t(labelKey)}
-        </button>
+        <Tooltip key={id} label={t(labelKey)} side="top" delayMs={500} portal>
+          <button
+            type="button"
+            className={clsx(css.option, colorScheme === id && css.selected)}
+            aria-label={t(labelKey)}
+            aria-pressed={colorScheme === id}
+            onClick={() => { setTheme(id) }}
+          >
+            <Icon size={14} />
+          </button>
+        </Tooltip>
       ))}
     </div>
   )

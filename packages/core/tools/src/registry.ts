@@ -46,6 +46,12 @@ export interface ToolRegistry {
    * @throws ToolCompositionError when an inclusion cycles, or, for `ctx.tools`, when a name has several definitions.
    */
   getAll(scope?: ScopeKey): readonly ToolDefinition[]
+  /**
+   * Select entries for a model step from the scope's current tools. Omission declares every entry.
+   * @param scope - scope assembling the request.
+   * @returns exact entries also available to dispatch through `get()`.
+   */
+  getDeclarations?(scope: ScopeKey): readonly ToolDefinition[]
 }
 
 /** Raw model calls, with optional Agent ownership and model-step logging. */

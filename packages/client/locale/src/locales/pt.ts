@@ -35,6 +35,8 @@ export const pt = {
   'expand': 'Expandir',
   'back': 'Voltar',
   'brand.localBuild': 'Versão local do Misi',
+  'layout.leftSidebar': 'Barra lateral esquerda',
+  'layout.rightSidebar': 'Barra lateral direita',
   'workspace.defaultName': 'Espaço de trabalho padrão',
   'unknown': 'Desconhecido',
   'none': 'Nenhum',

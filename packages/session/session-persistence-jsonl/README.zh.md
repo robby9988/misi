@@ -65,11 +65,13 @@ JSONL fork 创建会把提供的子会话历史复制到子文件，再返回写
       session.jsonl.zstd         # released v0, compressed root
       session.v1.jsonl.zstd      # released v1, compressed root
       session.v2.jsonl.zstd      # released v2, compressed root
-      session.v3.jsonl.zstd      # released v3/current, compressed root
+      session.v3.jsonl.zstd      # v3, compressed root
+      session.vN.jsonl.zstd      # later generations, compressed root
       session.jsonl              # released v0, raw root
       session.v1.jsonl           # released v1, raw root
       session.v2.jsonl           # released v2, raw root
-      session.v3.jsonl           # released v3/current, raw root; later versions use vN
+      session.v3.jsonl           # v3, raw root
+      session.vN.jsonl           # later generations, raw root
 ```
 
 会话 id 在使用前被单射转义为一个安全路径段（无遍历、无冲突）。规范化 cwd 让项目目录保持可读、便于导航；规范化相同的 cwd 字符串共享项目目录，而会话 id 仍选择不同会话目录。运行时操作选择数值最高的规范 generation，格式拒绝诊断会点名该绝对路径，让操作者能找到构建拒绝解读的原始日志。
@@ -81,6 +83,8 @@ JSONL fork 创建会把提供的子会话历史复制到子文件，再返回写
 当前代际扫描器在处理可恢复尾部之前，执行当前编解码器所有者的结构准入检查。已退役的必需 PTC 标签与 `request/header.header.system` 即使出现在较早的畸形行之后也会导致文件被拒绝；恢复绝不将它们作为普通损坏尾部数据截断。
 
 卸载后端时，会先等待经由 `sessionPersistence` 注入所触发的消费者卸载，再移除实时事件监听器、排空并关闭剩余句柄。消费者必须在该注入作用域中注册清理；无依赖关系的作用域，以及显式关闭的 Session 或句柄，各自遵循其生命周期。通过代码挂载时，使用插件命名空间（`import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'`）调用 `ctx.plugin`，并通过 `ctx.sessionPersistence` 访问存储。
+
+`handle.close()` 结束后，句柄会释放对后端、已恢复的事件前缀和残缺尾帧中完整记录的引用。关闭前已经开始的读取可以继续完成。运行中的后端保留自己的有界日志缓存。
 
 ### 读取日志
 
@@ -112,6 +116,10 @@ JSONL fork 创建会把提供的子会话历史复制到子文件，再返回写
 
 默认产物是独立 Zstandard 帧 的标准拼接：一个仅包含 header 行的带校验和帧，后跟每个持久 append 批次一个带校验和帧，使用 Node 内置 Zstandard API 的默认压缩级别（无级别开关）。当前格式为每个事件写一行；`sourceEventSeqs` 使用无损存储形式：至少包含三个序列号的连续段会变成 `[start, end]` 区间对，其他列表原样保留；读取时会展开回精确的内存数组。历史迁移会复用一个 Zstandard decoder，让已解析行流经有状态格式 Stage，并通过一个压缩 context 以约 1 MiB 主线程分片流式写入当前记录，同时只保留最终当前事件、有界 decoder 状态与必需的序号重映射表。列表只读取并验证 header 帧。`compression: 'none'` 保留相同的存储形式逻辑行，但不使用帧压缩。一个根只属于一种编码：启动发现与定向查找会拒绝使用另一后缀的 generation；格式迁移保留已配置编码，而压缩转换、混合根回退与双写仍不受支持。冻结的 v0 与 v1 codec 仅为历史 generation 保留 packed-row decoder。
 
+npm 包和 Desktop 随附 Windows x64 的 Rust 解码器。在源码工作区运行 `pnpm --filter @deepseek-ai/dsh-session-persistence-jsonl build:native` 可为当前平台构建 `native/dsh_session_zstd.node`。Cargo 支持通过 `CARGO_TARGET_DIR` 指定构建目录。将 `FAST_ANYTHING_DISABLE` 设为非空值会强制使用 Node 解码。每个后端在首次符合条件的读取中探测二进制文件，若文件不可用，后端会记住该结果，直至重新挂载。
+
+对于至少包含 4,096 个完整帧的[当前格式](../../../docs/session-format-status.zh.md)日志，Rust 解码器每批校验 512 帧，每批压缩输入和解码明文各自上限为 1 MiB。解码器将明文缓冲区交给 Node 前会缩减未用容量。读取器逐帧检查取消信号，并将每帧交给 JSONL 扫描器。缺少兼容的二进制文件、批次超出限制或校验失败时，Node 会依次解码剩余各帧。这样能按原顺序报告首个出错的行或帧，残缺尾帧仍由 Node 恢复。
+
 ### 源码地图
 
 | 文件 | 职责 |
@@ -122,6 +130,7 @@ JSONL fork 创建会把提供的子会话历史复制到子文件，再返回写
 | [`src/generation.ts`](src/generation.ts) | 单遍历史还原、有界 stage 编码、源 revision 检查与排他后继发布 |
 | [`src/migration-verifier.ts`](src/migration-verifier.ts) | stage 与竞争 generation 校验的 Worker 生命周期 |
 | [`src/zstd.ts`](src/zstd.ts) | Zstandard 帧压缩、解码与帧扫描 |
+| [`src/zstd-batch.ts`](src/zstd-batch.ts) | 当前代际日志的可选批量解码和回退 |
 | [`src/win32.ts`](src/win32.ts) | Windows write-through 发布与目录创建 |
 
 </details>

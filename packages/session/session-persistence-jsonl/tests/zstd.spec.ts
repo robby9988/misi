@@ -558,6 +558,35 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
     await expect(readAll(ctx.sessionPersistence, header.id)).rejects.toThrow(/frame at byte .* failed validation/)
   })
 
+  it('keeps split UTF-8 rows and checksums across batches of independent frames', async () => {
+    const root = await freshRoot()
+    const ctx = await mount(root)
+    const header = meta('batch-zstd')
+    const path = logPath(root, header.cwd, header.id, 'zstd')
+    await mkdir(sessionDir(root, header.cwd, header.id), { recursive: true })
+    const event = { type: 'plugin/future', ignorable: true, seq: 0, time: 1, data: { text: '雪' } }
+    const row = Buffer.from(`${JSON.stringify(event)}\n`)
+    const split = row.indexOf('雪') + 1
+    const empty = await compressZstdFrame('')
+    const frames = [
+      await compressZstdFrame(`${JSON.stringify(toHeaderLine(header))}\n`),
+      ...Array<Buffer>(510).fill(empty),
+      await compressZstdFrame(row.subarray(0, split)),
+      await compressZstdFrame(row.subarray(split)),
+      ...Array<Buffer>(3583).fill(empty),
+    ]
+    const stream = Buffer.concat(frames)
+    await writeFile(path, stream)
+    await expect(readAll(ctx.sessionPersistence, header.id)).resolves.toMatchObject({ events: [event] })
+    const corrupt = Buffer.from(stream)
+    const last = scanZstdFrames(stream).frames.at(-1)!
+    corrupt[last.end - 1] = corrupt[last.end - 1]! ^ 0xff
+    await writeFile(path, Buffer.concat([corrupt, MAGIC.subarray(0, 2)]))
+    await expect(ctx.sessionPersistence.open(header.id, 'write'))
+      .rejects.toThrow(`frame at byte ${last.start} failed validation`)
+    expect(await readFile(path)).toEqual(Buffer.concat([corrupt, MAGIC.subarray(0, 2)]))
+  })
+
   it('stops multi-frame inspection when cancellation arrives at a slice deadline', async () => {
     const root = await freshRoot()
     const ctx = await mount(root)
@@ -565,7 +594,7 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
     const headerFrame = await compressZstdFrame(`${JSON.stringify(toHeaderLine(header))}\n`)
     const eventFrame = await compressZstdFrame(`${JSON.stringify(oneTurnLog()[0])}\n`)
     const laterFrame = await compressZstdFrame(`${JSON.stringify(oneTurnLog()[1])}\n`)
-    const stream = Buffer.concat([headerFrame, eventFrame, laterFrame])
+    const stream = Buffer.concat([headerFrame, eventFrame, laterFrame, ...Array<Buffer>(4093).fill(await compressZstdFrame(''))])
     const controller = new AbortController()
     const reason = new Error('cancel after Zstandard decode starts')
     const reader = ctx.sessionPersistence as unknown as ZstdReaderInternals

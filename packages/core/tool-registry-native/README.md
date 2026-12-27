@@ -31,7 +31,11 @@ Add this row to a composition with `dsh-tools` mounted. The plugin installs a na
 - name: '@deepseek-ai/dsh-tool-registry-native'
 ```
 
-Configure [agent-loop concurrency](../agent-loop/README.md) for Agent steps; the loop reads the limit once per batch, and `ctx.tools.execute()` runs a batch without a limit at `DEFAULT_MAX_PARALLEL_TOOL_CALLS` (10). Limits must be positive integers; `1` selects serial execution. This plugin has no configuration fields. A plugin that installs its own native root constructs `NativeToolRegistry`, whose only argument is a label for diagnostics, and passes it to `ctx.tools.setRoot()`, which gives it the registrations. A root must not include `ctx.tools`: the inclusion would read the root back, so `setRoot()` rejects such a root with `INVALID_TOOL_COMPOSITION`.
+Configure [agent-loop concurrency](../agent-loop/README.md) for Agent steps; the loop reads the limit once per batch, and `ctx.tools.execute()` runs a batch without a limit at `DEFAULT_MAX_PARALLEL_TOOL_CALLS` (10). Limits must be positive integers; `1` selects serial execution. A plugin that installs its own native root constructs `NativeToolRegistry`, whose only argument is a label for diagnostics, and passes it to `ctx.tools.setRoot()`, which gives it the registrations. A root must not include `ctx.tools`: the inclusion would read the root back, so `setRoot()` rejects such a root with `INVALID_TOOL_COMPOSITION`.
+
+Set `onDemand: true` to offer `load_tools` for visible definitions with `auto` or `on-demand` policies. The default is `false`. A model can request several names with `{"tools":["schedule_create","schedule_edit"]}`. The batch must pass validation before any tool becomes callable on the next step. The catalog retains loaded names and their summaries.
+
+An `auto` tool can also match user text synchronously on `agent/inbox/claimed` and join that step. Loaded definitions belong to the live Agent. Resumed and child Agents start fresh. Withdrawal, replacement and scope filters apply on every lookup. Scopes that exclude the loader receive allowed tools directly.
 
 -----
 
@@ -66,15 +70,15 @@ The registry's entries are its registrations plus the entries of the registries 
 
 #### What the model sees
 
-Each visible tool’s `name`, `description`, and JSON Schema parameters; no additional prompt section.
+The model sees each declared name, description and JSON Schema. The `load_tools` parameter enum contains only names available in the current scope.
 
 #### Token effect
 
-Request cost grows with visible definitions; hiding a definition removes its schema cost.
+On-demand requests pay for the short catalog. Automatic matches add full declarations to the current request. A model-initiated load costs one extra request.
 
 #### KV Cache effect
 
-The prefix remains stable while tool descriptions and ordering stay unchanged.
+The Agent retains loaded tools. Routes supporting incremental tool updates can reuse the preceding prefix.
 
 ## Known Limitations and Deferred Work
 

@@ -146,13 +146,15 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
       class="logoRow"
       data-window-drag="true"
     >
-      <button
-        aria-label="New session"
+      <span
         class="brand wide"
-        type="button"
       >
+        <button
+          aria-label="New session"
+          class="brandShortcut"
+          type="button"
+        />
         <span
-          aria-hidden="true"
           class="brandIdentity"
         >
           <span
@@ -163,19 +165,21 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
               data-slot="sidebar.brand.mark"
               style="display: contents;"
             >
-              <span
+              <button
+                aria-label="Copy version 1.2.3-rc.4-abc1234-dirty"
                 class="copyVersion"
-                data-copy-version="true"
+                type="button"
               >
                 <svg
                   aria-hidden="true"
-                  data-content="17d48a59"
+                  class="logo"
+                  data-content="567ba38c"
                   fill="none"
                   height="24"
                   viewBox="0 0 100 100"
                   width="24"
                 />
-              </span>
+              </button>
             </div>
           </span>
           <span
@@ -186,9 +190,10 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
               data-slot="sidebar.brand.name"
               style="display: contents;"
             >
-              <span
+              <button
+                aria-label="Copy version 1.2.3-rc.4-abc1234-dirty"
                 class="localBuildBrand copyVersion"
-                data-copy-version="true"
+                type="button"
               >
                 <span
                   class="localBuildTitle"
@@ -200,11 +205,11 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
                 >
                   1.2.3-rc.4-abc1234-dirty
                 </span>
-              </span>
+              </button>
             </div>
           </span>
         </span>
-      </button>
+      </span>
       <button
         aria-label="Collapse sidebar"
         class="iconButton toggle"
@@ -305,6 +310,7 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
                 class="indicator"
               />
               <button
+                aria-label="Ivory"
                 aria-pressed="true"
                 class="option selected"
                 type="button"
@@ -313,12 +319,12 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
                   aria-hidden="true"
                   data-content="b9d5453f"
                   data-icon="dsw-icon-light-outline-medium"
-                  height="13"
-                  width="13"
+                  height="14"
+                  width="14"
                 />
-                Ivory
               </button>
               <button
+                aria-label="Graphite"
                 aria-pressed="false"
                 class="option"
                 type="button"
@@ -327,10 +333,9 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
                   aria-hidden="true"
                   data-content="57e83577"
                   data-icon="dsw-icon-dark-outline-medium"
-                  height="13"
-                  width="13"
+                  height="14"
+                  width="14"
                 />
-                Graphite
               </button>
             </div>
           </div>
@@ -381,7 +386,8 @@ exports[`sidebar shell snapshots > renders the collapsed rail after the crossfad
           >
             <svg
               aria-hidden="true"
-              data-content="17d48a59"
+              class="logo"
+              data-content="567ba38c"
               fill="none"
               height="24"
               viewBox="0 0 100 100"
@@ -515,13 +521,15 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
       class="logoRow"
       data-window-drag="true"
     >
-      <button
-        aria-label="New session"
+      <span
         class="brand wide"
-        type="button"
       >
+        <button
+          aria-label="New session"
+          class="brandShortcut"
+          type="button"
+        />
         <span
-          aria-hidden="true"
           class="brandIdentity"
         >
           <span
@@ -532,19 +540,21 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
               data-slot="sidebar.brand.mark"
               style="display: contents;"
             >
-              <span
+              <button
+                aria-label="Copy version 1.2.3-rc.4-abc1234-dirty"
                 class="copyVersion"
-                data-copy-version="true"
+                type="button"
               >
                 <svg
                   aria-hidden="true"
-                  data-content="17d48a59"
+                  class="logo"
+                  data-content="567ba38c"
                   fill="none"
                   height="24"
                   viewBox="0 0 100 100"
                   width="24"
                 />
-              </span>
+              </button>
             </div>
           </span>
           <span
@@ -555,9 +565,10 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
               data-slot="sidebar.brand.name"
               style="display: contents;"
             >
-              <span
+              <button
+                aria-label="Copy version 1.2.3-rc.4-abc1234-dirty"
                 class="localBuildBrand copyVersion"
-                data-copy-version="true"
+                type="button"
               >
                 <span
                   class="localBuildTitle"
@@ -569,11 +580,11 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
                 >
                   1.2.3-rc.4-abc1234-dirty
                 </span>
-              </span>
+              </button>
             </div>
           </span>
         </span>
-      </button>
+      </span>
       <button
         aria-label="Collapse sidebar"
         class="iconButton toggle"
@@ -674,6 +685,7 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
                 class="indicator"
               />
               <button
+                aria-label="Ivory"
                 aria-pressed="true"
                 class="option selected"
                 type="button"
@@ -682,12 +694,12 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
                   aria-hidden="true"
                   data-content="b9d5453f"
                   data-icon="dsw-icon-light-outline-medium"
-                  height="13"
-                  width="13"
+                  height="14"
+                  width="14"
                 />
-                Ivory
               </button>
               <button
+                aria-label="Graphite"
                 aria-pressed="false"
                 class="option"
                 type="button"
@@ -696,10 +708,9 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
                   aria-hidden="true"
                   data-content="57e83577"
                   data-icon="dsw-icon-dark-outline-medium"
-                  height="13"
-                  width="13"
+                  height="14"
+                  width="14"
                 />
-                Graphite
               </button>
             </div>
           </div>
@@ -733,13 +744,15 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
       class="logoRow"
       data-window-drag="true"
     >
-      <button
-        aria-label="新建会话"
+      <span
         class="brand wide"
-        type="button"
       >
+        <button
+          aria-label="新建会话"
+          class="brandShortcut"
+          type="button"
+        />
         <span
-          aria-hidden="true"
           class="brandIdentity"
         >
           <span
@@ -750,19 +763,21 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
               data-slot="sidebar.brand.mark"
               style="display: contents;"
             >
-              <span
+              <button
+                aria-label="复制版本号 1.2.3-rc.4-abc1234-dirty"
                 class="copyVersion"
-                data-copy-version="true"
+                type="button"
               >
                 <svg
                   aria-hidden="true"
-                  data-content="17d48a59"
+                  class="logo"
+                  data-content="567ba38c"
                   fill="none"
                   height="24"
                   viewBox="0 0 100 100"
                   width="24"
                 />
-              </span>
+              </button>
             </div>
           </span>
           <span
@@ -773,9 +788,10 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
               data-slot="sidebar.brand.name"
               style="display: contents;"
             >
-              <span
+              <button
+                aria-label="复制版本号 1.2.3-rc.4-abc1234-dirty"
                 class="localBuildBrand copyVersion"
-                data-copy-version="true"
+                type="button"
               >
                 <span
                   class="localBuildTitle"
@@ -787,11 +803,11 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
                 >
                   1.2.3-rc.4-abc1234-dirty
                 </span>
-              </span>
+              </button>
             </div>
           </span>
         </span>
-      </button>
+      </span>
       <button
         aria-label="收起侧边栏"
         class="iconButton toggle"
@@ -892,6 +908,7 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
                 class="indicator"
               />
               <button
+                aria-label="象牙白"
                 aria-pressed="true"
                 class="option selected"
                 type="button"
@@ -900,12 +917,12 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
                   aria-hidden="true"
                   data-content="b9d5453f"
                   data-icon="dsw-icon-light-outline-medium"
-                  height="13"
-                  width="13"
+                  height="14"
+                  width="14"
                 />
-                象牙白
               </button>
               <button
+                aria-label="石墨黑"
                 aria-pressed="false"
                 class="option"
                 type="button"
@@ -914,10 +931,9 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
                   aria-hidden="true"
                   data-content="57e83577"
                   data-icon="dsw-icon-dark-outline-medium"
-                  height="13"
-                  width="13"
+                  height="14"
+                  width="14"
                 />
-                石墨黑
               </button>
             </div>
           </div>

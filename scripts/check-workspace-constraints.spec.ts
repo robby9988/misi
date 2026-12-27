@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
+import { rustAddonFiles, rustAddons } from './rust-addons.ts'
 import {
   isPublicExperimentalPackageDirectory,
   PRIVATE_EXPERIMENTAL_PACKAGE_DIRECTORIES,
@@ -573,6 +574,17 @@ describe('package payload constraints', () => {
       expect.stringContaining('@deepseek-ai/dsh-client-probe: package.json files must be '
         + '["lib/index.js","lib/client.js","lib/assets","lib/types/**/*.d.ts","lib/types/**/*.d.ts.map","lib/**/*.js.map","src"]'),
     ])
+  })
+
+  it.each(rustAddons)('requires the DLL and build record for $library', (addon) => {
+    const dir = addon.directory
+    const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
+    expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
+    for (const missing of rustAddonFiles(addon)) {
+      const files = manifest.files!.filter(file => file !== missing)
+      expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } }))
+        .toEqual([expect.stringContaining('package.json files must be')])
+    }
   })
 
   it.each(['ui-chat', 'ui-settings-account'])(

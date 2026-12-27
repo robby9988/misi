@@ -314,75 +314,56 @@
   display: block;
 }
 
-.runningVeins {
-  stroke: currentColor;
-  stroke-width: 6;
-  opacity: 0.45;
-}
-
-.runningPathBase {
-  stroke: var(--dsh-brand-mark-path, currentColor);
-  stroke-width: 6.4;
-  opacity: 0.34;
-}
-
-.runningPathPulse {
-  stroke: var(--dsh-brand-mark-path, currentColor);
-  stroke-width: 6.6;
-  opacity: 1;
-}
-
 .runningSpark {
   fill: var(--dsh-brand-mark-spark, currentColor);
   transform-box: fill-box;
   transform-origin: center;
 }
 
-@keyframes running-misi-flow {
-  0% {
-    stroke-dashoffset: 100;
+@keyframes misi-trace {
+  from {
+    stroke-dashoffset: 28;
   }
 
-  100% {
-    stroke-dashoffset: -100;
+  to {
+    stroke-dashoffset: -104;
   }
 }
 
-@keyframes running-misi-spark {
-  0%,
-  55%,
-  100% {
-    transform: scale(0.92);
-    opacity: 0.65;
+@keyframes misi-spark {
+  20%,
+  64% {
+    transform: scale(1);
   }
 
-  78% {
+  42% {
     transform: scale(1.22);
-    opacity: 1;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .runningPathBase {
+    opacity: 0.55;
+  }
+
   .runningPathPulse {
-    stroke-dasharray: 44 56;
-    animation: running-misi-flow 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    stroke: var(--dsh-brand-mark-path, currentColor);
+    stroke-dasharray: 24 108;
+    animation: misi-trace 1.8s ease-in-out infinite;
   }
 
   .runningSpark {
-    animation: running-misi-spark 1.8s ease-in-out infinite;
+    animation: misi-spark 1.8s ease-in-out infinite;
   }
 }
 
 @media (forced-colors: active) {
-  .runningVeins,
-  .runningPathBase,
-  .runningPathPulse {
-    stroke: currentColor;
-    opacity: 1;
+  .runningPathBase path {
+    stroke: CanvasText;
   }
 
   .runningSpark {
-    fill: currentColor;
+    fill: CanvasText;
   }
 }
 

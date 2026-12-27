@@ -461,11 +461,11 @@ describe('RecallableCompactionEngine end-to-end', () => {
     expect(after.some(t => parseCheckpointFooter(t)?.kind === 'state')).toBe(true)
 
     // Case 2: stale unmatched start before session/end-seed + legacy head checkpoint adoption.
-    const s2 = ctx.sessions.create(brandString<SessionId>('legacy-seed'))
-    appendTurn(s2, 1, `Initial ${'legacy '.repeat(150)}`, 'done', { withSystem: 'Sys', withHeader: true })
+    const legacy = ctx.sessions.create(brandString<SessionId>('legacy-source'))
+    appendTurn(legacy, 1, `Initial ${'legacy '.repeat(150)}`, 'done', { withSystem: 'Sys', withHeader: true })
     const legCmp = brandString<CompactionId>('cmp-leg')
-    const legStart = s2.append('compaction/start', { compactionId: legCmp, turn: 1 })
-    const legSum = s2.append('compaction/summary', {
+    const legStart = legacy.append('compaction/start', { compactionId: legCmp, turn: 1 })
+    const legSum = legacy.append('compaction/summary', {
       compactionId: legCmp,
       summary: [{ type: 'text', text: 'Legacy summary body' }],
       shadowedRange: { start: SessionSeq(2), end: SessionSeq(2) },
@@ -474,14 +474,14 @@ describe('RecallableCompactionEngine end-to-end', () => {
       provider: MODEL,
       model: MODEL,
     })
-    s2.append('user/message', createUserMessage({
+    legacy.append('user/message', createUserMessage({
       content: [{ type: 'text', text: 'Legacy checkpoint without footer' }],
       source: compactCheckpointSource(legCmp),
     }), {
       surfaceOp: { op: 'replace', startSeq: SessionSeq(2), endSeq: SessionSeq(2) },
       sourceEventSeqs: [legStart.seq, legSum.seq, SessionSeq(2)],
     })
-    s2.append('session/end-seed', { inherited: true })
+    const s2 = ctx.sessions.fork(legacy, undefined, brandString<SessionId>('legacy-seed'))
     appendTurn(s2, 2, `More ${'text '.repeat(150)}`, 'more reply')
     appendTurn(s2, 3, 'tail', 'tail')
     s2.append('turn/start', { turn: 4 })

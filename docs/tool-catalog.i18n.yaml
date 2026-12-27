@@ -267,17 +267,17 @@
   en: b94bf14065439df0
   zh: b94bf14065439df0
 /tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-delete:
-  en: f3955789a0e5b283
-  zh: e7e1b5f22be86522
+  en: 38cf30721ee62dca
+  zh: 931492ba29f048e0
 /tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-read:
-  en: 88ff1dde8259eb36
-  zh: deec0f0ad3f7bfeb
+  en: 476a43e9b7dca727
+  zh: 463cb72988c6aaa9
 /tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-search:
-  en: 5df69ee78453e87e
-  zh: 1199c8ebdec8185e
+  en: 32201d2a85aa75e9
+  zh: 832ee53c8a6f0141
 /tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-write:
-  en: 63d6327d27902e25
-  zh: 3c6716c5f8bed1bb
+  en: aa7fca4e840bc614
+  zh: a8af61a640bf8ec9
 /tool-schema-catalog/deepseek-ai-dsh-tool-ralph:
   en: 45bd083870e2c92d
   zh: 45bd083870e2c92d
@@ -297,8 +297,8 @@
   en: 927a5ac0974b7642
   zh: 927a5ac0974b7642
 /tool-schema-catalog/deepseek-ai-dsh-tool-skill/skill:
-  en: c1124b6642c57712
-  zh: ede0a9f1479b4ecd
+  en: 10d1d52f3c0606b8
+  zh: 230276de9d20a4c7
 /tool-schema-catalog/deepseek-ai-dsh-tool-session-list:
   en: 6d68942100dd76e7
   zh: 6d68942100dd76e7

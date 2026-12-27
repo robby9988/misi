@@ -33,11 +33,11 @@
   en: 030202c112f89366
   zh: 621d53ed755cafa3
 /deepseek-ai-dsh-agent-loop/understand-the-implementation/request-headers-and-adapter-defaults:
-  en: 21547fd3591f1ff7
-  zh: 80b622e5a0827505
+  en: edf676f5ccc16854
+  zh: 02cc8de12f2bdc00
 /deepseek-ai-dsh-agent-loop/understand-the-implementation/source-map:
-  en: f0ae0c440e7b742d
-  zh: 11e4685f5b495d18
+  en: 6e121ec155586648
+  zh: 4f7ce8670783c400
 /deepseek-ai-dsh-agent-loop/understand-the-implementation/creation-and-teardown:
   en: d2896538e6ed265a
   zh: b4b535c778b107b7
@@ -45,8 +45,8 @@
   en: e796c442d8ce8fcf
   zh: 051b43f5d3a94ad7
 /deepseek-ai-dsh-agent-loop/understand-the-implementation/turn-and-step-flow:
-  en: 19076901aef1df5a
-  zh: 1adfa1ae24767abe
+  en: 34cefe0bf61c082e
+  zh: 081148db4dde8af4
 /deepseek-ai-dsh-agent-loop/understand-the-implementation/failure-and-cancellation:
   en: 4f0c03f8e8919e6f
   zh: a12b74184d3e443a

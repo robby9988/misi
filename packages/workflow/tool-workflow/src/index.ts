@@ -333,6 +333,11 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.tools.register(defineTool({
     name: toolName,
+    loading: {
+      mode: 'auto',
+      summary: 'Run a workflow only on explicit request for a workflow or large multi-agent orchestration.',
+      matches: text => /工作流|\bworkflow\b/iu.test(text),
+    },
     description: DESCRIPTION,
     parameters: {
       script: {

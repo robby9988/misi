@@ -154,10 +154,11 @@ export function apply(ctx: Context): void {
         // The shared Conversation cache reads the durable bytes once per Session
         // and owns the resulting browser URL until its binding is released.
         loadImage: (attachment: ImageAttachmentRef) => ctx.uiConversation.imageUrl(sessionId, attachment),
-        loadContext: (target, signal) => {
+        loadContext: (target, signal, requestSeq) => {
           const insights = ctx.get('remote.insights') as Context['remote']['insights'] | undefined
           if (insights === undefined) return Promise.reject(unavailableRemoteError('remote.insights'))
-          return unwrapRemoteResult(insights.inspectContext(target, undefined, signal))
+          const options = requestSeq === undefined ? undefined : { requestSeq }
+          return unwrapRemoteResult(insights.inspectContext(target, options, signal))
         },
         loadFleet: (target, signal) => {
           const insights = ctx.get('remote.insights') as Context['remote']['insights'] | undefined

@@ -1,12 +1,12 @@
 .backdrop {
   position: fixed;
   inset: 0;
-  z-index: 1200;
+  z-index: 1000;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
-  background: var(--dsw-alias-bg-mask);
+  padding: max(24px, var(--dsh-frame-overlay-top, 24px)) 24px;
+  background: var(--dsw-alias-bg-mask-1);
 }
 
 .dialog {
@@ -14,11 +14,11 @@
   flex-direction: column;
   width: min(920px, 100%);
   max-height: min(760px, 100%);
-  overflow: hidden;
+  overflow: auto;
   border-radius: var(--dsw-radius-xl);
   background: var(--dsw-alias-bg-layer-2);
   color: var(--dsw-alias-label-primary);
-  box-shadow: var(--dsw-elevation-modal);
+  box-shadow: var(--dsw-elevation-prominent);
   --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
 }
@@ -42,6 +42,7 @@
 
 .group {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
 }
@@ -53,7 +54,7 @@
 }
 
 .toolButton {
-  height: 28px;
+  min-height: 32px;
   padding: 0 10px;
   border: 0.5px solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-md);
@@ -88,14 +89,21 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: 50%;
   corner-shape: round;
   background: var(--dsw-alias-bg-layer-1);
   cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .swatch {
+    width: 32px;
+    height: 32px;
+  }
 }
 
 .swatch[aria-pressed='true'] {
@@ -151,7 +159,7 @@
 }
 
 .cancelButton {
-  height: 30px;
+  min-height: 32px;
   padding: 0 14px;
   border: 0.5px solid var(--dsw-alias-border-l1);
   border-radius: var(--dsw-radius-md);
@@ -163,7 +171,7 @@
 }
 
 .saveButton {
-  height: 30px;
+  min-height: 32px;
   padding: 0 14px;
   border: 0.5px solid var(--dsw-alias-brand-primary);
   border-radius: var(--dsw-radius-md);
@@ -177,4 +185,10 @@
 .saveButton:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+@media (forced-colors: active) {
+  .dialog {
+    border: 1px solid CanvasText;
+  }
 }

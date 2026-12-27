@@ -9,15 +9,32 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The harness is assembled from npm packages under `packages/`, grouped by capability family: sessions and the agent loop, model-facing tools, shell and filesystem execution, web access, subagents, and the rest. Use this page as the top-level map: find the owning group, then open its README for the package list. Every package is scoped `@deepseek-ai/dsh-*` and lives in exactly one group; each group README is the authoritative package map for its family.
+The [agent loop](core/agent-loop/README.md#model-io) coordinates model requests and responses. Each `@deepseek-ai/dsh-*` package belongs to one capability group. Group READMEs list their packages.
 
 ## Table of Contents
 
+- [Model input and output](#model-io)
 - [Package groups](#package-groups)
 - [Release expectations](#release-expectations)
 - [Dependencies](#dependencies)
 - [Package README contracts](#package-readme-contracts)
 - [Dev Note](#dev-note)
+
+-----
+
+<a id="model-io"></a>
+## Model input and output
+
+For plugins handling both directions, start at `index.ts` for wiring. Plugin instances or sessions own shared state.
+
+| Responsibility | Input | Output and feedback |
+|---|---|---|
+| Context | [Instructions](context/agent-instructions/src/input/compose.ts), [time](context/time-context/README.md), [references](context/session-reference/README.md) | [File touches](context/agent-instructions/src/output/file-touches.ts) |
+| Skills | [Catalog](skill/tool-skill/src/input/catalog.ts), [gestures](skill/tool-skill/src/input/invocation.ts) | [Skill calls](skill/tool-skill/src/output/skill.ts) |
+| Memory | [Baseline](memory/tool-memory/src/input/baseline.ts) | [Tools](memory/tool-memory/src/output/tools.ts), [extraction](memory/tool-memory/src/output/extractor.ts) |
+| History | [Measurement](llm/token-meter/README.md), [pressure](compaction/compaction/src/input/pressure.ts) | [Overflow](compaction/compaction/src/output/overflow.ts), [image offload](compaction/compaction-image-offload/README.md) |
+| Provider | [Request](llm/llm-deepseek/src/input/serialize.ts) | [Stream](llm/llm-deepseek/src/output/translate.ts), [assembly](llm/llm/README.md) |
+| Tools | [Guidance](core/system-prompt/README.md), [declarations](core/tools/src/step.ts) | [Execution](core/tools/src/pipeline.ts), [timeouts](guard/timeout-policy/README.md), [spill](spill/spill-policy/README.md), [reminders](guard/repeat-tool-reminder/README.md#understand-the-implementation) |
 
 -----
 

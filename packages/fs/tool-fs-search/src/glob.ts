@@ -408,7 +408,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     if (value === undefined) return decision
     const paths = value.paths
     if (paths.length <= caps.maxResults) return decision
-    const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', paths.join('\n'))
+    const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', () => paths.join('\n'))
     return {
       kind: 'accept',
       content: [{ type: 'text', text: renderGlobPaths(paths, caps, value.root, spillRef) + indexNotice(value.indexed) }],

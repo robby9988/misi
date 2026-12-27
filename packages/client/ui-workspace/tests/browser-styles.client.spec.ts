@@ -92,7 +92,7 @@ describe('WorkspaceBrowser.module.css list', () => {
 
   it('keeps 2px between rows and 4px between workspace groups', () => {
     expect(declarations('.flatList > * + *')?.get('margin-top')).toBe('2px')
-    expect(declarations(".searchTree > [role='treeitem'] + [role='treeitem']")?.get('margin-top')).toBe('2px')
+    expect(declarations('.searchTree > * + *')?.get('margin-top')).toBe('2px')
     expect(declarations('.groupSection > * + *')?.get('margin-top')).toBe('2px')
     expect(declarations('.groupSection + .groupSection')?.get('margin-top')).toBe('4px')
   })
@@ -183,11 +183,15 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(declarations('.listArea')?.get('min-height')).toBe('0')
   })
 
-  it('marquees a clipped session title on row hover', () => {
-    // The shared MarqueeText animates the travel and fades the clipping
-    // edges; the row's stylesheet sizes the cell and keeps it unclipped on hover.
-    expect(rowDeclarations('.sessionRow .title')?.get('flex')).toBe('1')
-    expect(rowDeclarations('.sessionRow:hover .title')?.get('text-overflow')).toBe('clip')
+  it('shares the time and count column while the title absorbs changes in width', () => {
+    expect(rowDeclarations('.title')?.get('flex')).toBe('1')
+    expect(rowDeclarations('.count')?.get('width')).toBe('44px')
+    expect(rowDeclarations('.timestamp')?.get('width')).toBe('44px')
+    expect(rowDeclarations('.time')?.get('font-variant-numeric')).toBe('tabular-nums')
+    expect(rowDeclarations('.time')?.get('text-align')).toBe('end')
+    expect(rowsCss).not.toMatch(/text-overflow:\s*ellipsis/)
+    expect(rowDeclarations('.projectText')?.get('font-size')).toBe('11.5px')
+    expect(rowDeclarations('.projectText')?.get('font-weight')).toBe('500')
   })
 
   it('pins both rail controls to the shared left anchor during the column slide', () => {

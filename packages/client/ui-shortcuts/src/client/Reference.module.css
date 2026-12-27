@@ -233,6 +233,14 @@ p.hint { margin: 6px 0; }
 }
 .clearSearch:focus-visible { outline: 1px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
 
+@media (pointer: coarse) {
+  .clearSearch {
+    width: 32px;
+    height: 32px;
+    margin-right: -12px;
+  }
+}
+
 @media (hover: none) {
   .rowActions { opacity: 1; }
 }

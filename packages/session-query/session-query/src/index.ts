@@ -77,7 +77,7 @@ export {
 export { readColdSessionLog } from './cold-read.ts'
 export type { ColdSessionLog } from './cold-read.ts'
 export { extractSessionEventText } from './extraction.ts'
-export { buildSessionEventRecords, buildSessionEventSearchDocuments } from './documents.ts'
+export { buildSessionEventRecords, buildSessionEventSearchDocuments, foldSessionSurface } from './documents.ts'
 export {
   compileSessionTextFilter,
   filterSessionEventDocuments,
@@ -239,16 +239,17 @@ export abstract class SessionQueryEngine extends Service {
    * @throws when persistence, header compatibility, or replay validation fails.
    */
   async readSession(sessionId: SessionId): Promise<SessionLogSnapshot> {
-    const loaded = await this._corpus.load(sessionId)
-    if (!acceptsDetachedLog(loaded)) {
-      validateSessionLog(loaded.header, loaded.events, loaded.inheritedEventCount, undefined, currentSessionMessageProjections)
+    const { header, inheritedEventCount, events: source } = await this._corpus.load(sessionId)
+    const events = source.map(event => structuredClone(event))
+    if (!acceptsDetachedLog({ header, inheritedEventCount, events })) {
+      validateSessionLog(header, events, inheritedEventCount, undefined, currentSessionMessageProjections)
     }
-    // The corpus owns detached envelopes. Only the identified messages are immutable on return.
-    for (const event of loaded.events) adoptSessionEvent(event)
+    // Replay freezes the header. Only the identified messages are immutable on return.
+    for (const event of events) adoptSessionEvent(event)
     return {
-      session: structuredClone(loaded.header),
-      inheritedEventCount: loaded.inheritedEventCount,
-      events: loaded.events,
+      session: structuredClone(header),
+      inheritedEventCount,
+      events,
     }
   }
 
@@ -365,7 +366,7 @@ export abstract class SessionQueryEngine extends Service {
   async readSurface(sessionId: SessionId): Promise<SessionSurfaceSnapshot> {
     const loaded = await this._corpus.load(sessionId)
     return {
-      session: structuredClone(loaded.header),
+      session: loaded.header,
       inheritedEventCount: loaded.inheritedEventCount,
       capturedThroughSeq: loaded.events.at(-1)?.seq ?? null,
       events: tracing.currentSurfaceEvents(sessionId, loaded.events),
@@ -405,7 +406,7 @@ export abstract class SessionQueryEngine extends Service {
    * Read one full event plus a bounded raw-log context window.
    * @param request - target session/seq and context sizes.
    * @param signal - optional cancellation for persisted source resolution.
-   * @returns cloned target and neighboring events.
+   * @returns one detached copy of each event in the window, with the target also referenced by `target`.
    */
   async readEvent(request: SessionEventReadRequest, signal?: AbortSignal): Promise<SessionEventWindow> {
     const before = this._readWindow('before', request.before)
@@ -439,7 +440,7 @@ export abstract class SessionQueryEngine extends Service {
         ? targetSnapshot
         : snapshotSessionEvent(event))
     return {
-      session: structuredClone(loaded.header),
+      session: loaded.header,
       inheritedEventCount: loaded.inheritedEventCount,
       target: targetSnapshot,
       events,

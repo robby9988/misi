@@ -38,7 +38,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import {
   Button, IconCheckOutlineRegular, IconChevronRightOutlineRegular, IconEditOutlineRegular, IconFolderCloseRegular, IconFolderOpenRegular,
-  IconPlusOutlineRegular, Modal,
+  IconPlusOutlineRegular, Modal, observeComposition,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { DirectoryEntry, DirectoryListing } from '@deepseek-ai/dsh-api-remotes/client'
 import type { Translate } from '@deepseek-ai/dsh-client-locale/client'
@@ -304,10 +304,13 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
   // Deep ancestry overflows the trail; keep its tail (the current directory
   // and the edit zone beside it) in view whenever the chain changes.
   const crumbTrailRef = useRef<HTMLSpanElement | null>(null)
-  // IME confirmation (Enter selecting a candidate) must not submit either
-  // text input; the same guard the workspace-name inputs carry, shared by
-  // the path editor and the folder-name input.
-  const composingRef = useRef(false)
+  const composition = useRef<ReturnType<typeof observeComposition> | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const observer = observeComposition(document)
+    composition.current = observer
+    return observer.dispose
+  }, [open])
   // HMR/unmount invalidation: a completion from a disposed flow must not
   // update state or issue follow-up requests from a dead component.
   useEffect(() => () => {
@@ -315,10 +318,6 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
     openGeneration.current += 1
     scanController.current?.abort()
   }, [])
-  const compositionGuard = {
-    onCompositionStart: () => { composingRef.current = true },
-    onCompositionEnd: () => { composingRef.current = false },
-  }
 
   /** Newer intent wins: invalidate the pending listing's settlement AND abort its wire request. */
   const supersede = useCallback((): number => {
@@ -895,12 +894,12 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
                     previewSuspended.current = false
                     setPathDraft(event.target.value)
                   }}
-                  {...compositionGuard}
                   // Escape and focus-leave cancellation live on the card-scope
                   // wrapper above (they must work after focus Tabs onto the
                   // rows); this handler owns only submission.
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !composingRef.current) {
+                    if (composition.current?.guards(event.nativeEvent)) return
+                    if (event.key === 'Enter') {
                       event.preventDefault()
                       // Trim only detects a blank draft; the Host gets the
                       // original text — a real directory name may end in
@@ -1022,9 +1021,9 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
             data-modal-autofocus
             disabled={creatingFolder}
             onChange={(event) => { setFolderDraft(event.target.value) }}
-            {...compositionGuard}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !composingRef.current) {
+              if (composition.current?.guards(event.nativeEvent)) return
+              if (event.key === 'Enter') {
                 event.preventDefault()
                 confirmCreate()
               }

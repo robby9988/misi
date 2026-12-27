@@ -1,0 +1,4 @@
+/target/
+/*.node
+/dsh_session_zstd.json
+/dsh_session_zstd.*.tmp

@@ -35,6 +35,8 @@ export const ru = {
   'expand': 'Развернуть',
   'back': 'Назад',
   'brand.localBuild': 'Локальная сборка Misi',
+  'layout.leftSidebar': 'Левая боковая панель',
+  'layout.rightSidebar': 'Правая боковая панель',
   'workspace.defaultName': 'Рабочая область по умолчанию',
   'unknown': 'Неизвестно',
   'none': 'Нет',

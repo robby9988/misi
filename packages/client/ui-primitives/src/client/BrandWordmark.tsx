@@ -1,14 +1,10 @@
+/** Misi letterforms with an optional leading M·S mark. */
 import type { IconProps } from './icons/props.ts'
-import {
-  MISI_LOGO_COMPACT_BLUE_PATH,
-  MISI_LOGO_COMPACT_INK_PATHS,
-  MISI_LOGO_COMPACT_RED_DOT,
-  MISI_WORDMARK_PATHS,
-} from './MisiLogo.tsx'
+import { MISI_WORDMARK_PATHS, MisiLogo } from './MisiLogo.tsx'
 
 /** Display options for the official Misi brand wordmark. */
 export interface BrandWordmarkProps extends IconProps {
-  /** Whether to include the leading brain-leaf-maze mark; defaults to true. */
+  /** Whether to include the leading M·S mark. Defaults to true. */
   includeMark?: boolean | undefined
 }
 
@@ -30,31 +26,7 @@ export function BrandWordmark({ size = 24, className, includeMark = true }: Bran
       fill="none"
       aria-hidden="true"
     >
-      {includeMark && (
-        <g transform="translate(0 1) scale(0.22)">
-          <g
-            stroke="var(--dsh-brand-mark-ink, currentColor)"
-            strokeWidth={6.0}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            {MISI_LOGO_COMPACT_INK_PATHS.map((d, index) => <path key={index} d={d} />)}
-          </g>
-          <path
-            d={MISI_LOGO_COMPACT_BLUE_PATH}
-            stroke="var(--dsh-brand-mark-path, #002fa7)"
-            strokeWidth={6.0}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <circle
-            cx={MISI_LOGO_COMPACT_RED_DOT.cx}
-            cy={MISI_LOGO_COMPACT_RED_DOT.cy}
-            r={MISI_LOGO_COMPACT_RED_DOT.r}
-            fill="var(--dsh-brand-mark-spark, #e62e2d)"
-          />
-        </g>
-      )}
+      {includeMark && <MisiLogo variant="mark" size={24} />}
       <g transform="translate(31 4.5) scale(0.47)" fill="currentColor">
         {MISI_WORDMARK_PATHS.map((d, index) => <path key={index} d={d} />)}
       </g>

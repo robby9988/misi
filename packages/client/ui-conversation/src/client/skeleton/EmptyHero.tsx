@@ -1,15 +1,18 @@
 // The composer remains in ConversationRoot so switching out of the blank-draft
 // phase does not remount its textarea.
 
-import type { ReactNode, Ref } from 'react'
+import { useId, type ReactNode, type Ref } from 'react'
 import {
   IconChevronDownOutlineRegular,
   IconFolderCloseRegular,
   IconFolderOpenRegular,
-  MISI_LOGO_BLUE_PATH,
-  MISI_LOGO_INK_PATHS,
-  MISI_LOGO_RED_DOT,
+  Tooltip,
   MISI_LOGO_VIEWBOX,
+  MISI_MS_MARK_M_PATH,
+  MISI_MS_MARK_PATH,
+  MISI_MS_MARK_S_PATH,
+  MISI_MS_MARK_SPARK,
+  MISI_MS_MARK_STROKE_WIDTH,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
 import type { ConversationContentProps } from '../contract/slots.ts'
@@ -47,42 +50,45 @@ export function WorkspaceChip({ buttonRef, label, menuOpen = false, onClick, t }
   onClick?: () => void
   t: HeroTranslate
 }) {
+  const labelId = useId()
+  const action = t('hero.chooseWorkspace')
   return (
-    <button
-      ref={buttonRef}
-      type="button"
-      className={css.workspace}
-      aria-label={t('hero.chooseWorkspace')}
-      aria-haspopup="menu"
-      aria-expanded={menuOpen}
-      onClick={onClick}
-    >
-      {label === undefined
-        ? <IconFolderCloseRegular className={css.folder} size={16} />
-        : <IconFolderOpenRegular className={css.folder} size={16} />}
-      <span className={css.workspaceLabel}>{label ?? t('hero.chooseWorkspace')}</span>
-      <IconChevronDownOutlineRegular className={css.chevron} size={12} />
-    </button>
+    <Tooltip label={label ?? action} onlyWhenClipped disabled={menuOpen} delayMs={500} portal>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={css.workspace}
+        aria-label={action}
+        aria-describedby={label === undefined ? undefined : labelId}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={onClick}
+      >
+        {label === undefined
+          ? <IconFolderCloseRegular className={css.folder} size={16} />
+          : <IconFolderOpenRegular className={css.folder} size={16} />}
+        <span id={labelId} className={css.workspaceLabel}>{label ?? action}</span>
+        <IconChevronDownOutlineRegular className={css.chevron} size={12} />
+      </button>
+    </Tooltip>
   )
 }
 
-/** Hero chrome props. The workspace row rides the InputBar accessory hole, not here. */
+/** The composer stack owns the workspace controls beside the Hero. */
 export interface HeroShellProps {
   /** The owner's locale seat, passed down as a plain prop. */
   t: HeroTranslate
   /** Authorized renderer for the hero brand-mark slot. */
   renderSlot: ConversationContentProps['renderSlot']
-  /** Text shown instead of the default headline and preview badge. */
+  /** Optional headline supplied by the embedding view. */
   headline?: string | undefined
   /** Overlay content after the stack (modals). */
   children?: ReactNode
 }
 
 /**
- * Render the 34px full-detail Misi Brain-Leaf-Maze hero mark, static at rest.
- * Hovering drives a pure-CSS interruptible Klein Blue vein pulse and Mecha Red
- * spark glow under `@media (hover: hover) and (prefers-reduced-motion: no-preference)`.
- * @returns the decorative hero mark svg element.
+ * Render the 34px M·S mark with a continuous hover trace over the two resting strokes.
+ * @returns the decorative hero mark.
  */
 function HeroMisiMark() {
   return (
@@ -92,32 +98,17 @@ function HeroMisiMark() {
       height={34}
       viewBox={`0 0 ${MISI_LOGO_VIEWBOX.width} ${MISI_LOGO_VIEWBOX.height}`}
       fill="none"
+      strokeWidth={MISI_MS_MARK_STROKE_WIDTH}
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden="true"
     >
-      <g
-        stroke="var(--dsh-brand-mark-ink, currentColor)"
-        strokeWidth={2.5}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {MISI_LOGO_INK_PATHS.map((d, index) => <path key={index} d={d} />)}
+      <g>
+        <path d={MISI_MS_MARK_M_PATH} stroke="var(--dsh-brand-mark-ink, currentColor)" />
+        <path d={MISI_MS_MARK_S_PATH} stroke="var(--dsh-brand-mark-path, currentColor)" />
       </g>
-      <path
-        className={css.markPath}
-        d={MISI_LOGO_BLUE_PATH}
-        pathLength={100}
-        stroke="var(--dsh-brand-mark-path, #002fa7)"
-        strokeWidth={2.6}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <circle
-        className={css.markSpark}
-        cx={MISI_LOGO_RED_DOT.cx}
-        cy={MISI_LOGO_RED_DOT.cy}
-        r={MISI_LOGO_RED_DOT.r}
-        fill="var(--dsh-brand-mark-spark, #e62e2d)"
-      />
+      <path className={css.markPath} d={MISI_MS_MARK_PATH} pathLength={100} />
+      <circle className={css.markSpark} {...MISI_MS_MARK_SPARK} />
     </svg>
   )
 }
@@ -137,14 +128,7 @@ export function HeroShell({ t, renderSlot, headline, children }: HeroShellProps)
               fallback: <HeroMisiMark />,
             })}
           </span>
-          <span className={css.titleGroup}>
-            {/* Own element: keeps the headline text addressable apart from the badge. */}
-            <span>{headline ?? t('hero.headline')}</span>
-            {headline === undefined && <span className={css.previewBadge}>{t('hero.preview')}</span>}
-          </span>
-        </div>
-        <div className={css.body}>
-          {/* The composer remains mounted outside this component. */}
+          <span className={css.titleGroup}>{headline ?? t('hero.headline')}</span>
         </div>
       </div>
       {children}

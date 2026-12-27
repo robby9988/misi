@@ -85,6 +85,11 @@ jobs:
           name: windows-process-native-arm64
           path: packages/subprocess/win32-process/native/prebuilds/win32-arm64
 
+      - uses: actions/download-artifact@v8.0.1
+        with:
+          name: windows-rust-addons-x64
+          path: packages
+
       - name: Pack release tarballs
         run: pnpm run release:pack --family dsh --out dist/npm
 

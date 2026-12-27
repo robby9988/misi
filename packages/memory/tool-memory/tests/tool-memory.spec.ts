@@ -22,7 +22,7 @@ import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as ToolMemory from '../src/index.ts'
-import { parseExtractedCandidates } from '../src/extractor.ts'
+import { parseExtractedCandidates } from '../src/output/extractor.ts'
 import { memoryBaselineProjectionDefinition } from '../src/projection.ts'
 
 class ScriptedAdapter extends LlmAdapter {

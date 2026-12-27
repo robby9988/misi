@@ -9590,10 +9590,17 @@ importers:
         version: link:../../session/session-projection
 
   packages/core/tool-registry-native:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
         version: link:../../../vendor/cordis
+      '@deepseek-ai/dsh-scope':
+        specifier: workspace:*
+        version: link:../scope
       '@deepseek-ai/dsh-tools':
         specifier: workspace:*
         version: link:../tools

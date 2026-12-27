@@ -129,6 +129,16 @@
   --dsw-elevation-stroke-color: var(--dsw-alias-brand-primary);
 }
 
+@media (forced-colors: active) {
+  .card:not(.cardWorkspaceTrigger) {
+    border: 1px solid CanvasText;
+  }
+
+  .card:not(.cardWorkspaceTrigger):focus-within {
+    border-color: Highlight;
+  }
+}
+
 /* Reactive focus-flow border: while the composer holds focus and someone is
    typing or moving inside it, a masked ring sweeps the card edge. The ring is a
    pseudo-element, so the card keeps `border: 0` and the hairline contract. */
@@ -471,9 +481,27 @@
   color: var(--dsw-alias-label-primary-foreground);
   cursor: pointer;
   transition:
+    border-radius var(--dsh-motion-fast) var(--dsh-ease-out),
     background-color var(--dsh-motion-fast) var(--dsh-ease-out),
     color var(--dsh-motion-fast) var(--dsh-ease-out),
     transform var(--dsh-motion-instant) var(--dsh-ease-out);
+}
+
+/* Stop morphs the primary circle into a rounded square matching its glyph
+   without changing the 32px hit target. */
+.primary[data-primary-mode='stop'] {
+  border-radius: var(--dsw-radius-md);
+}
+
+.primaryGlyph {
+  animation: primary-glyph-in var(--dsh-motion-fast) var(--dsh-ease-out);
+}
+
+@keyframes primary-glyph-in {
+  from {
+    opacity: 0;
+    scale: 0.78;
+  }
 }
 
 /* Solid artwork uses a smaller footprint than the thin send arrow. */
@@ -548,6 +576,10 @@
   .select,
   .retry {
     transition: none;
+  }
+
+  .primaryGlyph {
+    animation: none;
   }
 
   .add:active:not(:disabled),

@@ -2194,7 +2194,7 @@ Archive (default) or permanently delete a persistent memory entry by id.
 }
 ```
 
-Source: [`packages/memory/tool-memory/src/tools.ts`](../packages/memory/tool-memory/src/tools.ts)
+Source: [`packages/memory/tool-memory/src/output/tools.ts`](../packages/memory/tool-memory/src/output/tools.ts)
 
 ### `memory_read`
 
@@ -2215,7 +2215,7 @@ Read the full Markdown body and metadata of one persistent memory entry by id.
 }
 ```
 
-Source: [`packages/memory/tool-memory/src/tools.ts`](../packages/memory/tool-memory/src/tools.ts)
+Source: [`packages/memory/tool-memory/src/output/tools.ts`](../packages/memory/tool-memory/src/output/tools.ts)
 
 ### `memory_search`
 
@@ -2266,7 +2266,7 @@ Search persistent user and project memories by keywords, scope, kind, and lifecy
 }
 ```
 
-Source: [`packages/memory/tool-memory/src/tools.ts`](../packages/memory/tool-memory/src/tools.ts)
+Source: [`packages/memory/tool-memory/src/output/tools.ts`](../packages/memory/tool-memory/src/output/tools.ts)
 
 ### `memory_write`
 
@@ -2332,7 +2332,7 @@ Create or update a durable user or project memory. Avoid transient errors, ports
 }
 ```
 
-Source: [`packages/memory/tool-memory/src/tools.ts`](../packages/memory/tool-memory/src/tools.ts)
+Source: [`packages/memory/tool-memory/src/output/tools.ts`](../packages/memory/tool-memory/src/output/tools.ts)
 
 Exposes static schemas for `memory_search`, `memory_read`, `memory_write`, and `memory_delete` so KV-cache prefixes never churn mid-conversation. Injects one frozen `MEMORY.md` baseline at session start and after compaction, and runs optional dual-track auto-extraction on compaction and idle turn intervals.
 
@@ -2472,7 +2472,7 @@ Load the full instructions for a skill. Call it before acting on a task that nam
 }
 ```
 
-Source: [`packages/skill/tool-skill/src/index.ts`](../packages/skill/tool-skill/src/index.ts)
+Source: [`packages/skill/tool-skill/src/output/skill.ts`](../packages/skill/tool-skill/src/output/skill.ts)
 
 <a id="deepseek-aidsh-tool-session-list"></a>
 

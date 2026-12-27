@@ -202,6 +202,23 @@ const wordmark = readFileSync(resolve(import.meta.dirname, '../public/wordmark.s
  * stay behind a query only Firefox answers.
  */
 const siteStyle = `
+/* Misi Klein blue follows ui-theme's brand and link palette. */
+html:root {
+  --vp-c-brand-1: #1f4fd1;
+  --vp-c-brand-2: #0038c7;
+  --vp-c-brand-3: #1f4fd1;
+  --vp-c-brand-soft: rgb(31 79 209 / 12%);
+  --vp-button-brand-active-bg: #002fa7;
+}
+html.dark {
+  --vp-c-brand-1: #6b9aff;
+  --vp-c-brand-2: #91b4ff;
+  --vp-c-brand-3: #2b5ce0;
+  --vp-c-brand-soft: rgb(107 154 255 / 16%);
+  --vp-button-brand-hover-bg: #3b6cf0;
+  --vp-button-brand-active-bg: #1f4fd1;
+}
+
 .dsh-lockup { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .dsh-wordmark { display: block; height: 22px; width: auto; color: var(--vp-c-text-1); }
 .dsh-tag {

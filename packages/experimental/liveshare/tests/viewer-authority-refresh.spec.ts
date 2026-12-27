@@ -76,6 +76,128 @@ const open = (id: number) => ({ op: 'stream-open' as const, id, endpoint: 'sessi
   payload: { args: { request: { address: { kind: 'session', sessionId: 'source' } } } } })
 
 describe('viewer requests authority refresh', () => {
+  it('shares only an unstarted poll refresh and checks each viewer against its result', async () => {
+    const fixture = harness()
+    await fixture.read.answer('share', open(1), alice)
+    await fixture.read.answer('share', open(2), bob)
+    await fixture.read.answer('second', open(1), bob)
+    const refresh = vi.fn(async (shareId: string) => {
+      if (shareId === 'share') fixture.revoke()
+    })
+    fixture.refresh(refresh)
+    const poll = (shareId: string, id: number, who: typeof alice) =>
+      fixture.read.answer(shareId, { op: 'stream-next', id }, who, new AbortController().signal)
+    const [refused, kept, other] = await Promise.all([
+      poll('share', 1, alice), poll('share', 2, bob), poll('second', 1, bob),
+    ])
+    expect(refused).toMatchObject(unauthorized)
+    expect(kept.body).toEqual({ values: [{ ready: true }] })
+    expect(other.body).toEqual(kept.body)
+    expect(refresh.mock.calls.map(([share]) => share)).toEqual(['share', 'second'])
+    await poll('share', 2, bob)
+    expect(refresh).toHaveBeenCalledTimes(3)
+  })
+
+  it('detaches one cancelled viewer and starts a fresh read while the earlier batch is waiting', async () => {
+    const fixture = harness()
+    for (const id of [1, 2, 3]) await fixture.read.answer('share', open(id), alice)
+    const entered = Promise.withResolvers<AbortSignal | undefined>()
+    const release: PromiseWithResolvers<void> = Promise.withResolvers()
+    const refresh = vi.fn<NonNullable<ViewerReadDeps['refreshAdmission']>>(async () => {})
+    refresh.mockImplementationOnce(async (_share, signal) => {
+      entered.resolve(signal)
+      await release.promise
+    })
+    fixture.refresh(refresh)
+    const first = new AbortController()
+    const next = (id: number, caller = new AbortController()) =>
+      fixture.read.answer('share', { op: 'stream-next', id }, alice, caller.signal)
+    const cancelled = next(1, first)
+    const kept = next(2)
+    const shared = await entered.promise
+    try {
+      first.abort(new Error('left'))
+      await expect(cancelled).rejects.toThrow('left')
+      expect(shared?.aborted).toBe(false)
+      expect((await next(3)).body).toEqual({ values: [{ ready: true }] })
+      expect(refresh).toHaveBeenCalledTimes(2)
+    } finally {
+      release.resolve()
+      await kept
+    }
+    expect((await kept).body).toEqual({ values: [{ ready: true }] })
+  })
+
+  it('skips abandoned reads and aborts the Relay fetch when its last poll leaves', async () => {
+    const fixture = harness()
+    for (const id of [1, 2]) await fixture.read.answer('share', open(id), alice)
+    const entered = Promise.withResolvers<AbortSignal | undefined>()
+    const refresh = vi.fn(async (_share: string, signal?: AbortSignal) => { entered.resolve(signal) })
+    fixture.refresh(refresh)
+    const first = new AbortController()
+    const abandoned = fixture.read.answer('share', { op: 'stream-next', id: 1 }, alice, first.signal)
+    first.abort(new Error('gone'))
+    await expect(abandoned).rejects.toThrow('gone')
+    await new Promise<void>(resolve => setImmediate(resolve))
+    expect(refresh).not.toHaveBeenCalled()
+    const second = new AbortController()
+    const waiting = fixture.read.answer('share', { op: 'stream-next', id: 2 }, alice, second.signal)
+    const signal = await entered.promise
+    second.abort(new Error('cancelled'))
+    await expect(waiting).rejects.toThrow('cancelled')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('keeps the original stream when a different viewer abandons a poll for its id', async () => {
+    const fixture = harness()
+    await fixture.read.answer('share', open(1), alice)
+    const other = new AbortController()
+    const poll = { op: 'stream-next', id: 1 } as const
+    const abandoned = fixture.read.answer('share', poll, bob, other.signal)
+    other.abort(new Error('viewer left'))
+    await expect(abandoned).rejects.toThrow('viewer left')
+    expect(fixture.streams[0]?.aborted).toBe(false)
+    expect((await fixture.read.answer('share', poll, alice)).body).toEqual({ values: [{ ready: true }] })
+  })
+
+  it('reports one failed read to all of its polls and accepts a later retry', async () => {
+    const fixture = harness()
+    for (const id of [1, 2]) await fixture.read.answer('share', open(id), alice)
+    const failed = new Error('unavailable')
+    const refresh = vi.fn(async () => {}).mockRejectedValueOnce(failed)
+    fixture.refresh(refresh)
+    const poll = (id: number) =>
+      fixture.read.answer('share', { op: 'stream-next', id }, alice, new AbortController().signal)
+    const replies = await Promise.allSettled([poll(1), poll(2)])
+    expect(replies).toEqual([1, 2].map(() => ({ status: 'rejected', reason: failed })))
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect((await poll(1)).body).toEqual({ values: [{ ready: true }] })
+  })
+
+  it.each([false, true])('keeps a replacement stream independent of an earlier poll (abort %s)', async (abort) => {
+    const fixture = harness()
+    await fixture.read.answer('share', open(1), alice)
+    const started: PromiseWithResolvers<void> = Promise.withResolvers()
+    const release: PromiseWithResolvers<void> = Promise.withResolvers()
+    fixture.refresh(async () => {
+      started.resolve()
+      await release.promise
+    })
+    const caller = new AbortController()
+    const old = fixture.read.answer('share', { op: 'stream-next', id: 1 }, alice, caller.signal)
+    await started.promise
+    fixture.refresh(async () => {})
+    fixture.read.closeShare('share')
+    await fixture.read.answer('share', open(1), alice)
+    if (abort) caller.abort(new Error('left'))
+    release.resolve()
+    if (abort) await expect(old).rejects.toThrow('left')
+    else expect((await old).status).toBe(404)
+    expect((await fixture.read.answer('share', { op: 'stream-next', id: 1 }, alice)).body)
+      .toEqual({ values: [{ ready: true }] })
+  })
+
   it('returns 403 when its first GET discovers unary revocation without aborting the caller', async () => {
     const fixture = harness()
     const caller = new AbortController()

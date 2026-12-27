@@ -9,6 +9,7 @@ import { existsSync, globSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readWorkspaceManifests } from './workspace-manifests.ts'
+import { rustAddonFiles, rustAddonFor } from './rust-addons.ts'
 export { readWorkspaceManifests } from './workspace-manifests.ts'
 import {
   isPublicExperimentalPackageDirectory,
@@ -323,9 +324,11 @@ export function expectedDshPackageFiles(manifest: PackageManifest, detailFiles: 
   const browserClient = exportDefault(manifest, './client')
   const bundle = manifest.dsh?.bundle
   const bundleFiles = bundle === undefined ? [] : bundlePatchFiles(bundle).map(file => file.replace(/^\.\//, ''))
+  const accelerator = rustAddonFor(manifest.name)
   const extras = [
     ...bundleFiles,
     ...(manifest.name ? packageFileExtras[manifest.name] ?? [] : []),
+    ...accelerator ? rustAddonFiles(accelerator) : [],
   ]
   const targets = (value: ExportTarget | undefined): string[] => typeof value === 'string' ? [value]
     : typeof value === 'object' && value !== null ? Object.values(value).flatMap(targets) : []

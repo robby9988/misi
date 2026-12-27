@@ -354,7 +354,13 @@ describe('SidebarRoot shell', () => {
     // The fallback mark copies too, and its click still reaches document.
     const documentClick = vi.fn()
     document.addEventListener('click', documentClick)
-    const mark = screen.getByText('Misi Local Build').closest('[aria-hidden]')!.querySelector('svg')!
+    const copies = screen.getAllByRole('button', { name: 'Copy version 1.2.3-abcdef0' })
+    expect(copies).toHaveLength(2)
+    for (const button of copies) {
+      expect(button.tabIndex).toBe(0)
+      expect(button.parentElement?.closest('button,[aria-hidden="true"]')).toBeNull()
+    }
+    const mark = copies[0]!.querySelector('svg')!
     await act(async () => { fireEvent.click(mark) })
     document.removeEventListener('click', documentClick)
     expect(documentClick).toHaveBeenCalledOnce()

@@ -1,15 +1,15 @@
 /**
- * Compaction Service Definition (`ctx.compaction`): providers decide when to
- * compact and replace a history range with one summary node by subclassing
- * {@link CompactionEngine}. This interface necessarily depends on session and LLM
- * vocabulary; the dependency rule is documented in the
+ * Providers implement {@link CompactionEngine} to replace history ranges.
+ * {@link AutomaticCompactionEngine} shares route checks and overflow recovery.
+ * The session and LLM dependencies are documented in the
  * [compaction reference](../README.md#understand-the-implementation).
  * @module @deepseek-ai/dsh-compaction
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
-import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
+import type { EpochHeader, Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { CommandId } from '@deepseek-ai/dsh-commands/types'
+import { createAutomaticCompaction, type AutomaticCompactionListeners } from './automatic.ts'
 import type { CompactionResult } from './types.ts'
 import type { CompactionCheckpointSource } from './checkpoint.ts'
 
@@ -204,4 +204,45 @@ export abstract class CompactionEngine extends Service {
   ): Promise<CompactionResult>
 }
 
+/** Shared lifecycle for backends that price the selected route and recover from overflow. */
+export abstract class AutomaticCompactionEngine<A extends CompactionAgentContext> extends CompactionEngine {
+  /**
+   * Apply this backend's pressure policy to the supplied request.
+   * @param agent - owner of the history to reduce.
+   * @param header - current or proposed request header.
+   * @param signal - turn cancellation.
+   * @param requireBelowThreshold - a model switch must fit the destination before admission.
+   * @returns the last committed reduction, or null when none was needed.
+   */
+  protected abstract compactPressure(
+    agent: A,
+    header: EpochHeader,
+    signal: AbortSignal,
+    requireBelowThreshold: boolean,
+  ): Promise<CompactionResult | null>
+
+  /**
+   * Resolve the overflow retry limit from the routed model's policy.
+   * @param target - provider and model of the failed request.
+   * @returns the maximum number of consecutive overflow retries.
+   */
+  protected abstract maxOverflowRetries(target: Pick<EpochHeader['config'], 'provider' | 'model'>): number
+
+  /**
+   * Allocate one set of listeners when the provider is ready to register them.
+   * @param label - backend name used in diagnostics.
+   * @returns pressure and overflow listeners sharing this engine's policy.
+   */
+  protected automaticListeners(label: string): AutomaticCompactionListeners<A> {
+    return createAutomaticCompaction<A>(this.ctx, {
+      label,
+      compactIfNeeded: (agent, trigger, signal) => this.compactIfNeeded(agent, trigger, signal),
+      compactForSwitch: (agent, header, signal) => this.compactPressure(agent, header, signal, true),
+      maxOverflowRetries: target => this.maxOverflowRetries(target),
+    })
+  }
+}
+
+export { TargetPressureConfigError } from './input/pressure.ts'
+export { conversationTarget, reservedCompletionTokens, routedTarget } from './route.ts'
 export default CompactionEngine

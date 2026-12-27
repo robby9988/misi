@@ -99,8 +99,9 @@ export function buildGates(
   if (scope === 'complete' || scope === 'artifacts') {
     gates.push(pnpmGate('native', 'native addon', ['run', 'build:native-system'], [], env))
     gates.push(pnpmGate('native-windows', 'Windows process addon', ['run', 'build:native-windows'], [], env))
+    gates.push(pnpmGate('native-rust', 'Windows x64 Rust accelerators', ['run', 'build:native-rust', '--windows'], ['native-windows'], env))
     for (const step of libraryBuildSteps(root, 'all')) {
-      gates.push(libraryGate(step, step.id === 'host-src' ? ['native', 'native-windows', ...step.needs] : step.needs, env))
+      gates.push(libraryGate(step, step.id === 'host-src' ? ['native', 'native-rust', ...step.needs] : step.needs, env))
     }
     gates.push(pnpmGate('web', 'Web build', ['run', 'build:web'], ['client-bundle'], env))
   }

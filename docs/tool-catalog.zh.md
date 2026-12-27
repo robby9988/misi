@@ -2200,7 +2200,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 }
 ```
 
-来源：[`packages/memory/tool-memory/src/tools.ts`](../packages/memory/tool-memory/src/tools.ts)
+来源：[`packages/memory/tool-memory/src/output/tools.ts`](../packages/memory/tool-memory/src/output/tools.ts)
 
 ### `memory_read`
 
@@ -2221,7 +2221,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 }
 ```
 
-来源：[`packages/memory/tool-memory/src/tools.ts`](../packages/memory/tool-memory/src/tools.ts)
+来源：[`packages/memory/tool-memory/src/output/tools.ts`](../packages/memory/tool-memory/src/output/tools.ts)
 
 ### `memory_search`
 
@@ -2272,7 +2272,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 }
 ```
 
-来源：[`packages/memory/tool-memory/src/tools.ts`](../packages/memory/tool-memory/src/tools.ts)
+来源：[`packages/memory/tool-memory/src/output/tools.ts`](../packages/memory/tool-memory/src/output/tools.ts)
 
 ### `memory_write`
 
@@ -2338,7 +2338,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 }
 ```
 
-来源：[`packages/memory/tool-memory/src/tools.ts`](../packages/memory/tool-memory/src/tools.ts)
+来源：[`packages/memory/tool-memory/src/output/tools.ts`](../packages/memory/tool-memory/src/output/tools.ts)
 
 为 `memory_search`、`memory_read`、`memory_write` 与 `memory_delete` 暴露静态 schema，使对话中途不会触发 KV 缓存前缀失效；在会话首步与压缩后各注入一次冻结的 `MEMORY.md` 基线，并按压缩和空闲轮次间隔运行可选双轨自动提取。
 
@@ -2478,7 +2478,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 }
 ```
 
-来源：[`packages/skill/tool-skill/src/index.ts`](../packages/skill/tool-skill/src/index.ts)
+来源：[`packages/skill/tool-skill/src/output/skill.ts`](../packages/skill/tool-skill/src/output/skill.ts)
 
 <a id="deepseek-aidsh-tool-session-list"></a>
 

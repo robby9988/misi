@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { checkPnpm } from './pnpm-smoke.mjs'
+import { checkRustAddons } from './rust-addons-smoke.mjs'
 
 const runtime = process.argv[2]
 assert.ok(runtime, 'Pass the filtered resources/dsh directory')
@@ -139,6 +140,10 @@ try {
   await checkPnpm(resourcesRuntime)
   console.error('runtime payload: koffi')
   checkKoffi()
+  if (process.platform === 'win32' && process.arch === 'x64') {
+    console.error('runtime payload: Rust accelerators')
+    checkRustAddons(requireRuntime)
+  }
   console.error('runtime payload: sharp')
   await checkSharp()
   console.error('runtime payload: html')

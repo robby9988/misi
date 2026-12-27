@@ -9,6 +9,13 @@ import type { SubprocessOutputRead } from '@deepseek-ai/dsh-subprocess'
 import type { SpillOptions } from './output.ts'
 import { OutputTail } from './output-tail.ts'
 
+/** Detach upstream views before awaiting I/O. Only a fully retired tail can be reused. */
+function ownInput(input: Buffer, spare: Buffer | undefined): Buffer {
+  if (spare === undefined || spare.length !== input.length) return Buffer.from(input)
+  spare.set(input)
+  return spare
+}
+
 /** Collects one binary stream, borrowing its input only for a bounded copy. */
 export class AsyncOutputCollector {
   private readonly tail: OutputTail
@@ -59,19 +66,13 @@ export class AsyncOutputCollector {
   }
 
   private async consume(): Promise<void> {
+    let spare: Buffer | undefined
     while (!this.stopped && this.stream.readableLength > 0) {
       const size = Math.min(this.bufferBytes, this.stream.readableLength)
-      // read(size) can return a view into an upstream allocation larger than
-      // size. Only the bounded copy survives the filesystem await.
-      const chunk = Buffer.from(this.stream.read(size) as Buffer)
+      const chunk = ownInput(this.stream.read(size) as Buffer, spare)
+      spare = undefined
       await this.append(chunk)
-      this.tail.pushOwned(chunk)
-    }
-  }
-
-  private async write(handle: FileHandle, bytes: Buffer): Promise<void> {
-    for (let offset = 0; offset < bytes.length && !this.disabled; offset += this.bufferBytes) {
-      await handle.writeFile(bytes.subarray(offset, offset + this.bufferBytes))
+      spare = this.tail.pushOwned(chunk)
     }
   }
 
@@ -84,19 +85,23 @@ export class AsyncOutputCollector {
     }
     if (this.sink === undefined && this.tail.byteLength + chunk.length <= this.maxBytes) return
     try {
-      if (this.sink === undefined) {
-        const path = join(this.spill.dir, `dsh-subprocess-${process.pid}-${randomBytes(12).toString('hex')}-${this.label}.log`)
-        const handle = await open(path, 'wx', 0o600)
-        this.sink = { handle, path }
-        // The retained prefix cannot change while this stream's single pump
-        // awaits its write; no second full-prefix allocation is needed.
-        for (const prior of this.tail.buffers()) await this.write(handle, prior)
-      }
-      await this.write(this.sink.handle, chunk)
+      if (this.sink === undefined) await this.startSpill(chunk)
+      else await this.sink.handle.writeFile(chunk)
     } catch (error: unknown) {
       this.disabled = true
       await this.discard({ error })
     }
+  }
+
+  private async startSpill(chunk: Buffer): Promise<void> {
+    const path = join(this.spill.dir, `dsh-subprocess-${process.pid}-${randomBytes(12).toString('hex')}-${this.label}.log`)
+    const handle = await open(path, 'wx', 0o600)
+    this.sink = { handle, path }
+    for (const prior of this.tail.spillPrefix(this.bufferBytes)) {
+      if (this.disabled) return
+      await handle.writeFile(prior)
+    }
+    if (!this.disabled) await handle.writeFile(chunk)
   }
 
   private report(error: unknown): void {

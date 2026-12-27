@@ -1,6 +1,6 @@
 /** The bundle each plugin row of a profile is bound to, and which requests resolve again from that bundle. */
 
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -394,6 +394,32 @@ describe('binding bundle plugins', () => {
   })
 
   describe('where a bound row resolves', () => {
+    it('keeps the installed bundle target captured before its first row lookup', async () => {
+      const w = world()
+      const name = 'installed-bundle'
+      pkg(w.installDir, '@deepseek-ai/dsh', 0, { dependencies: { [name]: '*' } })
+      const alias = join(w.installDir, 'node_modules', name)
+      const first = join(w.root, 'first')
+      const second = join(w.root, 'second')
+      for (const dir of [first, second]) {
+        pkg(dir, name, 1, { dependencies: { storage: '*' } })
+        pkg(join(dir, 'node_modules', 'storage'), 'storage', 1)
+      }
+      link(first, alias)
+      const resolution = await w.compute([w.layer(name, alias, 'storage')])
+      expect(resolution.linkedRoots).toEqual([])
+      const registration = install(resolution)
+      unlinkSync(alias)
+      link(second, alias)
+      try {
+        const storage = join(first, 'node_modules', 'storage')
+        expect(registration.packageDir('storage', w.tree)).toBe(storage)
+        expect(fileURLToPath(resolveFrom('storage', w.tree))).toBe(join(storage, 'index.js'))
+      } finally {
+        unlinkSync(alias)
+      }
+    })
+
     it('loads a copy nested in the bundle before a hoisted one', async () => {
       const w = world()
       const bundle = w.profileBundle('third-bundle', { storage: '2.0.0' })

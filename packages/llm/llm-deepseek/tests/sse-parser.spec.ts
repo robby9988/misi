@@ -1,6 +1,6 @@
 /** SSE line endings and metadata remain independent of transport chunk boundaries. */
 import { describe, expect, it } from 'vitest'
-import { EventSourceParserStream, type EventSourceMessage, type EventSourceParserStreamOptions } from '../src/sse-parser.ts'
+import { EventSourceParserStream, type EventSourceMessage, type EventSourceParserStreamOptions } from '../src/output/sse-parser.ts'
 
 async function parse(chunks: readonly string[], options?: EventSourceParserStreamOptions) {
   const source = new ReadableStream<string>({ start(controller) {

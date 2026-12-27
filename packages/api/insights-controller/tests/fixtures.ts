@@ -58,6 +58,7 @@ export const DAYS: InsightsDaySessionsResult = { day: '2026-01-07', sessions: []
 
 export const INSPECTION: ContextInspectionResult = {
   sessionId: SESSION,
+  requestInput: null,
   provider: null,
   model: null,
   pressure: { pressureTokens: null, projectedTokens: null, contextWindow: null, occupancyPercent: null },

@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决定
 
-[run-memory-pressure-bench.ts](../../../../scripts/run-memory-pressure-bench.ts) 先在无约束环境中构建基准产物，再在 `memory.max` 为 4 或 8 GiB、`memory.swap.max` 为零的 cgroup v2 中，重跑一份固定的现有基准文件列表。这些文件保留各自的负载和预算；某个用例未达到其常规预算或 cgroup 杀死进程时，该场景失败。
+在 Linux 上，[run-memory-pressure-bench.ts](../../../../scripts/run-memory-pressure-bench.ts) 先在无约束环境中构建基准产物，再在 `memory.max` 为 4 或 8 GiB、`memory.swap.max` 为零的 cgroup v2 中，重跑一份固定的现有基准文件列表。这些文件保留各自的负载和预算。某个用例未达到其常规预算或 cgroup 杀死进程时，该场景失败。
 
 ### 用例
 
@@ -19,6 +19,14 @@ Status: implemented
 ### 上限与端点
 
 cgroup 包含 Vitest、每个基准 worker、脚手架 Host 和 Chromium。Node 24 按 cgroup 上限确定默认堆大小，Session 日志的页缓存也计入同一上限，因此淘汰和重读会体现在耗时中。在 Linux 主机上，`systemd-run --user --scope` 提供一个新的 cgroup。在已经执行该上限的容器中，`--scoped` 使用容器的 cgroup。运行前，启动脚本要求 `memory.max`、`memory.swap.max` 和 `process.constrainedMemory()` 与机器一致。运行后，它报告该 cgroup 的 `memory.peak` 和 `oom_kill`；两者覆盖 cgroup 的整个生命周期。
+
+### Windows x64 诊断
+
+构建好 CLI、库、Windows 子进程原生模块和基准 worker 后，运行 `pnpm run test:bench:memory 4g` 或 `pnpm run test:bench:memory 8g`。[Windows 检查](../../../../scripts/memory-pressure/windows-bench.ts) 在各自新建的私有目录内，依次导出 headless 配置、读取含 30,123 个合成事件的首批 Host 历史、并行读取同一文件十次，并将 20 MiB 标准输出溢写到磁盘。每项检查均要求进程正常退出、输出通过验证、进程树清空。耗时用于诊断。浏览器与 Linux 预算检查在 cgroup 环境中运行。
+
+[Job 监督进程](../../../../scripts/memory-pressure/windows-job.ts) 将待命的中继进程加入一个关闭时终止所有成员的新 Job，核对限制后通过 IPC 启动负载。负载继承处理器亲和性，在两个可用核心上各使用一个逻辑处理器，整棵进程树共享 4 或 8 GiB 提交内存上限。由于 Job 内的 Node 仍可能读到整机物理内存，中继进程启动普通 Node 时显式设置低档 Host 老生代堆上限和 `DSH_MEMORY_TIER=low`。限制设置失败时终止运行。超时或退出后，监督进程终止剩余成员并核实活动进程数归零。即使负载正常退出，残留成员也会让检查失败。
+
+`wallMs` 从创建负载进程计到该进程退出。`peakJobMemoryBytes` 报告 Windows 记录的整个 Job 的提交内存峰值，包含中继进程和后代。被拒绝的分配也可能将该计数器推至上限之上，需单独核实分配结果。worker RSS 衡量该进程的常驻内存。Windows 分页和主机文件缓存遵循系统策略。CPU 亲和性选择当前主机上的处理器，主机频率和物理内存仍会影响结果。
 
 ## 校准证据
 

@@ -1,22 +1,20 @@
 /**
- * Workspace browser tree row components (figma Cell set 14:3080): pure presentational —
- * all data and callbacks arrive via props. Hover swaps (folder->chevron,
- * time->ellipsis, action buttons) are CSS-only, and a session row's clipped
- * title marquees while the row is hovered or its menu is open. Workspace row
+ * Workspace browser tree rows. The displayed title can move a code reference
+ * to a trailing cell. Menus, rename, copy and previews use the original text. Workspace row
  * menus share captured Workspace actions with right-click. Both row types
  * render the shared `contextMenu.button` factory for their menu trigger.
  * Session hover buttons use the browser's `renderSlot` for the
  * `sidebar.workspaces.session.row.action` list. Session and Workspace
  * hover cards are suppressed while their menu is open.
  */
-import { useEffect, useId, useRef } from 'react'
+import { useEffect, useId, useRef, type KeyboardEvent } from 'react'
 import clsx from 'clsx'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
-  HoverCard, IconArchiveOutlineRegular, MarqueeText,
-  IconFolderCloseRegular, IconFolderOpenRegular,
-  IconNewChatOutlineRegular, IconPinFillRegular,
-  IconTriangleRightFillRegular, IconUnarchiveOutlineRegular, relativeTime, StateDot, Tooltip, useHoverMarquee, useRowDragPreview,
+  HoverCard, IconArchiveOutlineRegular, IconFolderCloseRegular, IconMailReadOutlineRegular,
+  IconMailUnreadOutlineRegular, IconNewChatOutlineRegular, IconPinFillRegular, IconQuestionOutlineRegular,
+  IconTriangleRightFillRegular, IconUnarchiveOutlineRegular, IconWarningOutlineRegular,
+  relativeTime, StateDot, Tooltip, TypesetTitle, useRowDragPreview,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -38,6 +36,14 @@ const SESSION_DRAG_TYPE: SessionDragType = 'application/x-dsh-session'
 
 /** The standard locale seat, prop-passed from the browser root. */
 type RowTranslate = WorkspaceBrowserProps['t']
+
+/** Descendant actions and modified shortcuts keep their own keyboard handling. */
+function activateRow(event: KeyboardEvent<HTMLElement>) {
+  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  event.preventDefault()
+  event.currentTarget.click()
+}
 
 /**
  * Child-seat renderer threaded from the browser root: the row's action lists,
@@ -152,7 +158,7 @@ interface ProjectRowActions {
 }
 
 /**
- * Project (workspace) header row: folder + title;
+ * Workspace header with an initial, literal name and visible Session count;
  * hover reveals the chevron and, on a real Workspace, the create button;
  * dwelling on a real Workspace shows its hover card. The ungrouped bucket
  * has neither, because it has no backing Workspace to start a Session in.
@@ -201,6 +207,8 @@ function ProjectRow({
   const row = group
   // The ungrouped bucket has no workspace title: its label is dictionary copy.
   const label = row.workspaceId === undefined ? t('group.ungrouped') : row.label
+  const initial = label.match(/[\p{L}\p{N}]\p{M}*/u)?.[0]
+  const countId = useId()
   const active = containsCurrentDescendant || (group.expanded && group.containsCurrent)
   // The row's gesture and its button share one opener id, so a menu for the
   // same Workspace opened elsewhere leaves this row unchanged.
@@ -214,11 +222,14 @@ function ProjectRow({
       className={clsx(css.projectRow, menuOpen && css.menuOpen)}
       data-row-key={`workspace:${group.key}`}
       role="treeitem"
+      aria-label={label}
+      aria-describedby={countId}
       aria-expanded={row.expanded}
+      tabIndex={0}
       onClick={onToggle}
       {...getTriggerProps(workspaceMenuTarget === undefined
         ? undefined
-        : { kind: 'workspace', value: { ...workspaceMenuTarget, displayTitle: label } }, undefined, menuOpener)}
+        : { kind: 'workspace', value: { ...workspaceMenuTarget, displayTitle: label } }, { onKeyDown: activateRow }, menuOpener)}
       draggable={drag !== undefined}
       onDragStart={drag === undefined
         ? undefined
@@ -230,15 +241,16 @@ function ProjectRow({
         }}
       onDragEnd={() => { if (dragPreview.clear()) drag?.end() }}
     >
-      <span className={clsx(css.slot, css.folder, active && css.folderActive)}>
-        {row.expanded ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
+      <span className={clsx(css.slot, css.folder, active && css.folderActive)} aria-hidden="true">
+        {initial === undefined
+          ? <IconFolderCloseRegular size={16} />
+          : <span className={css.initial}>{initial}</span>}
       </span>
       <span className={clsx(css.slot, css.chevron)}>
         <IconTriangleRightFillRegular className={clsx(css.arrow, row.expanded && css.arrowOpen)} />
       </span>
-      <span className={css.projectText}>
-        <span className={css.title}>{label}</span>
-      </span>
+      <TypesetTitle className={clsx(css.title, css.projectText)} title={label} extractAnchor={false} />
+      <span id={countId} className={clsx(css.time, css.count)}>{row.sessionCount}</span>
       <span className={css.rowActions}>
         {workspaceMenuTarget !== undefined && (
           renderFactorySlot('contextMenu.button', {
@@ -277,6 +289,7 @@ function ProjectRow({
       />}
       openDelayMs={800}
       grouped
+      inline
       disabled={menuOpen}
       copyText={row.cwd}
       copyLabel={t('copy')}
@@ -357,11 +370,22 @@ function sessionStatuses(
   return [{ state: 'idle', label: t('status.idle') }]
 }
 
-/** Primary status dot plus every status's screen-reader label, shared by the search and session rows. */
-function SessionStatusDots({ statuses }: { statuses: readonly [SessionStatus, ...SessionStatus[]] }) {
+const statusIcons = {
+  done: IconMailUnreadOutlineRegular,
+  warning: IconQuestionOutlineRegular,
+  error: IconWarningOutlineRegular,
+}
+
+/** The shared running spinner or one status glyph, plus all screen-reader labels. */
+function SessionStatusIcon({ statuses }: { statuses: readonly [SessionStatus, ...SessionStatus[]] }) {
+  const state = statuses[0].state
+  if (state === 'idle') return <IconMailReadOutlineRegular className={css.idleIcon} size={14} />
+  const Glyph = state === 'ongoing' ? undefined : statusIcons[state]
   return (
     <>
-      <StateDot state={statuses[0].state} />
+      {Glyph === undefined
+        ? <StateDot state="ongoing" size={14} />
+        : <span className={css.statusIcon} data-state={state}><Glyph size={14} /></span>}
       {statuses.map(status => (
         <span className={css.visuallyHidden} key={status.label}>{status.label}</span>
       ))}
@@ -425,6 +449,8 @@ function SessionHoverContent({ node, cwd, now, renderSlot, t }: {
  * event inside the conversation. Archived rows carry a hover unarchive
  * button, because search is where the filter surfaces them for recovery.
  * @param props.result - merged local/content search row.
+ * @param props.updatedAt - last activity from the matched Session summary.
+ * @param props.now - shared list clock for relative times.
  * @param props.currentId - selected session id.
  * @param props.onOpen - open the selected session.
  * @param props.onUnarchive - unarchive an archived result row.
@@ -434,9 +460,11 @@ function SessionHoverContent({ node, cwd, now, renderSlot, t }: {
  * @returns the result row.
  */
 export function SearchResultItem({
-  result, currentId, onOpen, onUnarchive, useSessionAccess, t,
+  result, updatedAt, now, currentId, onOpen, onUnarchive, useSessionAccess, t,
 }: {
   result: SearchResultNode
+  updatedAt: number
+  now: number
   currentId: string | undefined
   onOpen: (id: SearchResultNode['id']) => void
   onUnarchive: (id: SearchResultNode['id']) => void
@@ -445,25 +473,28 @@ export function SearchResultItem({
   const selected = result.id === currentId
   const canUnarchive = useSessionAccess(result.id, 'workspace/unarchiveSession')
   const statuses = sessionStatuses(result, t)
-  const primaryStatus = statuses[0]
-  return (
+  const title = result.title || t('session.untitled')
+  const workspace = result.workspace || t('group.ungrouped')
+  const statusId = useId()
+  const detailId = useId()
+  const ownRow = (
     <div
       className={clsx(css.searchResultRow, selected && css.selected, result.archived && css.archived)}
       role="treeitem"
+      aria-label={title}
+      aria-describedby={result.archived ? undefined : `${statusId} ${detailId}`}
       aria-selected={selected}
       aria-description={result.archived ? t('toast.archivedNotOpenable') : undefined}
+      tabIndex={0}
+      onKeyDown={activateRow}
       onClick={() => { onOpen(result.id) }}
     >
       <span className={css.searchResultHeading}>
-        {/* Like session rows, the leading slot owns every row marker; on
-            archived rows it stays blank — the grayed row carries the
-            archived look. */}
-        <span className={css.slot}>
-          {!result.archived && primaryStatus.state !== 'idle' && (
-            <SessionStatusDots statuses={statuses} />
-          )}
+        <span className={css.slot} id={statusId}>
+          {result.archived ? <IconArchiveOutlineRegular size={14} /> : <SessionStatusIcon statuses={statuses} />}
         </span>
-        <span className={css.searchResultTitle}>{result.title || t('session.untitled')}</span>
+        <TypesetTitle className={css.searchResultTitle} title={title} />
+        <span className={clsx(css.time, css.timestamp)}>{timeLabel(updatedAt, now, t)}</span>
         {result.archived && canUnarchive && (
           <span className={css.rowActions}>
             <Tooltip label={t('actions.unarchive')} side="bottom" align="end" delayMs={500} portal>
@@ -479,23 +510,36 @@ export function SearchResultItem({
           </span>
         )}
       </span>
-      <span className={css.searchResultMeta}>
-        <span className={css.searchResultWorkspace}>{result.workspace || t('group.ungrouped')}</span>
+      <span className={css.searchResultMeta} id={detailId}>
+        <span className={css.searchResultWorkspace}>{workspace}</span>
         {result.snippet !== undefined && (
           <span className={css.searchResultSnippet}>{result.snippet}</span>
         )}
       </span>
     </div>
   )
+  return (
+    <HoverCard
+      anchor={ownRow}
+      content={(
+        <div className={css.hoverContent}>
+          <div className={css.hoverTitle}>{title}</div>
+          <div className={css.hoverPath}>{workspace}</div>
+          <div className={css.hoverTime}>{hoverTimeLabel(updatedAt, now, t)}</div>
+          {result.snippet !== undefined && <div className={css.hoverSnippet}>{result.snippet}</div>}
+        </div>
+      )}
+      grouped
+      inline
+      openDelayMs={800}
+    />
+  )
 }
 
 /**
- * One top-level 32px session row: leading 16px cell (status dot, or the
- * leading seat while the row's primary state is idle), title, relative time or
- * compact pending label, and the row actions menu. A row that owns a state dot
- * keeps that cell and renders no seat, so an ambient automation mark never
- * appears beside the row's own state dot. An archived row keeps the cell blank:
- * neither marker renders there, and its live status stays on the hover card.
+ * Session row with a 16px status cell, title, relative time or compact
+ * pending label, and the row actions menu. A leading seat can replace
+ * the idle glyph. An archived row reports live status only on its card.
  * The row accepts Tab focus and opens with unmodified Enter or Space; descendant controls
  * handle their own activation without opening the row.
  * @param props.node - derived session node.
@@ -548,7 +592,8 @@ export function SessionNodeItem({
   const selected = node.id === currentId
   const statuses = sessionStatuses(node, t)
   const primaryStatus = statuses[0]
-  const showStatus = primaryStatus.state !== 'idle'
+  const statusId = useId()
+  const detailsId = useId()
   // Archived rows hold their in-place grayed slot, so manual reorder cannot
   // move them. Pinned rows drag within the pinned block: the browser gates
   // their drop targets to fellow pinned rows.
@@ -562,13 +607,11 @@ export function SessionNodeItem({
   const menuOpen = useContextMenuOpener(opener => opener === menuOpener)
   const dragPreview = useRowDragPreview(css.dragPreview as string, DRAG_PREVIEW_PROPERTIES)
   const rowRef = useRef<HTMLDivElement>(null)
-  const titleRef = useRef<HTMLSpanElement>(null)
   // On macOS the click that activates the window is not delivered, but the
   // next click arrives with detail 2 and fires dblclick, so rename requires a
   // detail-1 press on this title since the window last lost focus.
   const renameArmed = useRef(false)
   const disarmRename = useRef(() => { renameArmed.current = false }).current
-  const marquee = useHoverMarquee(titleRef, { hold: menuOpen })
   useEffect(() => {
     if (onReveal === undefined) return
     rowRef.current?.scrollIntoView({ block: 'nearest' })
@@ -584,19 +627,14 @@ export function SessionNodeItem({
         drag?.marker === 'before' && css.dropBefore, drag?.marker === 'after' && css.dropAfter,
       )}
       role="treeitem"
+      aria-label={title}
+      aria-describedby={row.archived || row.blank ? undefined : `${statusId} ${detailsId}`}
       aria-selected={selected}
       aria-description={row.archived ? t('toast.archivedNotOpenable') : undefined}
       tabIndex={0}
-
       onClick={() => { onOpen(node.id) }}
-      {...getTriggerProps(row.blank ? undefined : { kind: 'session', value: { sessionId: node.id, displayTitle: row.title } }, { onKeyDown: (event) => {
-        if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return
-        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-        event.preventDefault()
-        onOpen(node.id)
-      } }, menuOpener)}
-      onPointerEnter={marquee.onPointerEnter}
-      onPointerLeave={marquee.onPointerLeave}
+      {...getTriggerProps(row.blank ? undefined : { kind: 'session', value: { sessionId: node.id, displayTitle: row.title } },
+        { onKeyDown: activateRow }, menuOpener)}
       draggable={draggable}
       onDragStart={!draggable
         ? undefined
@@ -626,18 +664,15 @@ export function SessionNodeItem({
           drag.drop(rowHalf(e))
         }}
     >
-      {/* Pending interaction and own or descendant activity outrank the
-          unread reminder, which returns after activity stops
-          and clears after the visible content is acknowledged. Archived rows keep the slot
-          blank — the grayed row carries the archived look — and their live
-          status stays on the hover card only. */}
-      <span className={css.slot}>
-        {!row.archived && !row.blank && (showStatus
-          ? <SessionStatusDots statuses={statuses} />
-          : renderSlot('sidebar.session.row.leading', { sessionId: node.id }))}
+      <span className={css.slot} id={statusId}>
+        {row.archived ? <IconArchiveOutlineRegular size={14} />
+          : row.blank ? <IconNewChatOutlineRegular size={14} />
+            : <SessionStatusIcon statuses={statuses} />}
+        {!row.archived && !row.blank && primaryStatus.state === 'idle'
+          && renderSlot('sidebar.session.row.leading', { sessionId: node.id })}
       </span>
-      <MarqueeText
-        ref={titleRef}
+      <TypesetTitle
+        title={title}
         className={css.title}
         onMouseDown={(e) => {
           if (e.detail !== 1) return
@@ -653,13 +688,11 @@ export function SessionNodeItem({
             renameArmed.current = false
             onRenameRequest(node.id, row.title)
           }}
-      >
-        {title}
-      </MarqueeText>
+      />
       {/* Blank rows have no first prompt, so neither trailing details nor
           actions for existing content are available. */}
       {!row.blank && (
-        <span className={css.rowResting}>
+        <span className={css.rowResting} id={detailsId}>
           <span
             className={clsx(css.time, primaryStatus.trailingLabel === undefined && css.timestamp)}
             aria-hidden={primaryStatus.trailingLabel === undefined ? undefined : true}
@@ -700,6 +733,7 @@ export function SessionNodeItem({
       />}
       openDelayMs={800}
       grouped
+      inline
       disabled={menuOpen || drag?.active === true}
       copyText={row.blank || row.title === '' ? undefined : row.title}
       copyLabel={t('copy')}

@@ -32,10 +32,10 @@ import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionHandle, SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import { ReactLoopAgent } from './agent.ts'
-import { inboxProjectionDefinition, type InboxProjectionState } from './inbox.ts'
+import { inboxProjectionDefinition, type InboxProjectionState } from './input/inbox.ts'
 import { DEFAULT_MAX_PARALLEL_TOOL_CALLS } from './constants.ts'
 import { FactoryOwnership, INACTIVE_STATES, raceAbort, raceAbortCall, throwCollectedFailures } from './factory-lifecycle.ts'
-import type {} from './runtime-context.ts'
+import type {} from './input/runtime-context.ts'
 
 /** Reject an output-token cap that cannot be represented exactly on the request wire. */
 function assertAgentOptions(options: AgentOptions): void {

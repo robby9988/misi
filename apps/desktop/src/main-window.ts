@@ -6,14 +6,14 @@ import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 
 /**
  * Opaque chrome fallback matching the built-in sidebar palette (the resolved
- * `--dsw-static-neutral-bluish-900` / `-50` tokens). An approximation for
- * custom themes: Windows captions use the renderer's measured palette over
+ * `--dsw-specific-sidebar-fill` values `#0d0e11` / `#f1ede4`). An approximation
+ * for custom themes: Windows captions use the renderer's measured palette over
  * windowsAppearance IPC. The Windows workspace base stays opaque and follows
  * the effective light/dark theme; macOS uses it only while minimized or hidden.
  * @returns the sidebar fill hex for the effective application color scheme.
  */
 export function chromeFallbackFill(): string {
-  return nativeTheme.shouldUseDarkColors ? '#1b1b1c' : '#f9fafb'
+  return nativeTheme.shouldUseDarkColors ? '#0d0e11' : '#f1ede4'
 }
 
 /**
@@ -33,7 +33,7 @@ export function createMainApplicationWindow(preload: string, messages: () => Des
       backgroundColor: chromeFallbackFill(),
       titleBarStyle: 'hidden' as const,
       titleBarOverlay: { height: WINDOWS_TITLEBAR_HEIGHT, color: chromeFallbackFill(),
-        symbolColor: nativeTheme.shouldUseDarkColors ? '#f9fafb' : '#0f1115' },
+        symbolColor: nativeTheme.shouldUseDarkColors ? '#eceef2' : '#14161a' },
     } : {}),
     // hiddenInset places traffic lights inside the sidebar; sidebar vibrancy
     // needs a transparent window background to show through the page.

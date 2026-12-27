@@ -34,6 +34,8 @@ export const en = {
   'expand': 'Expand',
   'back': 'Back',
   'brand.localBuild': 'Misi Local Build',
+  'layout.leftSidebar': 'Left sidebar',
+  'layout.rightSidebar': 'Right sidebar',
   'workspace.defaultName': 'Default workspace',
   'unknown': 'Unknown',
   'none': 'None',

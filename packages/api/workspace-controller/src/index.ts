@@ -106,6 +106,7 @@ export class WorkspaceController extends TypertRemoteService {
       const timeout = AbortSignal.timeout(this.config.documentsLookupTimeoutMs)
       return await defaultWorkspaceDirectory(
         this.config.documentsDirectory, AbortSignal.any([signal, timeout]),
+        { windowsDocuments: this.ctx.get('windowsDocumentsDirectory') },
       )
     })
     return workspace === undefined ? undefined : { workspace: workspaceView(workspace) }

@@ -41,9 +41,11 @@
   display: none;
 }
 
-.dsh-table-toolbar button:hover {
-  color: var(--vp-c-brand-1);
-  background: var(--vp-c-bg-soft);
+@media (hover: hover) {
+  .dsh-table-toolbar button:hover {
+    color: var(--vp-c-brand-1);
+    background: var(--vp-c-bg-soft);
+  }
 }
 
 .dsh-table-toolbar button span {

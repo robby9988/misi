@@ -25,12 +25,14 @@ import ToolRuntime, { TOOL_ABORTED_BEFORE_DISPATCH, type ToolExecution, type Too
 import { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessCollectedOutputs, SubprocessHandle, SubprocessOutcome, SubprocessOutputRead, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import { rgPath } from '@vscode/ripgrep'
 import { type SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
 import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
 import * as ToolFsSearch from '@deepseek-ai/dsh-tool-fs-search'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import * as EverythingSearch from '../src/everything.ts'
+import { retainGrepMatches } from '../src/search-core.ts'
 import {
   buildGlobCommand,
   buildGrepCommand,
@@ -1131,6 +1133,47 @@ describe('grep results', () => {
     expect(result.additionalContexts?.[0]?.content).toEqual([{ type: 'text', text: 'grep context' }])
   })
 
+  it.each([true, false])('previews each required long line once with spill storage %s', async (enabled) => {
+    const { ctx, subprocess, spill } = await setup({ config: { grepMaxMatches: 1, grepMaxLineBytes: 4 }, spill: enabled })
+    const first = 'a😀'
+    const second = '\uFEFFxy'
+    subprocess.handler = () => runResult([
+      matchLine('a.ts', 1, first),
+      '',
+      matchLine('a.ts', 2, second),
+      matchLine('b.ts', 3, 'ok'),
+    ].join('\n'))
+    const previews = vi.spyOn(TextRetainer.prototype, 'push')
+    try {
+      const result = await call(ctx, 'grep', { pattern: '.' }, { agent: agent('/w') })
+      expect(result).toMatchObject({
+        isError: false,
+        value: { matches: [{ line: first }, { line: second }, { line: 'ok' }] },
+        meta: { files: [{ path: 'a.ts', matches: [{ lineNumber: 1, line: 'a (line truncated)' }] }], total: 3, truncated: true },
+      })
+      expect(text(result)).toContain('Found 1 of 3 matches\n\na.ts\nLine 1: a (line truncated)\n\n')
+      if (enabled) {
+        expect(spill?.saves[0]?.content).toBe('Found 3 matches\n\na.ts\nLine 1: a (line truncated)\nLine 2: x (line truncated)\n\nb.ts\nLine 3: ok')
+      }
+      expect(previews.mock.calls.map(([line]) => line)).toEqual(enabled ? [first, second] : [first])
+    } finally {
+      previews.mockRestore()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('reflects edits to directly projected matches until both the list and its entries are frozen', async () => {
+    const { ctx } = await setup()
+    const output = ctx.tools.get('grep')!.output
+    const value = { matches: [{ path: 'a.ts', lineNumber: 1, line: 'one' }] }
+    output.render({}, value)
+    value.matches.push({ path: 'a.ts', lineNumber: 2, line: 'two' })
+    Object.freeze(value.matches)
+    expect(output.presentationMeta?.({}, value)).toMatchObject({ total: 2 })
+    value.matches[0]!.line = 'edited'
+    expect(output.render({}, value)).toEqual([{ type: 'text', text: 'Found 2 matches\n\na.ts\nLine 1: edited\nLine 2: two' }])
+  })
+
   it('preserves a downstream canonical value replacement instead of spilling the old matches', async () => {
     const { ctx, subprocess, spill } = await setup({ config: { grepMaxMatches: 1 }, spill: true })
     ctx.on('tools/post-execute', async () => ({
@@ -1377,8 +1420,34 @@ describe('helpers', () => {
     expect(toWorkdirRelative('/w/../up.ts', '/w')).toBe('/w/../up.ts')
   })
 
-  it('previewLine keeps a within-budget line untouched', () => {
+  it('previewLine preserves UTF-8 cuts, BOM removal and lone surrogate replacement', () => {
     expect(previewLine('short', 100)).toBe('short')
+    expect(previewLine('😀', 4)).toBe('😀')
+    expect(previewLine('\uFEFFtext', 7)).toBe('text')
+    expect(previewLine('\uD800x\uDC00', 7)).toBe('\uFFFDx\uFFFD')
+    expect(previewLine('é', 1)).toBe(' (line truncated)')
+    expect(() => previewLine('x', 1.5)).toThrow('maxBytes must be a non-negative integer')
+  })
+
+  it('counts omitted matches without accessing them', () => {
+    const first = { path: 'a.ts', lineNumber: 1, line: 'one' }
+    const matches = [first, first]
+    Object.defineProperty(matches, 1, { get: () => { throw new Error('read past the inline cap') } })
+    expect(retainGrepMatches(matches, 1, 3)).toEqual({
+      items: [first], kept: 1, seen: 2, truncated: true, omitted: { kind: 'exact', count: 1 },
+    })
+    expect(() => retainGrepMatches(matches, -1, 3)).toThrow('maxItems must be a non-negative integer')
+    expect(() => retainGrepMatches(matches, 0, -1)).toThrow('maxBytes must be a non-negative integer')
+  })
+
+  it('accepts an already formatted spill string verbatim', async () => {
+    const { ctx, spill } = await setup({ spill: true })
+    ctx.on('tools/post-execute', async (exec, _result, next) => {
+      await ToolFsSearch.trySaveFormattedResult(ctx, exec, 'search.txt', 'a\nb\n')
+      return next()
+    })
+    await call(ctx, 'grep', { pattern: '.' }, { agent: agent('/w') })
+    expect(spill?.saves).toMatchObject([{ suggestedName: 'search.txt', content: 'a\nb\n' }])
   })
 
   it('formatGrepMatches groups by first-seen file order', () => {

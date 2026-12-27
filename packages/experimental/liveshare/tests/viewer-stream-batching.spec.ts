@@ -28,6 +28,43 @@ function burstGateway(count: number): NonNullable<ViewerReadDeps['gateway']> {
 }
 
 describe('Liveshare viewer stream batching', () => {
+  it('keeps the in-flight pull for the next poll when the shared deadline ends the batch', async () => {
+    const window: PromiseWithResolvers<void> = Promise.withResolvers()
+    const pulling: PromiseWithResolvers<void> = Promise.withResolvers()
+    const release: PromiseWithResolvers<void> = Promise.withResolvers()
+    const gateway = burstGateway(0)
+    const read = createViewerReadService({
+      connection: readerConnection().connection,
+      sharedSessionIds: () => ['session-1'],
+      batchWindow: () => window.promise,
+      gateway: { wireStream: {
+        ...gateway.wireStream,
+        open: async () => (async function* () {
+          yield 'first'
+          pulling.resolve()
+          await release.promise
+          yield 'second'
+        })(),
+      } },
+    })
+    const next = () => read.answer('share-1', { op: 'stream-next', id: 1 }, READER)
+    try {
+      await read.answer('share-1', { op: 'stream-open', id: 1, endpoint: 'session/follow',
+        payload: { args: { request: { address: { kind: 'session', sessionId: 'session-1' } } } } }, READER)
+      const first = next()
+      await pulling.promise
+      window.resolve()
+      expect((await first).body).toEqual({ values: ['first'] })
+      release.resolve()
+      expect((await next()).body).toEqual({ values: ['second'] })
+      expect((await next()).body).toEqual({ end: true })
+    } finally {
+      window.resolve()
+      release.resolve()
+      read.close()
+    }
+  })
+
   it('[P0] answers a queued burst in bounded batches, in order and without losing a value', async () => {
     const read = createViewerReadService({
       connection: readerConnection().connection, gateway: burstGateway(BURST), sharedSessionIds: () => ['session-1'],

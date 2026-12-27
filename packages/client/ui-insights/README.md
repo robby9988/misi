@@ -54,6 +54,7 @@ The package pairs the client-folded Session `Performance` table with Remote-back
 | `src/client/InsightsView.tsx` | Unified Session view switching between `Context`, `Performance`, and `Fleet` sub-views and handling one-shot `insights-tab` focus requests |
 | `src/client/ContextAction.tsx` | `conversation.context.actions` button that dismisses the popover and opens `Insights -> Context` |
 | `src/client/context/ContextSubView.tsx` | Pressure occupancy gauge, heuristic composition donut, largest-item Trajectory jumps, system/tool disclosures, compaction list, and extension metrics |
+| `src/client/context/RequestInputs.tsx` | Input sources, log versions and estimated sizes for a selected model attempt |
 | `src/client/fleet/FleetSubView.tsx` | Parent-child agent tree with live status, token totals, cache hit rate, estimated cost, and session navigation |
 | `src/client/dashboard/UsageDashboardPage.tsx` | Cross-session KPI cards, range/workspace/model filters, model/workspace/session breakdowns, and tab switch to the pricing catalog |
 | `src/client/dashboard/ActivityHeatmap.tsx` | Pure SVG 52-week UTC activity heatmap with keyboard and pointer day drill-down drawer |
@@ -65,7 +66,9 @@ The package pairs the client-folded Session `Performance` table with Remote-back
 | `src/client/performance/*` | Event definitions, folding, aggregation, compaction rows, totals, formatting, preferences, snapshot builder, and `StatsView` table |
 | `src/client/locales.ts` | Complete visible copy in all eight shipped languages (`zh`, `en`, `ja`, `es`, `fr`, `de`, `ru`, `pt`) |
 
-The `Context` sub-view reads `remote.insights.inspectContext` without sending a model request. The `Fleet` sub-view reads `remote.insights.getFleet` and opens sibling or child sessions through `uiWorkspace.openSession`. Both gracefully report an unavailable notice when the host omits the Remote service or returns `insights/unavailable` or `insights/sqlite-disabled`.
+Open `/context` or choose `Inspect context` in the composer meter. Under `Request inputs`, use `Previous`, `Next` and `Latest` to compare recorded attempts, including retries. Expand a row for its source, role, log sequence, time and content types. The estimates cover the selected request. The occupancy gauge above reflects the current session. Expand `Tools` to see loading sources, per-tool estimates, pending names and the change in total declaration tokens since the previous request.
+
+`Context` reads `remote.insights.inspectContext` without sending a model request. `Fleet` reads `remote.insights.getFleet` and opens sibling or child sessions through `uiWorkspace.openSession`. Both report an unavailable notice when the host omits the Remote service or returns `insights/unavailable` or `insights/sqlite-disabled`.
 
 The global `Usage insights` dashboard reads `remote.insights.getOverview`, `remote.insights.getDaySessions`, and `remote.insights.listPricingCatalog`. Pricing edits are enabled only when `useRemoteAccess('settings/update')` is granted and `remote.settings` is present; saving writes the full override list (ordered precedence: user override > official verified > catalog fallback) and immediately refreshes overview cost calculations. Clicking a session row clears the active main panel, opens the session, and switches to `Insights -> Context`.
 

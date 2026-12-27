@@ -14,12 +14,15 @@
  * track but hides the outer resize handle. Everything arrives through the framework
  * shares — zero cordis or framework imports, zero self-made hooks.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT } from './columns.ts'
+import {
+  CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN,
+  SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT, SIDEBAR_MAX, SIDEBAR_MIN,
+} from './columns.ts'
 import { DocumentTitle } from './DocumentTitle.tsx'
 import type { createLayoutStore } from './stores.ts'
 import css from './AppFrame.module.css'
@@ -48,7 +51,7 @@ function inertProps(inert: boolean): object {
 
 /** Center column grid item (session-body building block). */
 function CenterColumn(props: { children?: ReactNode; inert: boolean }) {
-  return <div className={css.centerCol} {...inertProps(props.inert)}>{props.children}</div>
+  return <main className={css.centerCol} {...inertProps(props.inert)}>{props.children}</main>
 }
 
 /** Subscribe to the main key without subscribing the column frame to each panel id. */
@@ -64,22 +67,39 @@ function MainPanel({ usePanelInfo, renderSlot }: Pick<PropsRuntime<'root'>, 'use
  * occupant's panel is positioned against the column's right edge, which never
  * moves, so it can hang over the centre when there is no track.
  */
-function RightbarColumn(props: { children?: ReactNode; inert: boolean }) {
-  return <div className={css.rightbarCol} data-rightbar-col {...inertProps(props.inert)}>{props.children}</div>
+function RightbarColumn(props: { children?: ReactNode; inert: boolean; id: string; label: string | undefined }) {
+  return <div id={props.id} className={css.rightbarCol} data-rightbar-col {...inertProps(props.inert)}
+    role={props.label === undefined ? undefined : 'complementary'} aria-label={props.label}>
+    {props.children}
+  </div>
 }
 
-/**
- * One drag handle: pointer capture, rAF-throttled dx reports against the drag-start origin.
- * `side` keys the hover-reveal CSS to the owning column.
- */
-function DragHandle(props: { side: 'sidebar' | 'rightbar'; left: number; onStart: () => void; onDrag: (dx: number) => void; onEnd: () => void }) {
+const RESIZE_STEP = 20
+
+/** Pointer deltas start at the rendered width. Each arrow moves the separator one step. */
+function DragHandle(props: {
+  side: 'sidebar' | 'rightbar'
+  left: number
+  controls: string
+  label: string
+  width: number
+  minimum: number
+  maximum: number
+  onStart: () => void
+  onResize: (width: number) => void
+  onEnd: () => void
+}) {
   const [dragging, setDragging] = useState(false)
-  const origin = useRef(0)
+  const origin = useRef({ x: 0, width: 0 })
   const latest = useRef(0)
   const frame = useRef<number | null>(null)
   const capture = useRef<{ element: HTMLDivElement; id: number } | null>(null)
-  const callbacks = useRef({ onStart: props.onStart, onDrag: props.onDrag, onEnd: props.onEnd })
-  callbacks.current = { onStart: props.onStart, onDrag: props.onDrag, onEnd: props.onEnd }
+  const direction = props.side === 'sidebar' ? 1 : -1
+  const propsRef = useRef(props)
+  propsRef.current = props
+  const dragTo = useCallback((x: number) => {
+    propsRef.current.onResize(origin.current.width + direction * (x - origin.current.x))
+  }, [direction])
 
   const endDrag = useCallback(() => {
     const active = capture.current
@@ -88,7 +108,7 @@ function DragHandle(props: { side: 'sidebar' | 'rightbar'; left: number; onStart
     if (frame.current !== null) { cancelAnimationFrame(frame.current); frame.current = null }
     if (active.element.hasPointerCapture(active.id)) active.element.releasePointerCapture(active.id)
     setDragging(false)
-    callbacks.current.onEnd()
+    propsRef.current.onEnd()
   }, [])
   useEffect(() => endDrag, [endDrag])
 
@@ -97,9 +117,9 @@ function DragHandle(props: { side: 'sidebar' | 'rightbar'; left: number; onStart
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
     capture.current = { element: e.currentTarget, id: e.pointerId }
-    origin.current = e.clientX
+    origin.current = { x: e.clientX, width: propsRef.current.width }
     latest.current = e.clientX
-    callbacks.current.onStart()
+    propsRef.current.onStart()
     setDragging(true)
   }, [])
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
@@ -107,14 +127,14 @@ function DragHandle(props: { side: 'sidebar' | 'rightbar'; left: number; onStart
     latest.current = e.clientX
     frame.current ??= requestAnimationFrame(() => {
       frame.current = null
-      callbacks.current.onDrag(latest.current - origin.current)
+      dragTo(latest.current)
     })
-  }, [])
+  }, [dragTo])
   const onPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (capture.current?.id !== e.pointerId) return
-    callbacks.current.onDrag(e.clientX - origin.current)
+    dragTo(e.clientX)
     endDrag()
-  }, [endDrag])
+  }, [dragTo, endDrag])
   const onPointerCancel = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (capture.current?.id === e.pointerId) endDrag()
   }, [endDrag])
@@ -123,6 +143,21 @@ function DragHandle(props: { side: 'sidebar' | 'rightbar'; left: number; onStart
     <div
       className={css.handle}
       style={{ left: props.left }}
+      role="separator"
+      aria-controls={props.controls}
+      aria-label={props.label}
+      aria-orientation="vertical"
+      aria-valuemin={props.minimum}
+      aria-valuemax={props.maximum}
+      aria-valuenow={props.width}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (capture.current !== null || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
+        event.preventDefault()
+        const dx = event.key === 'ArrowLeft' ? -RESIZE_STEP : RESIZE_STEP
+        const next = clampWidth(props.width + direction * dx, props.minimum, props.maximum)
+        if (next !== props.width) props.onResize(next)
+      }}
       data-side={props.side}
       data-dragging={dragging || undefined}
       onPointerDown={onPointerDown}
@@ -203,16 +238,10 @@ export function AppFrame({
   const cols = computeColumns(
     viewport, drawer ? 0 : sidebarPreference, layoutInfo.rightbarTrack ? rightbarPreference : 0, collapsedWidth, centeredSidebar,
   )
-  const colsRef = useRef(cols)
-  colsRef.current = cols
-  const rightbarWidth = useRef(normal.rightbar)
-  rightbarWidth.current = normal.rightbar
-
-  // The drag base is the rendered width captured at drag start (grabbing a
-  // concession-clamped panel must not jump back to the stored preference);
-  // it stays frozen for the whole gesture so dx deltas do not compound.
-  const sidebarBase = useRef(0)
-  const rightbarBase = useRef(0)
+  const sidebarId = useId()
+  const rightbarId = useId()
+  const sidebarLabel = t('layout.leftSidebar')
+  const rightbarLabel = t('layout.rightSidebar')
   // Track-level transitions pause for the whole gesture: eased tracks would
   // detach the column edge from the pointer (AppFrame.module.css).
   const [dragging, setDragging] = useState(false)
@@ -258,15 +287,8 @@ export function AppFrame({
       clearTimeout(timer)
     }
   }, [animating])
+  const onDragStart = useCallback(() => { setDragging(true) }, [])
   const onDragEnd = useCallback(() => { setDragging(false) }, [])
-  const onSidebarStart = useCallback(() => { sidebarBase.current = colsRef.current.sidebar; setDragging(true) }, [])
-  const onSidebarDrag = useCallback((dx: number) => {
-    actions.setSidebar(sidebarBase.current + dx)
-  }, [actions])
-  const onRightbarStart = useCallback(() => { rightbarBase.current = rightbarWidth.current; setDragging(true) }, [])
-  const onRightbarDrag = useCallback((dx: number) => {
-    actions.setRightbar(rightbarBase.current - dx)
-  }, [actions])
   const productTitle = process.env.DSH_CLIENT_TITLE ?? t('brand.localBuild')
   // The rendered template lets the grid solve the squeeze natively: the centre
   // declares its protected minimum and the right column bids up to the clamped
@@ -322,14 +344,14 @@ export function AppFrame({
       />
       {drawer && <div className={css.drawerMask} data-sidebar-mask aria-hidden="true"
         onClick={drawerOpen ? () => { actions.toggleSidebar() } : undefined} />}
-      <div className={css.sidebarCol}
+      <aside id={sidebarId} className={css.sidebarCol} aria-label={sidebarLabel}
         style={drawer ? { width: sidebarWidth } : undefined}
         {...inertProps(drawer && sidebarCollapsed)}>
         {sidebar}
-      </div>
+      </aside>
       <>
         <CenterColumn inert={drawerOpen}>{main}</CenterColumn>
-        <RightbarColumn inert={drawerOpen}>
+        <RightbarColumn inert={drawerOpen} id={rightbarId} label={layoutInfo.rightbarShown ? rightbarLabel : undefined}>
           {renderSlot('rightbar', { width: normal.rightbar, viewportWidth: viewport, canShow: normal.rightbar > 0 })}
         </RightbarColumn>
       </>
@@ -345,9 +367,15 @@ export function AppFrame({
         </div>
       )}
       {/* The collapsed rail is fixed-width: no resize handle while closed. */}
-      {!drawer && !centeredSidebar && !sidebarCollapsed && <DragHandle side="sidebar" left={cols.sidebar} onStart={onSidebarStart} onDrag={onSidebarDrag} onEnd={onDragEnd} />}
+      {!drawer && !centeredSidebar && !sidebarCollapsed && (
+        <DragHandle side="sidebar" left={cols.sidebar} controls={sidebarId} label={sidebarLabel}
+          width={cols.sidebar} minimum={SIDEBAR_MIN} maximum={SIDEBAR_MAX}
+          onStart={onDragStart} onResize={actions.setSidebar} onEnd={onDragEnd} />
+      )}
       {layoutInfo.rightbarShown && !layoutInfo.rightbarFullscreen && normal.rightbar > 0 && (
-        <DragHandle side="rightbar" left={viewport - normal.rightbar} onStart={onRightbarStart} onDrag={onRightbarDrag} onEnd={onDragEnd} />
+        <DragHandle side="rightbar" left={viewport - normal.rightbar} controls={rightbarId} label={rightbarLabel}
+          width={normal.rightbar} minimum={RIGHTBAR_MIN} maximum={Math.min(viewport * RIGHTBAR_MAX_RATIO, viewport - normal.sidebar - CENTER_MIN)}
+          onStart={onDragStart} onResize={actions.setRightbar} onEnd={onDragEnd} />
       )}
     </div>
   )

@@ -9,15 +9,32 @@ kind: "package-group"
 
 ## 概述
 
-harness 由 `packages/` 下的 npm 包组装而成，按能力系列分组：会话与 agent loop（智能体循环）、面向模型的工具、shell 与文件系统执行、Web 访问、subagent 等等。把本页当作顶层地图使用：先找到拥有某能力的组，再打开其 README 查看包列表。每个包都以 `@deepseek-ai/dsh-*` 为作用域、只属于一个组；每个组的 README 都是该能力系列的权威包映射。
+[智能体循环](core/agent-loop/README.zh.md#model-io) 协调模型请求与响应。每个 `@deepseek-ai/dsh-*` 包都归属一个能力分组，各组 README 列出所属包。
 
 ## 目录
 
+- [模型输入与输出](#model-io)
 - [包分组](#package-groups)
 - [发布预期](#release-expectations)
 - [依赖](#dependencies)
 - [包 README 约定](#package-readme-contracts)
 - [开发备注](#dev-note)
+
+-----
+
+<a id="model-io"></a>
+## 模型输入与输出
+
+按要修改的行为查找入口。双向插件在 `index.ts` 连接输入和输出。两边共用的状态由插件实例或会话持有。
+
+| 职责 | 模型输入 | 模型输出与反馈 |
+|---|---|---|
+| 上下文 | [工作区指令](context/agent-instructions/src/input/compose.ts)、[时间](context/time-context/README.zh.md)、[会话引用](context/session-reference/README.zh.md) | [文件操作触发的指令更新](context/agent-instructions/src/output/file-touches.ts) |
+| 技能 | [技能目录](skill/tool-skill/src/input/catalog.ts)、[用户显式调用](skill/tool-skill/src/input/invocation.ts) | [模型调用技能](skill/tool-skill/src/output/skill.ts) |
+| 记忆 | [会话基线](memory/tool-memory/src/input/baseline.ts) | [记忆工具](memory/tool-memory/src/output/tools.ts)、[后台提取](memory/tool-memory/src/output/extractor.ts) |
+| 历史 | [用量估算](llm/token-meter/README.zh.md)、[上下文压力](compaction/compaction/src/input/pressure.ts) | [超限恢复](compaction/compaction/src/output/overflow.ts)、[图片卸载](compaction/compaction-image-offload/README.zh.md) |
+| 模型适配器 | [请求序列化](llm/llm-deepseek/src/input/serialize.ts) | [流式响应](llm/llm-deepseek/src/output/translate.ts)、[内容块组装](llm/llm/README.zh.md) |
+| 工具 | [工具指引](core/system-prompt/README.zh.md)、[工具声明](core/tools/src/step.ts) | [调用执行](core/tools/src/pipeline.ts)、[超时](guard/timeout-policy/README.zh.md)、[长结果转存](spill/spill-policy/README.zh.md)、[重复调用提醒](guard/repeat-tool-reminder/README.zh.md#understand-the-implementation) |
 
 -----
 

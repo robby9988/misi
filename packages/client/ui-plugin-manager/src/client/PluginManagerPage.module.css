@@ -879,7 +879,7 @@
   border: 0;
   background: none;
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
 }
@@ -1012,7 +1012,7 @@
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-2);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
 }
@@ -1419,14 +1419,14 @@ label.registryOption {
 
 .approvalText {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
 
 .approvalCaution {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   font-weight: 500;
   color: var(--dsw-alias-label-secondary);
@@ -1511,7 +1511,7 @@ label.registryOption {
   background: none;
   color: var(--dsw-alias-label-tertiary);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -1578,7 +1578,7 @@ label.registryOption {
 }
 
 .detailName code {
-  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
 }
 
 /* The unknown-package note under the name block. */
@@ -1654,7 +1654,7 @@ label.registryOption {
   border-radius: 4px;
   background: var(--dsw-alias-bg-module-platform);
   box-decoration-break: clone;
-  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12px;
 }
 
@@ -1710,7 +1710,7 @@ label.registryOption {
 }
 
 .rowId {
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 20px;
   font-weight: 500;
   color: var(--dsw-alias-label-primary);
@@ -1722,8 +1722,8 @@ label.registryOption {
 }
 
 .rowModule {
-  font-family: var(--dsw-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 11.5px;
+  font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
   line-height: 16px;
   color: var(--dsw-alias-label-tertiary);
   overflow-wrap: anywhere;
@@ -1766,7 +1766,7 @@ label.registryOption {
   flex: none;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
   white-space: nowrap;
@@ -2039,7 +2039,7 @@ button.versionSummary:focus-visible {
 }
 
 .versionSummarySub {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
   overflow-wrap: anywhere;
@@ -2050,7 +2050,7 @@ button.versionSummary:focus-visible {
   flex: none;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--dsw-alias-label-secondary);
   white-space: nowrap;
 }
@@ -2124,7 +2124,7 @@ button.versionSummary:focus-visible {
 
 .versionDate {
   flex: none;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
   font-variant-numeric: tabular-nums;
@@ -2141,7 +2141,7 @@ button.versionSummary:focus-visible {
   display: block;
   margin-top: 4px;
   font-family: var(--ds-font-family-code);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--dsw-alias-label-tertiary);
   overflow-wrap: anywhere;
@@ -2249,7 +2249,7 @@ button.versionSummary:focus-visible {
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-module-platform);
   font-family: var(--ds-font-family-code);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--dsw-alias-label-secondary);
   white-space: pre-wrap;

@@ -39,7 +39,7 @@ Boot runs in two stages: the module stage adopts the parser-loaded bootstrap bat
 
 ### The boot page
 
-The boot page uses plain DOM and local CSS, so bundle and plugin-activation failures remain visible: it shows one spinner node whose CSS arc grows as entries activate. The spinner and its animation phase persist until the application replaces the boot page. Before required readiness, a known required import or activation failure is reported immediately; the initial complete-roster audit also diagnoses missing services. An optional failure produces one console warning and appears in the Plugins page after initial settlement without stopping the application. If that initial audit finds a required entry inactive, the kernel releases the application mount and restores the boot page for failure reporting. The console retains original import errors.
+The boot page uses plain DOM and local CSS, so bundle and plugin-activation failures remain visible: it renders the Misi one-stroke M·S mark, wordmark, hairline progress bar, status label, and entry counter across three phases (`connecting`, `loading`, and `ready`) with zero artificial delay. The progress node and its animation phase persist until the application replaces the boot page. Before required readiness, a known required import or activation failure is reported immediately; the initial complete-roster audit also diagnoses missing services. An optional failure produces one console warning and appears in the Plugins page after initial settlement without stopping the application. If that initial audit finds a required entry inactive, the kernel releases the application mount and restores the boot page for failure reporting. The console retains original import errors.
 
 <a id="the-shared-module-table"></a>
 ### The shared module table
@@ -84,7 +84,7 @@ Browser User Timing entries `dsh:client-required-ready` and `dsh:client-settled`
 
 ### Boot page mechanics
 
-The boot page is plain DOM with local CSS whose fallback fonts and colors match the theme tokens that arrive during loading. `internal/status` events drive one spinner node until required readiness. Entry failures reach the page only through the required-entry policy. Hydration preserves the node and animation phase through the application commit, and `fail()` renders the thrown reason. React mounting, slot rendering, and assembly live in `ui-renderer`; `ui-layout` owns the assembled browser-title projection.
+The boot page is plain DOM with local CSS whose fallback fonts and colors match the theme tokens that arrive during loading. `internal/status` events advance `--dsh-boot-progress` on the M·S stroke and hairline bar from connecting through plugin loading until required readiness marks the page ready right before mount. Entry failures reach the page only through the required-entry policy. Hydration preserves the node and animation phase through the application commit, and `fail()` renders the thrown reason. React mounting, slot rendering, and assembly live in `ui-renderer`; `ui-layout` owns the assembled browser-title projection.
 
 The boot kernel delegates manifest entry creation to Client Modules so live graph synchronization owns the same entry identities after startup. Initial and later page-local failures appear in the synchronization notice at the top of the Plugins page; only required initial failures reject startup.
 

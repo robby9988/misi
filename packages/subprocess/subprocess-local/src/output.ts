@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { closeSync, mkdtempSync, openSync, rmdirSync, unlinkSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { getDefaultHighWaterMark } from 'node:stream'
 import type { CollectedOutput } from '@deepseek-ai/dsh-subprocess'
 import { OutputTail } from './output-tail.ts'
 
@@ -28,6 +29,16 @@ export interface SpillOptions {
 
 let spillCounter = 0
 let defaultSpillDir: string | undefined
+
+/** A short write leaves the descriptor positioned at the first unwritten byte. */
+function writeBatch(fd: number, bytes: Buffer): void {
+  let offset = 0
+  while (offset < bytes.length) {
+    const written = writeSync(fd, bytes, offset)
+    if (written === 0) throw new Error('Subprocess spill write made no progress')
+    offset += written
+  }
+}
 
 /**
  * The default spill location: a private (0700) per-process directory under
@@ -183,9 +194,9 @@ export class OutputCollector {
         const fd = openSync(file, 'wx', 0o600)
         this.spillFile = file
         this.spillFd = fd
-        for (const prior of this.tail.buffers()) writeSync(fd, prior)
+        for (const prior of this.tail.spillPrefix(getDefaultHighWaterMark(false))) writeBatch(fd, prior)
       }
-      writeSync(this.spillFd, chunk)
+      writeBatch(this.spillFd, chunk)
     } catch (error) {
       // ENOENT (spill directory removed by a temp cleaner), EACCES/EPERM,
       // EMFILE, or ENOSPC: the spill file is a recovery aid, not a

@@ -14,6 +14,7 @@ import { localDragResource } from './file-drag.ts'
 import * as sharedTexture from './shared-texture.ts'
 
 import { installDesktopQuitInspection } from './quit-inspection.ts'
+import { installWindowsDocuments } from './windows-documents.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { DesktopAuthenticationEnd, receiveDesktopSecret } from './authentication.ts'
@@ -148,6 +149,7 @@ async function main(): Promise<void> {
   }, 'desktop-host: authentication channel')
   installOperationDiagnostics(ctx, record => send({ type: 'plugin-operation', record }), 32, runId)
   control.quitInspection = installDesktopQuitInspection(ctx)
+  if (process.platform === 'win32') installWindowsDocuments(ctx)
   if (receiverPath !== undefined) ctx.provide('desktopFrameReceiver', { path: receiverPath })
   await ctx.plugin(sharedTexture)
   installPlatformSessionPublisher(ctx, (session) => {

@@ -138,7 +138,7 @@
 }
 
 .text[data-variant='mono'] {
-  font-family: var(--dsh-font-mono, ui-monospace, monospace);
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
   font-size: var(--dsh-content-font-size-secondary, 13px);
 }
 
@@ -241,7 +241,18 @@
   width: 40%;
   height: 100%;
   background: var(--dsw-alias-brand-primary);
-  animation: a2ui-progress-indeterminate var(--dsh-motion-normal, 1000ms) var(--dsh-ease-in-out, ease-in-out) infinite;
+  animation: a2ui-progress-indeterminate 1.4s var(--dsh-ease-in-out, ease-in-out) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progressFill {
+    transition: none;
+  }
+
+  .progressIndeterminate {
+    animation: none;
+    margin-inline: auto;
+  }
 }
 
 @keyframes a2ui-progress-indeterminate {

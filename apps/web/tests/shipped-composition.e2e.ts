@@ -465,6 +465,8 @@ function assertLeanChildRecord(agent: Agent): void {
   expect(events.some(event => event.type.includes('review-receipt'))).toBe(false)
 }
 
+const SHELL_TOOL = process.platform === 'win32' ? 'pwsh' : 'bash'
+
 /**
  * The shipped Standard catalog of a new Agent, minus the ripgrep-dependent pair
  * below. Plan, Office, and Team tools are absent until their providers add them
@@ -476,7 +478,7 @@ function assertLeanChildRecord(agent: Agent): void {
 const EXPECTED_TOOLS = [
   'apply_patch',
   'ask_user_question',
-  'bash',
+  SHELL_TOOL,
   'cordis_inspect',
   'create_goal',
   'edit',
@@ -496,6 +498,7 @@ const EXPECTED_TOOLS = [
   'present',
   'read',
   'read_image',
+  'render_ui',
   'schedule_create',
   'schedule_edit',
   'schedule_list',
@@ -506,11 +509,12 @@ const EXPECTED_TOOLS = [
   'subagent_fork',
   'todo_write',
   'update_goal',
+  'update_ui',
   'wait_agent',
   'web_fetch',
   'workflow',
   'write',
-]
+].sort()
 
 /**
  * `glob` and `grep` come from `dsh-tool-fs-search`, which spawns the PACKAGED
@@ -661,6 +665,43 @@ it('assembles the shipped Web transport, catalog, guidance, and defaults', async
   }
 }, 120_000)
 
+it('loads Standard tools from the prompt and catalog when the native registry opts in', async () => {
+  scaffold = await launchWebScaffold({
+    deepSeekMissingCredential: true,
+    extraOverlayPath: fileURLToPath(new URL('./fixtures/native-tools-on-demand.patch.yml', import.meta.url)),
+  })
+  const { ctx } = scaffold
+  const requests: GenerateOptions[] = []
+  const adapter = new class extends LlmAdapter {
+    override async listModels(provider: string) { return [{ provider, id: AUTO_MODEL, name: AUTO_MODEL }] }
+    override async resolveModel(provider: string, model: string) { return { provider, id: model, name: model } }
+    override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+      requests.push(options)
+      if (requests.length === 1) yield* toolChunks('inspect', 'load_tools', { tools: ['cordis_inspect'] })
+      else yield* textChunks('Done')
+    }
+  }()
+  ctx.effect(() => ctx.llm.registerAdapter([AUTO_PROVIDER], adapter), 'native declaration fixture')
+  const { sessionId } = await remote<{ sessionId: SessionId }>(scaffold, 'session/create', {
+    request: { cwd: scaffold.workspaceCwd },
+  })
+  await remote(scaffold, 'session/selectModel', { request: { sessionId, provider: AUTO_PROVIDER, model: AUTO_MODEL } })
+  await promptSession(scaffold, sessionId, '查看运行时接口')
+  await promptSession(scaffold, sessionId, '每天九点提醒我检查队列')
+  await promptSession(scaffold, sessionId, '修改之前的定时任务，列出插件，编写一个工作流')
+  const names = requests.map(request => request.tools?.map(tool => tool.name) ?? [])
+  expect(names).toHaveLength(4)
+  expect(names[0]).toEqual(expect.arrayContaining(['schedule_list', 'schedule_view', 'load_tools']))
+  const delayed = ['cordis_inspect', 'plugin_manager', 'schedule_create', 'schedule_edit', 'workflow']
+  expect(names.map(list => list.filter(name => delayed.includes(name)).sort())).toEqual([
+    [], ['cordis_inspect'], ['cordis_inspect', 'schedule_create'], delayed,
+  ])
+  const agent = ctx.agents.get(sessionId)!
+  expect(toolOutcomes(agent.session.snapshotEvents())).toEqual([{ name: 'load_tools' }])
+  const loader = requests[0]?.tools?.find(tool => tool.name === 'load_tools')
+  expect(loader?.parameters).toMatchObject({ properties: { tools: { items: { enum: delayed } } } })
+}, 120_000)
+
 it('ships PTC with run_code but without the general workflow SDK binding', async () => {
   scaffold = await launchWebScaffold({ deepSeekMissingCredential: true })
   const ctx = scaffold.ctx
@@ -672,7 +713,8 @@ it('ships PTC with run_code but without the general workflow SDK binding', async
     const assembly = await ctx.systemPrompt.assemble({ scope: handle.agent, toolStep: ToolStep.capture(ctx.tools, handle.agent) })
     expect(assembly.tools.map(tool => tool.name)).toEqual([RUN_CODE_NAME])
     const sdk = assembly.sections.find(section => section.name === 'tools:sdk')?.text ?? ''
-    expect(sdk).toContain('  bash: {')
+    expect(sdk).toContain(`  ${SHELL_TOOL}: {`)
+    expect(sdk).not.toContain('  load_tools: {')
     expect(sdk).not.toContain('  ralph: {')
     expect(sdk).not.toContain('  workflow: {')
   } finally {

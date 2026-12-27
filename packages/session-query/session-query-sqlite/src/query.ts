@@ -280,7 +280,7 @@ export function countCodePoints(text: string): number {
  * @returns bounded plain-text snippet.
  */
 export function makeSnippet(markedText: string, maxChars: number): string {
-  const { characters, matchStart } = normalizeMarkedText(markedText)
+  const { characters, matchStart } = normalizeMarkedText(markedText, maxChars)
   if (characters.length <= maxChars) return characters.join('')
   if (maxChars === 1) return '…'
   const matchedIndex = Math.min(matchStart, characters.length - 1)
@@ -305,12 +305,13 @@ export function makeSnippet(markedText: string, maxChars: number): string {
   return `${prefix}${characters.slice(start, end).join('')}${suffix}`
 }
 
-function normalizeMarkedText(markedText: string): { characters: string[]; matchStart: number } {
-  const characters: string[] = []
-  let matchStart: number | undefined
+/** Keep at most two snippet widths before the first match and one width past it. */
+function normalizeMarkedText(markedText: string, maxChars: number): { characters: string[]; matchStart: number } {
+  let characters: string[] = []
+  let matchStart = markedText.includes(FTS_HIGHLIGHT_START) ? -1 : 0
   for (const character of markedText) {
     if (character === FTS_HIGHLIGHT_START) {
-      matchStart ??= characters.length
+      if (matchStart === -1) matchStart = characters.length
       continue
     }
     if (character === FTS_HIGHLIGHT_END) continue
@@ -318,13 +319,12 @@ function normalizeMarkedText(markedText: string): { characters: string[]; matchS
       if (characters.length > 0 && characters.at(-1) !== ' ') characters.push(' ')
     } else {
       characters.push(character)
+      if (matchStart >= 0 && characters.length > matchStart + maxChars) break
+      if (matchStart === -1 && characters.length > maxChars * 2) characters = characters.slice(-maxChars - 1)
     }
   }
   if (characters.at(-1) === ' ') characters.pop()
-  return {
-    characters,
-    matchStart: matchStart ?? 0,
-  }
+  return { characters, matchStart }
 }
 
 function normalizeQuery(value: string): string {

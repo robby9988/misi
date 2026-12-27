@@ -74,8 +74,16 @@ export interface PreparedToolRead {
   run(signal: AbortSignal): Promise<unknown>
 }
 
+/** Native declaration policy. Only an on-demand root uses the summary and the synchronous user-text matcher. */
+export type ToolLoading =
+  | { readonly mode: 'eager' }
+  | { readonly mode: 'on-demand'; readonly summary: string }
+  | { readonly mode: 'auto'; readonly summary: string; readonly matches: (text: string) => boolean }
+
 /** A registered tool: its schema plus the execution function. */
 export interface ToolDefinition extends ToolSchema {
+  /** Host-only loading policy. Omission declares the tool eagerly. */
+  readonly loading?: ToolLoading
   /** Mandatory canonical output declaration. */
   readonly output: ToolOutputDefinition
   /**

@@ -24,6 +24,7 @@ const SID_TWO = brandString<SessionId>('ctx-session-2')
 function sampleContext(overrides: Partial<ContextInspectionResult> = {}): ContextInspectionResult {
   return {
     sessionId: SID,
+    requestInput: null,
     provider: 'deepseek',
     model: 'deepseek-v4-pro',
     pressure: {
@@ -140,6 +141,71 @@ describe('unwrapRemoteResult', () => {
 })
 
 describe('ContextSubView', () => {
+  it('browses recorded attempts and expands source metadata independently of current occupancy', async () => {
+    const sources = [
+      'request/header', 'system-prompt', 'user', 'runtime-context', 'skill-catalog', 'model', 'tool', 'tool', 'memory-baseline',
+      'time-context', 'agent-instructions', 'session-reference', 'compact-checkpoint', 'custom',
+    ]
+    const loadContext = vi.fn(async (id: SessionId, _signal: AbortSignal, seq?: number) => {
+      if (id === SID_TWO) return sampleContext({ sessionId: SID_TWO })
+      return sampleContext({ requestInput: {
+        seq: seq ?? 22, turn: 1, step: 1, attempt: seq === 17 ? 1 : 2,
+        provider: 'mock', model: 'local', reportedTokens: seq === 17 ? null : 400,
+        previousSeq: seq === 17 ? null : 17, nextSeq: seq === 17 ? 22 : null,
+        items: sources.map((source, i) => ({
+          seq: i, time: 1_767_000_000_000, source, role: source === 'tool' ? 'tool' : 'user',
+          form: i === 4 ? 'catalog' : null, blocks: ['text'], reason: 'history', estimatedTokens: 30,
+          names: i === 6 ? ['read'] : i === 3 ? ['cwd', 'sandbox'] : [],
+          ...i === 0 ? {
+            role: 'tools', reason: 'declaration', toolTokenDelta: 12, pendingTools: ['workflow'],
+            declarations: [
+              { name: 'load_tools', estimatedTokens: 8, loading: 'eager' },
+              { name: 'schedule_create', estimatedTokens: 10, loading: 'auto' },
+              { name: 'cordis_inspect', estimatedTokens: 12, loading: 'model' },
+            ],
+          } : {},
+        })),
+      } })
+    })
+    const props = { loadContext, inspectCall: undefined, inspectRequest: undefined, t }
+    const view = render(<ContextSubView {...props} sessionId={SID} />)
+    expect(await screen.findByText('第 1 轮 · 第 1 步 · 第 2 次尝试')).toBeTruthy()
+    expect(screen.getByText('输入估算 420 tokens')).toBeTruthy()
+    expect(screen.getByText('服务报告 400 tokens')).toBeTruthy()
+    expect(screen.getByText('下一次').hasAttribute('disabled')).toBe(true)
+    expect(screen.getByText('工具结果 · read')).toBeTruthy()
+    expect(screen.getByText('custom')).toBeTruthy()
+    expect(screen.getByText('记忆基线')).toBeTruthy()
+    fireEvent.click(screen.getByText('本次可用工具'))
+    expect(screen.getByText('较上次请求 +12 tokens')).toBeTruthy()
+    expect(screen.getByText('待加载 · workflow')).toBeTruthy()
+    expect(screen.getByText('常驻').closest('li')?.textContent).toContain('load_tools')
+    expect(screen.getByText('自动加载').closest('li')?.textContent).toContain('schedule_create')
+    expect(screen.getByText('模型加载').closest('li')?.textContent).toContain('cordis_inspect')
+    expect(screen.queryByText('运行时上下文')).toBeNull()
+    fireEvent.click(screen.getByText('查看全部 14 项'))
+    expect(screen.getByText('技能目录')).toBeTruthy()
+    fireEvent.click(screen.getByText('运行时上下文'))
+    expect(screen.getByText('cwd · sandbox')).toBeTruthy()
+    expect(screen.getByText(/记录版本 #3/)).toBeTruthy()
+    fireEvent.click(screen.getByText('收起清单'))
+    expect(screen.queryByText('运行时上下文')).toBeNull()
+    fireEvent.click(screen.getByText('上一次'))
+    expect(await screen.findByText('第 1 轮 · 第 1 步 · 第 1 次尝试')).toBeTruthy()
+    expect(screen.getByText('服务方未返回用量')).toBeTruthy()
+    fireEvent.click(screen.getByText('下一次'))
+    expect(await screen.findByText('服务报告 400 tokens')).toBeTruthy()
+    fireEvent.click(screen.getByText('上一次'))
+    await screen.findByText('服务方未返回用量')
+    fireEvent.click(screen.getByText('最新'))
+    await screen.findByText('服务报告 400 tokens')
+    fireEvent.click(screen.getByText('上一次'))
+    await screen.findByText('服务方未返回用量')
+    view.rerender(<ContextSubView {...props} sessionId={SID_TWO} />)
+    expect(await screen.findByText('暂无已记录的模型请求')).toBeTruthy()
+    expect(loadContext.mock.calls.at(-1)?.[2]).toBeUndefined()
+  })
+
   it('renders pressure, heuristic composition, largest items, disclosures, compactions, and extensions', async () => {
     const inspectCall = vi.fn()
     const inspectRequest = vi.fn()

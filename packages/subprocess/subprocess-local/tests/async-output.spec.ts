@@ -1,5 +1,6 @@
 import fc from 'fast-check'
 import { once } from 'node:events'
+import { writeSync } from 'node:fs'
 import { open, unlink, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,6 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AsyncOutputCollector } from '../src/async-output.ts'
 import { OutputTail } from '../src/output-tail.ts'
 import { logSpillFailure, OutputCollector } from '../src/output.ts'
+
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  return { ...actual, writeSync: vi.fn(actual.writeSync) }
+})
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
@@ -45,6 +51,7 @@ afterEach(async () => {
   for (const source of sources.splice(0)) source.destroy()
   await Promise.allSettled(collectors.splice(0).map(collector => collector.seal(false)))
   vi.restoreAllMocks()
+  vi.mocked(writeSync).mockReset()
   for (const handle of handles.splice(0)) {
     try {
       await handle.close()
@@ -73,6 +80,20 @@ async function finish(input: Buffer | string, value = collection()) {
   await ended
   await value.collector.seal(true)
   return { ...value, output: value.collector.readFrom(0) }
+}
+
+function observeWrites(observe: (bytes: Buffer) => void | Promise<void>) {
+  vi.mocked(open).mockImplementationOnce(async (...args) => {
+    const handle = await realOpen(...args)
+    const write = handle.writeFile.bind(handle)
+    vi.spyOn(handle, 'writeFile').mockImplementation(async (...writeArgs) => {
+      const bytes = writeArgs[0]
+      if (!Buffer.isBuffer(bytes)) throw new Error('expected raw byte writes')
+      await observe(bytes)
+      await write(...writeArgs)
+    })
+    return handle
+  })
 }
 
 it.each([false, true])('cleans only its own empty spill directory at exit (file=%s)', async (file) => {
@@ -222,25 +243,91 @@ describe('asynchronous output collection', () => {
     expect(await readFile(value.collector.readFrom(0).spillPath!, 'utf8')).toBe('abcdefgh')
   })
 
+  it('reuses only retired buffers after their writes complete and keeps the last completed tail readable', async () => {
+    const entered = barrier()
+    const release = barrier()
+    const writes: Buffer[] = []
+    observeWrites(async (bytes) => {
+      writes.push(bytes)
+      if (writes.length === 3) {
+        entered.resolve(undefined)
+        await release.promise
+      }
+    })
+    const value = collection()
+    const input = Buffer.from('abcdefghijklmn')
+    const ended = once(value.source, 'end')
+    value.source.end(input)
+    await entered.promise
+    input.fill(0, 0, 12)
+    expect(writes[2]).toBe(writes[0])
+    expect(writes[2]).not.toBe(writes[1])
+    expect(value.collector.readFrom(0)).toEqual({ text: 'efgh', nextOffset: 8, lossy: true })
+    release.resolve(undefined)
+    await ended
+    await value.collector.seal(true)
+    const result = value.collector.readFrom(0)
+    expect(result).toMatchObject({ text: 'klmn', nextOffset: 14, lossy: true })
+    expect(await readFile(result.spillPath!, 'utf8')).toBe('abcdefghijklmn')
+  })
+
   it('bounds every write even when one source chunk is much larger', async () => {
     const sizes: number[] = []
-    vi.mocked(open).mockImplementationOnce(async (...args) => {
-      const handle = await realOpen(...args)
-      const write = handle.writeFile.bind(handle)
-      vi.spyOn(handle, 'writeFile').mockImplementation(async (...writeArgs) => {
-        const bytes = writeArgs[0]
-        if (!Buffer.isBuffer(bytes)) throw new Error('expected raw byte writes')
-        sizes.push(bytes.length)
-        await write(...writeArgs)
-      })
-      return handle
-    })
+    observeWrites((bytes) => { sizes.push(bytes.length) })
     const input = Buffer.alloc(2 * 1024 * 1024, 0x61)
     input.write('last', input.length - 4)
     const result = await finish(input, collection(4, input.length, 8192))
     expect(Math.max(...sizes)).toBeLessThanOrEqual(8192)
     expect(result.output.text).toBe('last')
     expect((await readFile(result.output.spillPath!)).equals(input)).toBe(true)
+  })
+
+  it.each([false, true])('batches a fragmented prefix one bounded write at a time (cancel=%s)', async (cancel) => {
+    const entered = barrier()
+    const release = barrier()
+    const writes: string[] = []
+    observeWrites(async (bytes) => {
+      writes.push(bytes.toString())
+      entered.resolve(undefined)
+      await release.promise
+    })
+    const value = collection(8, 16, 4)
+    for (const byte of 'abcdefgh') {
+      const readable = once(value.source, 'readable')
+      value.source.write(byte)
+      await readable
+    }
+    const ended = cancel ? undefined : once(value.source, 'end')
+    value.source.end('ijklmnop')
+    await entered.promise
+    expect(writes).toEqual(['abcd'])
+    expect(value.source.readableLength).toBe(4)
+    expect(value.collector.readFrom(0)).toEqual({ text: 'abcdefgh', nextOffset: 8, lossy: false })
+    if (cancel) {
+      const stopped = value.collector.seal(false)
+      release.resolve(undefined)
+      await stopped
+      expect(writes).toEqual(['abcd'])
+      expect(value.collector.readFrom(0)).toEqual({ text: 'efghijkl', nextOffset: 12, lossy: true })
+      expect(await readdir(root)).toEqual([])
+    } else {
+      release.resolve(undefined)
+      await ended
+      await value.collector.seal(true)
+      expect(writes).toEqual(['abcd', 'efgh', 'ijkl', 'mnop'])
+      const result = value.collector.readFrom(0)
+      expect(result).toMatchObject({ text: 'ijklmnop', nextOffset: 16, lossy: true })
+      expect(await readFile(result.spillPath!, 'utf8')).toBe('abcdefghijklmnop')
+    }
+  })
+
+  it.each([0, 7])('keeps cursors at zero tail capacity with a %i-byte spill budget', async (spill) => {
+    const bytes = Buffer.from('中🚀')
+    const { collector, output } = await finish(bytes, collection(0, spill, 2))
+    expect(output).toMatchObject({ text: '', nextOffset: bytes.length, lossy: true })
+    expect(collector.readFrom(bytes.length)).toMatchObject({ text: '', nextOffset: bytes.length, lossy: false })
+    if (spill === 0) expect(open).not.toHaveBeenCalled()
+    else expect(await readFile(output.spillPath!)).toEqual(bytes)
   })
 
   it('copies a retained fragment instead of retaining the large source buffer', () => {
@@ -298,6 +385,36 @@ describe('asynchronous output collection', () => {
         [[Buffer.from('😀'), Buffer.from('中')], 0, 6, false],
       ],
     })
+  })
+
+  it.each([0, 2])('handles a %i-byte synchronous first write of a coalesced prefix', async (limit) => {
+    const actual = await vi.importActual<typeof import('node:fs')>('node:fs')
+    const failures: unknown[] = []
+    const collector = new OutputCollector(6, 'stdout', {
+      maxBytes: 10, dir: root, onFailure: error => failures.push(error),
+    })
+    vi.mocked(writeSync).mockImplementationOnce((fd, bytes) => {
+      if (!Buffer.isBuffer(bytes)) throw new Error('expected a byte batch')
+      return actual.writeSync(fd, bytes, 0, limit)
+    })
+    try {
+      collector.push(Buffer.from('abc'))
+      collector.push(Buffer.from('def'))
+      collector.push(Buffer.from('ghij'))
+    } finally {
+      collector.seal()
+    }
+    const result = collector.readFrom(0)
+    expect(result).toMatchObject({ text: 'efghij', nextOffset: 10, lossy: true })
+    if (limit === 0) {
+      expect(result.spillPath).toBeUndefined()
+      expect(await readdir(root)).toEqual([])
+      expect(failures).toHaveLength(1)
+    } else {
+      expect(await readFile(result.spillPath!, 'utf8')).toBe('abcdefghij')
+      expect(writeSync).toHaveBeenCalledTimes(3)
+      expect(failures).toEqual([])
+    }
   })
 
   it('retains the suffix after the synchronous spill reporter itself throws', () => {

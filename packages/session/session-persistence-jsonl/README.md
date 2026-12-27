@@ -65,11 +65,13 @@ Each session gets a session-owned directory under a readable project directory. 
       session.jsonl.zstd         # released v0, compressed root
       session.v1.jsonl.zstd      # released v1, compressed root
       session.v2.jsonl.zstd      # released v2, compressed root
-      session.v3.jsonl.zstd      # released v3/current, compressed root
+      session.v3.jsonl.zstd      # v3, compressed root
+      session.vN.jsonl.zstd      # later generations, compressed root
       session.jsonl              # released v0, raw root
       session.v1.jsonl           # released v1, raw root
       session.v2.jsonl           # released v2, raw root
-      session.v3.jsonl           # released v3/current, raw root; later versions use vN
+      session.v3.jsonl           # v3, raw root
+      session.vN.jsonl           # later generations, raw root
 ```
 
 Session ids are injectively escaped to one safe path segment before use (no traversal, no collision). The normalized cwd keeps the project directory readable for navigation; cwd strings that normalize alike share a project directory while session ids still select distinct session directories. Runtime operations select the numerically highest canonical generation, and format-refusal diagnostics name that absolute path so an operator can find the raw log a build refused to interpret.
@@ -81,6 +83,8 @@ A session is materialized lazily: `create(header)` writes nothing and returns th
 The current-generation scanner applies the current codec owner’s structural admission checks before recoverable-tail handling. Retired required PTC tags and `request/header.header.system` refuse the file even after an earlier malformed row; recovery never truncates them as ordinary damaged tail data.
 
 Unloading the backend waits for the consumer unloads it triggers through `sessionPersistence` injection before removing live-event listeners and draining and closing remaining handles. Consumers must register cleanup in that injecting scope; unrelated scopes and explicit Session or handle closure have their own lifetimes. Programmatic mounting uses the plugin namespace (`import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'`) with `ctx.plugin`; access storage through `ctx.sessionPersistence`.
+
+Once `handle.close()` settles, the handle releases its references to the backend, the restored event prefix and any recovered tail. Reads started before close can finish. The running backend keeps its own bounded log cache.
 
 ### Reading the logs
 
@@ -112,6 +116,10 @@ The backend owns its complete storage runtime (`src/storage.ts`): `JsonlSessionH
 
 The default artifact is a standard concatenation of independent Zstandard frames: one checksummed frame containing only the header line, then one checksummed frame per durable append batch, using Node's built-in Zstandard API at its default compression level (no level knob). The current format writes one event per row; `sourceEventSeqs` uses a lossless storage representation in which consecutive runs of at least three sequence numbers become `[start, end]` pairs, any other list stays verbatim, and reading expands the exact in-memory array. Historical migration reuses one Zstandard decoder, passes parsed rows through stateful format stages, and streams current records through one compression context in about 1 MiB main-thread slices while retaining only final current events, bounded decoder state, and the required sequence-remap table. Listing reads and validates only the header frame. `compression: 'none'` keeps the same storage-form logical lines without frame compression. A root belongs to one encoding: startup discovery and targeted lookup reject generations with the other suffix; format migration preserves the configured encoding, while compression conversion, mixed-root fallback, and dual write remain unsupported. Frozen v0 and v1 codecs retain their packed-row decoders solely for historical generations.
 
+The npm package and Desktop include the Windows x64 Rust decoder. In a source checkout, `pnpm --filter @deepseek-ai/dsh-session-persistence-jsonl build:native` builds `native/dsh_session_zstd.node` for the current platform. Cargo honors `CARGO_TARGET_DIR`. A nonempty `FAST_ANYTHING_DISABLE` forces Node decoding. Each backend probes the binary on its first eligible read and remembers an unavailable binary until remount.
+
+For logs in the [current Session format](../../../docs/session-format-status.md) with at least 4,096 complete frames, the Rust decoder checks batches of 512 frames with up to 1 MiB each of compressed input and plaintext. It trims unused plaintext capacity before handing the buffer to Node. The reader checks cancellation and feeds the JSONL scanner one frame at a time. Without a compatible binary, or when a batch exceeds the limits or fails validation, Node decodes the remaining frames in order. This preserves the first failing row or frame and leaves torn-tail recovery to Node.
+
 ### Source map
 
 | File | Role |
@@ -122,6 +130,7 @@ The default artifact is a standard concatenation of independent Zstandard frames
 | [`src/generation.ts`](src/generation.ts) | Single-pass historical restore, bounded stage encoding, source revision check, and exclusive successor publication |
 | [`src/migration-verifier.ts`](src/migration-verifier.ts) | Worker lifecycle for staged and competing-generation verification |
 | [`src/zstd.ts`](src/zstd.ts) | Zstandard frame compression, decoding, and frame scanning |
+| [`src/zstd-batch.ts`](src/zstd-batch.ts) | Optional batch decoding and fallback for current logs |
 | [`src/win32.ts`](src/win32.ts) | Windows write-through publish and directory creation |
 
 </details>

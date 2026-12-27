@@ -472,7 +472,7 @@
 }
 
 .noticeCommand code {
-  font-family: var(--dsw-font-mono, ui-monospace, monospace);
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
   overflow-wrap: anywhere;
 }
 
@@ -854,7 +854,7 @@
 }
 
 .branches {
-  font-family: var(--dsw-font-mono, ui-monospace, monospace);
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
   overflow-wrap: anywhere;
 }
 
@@ -1043,7 +1043,7 @@ button.activityLine:focus-visible,
 }
 
 .activitySha {
-  font-family: var(--dsw-font-mono, ui-monospace, monospace);
+  font-family: var(--ds-font-family-code, ui-monospace, monospace);
 }
 
 .activityComment {

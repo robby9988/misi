@@ -6,6 +6,13 @@
   box-sizing: border-box;
   overflow: hidden;
   background: var(--dsw-alias-bg-base);
+  animation: app-frame-enter var(--dsh-motion-fast) var(--dsh-ease-out);
+}
+
+@keyframes app-frame-enter {
+  from {
+    opacity: 0;
+  }
 }
 
 /* Only discrete collapse/expand and fold changes ease the tracks (the TSX holds
@@ -51,6 +58,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .frame {
+    animation: none;
+  }
+
   .frame[data-animating] {
     transition: none;
   }

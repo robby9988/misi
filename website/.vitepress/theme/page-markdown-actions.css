@@ -55,8 +55,14 @@
   outline-offset: 2px;
 }
 
-.page-markdown-actions-controls button:hover,
-.page-markdown-menu > :is(button, a):is(:hover, :focus) {
+@media (hover: hover) {
+  .page-markdown-actions-controls button:hover,
+  .page-markdown-menu > :is(button, a):hover {
+    background: var(--vp-c-default-soft);
+  }
+}
+
+.page-markdown-menu > :is(button, a):focus {
   background: var(--vp-c-default-soft);
 }
 

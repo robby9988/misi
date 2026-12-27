@@ -83,7 +83,9 @@ ctx.tools.register(defineTool({
 <a id="per-agent-tools"></a>
 ### 按 Agent 提供工具
 
-在每个模型步骤之前，AgentLoop 把 `ctx.tools.getAll(agent)` 捕获为 `ToolStep`。该步骤的提示词声明这些条目，其批次调用与程序调用只执行这些确切的定义；模型响应期间注册或替换的工具从下一个步骤起生效，而对已声明、但其提供方已将其移除或为该 Agent 撤下的工具的调用以 `UNKNOWN_TOOL` 失败。模型直接调用根注册表只在程序中绑定的工具时，该调用会在 `tools/pre-execute`、审批、守卫和执行包装层之前以 `UNKNOWN_TOOL` 失败，其消息会列出该步骤可以调用的条目。调用任何地方都未注册的名称，或调用因限制或其提供方而未向该 Agent 提供的工具时，策略照常运行，调用随后在分发时失败。分发恰好运行准备该调用时捕获的定义。请求重试保留该步骤的工具。
+`ctx.tools.getDeclarations(agent)` 选择本次模型可用的工具。原生根注册表启用 `onDemand` 时，`loading.mode` 可取 `eager`（默认）、`on-demand` 或 `auto`。后两者提供简短的 `summary`，`auto` 还提供 `matches(text)`。宿主通过 `getAll()` 仍可查询作用域内的完整注册项。
+
+在每个模型步骤之前，AgentLoop 把 `ctx.tools.getDeclarations(agent)` 捕获为 `ToolStep`。该步骤的提示词声明这些条目，其批次调用与程序调用只执行这些确切的定义；模型响应期间注册或替换的工具从下一个步骤起生效，而对已声明、但其提供方已将其移除或为该 Agent 撤下的工具的调用以 `UNKNOWN_TOOL` 失败。模型直接调用根注册表只在程序中绑定的工具时，该调用会在 `tools/pre-execute`、审批、守卫和执行包装层之前以 `UNKNOWN_TOOL` 失败，其消息会列出该步骤可以调用的条目。调用任何地方都未注册的名称，或调用因限制或其提供方而未向该 Agent 提供的工具时，策略照常运行，调用随后在分发时失败。分发恰好运行准备该调用时捕获的定义。请求重试保留该步骤的工具。
 
 工具依赖 Agent 状态的提供方会引入一个 `AgentToolRegistry`（与 `ToolStep`、`NativeToolRegistry` 一起从 `@deepseek-ai/dsh-tools/pipeline` 导出），把该工具注册在其中，并在状态变化时调用 `set(agent, names)`：Agent 创建或恢复时、插件加载时（针对已存在的 Agent）、状态本身变化时，以及空白会话的预设变化（`agent-preset/selected`）把活跃 Agent 移入该提供方所属预设时。步骤使用的是它开始之前已设置的工具。不限作用域的视图列出每个已注册工具，因此限制与 `toolOrder` 可以在 Agent 看到该工具之前指名它；不带 Agent 的调用会到达工具主体，工具主体在需要 Agent 时检查 `exec.agent`。Web 工具在该 Agent 的模型路由、某个凭据或 Web 提供方变化时调用 `set()`；Plan、Office 与 Team 在各自的状态变化时调用它。按 Agent 提供工具的提供方依据自己的注册表为每个 Agent 决定其使用指引，例如 `registry.get(name, agent)`。
 
@@ -172,6 +174,8 @@ ctx.tools.register(defineTool({
 ### 执行与取消
 
 每次类型化调用都会实体化并冻结解析后的参数、分配不透明关联 token，再运行策略与分发。pre-execute 拒绝可以在模型可见原因旁附带 `ToolErrorInfo`；原生与 PTC 持久投影会保留结构化名称、代码与可选用户可见原因，但不会把该详情加入模型内容。取消采用协作式并等待完全停稳：每个工具主体都收到调用方拥有的 `exec.signal` 且必须观测它；调用主体前的取消为 `ABORTED_BEFORE_DISPATCH`，调用主体后的取消只能把成功结果替换为 `ABORTED`，抛出的 signal reason，或不具备 `HarnessError` 身份、name 为 `AbortError` 的 `Error`，保留其 message 并携带 `ABORTED`。`tools/execute` 包装层在调用方取消后抛出这类值时按同样方式归类，工具主体尚未开始时为 `ABORTED_BEFORE_DISPATCH`。拒绝、其他包装层失败、工具失败、后置策略失败与超时产生的 `TOOL_TIMEOUT` 仍保留更具体的结果。未知工具与抛出异常的工具都会变成结构化错误（`UNKNOWN_TOOL`），因此调用会失败而不会结束轮次。
+
+流水线为每次成功执行的输出创建快照，按 schema 校验并递归冻结后再渲染。更新内容和元数据时会复用这个冻结值。替换输出值时，新值也经过相同的校验和冻结步骤。
 
 ### PTC mode
 

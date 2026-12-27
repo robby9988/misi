@@ -4,6 +4,7 @@
  * @module @deepseek-ai/dsh-compaction-basic/config
  */
 
+import { TargetPressureConfigError } from '@deepseek-ai/dsh-compaction'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
@@ -49,16 +50,7 @@ const MODEL_POLICY_KEYS: ReadonlySet<string> = new Set([
   ...POLICY_CONFIG_KEYS,
 ])
 
-/** Target-specific pressure configuration failure eligible for warning suppression. */
-export class TargetPressureConfigError extends Error {
-  /**
-   * @param targetKey - exact provider/model route used as the warning key.
-   * @param message - actionable configuration failure detail.
-   */
-  constructor(readonly targetKey: string, message: string) {
-    super(message)
-  }
-}
+export { TargetPressureConfigError }
 
 /**
  * Resolve and validate service defaults plus exact-target partial overrides.

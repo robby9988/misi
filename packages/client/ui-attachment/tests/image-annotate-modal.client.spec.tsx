@@ -74,6 +74,35 @@ afterEach(() => {
 })
 
 describe('ImageAnnotateModal', () => {
+  it('traps Tab in the foreground dialog and restores its opener when closed', () => {
+    const opener = render(<button type="button">Edit</button>).getByRole('button')
+    opener.focus()
+    const close = vi.fn()
+    const view = render(<ImageAnnotateModal Portal={Portal} src="blob:shot" fileName="shot.jpg"
+      labels={LABELS} onSave={() => null} onClose={close} />)
+    const pen = view.getByRole('button', { name: 'Pen' })
+    const cancel = view.getByRole('button', { name: 'Cancel' })
+    expect(document.activeElement).toBe(pen)
+    expect(fireEvent.keyDown(pen, { key: 'Tab', shiftKey: true })).toBe(false)
+    expect(document.activeElement).toBe(cancel)
+    expect(fireEvent.keyDown(cancel, { key: 'Tab' })).toBe(false)
+    expect(document.activeElement).toBe(pen)
+    fireEvent.keyDown(pen, { key: 'Escape', isComposing: true })
+    expect(close).not.toHaveBeenCalled()
+
+    const closeTop = vi.fn()
+    const top = render(<ImageAnnotateModal Portal={Portal} src="blob:second" fileName="second.jpg"
+      labels={LABELS} onSave={() => null} onClose={closeTop} />)
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(closeTop).toHaveBeenCalledOnce()
+    expect(close).not.toHaveBeenCalled()
+    top.unmount()
+    expect(document.activeElement).toBe(pen)
+    view.unmount()
+    expect(document.activeElement).toBe(opener)
+  })
+
   it('supports drawing tools, colors, crop, undo, reset, and Escape / backdrop close', () => {
     const ctx = fakeCtx()
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never)
@@ -147,7 +176,7 @@ describe('ImageAnnotateModal', () => {
     expect(onClose).not.toHaveBeenCalled()
     fireEvent.click(view.getByRole('dialog').parentElement!)
     expect(onClose).toHaveBeenCalledTimes(1)
-    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(fireEvent.keyDown(view.getByRole('dialog'), { key: 'Escape' })).toBe(false)
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 

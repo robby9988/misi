@@ -601,7 +601,7 @@
 }
 
 .tone4 {
-  --stats-tool-color: var(--dsw-alias-brand-primary-new-colorprimary-new-color);
+  --stats-tool-color: var(--dsw-alias-brand-accent);
 }
 
 .tone5 {

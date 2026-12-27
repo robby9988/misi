@@ -93,7 +93,10 @@ export interface Config {
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口：pre-step 监听器、`tools/result` touch 跟踪、inbox 组合 |
+| [`src/index.ts`](src/index.ts) | 把已提交的文件路径交给收件箱刷新，卸载时取消待处理工作 |
+| [`src/input/compose.ts`](src/input/compose.ts) | 将工作区基线和文件对应的指令变更合成一条消息 |
+| [`src/input/inbox.ts`](src/input/inbox.ts) | 按 Agent 串行刷新，在 `agent/pre-step` 处理待送达的指令 |
+| [`src/output/file-touches.ts`](src/output/file-touches.ts) | 收集成功的 `read`、`write`、`edit` 路径，等父调用和当前步骤结束后交给输入侧 |
 | [`src/config.ts`](src/config.ts) | `Config` schema、预算解析、基线标识 |
 | [`src/files.ts`](src/files.ts) | 候选发现、项目根搜索、有界流式读取 |
 | [`src/render.ts`](src/render.ts) | 指令渲染、按指令链的预算截断、变更记录 |

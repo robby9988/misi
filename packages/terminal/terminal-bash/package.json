@@ -25,12 +25,17 @@
   "files": [
     "locale/*.json",
     "lib/index.js",
+    "native/dsh_terminal_native.node",
+    "native/dsh_terminal_native.json",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.d.ts.map",
     "lib/**/*.js.map",
     "src"
   ],
   "license": "MIT",
+  "scripts": {
+    "build:native": "node ../../../scripts/build-rust-addons.ts --package terminal-bash"
+  },
   "peerDependencies": {
     "@deepseek-ai/dsh-agent": "workspace:*",
     "@deepseek-ai/dsh-terminal": "workspace:*",

@@ -626,7 +626,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
   {
     pkg: '@deepseek-ai/dsh-tool-memory',
     dir: 'tool-memory',
-    source: 'packages/memory/tool-memory/src/tools.ts',
+    source: 'packages/memory/tool-memory/src/output/tools.ts',
     requires: ['ctx.agents', 'ctx.memory', 'ctx.tools', 'ctx.systemPrompt', 'ctx.sessionProjections', 'ctx.workingDirectory', 'ctx.llm + ctx.sessionQuery (optional background auto-extraction)'],
     writes: ['tool/call', 'tool/result', 'user/message (memory-baseline once per session and after compaction)', 'persistent Markdown memory files and memory_ledger domain'],
     async mount(ctx) {
@@ -670,7 +670,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
   {
     pkg: '@deepseek-ai/dsh-tool-skill',
     dir: 'tool-skill',
-    source: 'packages/skill/tool-skill/src/index.ts',
+    source: 'packages/skill/tool-skill/src/output/skill.ts',
     requires: ['ctx.workingDirectory', 'ctx.tools', 'ctx.agents', 'ctx.skills'],
     writes: ['tool/call', 'tool/result', 'user/message replacement catalogs via agent.inject()'],
     async mount(ctx) {

@@ -146,7 +146,7 @@ jobs:
 
       - name: Run focused native Windows regressions
         run: |
-          # cli-launcher executes the generated dsh.cmd with the fork's actual executable name.
+          # cli-launcher executes the generated misi.cmd with the packaged executable name.
           $specs = @(
             'apps/desktop/tests/cli-launcher.spec.ts',
             'apps/desktop/tests/desktop-package-environment.spec.ts',
@@ -199,12 +199,12 @@ jobs:
           const resources = resolve('apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/win-unpacked/resources');
           const packaged = JSON.parse(extractFile(join(resources, 'app.asar'), 'package.json').toString('utf8'));
           const expected = {
-            name: '@robby9988/deepseek-harness-desktop',
+            name: '@robby9988/misi-desktop',
             version: process.env.BUILD_VERSION,
             dshBuildCommit: process.env.SOURCE_SHA,
             dshBuildDirty: false,
             dshStandalone: true,
-            dshDesktopAppId: 'io.github.robby9988.deepseek-harness.standalone',
+            dshDesktopAppId: 'io.github.robby9988.misi.standalone',
           };
           for (const [key, value] of Object.entries(expected)) {
             if (packaged[key] !== value) throw new Error(`Packaged ${key} does not match the requested standalone build.`);
@@ -232,7 +232,7 @@ jobs:
           $installers = @(Get-ChildItem -LiteralPath $directory -Filter '*-unsigned.exe' -File)
           if ($installers.Count -ne 1) { throw "Expected one unsigned installer, found $($installers.Count)." }
           $installer = $installers[0]
-          $expectedName = "deepseek-harness-robby9988-$($env:BUILD_VERSION)-win-x64-unsigned.exe"
+          $expectedName = "misi-$($env:BUILD_VERSION)-win-x64-unsigned.exe"
           if ($installer.Name -cne $expectedName) { throw "Unexpected installer name: $($installer.Name)" }
           $record = [ordered]@{
             repository = $env:GITHUB_REPOSITORY
@@ -308,7 +308,7 @@ jobs:
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BUILD_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]
           [[ "$RELEASE_TAG" == "v$BUILD_VERSION" ]]
-          [[ "$ASSET_NAME" == "deepseek-harness-robby9988-$BUILD_VERSION-win-x64-unsigned.exe" ]]
+          [[ "$ASSET_NAME" == "misi-$BUILD_VERSION-win-x64-unsigned.exe" ]]
           cd "$ASSET_DIRECTORY"
           [[ "$(find . -mindepth 1 -maxdepth 1 -type f | wc -l)" -eq 3 ]]
           test -f "$ASSET_NAME"
@@ -322,8 +322,8 @@ jobs:
              and .distribution == "standalone" and .unsigned == true
              and .packaged_metadata.version == $version and .packaged_metadata.dshBuildCommit == $sha
              and .packaged_metadata.dshBuildDirty == false and .packaged_metadata.dshStandalone == true
-             and .packaged_metadata.dshDesktopAppId == "io.github.robby9988.deepseek-harness.standalone"
-             and .packaged_metadata.name == "@robby9988/deepseek-harness-desktop"' build-info.json
+             and .packaged_metadata.dshDesktopAppId == "io.github.robby9988.misi.standalone"
+             and .packaged_metadata.name == "@robby9988/misi-desktop"' build-info.json
 
       - name: Create draft, verify uploaded assets, and publish prerelease
         shell: bash

@@ -1,6 +1,7 @@
 /** Per-language JSON resources shared by NSIS packaging, native UI tests and the i18n check. */
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 
 const defaultDirectory = fileURLToPath(new URL('../installer/locales/', import.meta.url))
 
@@ -72,6 +73,8 @@ export function renderInstallerStrings(locales) {
 }
 
 if (import.meta.main) {
+  const { values } = parseArgs({ options: { output: { type: 'string' } } })
   const locales = readInstallerLocales()
+  if (values.output !== undefined) writeFileSync(values.output, renderInstallerStrings(locales), 'utf8')
   console.log(`verify-installer-locales: ${locales.length} languages have matching keys and format placeholders.`)
 }

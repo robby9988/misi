@@ -7,8 +7,7 @@
  * @module @deepseek-ai/dsh-session-insights/session-facts
  */
 
-import { lastAssistantStreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
-import type { Session, SessionHeader } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-stats/types'
 import type { SessionStatsProjection } from '@deepseek-ai/dsh-session-stats/types'
 import { sessionStatsProjectionDefinition } from '@deepseek-ai/dsh-session-stats'
@@ -20,7 +19,7 @@ import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionProjectionRegistry, ProjectionHandle, ProjectionKeySelection, ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
 import type { SessionProjectionCache } from '@deepseek-ai/dsh-session-projection-cache'
 import type { SessionLogSnapshot, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
-import { sessionUsageLedgerProjectionDefinition } from './ledger-projection.ts'
+import { sessionUsageLedgerProjectionDefinition, usageOf } from './ledger-projection.ts'
 import type { ContextPressure, SessionUsageLedgerProjection } from './types.ts'
 
 /** The facts one indexed session contributes to every aggregate. */
@@ -198,7 +197,14 @@ export async function loadColdNode(sources: SessionFactsSources, header: Session
   return { facts: foldSessionFacts(log), pressure: foldContextPressure(log) }
 }
 
-function promptTokensOf(usage: TokenUsage): number {
+/**
+ * Read the provider's input total for one settled attempt, including cache traffic.
+ * @param event - the settlement whose own usage applies.
+ * @returns reported input tokens or null when the attempt lacks usage.
+ */
+export function reportedInputTokens(event: SessionEvent<'assistant/message' | 'assistant/attempt'>): number | null {
+  const usage = usageOf(event)
+  if (usage === undefined) return null
   return usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
 }
 
@@ -230,8 +236,7 @@ export function foldContextPressure(log: SessionLogSnapshot): ContextPressure {
     if (event.type === 'request/context') {
       contextWindow = event.data.contextWindow
     } else if (event.type === 'assistant/message') {
-      const usage = event.data.usage ?? lastAssistantStreamChunk(event.data.stream, 'usage')?.usage
-      if (usage !== undefined) pressureTokens = promptTokensOf(usage)
+      pressureTokens = reportedInputTokens(event) ?? pressureTokens
     }
   }
   return toContextPressure({

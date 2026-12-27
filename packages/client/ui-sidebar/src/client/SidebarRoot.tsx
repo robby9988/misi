@@ -107,20 +107,19 @@ type PanelMoreMenuProps =
   & PropsRenderSlots<'sidebar.panellist.actions'>
   & { readonly label: string }
 
-/** The panel list's More launcher: a panel-row button whose menu rows come from `sidebar.panellist.actions`. */
+/** The More icon opens actions contributed through `sidebar.panellist.actions`. */
 function PanelMoreMenu({ wide, label, entries, onOpen, onPinnedChange, renderSlot }: PanelMoreMenuProps) {
   const [open, setOpen] = useState(false)
   const onDismiss = (): void => { setOpen(false) }
   return (
     <Menu open={open} onClose={onDismiss} portal autoFocus className={css.moreAnchor} listClassName={css.moreMenu}
       anchor={(
-        <Tooltip label={label} delayMs={500} disabled={wide}>
+        <Tooltip label={label} delayMs={500} disabled={open} portal>
           <button type="button" className={css.panelRow} aria-label={label} aria-haspopup="menu" aria-expanded={open}
             onClick={() => {
               setOpen(value => !value)
             }}>
             <span className={css.panelGlyph} aria-hidden="true"><IconAppsAddOutlineRegular size={wide ? 16 : 18} /></span>
-            {wide && <span className={clsx(css.panelTitle, css.wide)}>{label}</span>}
           </button>
         </Tooltip>
       )}>
@@ -226,9 +225,6 @@ export function SidebarRoot({
   }
 
   const buildVersion = localBuildVersion()
-  // The local-build fallbacks copy the badge text; the brand button below
-  // skips New Session for clicks inside them. The click still bubbles, so
-  // document-level outside-click listeners see it.
   // Each successful copy bumps the key so a repeated copy replays the toast.
   const [copiedToast, setCopiedToast] = useState<number | null>(null)
   const copyVersion = (version: string) => (): void => {
@@ -287,20 +283,32 @@ export function SidebarRoot({
           traffic lights and keeps the toggle at the sidebar's top-right. */}
       {darwinDesktop && <div className={css.topStrip} data-window-drag>{toggle}</div>}
       <div className={css.logoRow} data-window-drag>
-        {/* Expanded, the brand doubles as a New Session shortcut while the
-            access snapshot allows `session/create` — except on
-            macOS, where it stays part of the logo row's window-drag surface
-            (the drag-row controls rule would subtract a button);
-            the collapsed rail's logo is the expand toggle below instead.
-            Mouse clicks on the local-build fallbacks copy the version instead. */}
-        {wide && (() => {
-          const identity = (
-            <span className={css.brandIdentity} aria-hidden="true">
+        {/* On macOS the brand stays in the drag region. The copy targets are
+            separate controls above the optional New Session hit area. */}
+        {wide && (
+          <span className={clsx(css.brand, css.wide)}>
+            {!darwinDesktop && canStartSession && (
+              <button
+                type="button"
+                className={css.brandShortcut}
+                aria-label={t('session.new.label')}
+                aria-keyshortcuts={newShortcut?.aria}
+                onClick={openNewSession}
+              />
+            )}
+            <span className={css.brandIdentity}>
               <span className={css.brandMark}>
                 {renderSlot('sidebar.brand.mark', { size: 24 }, {
                   fallback: buildVersion === undefined
                     ? <FishLogo size={24} />
-                    : <span className={css.copyVersion} data-copy-version onClick={copyVersion(buildVersion)}><FishLogo size={24} /></span>,
+                    : (
+                      <Tooltip label={t('version.copy', { version: buildVersion })} delayMs={500} side="bottom" portal>
+                        <button type="button" className={css.copyVersion} onClick={copyVersion(buildVersion)}
+                          aria-label={t('version.copy', { version: buildVersion })}>
+                          <FishLogo size={24} />
+                        </button>
+                      </Tooltip>
+                    ),
                 })}
               </span>
               <span className={css.brandName}>
@@ -308,32 +316,19 @@ export function SidebarRoot({
                   fallback: buildVersion === undefined
                     ? <span className={css.fallbackBrandName}>{t('brand.localBuild')}</span>
                     : (
-                      <span className={clsx(css.localBuildBrand, css.copyVersion)} data-copy-version onClick={copyVersion(buildVersion)}>
-                        <span className={css.localBuildTitle}>{t('brand.localBuild')}</span>
-                        <span className={css.buildVersion}>{buildVersion}</span>
-                      </span>
+                      <Tooltip label={t('version.copy', { version: buildVersion })} delayMs={500} side="bottom" portal>
+                        <button type="button" className={clsx(css.localBuildBrand, css.copyVersion)}
+                          aria-label={t('version.copy', { version: buildVersion })} onClick={copyVersion(buildVersion)}>
+                          <span className={css.localBuildTitle}>{t('brand.localBuild')}</span>
+                          <span className={css.buildVersion}>{buildVersion}</span>
+                        </button>
+                      </Tooltip>
                     ),
                 })}
               </span>
             </span>
-          )
-          return darwinDesktop || !canStartSession
-            ? <span className={clsx(css.brand, css.wide)}>{identity}</span>
-            : (
-              <button
-                type="button"
-                className={clsx(css.brand, css.wide)}
-                aria-label={t('session.new.label')}
-                aria-keyshortcuts={newShortcut?.aria}
-                onClick={(event) => {
-                  if ((event.target as Element).closest('[data-copy-version]') !== null) return
-                  openNewSession()
-                }}
-              >
-                {identity}
-              </button>
-            )
-        })()}
+          </span>
+        )}
         {!darwinDesktop && toggle}
       </div>
 

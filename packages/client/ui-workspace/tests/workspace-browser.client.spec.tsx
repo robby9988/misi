@@ -270,7 +270,7 @@ describe('WorkspaceBrowser', () => {
     pick('手动排序')
     expect(names()).toEqual(['a', 'b', 'c'])
     const source = screen.getByText('c').closest('[role="treeitem"]') as HTMLElement
-    const target = screen.getByText('a').closest('[role="treeitem"]') as HTMLElement
+    const target = screen.getByRole('treeitem', { name: 'a' })
     target.getBoundingClientRect = () => ({
       top: 100, bottom: 134, left: 0, right: 200, width: 200, height: 34, x: 0, y: 100, toJSON: () => ({}),
     })
@@ -524,7 +524,7 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByText('工作区')).toBeTruthy()
     expect(screen.getByText('alpha')).toBeTruthy()
     // Sessions hidden while their group is folded.
-    expect(screen.queryByText('alpha-s')).toBeNull()
+    expect(screen.queryByLabelText('alpha-s')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
     expect(screen.getByText('分组方式')).toBeTruthy() // the menu heading label
@@ -538,9 +538,9 @@ describe('WorkspaceBrowser', () => {
     // Store-driven flip: title changes, rows flatten newest-first, headers gone.
     expect(b.store.getSnapshot().groupBy).toBe('flat')
     expect(screen.getByText('会话')).toBeTruthy()
-    expect(screen.queryByText('alpha')).toBeNull()
-    expect(screen.getByText('alpha-s')).toBeTruthy()
-    expect(screen.getByText('beta-s')).toBeTruthy()
+    expect(screen.queryByRole('treeitem', { name: 'alpha' })).toBeNull()
+    expect(screen.getByLabelText('alpha-s')).toBeTruthy()
+    expect(screen.getByLabelText('beta-s')).toBeTruthy()
 
     // Back to workspace grouping through the same menu.
     fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
@@ -721,7 +721,7 @@ describe('WorkspaceBrowser', () => {
     expect(within(parentSection()).getByText('Child')).toBeTruthy()
     choose('单列表')
     expect(screen.queryByText('Projects')).toBeNull()
-    expect(screen.getByText('child-session')).toBeTruthy()
+    expect(screen.getByLabelText('child-session')).toBeTruthy()
   })
 
   it('persists flat-list drag order locally and applies Last updated within that account', async () => {
@@ -782,11 +782,11 @@ describe('WorkspaceBrowser', () => {
       open,
     })
     fireEvent.click(screen.getByText('alpha'))
-    fireEvent.click(screen.getByText('alpha-s'))
+    fireEvent.click(screen.getByLabelText('alpha-s'))
     expect(open).toHaveBeenCalledWith(sid('alpha-s'))
     // Collapse hides the row again.
-    fireEvent.click(screen.getByText('alpha'))
-    expect(screen.queryByText('alpha-s')).toBeNull()
+    fireEvent.click(screen.getByRole('treeitem', { name: 'alpha' }))
+    expect(screen.queryByLabelText('alpha-s')).toBeNull()
   })
 
   it('a title double-click asks for the rename dialog with the row title', () => {
@@ -841,20 +841,20 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', items.map(item => item.id))])),
     })
     fireEvent.click(screen.getByText('alpha'))
-    for (const item of items.slice(0, 5)) expect(screen.getByText(item.displayTitle)).toBeTruthy()
-    expect(screen.queryByText('session-6')).toBeNull()
-    expect(screen.queryByText('session-7')).toBeNull()
+    for (const item of items.slice(0, 5)) expect(screen.getByLabelText(item.displayTitle)).toBeTruthy()
+    expect(screen.queryByLabelText('session-6')).toBeNull()
+    expect(screen.queryByLabelText('session-7')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '展开其余 2 个会话' }))
-    expect(screen.getByText('session-6')).toBeTruthy()
-    expect(screen.getByText('session-7')).toBeTruthy()
+    expect(screen.getByLabelText('session-6')).toBeTruthy()
+    expect(screen.getByLabelText('session-7')).toBeTruthy()
     expect(screen.getByRole('button', { name: '收起' })).toBeTruthy()
 
     fireEvent.click(screen.getByText('alpha'))
     expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: false })
     fireEvent.click(screen.getByText('alpha'))
     expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: true })
-    expect(screen.queryByText('session-6')).toBeNull()
+    expect(screen.queryByLabelText('session-6')).toBeNull()
     expect(screen.getByRole('button', { name: '展开其余 2 个会话' })).toBeTruthy()
   })
 
@@ -869,7 +869,7 @@ describe('WorkspaceBrowser', () => {
         running: false, pendingInteraction: undefined, completionUnread: false, completionFailed: false, ...value,
       }]]))
     const expectVisible = (count: number) => {
-      expect(screen.getAllByRole('treeitem').map(row => within(row).getByText(/^(alpha|session-\d+)$/u).textContent))
+      expect(screen.getAllByRole('treeitem').map(row => row.getAttribute('aria-label')))
         .toEqual(['alpha', ...items.slice(0, count).map(item => item.displayTitle)])
     }
     fireEvent.click(screen.getByText('alpha'))
@@ -907,14 +907,14 @@ describe('WorkspaceBrowser', () => {
     }]]))
     rerender(b, { useSessionStatus: running(true) })
     rerender(b, { useSessionStatus: running(false) })
-    expect(screen.getByText('session-9')).toBeTruthy()
+    expect(screen.getByLabelText('session-9')).toBeTruthy()
     const newest = summary('newest', 30)
     rerender(b, {
       useSessions: hook(sessionState([newest, ...items])),
       useWorkspaces: hook(workspaceState([workspace('alpha', [newest.id, ...items.map(item => item.id)])])),
     })
-    expect(screen.getByText('session-8')).toBeTruthy()
-    expect(screen.queryByText('session-9')).toBeNull()
+    expect(screen.getByLabelText('session-8')).toBeTruthy()
+    expect(screen.queryByLabelText('session-9')).toBeNull()
     expect(screen.getByRole('button', { name: '展开其余 4 个会话' })).toBeTruthy()
   })
 
@@ -939,16 +939,16 @@ describe('WorkspaceBrowser', () => {
         }],
       ])),
     })
-    expect(screen.queryByText('session-6')).toBeNull()
-    for (const id of ['session-53', 'session-55', 'session-56', 'session-57']) expect(screen.queryByText(id)).toBeNull()
+    expect(screen.queryByLabelText('session-6')).toBeNull()
+    for (const id of ['session-53', 'session-55', 'session-56', 'session-57']) expect(screen.queryByLabelText(id)).toBeNull()
     rerender(b, { useSessionStatus: running('session-50', 'session-55') })
-    expect(screen.getByText('session-50')).toBeTruthy()
-    expect(screen.queryByText('session-51')).toBeNull()
+    expect(screen.getByLabelText('session-50')).toBeTruthy()
+    expect(screen.queryByLabelText('session-51')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '展开其余 10 个会话' }))
-    expect(screen.getByText('session-55')).toBeTruthy()
-    expect(screen.queryByText('session-56')).toBeNull()
+    expect(screen.getByLabelText('session-55')).toBeTruthy()
+    expect(screen.queryByLabelText('session-56')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '展开其余 5 个会话' }))
-    expect(screen.getByText('session-60')).toBeTruthy()
+    expect(screen.getByLabelText('session-60')).toBeTruthy()
   })
 
   it('selects the parent row while the main view shows its subagent Session', () => {
@@ -957,7 +957,7 @@ describe('WorkspaceBrowser', () => {
       useSessions: hook(sessionState([summary('parent', 2), summary('other', 1), child], { main: child.id })),
       useWorkspaces: hook(workspaceState([workspace('alpha', ['parent', 'other'])])),
     })
-    const selected = (name: string) => screen.getByText(name).closest('[role="treeitem"]')?.getAttribute('aria-selected')
+    const selected = (name: string) => screen.getByLabelText(name).closest('[role="treeitem"]')?.getAttribute('aria-selected')
     expect(selected('parent')).toBe('true')
     expect(selected('other')).toBe('false')
     expect(screen.queryByText('child')).toBeNull()
@@ -978,12 +978,12 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', items.map(item => item.id))])),
     })
     fireEvent.click(screen.getByText('alpha'))
-    expect(screen.getByText('session-7')).toBeTruthy()
-    expect(screen.queryByText('session-8')).toBeNull()
+    expect(screen.getByLabelText('session-7')).toBeTruthy()
+    expect(screen.queryByLabelText('session-8')).toBeNull()
     expect(screen.queryByText('child')).toBeNull()
     rerender(b, { useSessions: hook(sessionState(items, { main: sid('session-8') })) })
-    expect(screen.getByText('session-8')).toBeTruthy()
-    expect(screen.queryByText('session-9')).toBeNull()
+    expect(screen.getByLabelText('session-8')).toBeTruthy()
+    expect(screen.queryByLabelText('session-9')).toBeNull()
     expect(screen.getByRole('button', { name: '展开其余 1 个会话' })).toBeTruthy()
   })
 
@@ -998,7 +998,7 @@ describe('WorkspaceBrowser', () => {
     if (!withBlank) fireEvent.click(screen.getByText('alpha'))
     const expectVisible = (count: number) => {
       for (const [index, item] of ordinary.entries()) {
-        expect(screen.queryByText(item.displayTitle) !== null).toBe(index < count)
+        expect(screen.queryByLabelText(item.displayTitle) !== null).toBe(index < count)
       }
       expect(screen.getAllByRole('treeitem')).toHaveLength(count + 1 + Number(withBlank))
       expect(screen.queryByText('新会话') !== null).toBe(withBlank)
@@ -1043,21 +1043,21 @@ describe('WorkspaceBrowser', () => {
     fireEvent.click(screen.getByText('alpha'))
     fireEvent.click(screen.getByText('beta'))
     fireEvent.click(screen.getByRole('button', { name: '展开其余 12 个会话' }))
-    expect(screen.getByText('alpha-10')).toBeTruthy()
-    expect(screen.queryByText('alpha-11')).toBeNull()
-    expect(screen.queryByText('beta-6')).toBeNull()
+    expect(screen.getByLabelText('alpha-10')).toBeTruthy()
+    expect(screen.queryByLabelText('alpha-11')).toBeNull()
+    expect(screen.queryByLabelText('beta-6')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '展开其余 6 个会话' }))
-    expect(screen.getByText('beta-10')).toBeTruthy()
-    expect(screen.queryByText('beta-11')).toBeNull()
-    fireEvent.click(screen.getByText('alpha'))
-    fireEvent.click(screen.getByText('alpha'))
-    expect(screen.queryByText('alpha-6')).toBeNull()
+    expect(screen.getByLabelText('beta-10')).toBeTruthy()
+    expect(screen.queryByLabelText('beta-11')).toBeNull()
+    fireEvent.click(screen.getByRole('treeitem', { name: 'alpha' }))
+    fireEvent.click(screen.getByRole('treeitem', { name: 'alpha' }))
+    expect(screen.queryByLabelText('alpha-6')).toBeNull()
     expect(screen.getByRole('button', { name: '展开其余 12 个会话' })).toBeTruthy()
-    expect(screen.getByText('beta-10')).toBeTruthy()
+    expect(screen.getByLabelText('beta-10')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '展开其余 1 个会话' }))
-    expect(screen.getByText('beta-11')).toBeTruthy()
+    expect(screen.getByLabelText('beta-11')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '收起' }))
-    expect(screen.queryByText('beta-6')).toBeNull()
+    expect(screen.queryByLabelText('beta-6')).toBeNull()
     expect(screen.getByRole('button', { name: '展开其余 6 个会话' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '展开其余 12 个会话' })).toBeTruthy()
   })
@@ -1070,20 +1070,20 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', [blank.id, ...ordinary.map(item => item.id)])])),
     })
     expect(screen.getByText('新会话')).toBeTruthy()
-    for (const item of ordinary.slice(0, 5)) expect(screen.getByText(item.displayTitle)).toBeTruthy()
-    expect(screen.queryByText('session-6')).toBeNull()
+    for (const item of ordinary.slice(0, 5)) expect(screen.getByLabelText(item.displayTitle)).toBeTruthy()
+    expect(screen.queryByLabelText('session-6')).toBeNull()
     expect(screen.getByRole('button', { name: '展开其余 1 个会话' })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '展开其余 1 个会话' }))
-    expect(screen.getByText('session-6')).toBeTruthy()
+    expect(screen.getByLabelText('session-6')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '收起' }))
-    expect(screen.queryByText('session-6')).toBeNull()
+    expect(screen.queryByLabelText('session-6')).toBeNull()
 
     rerender(b, {
       useSessions: hook(sessionState([{ ...blank, blank: false }, ...ordinary], { main: blank.id })),
     })
     expect(screen.getByText('blank')).toBeTruthy()
-    expect(screen.queryByText('session-5')).toBeNull()
+    expect(screen.queryByLabelText('session-5')).toBeNull()
     expect(screen.getByRole('button', { name: '展开其余 2 个会话' })).toBeTruthy()
   })
 
@@ -1109,14 +1109,14 @@ describe('WorkspaceBrowser', () => {
       top: 200, bottom: 234, left: 0, right: 200, width: 200, height: 34,
       x: 0, y: 200, toJSON: () => ({}),
     })
-    const session5 = screen.getByText('session-5').closest('[role="treeitem"]') as HTMLElement
+    const session5 = screen.getByLabelText('session-5').closest('[role="treeitem"]') as HTMLElement
     fireEvent.dragStart(session5, { dataTransfer: dragData() })
     fireDrag(blankRow, 'drop', 205)
     dragEnd(session5)
     expect(b.store.getSnapshot().sessionOrderByAccount.alpha)
       .toEqual(['blank', 'session-5', 'session-1', 'session-2', 'session-3', 'session-4', 'session-6'])
-    expect(screen.getByText('session-5')).toBeTruthy()
-    expect(screen.queryByText('session-6')).toBeNull()
+    expect(screen.getByLabelText('session-5')).toBeTruthy()
+    expect(screen.queryByLabelText('session-6')).toBeNull()
   })
 
   it('reorders a newly exposed batch row while preserving the blank and hidden tail', () => {
@@ -1127,8 +1127,8 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', [blank.id, ...ordinary.map(item => item.id)])])),
     })
     fireEvent.click(screen.getByRole('button', { name: '展开其余 7 个会话' }))
-    const source = screen.getByText('session-10').closest('[role="treeitem"]') as HTMLElement
-    const target = screen.getByText('session-6').closest('[role="treeitem"]') as HTMLElement
+    const source = screen.getByLabelText('session-10').closest('[role="treeitem"]') as HTMLElement
+    const target = screen.getByLabelText('session-6').closest('[role="treeitem"]') as HTMLElement
     target.getBoundingClientRect = () => ({
       top: 100, bottom: 134, left: 0, right: 200, width: 200, height: 34,
       x: 0, y: 100, toJSON: () => ({}),
@@ -1144,8 +1144,8 @@ describe('WorkspaceBrowser', () => {
       '新会话', 'session-1', 'session-2', 'session-3', 'session-4', 'session-5',
       'session-10', 'session-6', 'session-7', 'session-8', 'session-9',
     ])
-    expect(screen.queryByText('session-11')).toBeNull()
-    expect(screen.queryByText('session-12')).toBeNull()
+    expect(screen.queryByLabelText('session-11')).toBeNull()
+    expect(screen.queryByLabelText('session-12')).toBeNull()
     expect(screen.getByRole('button', { name: '展开其余 2 个会话' })).toBeTruthy()
   })
 
@@ -1214,15 +1214,15 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', ['kept-s', 'gone-s'])])),
     })
     fireEvent.click(screen.getByText('alpha'))
-    expect(screen.getByText('gone-s')).toBeTruthy()
+    expect(screen.getByLabelText('gone-s')).toBeTruthy()
 
     // The archive-set echo hides the row in grouped and flat modes.
     rerender(b, { useWorkspaces: hook(workspaceState([workspace('alpha', ['kept-s', 'gone-s'])], [sid('gone-s')])) })
-    expect(screen.queryByText('gone-s')).toBeNull()
+    expect(screen.queryByLabelText('gone-s')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '单列表' }))
-    expect(screen.getByText('kept-s')).toBeTruthy()
-    expect(screen.queryByText('gone-s')).toBeNull()
+    expect(screen.getByLabelText('kept-s')).toBeTruthy()
+    expect(screen.queryByLabelText('gone-s')).toBeNull()
   })
 
   it.each(['workspace', 'flat', 'ungrouped'] as const)(
@@ -1257,8 +1257,8 @@ describe('WorkspaceBrowser', () => {
       await waitFor(() => { expect(names()).toEqual(['p', 'q', 'a', 'b', 'c']) })
 
       const dragBefore = (sourceId: string, targetId: string): void => {
-        const source = screen.getByText(sourceId).closest('[role="treeitem"]') as HTMLElement
-        const target = screen.getByText(targetId).closest('[role="treeitem"]') as HTMLElement
+        const source = screen.getByLabelText(sourceId).closest('[role="treeitem"]') as HTMLElement
+        const target = screen.getByLabelText(targetId).closest('[role="treeitem"]') as HTMLElement
         target.getBoundingClientRect = () => ({
           top: 100, bottom: 134, left: 0, right: 200, width: 200, height: 34, x: 0, y: 100, toJSON: () => ({}),
         })
@@ -1366,9 +1366,9 @@ describe('WorkspaceBrowser', () => {
       useWorkspaces: hook(workspaceState([workspace('alpha', ['parent-s', 'child-s'])])),
     })
     fireEvent.click(screen.getByText('alpha'))
-    expect(screen.getByText('child-s')).toBeTruthy()
+    expect(screen.getByLabelText('child-s')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /展开|收起/ })).toBeNull()
-    expect(screen.getByText('child-s').closest('[role="treeitem"]')?.getAttribute('draggable')).toBe('true')
+    expect(screen.getByLabelText('child-s').closest('[role="treeitem"]')?.getAttribute('draggable')).toBe('true')
   })
 
   it('expands the target group before starting a session from its ＋', () => {
@@ -1381,10 +1381,10 @@ describe('WorkspaceBrowser', () => {
     startSession.mockImplementation(() => {
       expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: true })
     })
-    expect(screen.queryByText('alpha-s')).toBeNull()
+    expect(screen.queryByLabelText('alpha-s')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '在“alpha”中新建会话' }))
     expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: true })
-    expect(screen.getByText('alpha-s')).toBeTruthy()
+    expect(screen.getByLabelText('alpha-s')).toBeTruthy()
     expect(startSession).toHaveBeenCalledWith(wid('alpha'))
   })
 
@@ -1405,7 +1405,7 @@ describe('WorkspaceBrowser', () => {
       useSessions: hook(first),
       useWorkspaces: hook(workspaceState([workspace('alpha', ['a', 'b'])])),
     })
-    expect(screen.getByText('a')).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: 'a' })).toBeTruthy()
     // Selection hop inside the same group: the effect re-runs and leaves the
     // expansion list unchanged (no duplicate key, group still open).
     rerender(b, { useSessions: hook({ ...first, main: sid('b') }) })
@@ -1428,8 +1428,8 @@ describe('WorkspaceBrowser', () => {
       ])),
     })
     expect(screen.getByText('新会话')).toBeTruthy()
-    expect(screen.queryByText('alpha-blank')).toBeNull()
-    expect(screen.queryByText('beta-blank')).toBeNull()
+    expect(screen.queryByLabelText('alpha-blank')).toBeNull()
+    expect(screen.queryByLabelText('beta-blank')).toBeNull()
 
     rerender(b, { useSessions: hook({ ...sessions, main: staleBlank.id }) })
     expect(screen.getAllByText('新会话')).toHaveLength(1)
@@ -1701,14 +1701,14 @@ describe('WorkspaceBrowser', () => {
 
     expect(b.props.open).toHaveBeenCalledWith(sid('session-11'))
     expect(input.value).toBe('')
-    expect(screen.getByText('session-11')).toBeTruthy()
-    expect(screen.queryByText('session-12')).toBeNull()
-    expect(scrollIntoView.mock.instances.at(-1)).toBe(screen.getByText('session-11').closest('[role="treeitem"]'))
+    expect(screen.getByLabelText('session-11')).toBeTruthy()
+    expect(screen.queryByLabelText('session-12')).toBeNull()
+    expect(scrollIntoView.mock.instances.at(-1)).toBe(screen.getByLabelText('session-11').closest('[role="treeitem"]'))
     fireEvent.click(screen.getByRole('button', { name: '展开其余 6 个会话' }))
-    expect(screen.getByText('session-16')).toBeTruthy()
+    expect(screen.getByLabelText('session-16')).toBeTruthy()
     fireEvent.click(screen.getByText('alpha'))
     fireEvent.click(screen.getByText('alpha'))
-    expect(screen.queryByText('session-6')).toBeNull()
+    expect(screen.queryByLabelText('session-6')).toBeNull()
     expect(screen.getByRole('button', { name: '展开其余 12 个会话' })).toBeTruthy()
   })
 
@@ -1720,8 +1720,8 @@ describe('WorkspaceBrowser', () => {
     })
     fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: 'session-58' } })
     fireEvent.click(screen.getByRole('treeitem'))
-    expect(screen.getByText('session-58')).toBeTruthy()
-    expect(screen.queryByText('session-59')).toBeNull()
+    expect(screen.getByLabelText('session-58')).toBeTruthy()
+    expect(screen.queryByLabelText('session-59')).toBeNull()
     expect(screen.getByRole('button', { name: '展开其余 2 个会话' })).toBeTruthy()
   })
 
@@ -2115,7 +2115,7 @@ describe('WorkspaceBrowser', () => {
     })
     fireEvent.click(screen.getByText('beta'))
     const source = screen.getByText('tail').closest('[role="treeitem"]') as HTMLElement
-    let targetSection = screen.getByText('beta').closest('[role="treeitem"]')?.parentElement as HTMLElement
+    let targetSection = screen.getByRole('treeitem', { name: 'beta' }).parentElement as HTMLElement
     while (targetSection.parentElement?.getAttribute('role') !== 'tree') {
       targetSection = targetSection.parentElement as HTMLElement
     }
@@ -2371,8 +2371,8 @@ describe('WorkspaceBrowser', () => {
     fireEvent.click(screen.getByText('未分组'))
 
     const dragAfter = (sourceTitle: string, targetTitle: string): void => {
-      const source = screen.getByText(sourceTitle).closest('[role="treeitem"]') as HTMLElement
-      const target = screen.getByText(targetTitle).closest('[role="treeitem"]') as HTMLElement
+      const source = screen.getByLabelText(sourceTitle).closest('[role="treeitem"]') as HTMLElement
+      const target = screen.getByLabelText(targetTitle).closest('[role="treeitem"]') as HTMLElement
       target.getBoundingClientRect = () => ({
         top: 150, bottom: 184, left: 0, right: 200, width: 200, height: 34, x: 0, y: 150, toJSON: () => ({}),
       })
@@ -2570,10 +2570,15 @@ describe('WorkspaceBrowser', () => {
     expect(renameWorkspace).not.toHaveBeenCalled()
     fireEvent.change(input, { target: { value: 'Renamed' } })
     fireEvent.keyDown(input, { key: 'a' })
+    expect(fireEvent.keyDown(input, { key: 'Enter', isComposing: true })).toBe(true)
+    expect(fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })).toBe(true)
     fireEvent.compositionStart(input)
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(renameWorkspace).not.toHaveBeenCalled()
     fireEvent.compositionEnd(input)
+    expect(fireEvent.keyDown(input, { key: 'Enter' })).toBe(true)
+    expect(renameWorkspace).not.toHaveBeenCalled()
+    fireEvent.keyUp(input, { key: 'Enter' })
     fireEvent.keyDown(input, { key: 'Enter' })
     expect(renameWorkspace).toHaveBeenCalledWith(wid('alpha'), 'Renamed')
     await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('rename conflict') })
@@ -2717,17 +2722,17 @@ describe('Workspace tree grouping', () => {
     fireEvent.click(screen.getByText('Child'))
     fireEvent.click(within(section('Child')).getByRole('button', { name: '展开其余 2 个会话' }))
     fireEvent.click(within(section('Projects')).getAllByRole('button', { name: '展开其余 2 个会话' })[0]!)
-    expect(screen.getByText('child-7')).toBeTruthy()
-    expect(screen.getByText('root-7')).toBeTruthy()
+    expect(screen.getByLabelText('child-7')).toBeTruthy()
+    expect(screen.getByLabelText('root-7')).toBeTruthy()
     fireEvent.click(screen.getByText('Child'))
     fireEvent.click(screen.getByText('Child'))
-    expect(screen.queryByText('child-6')).toBeNull()
-    expect(screen.getByText('root-7')).toBeTruthy()
+    expect(screen.queryByLabelText('child-6')).toBeNull()
+    expect(screen.getByLabelText('root-7')).toBeTruthy()
     fireEvent.click(within(section('Child')).getByRole('button', { name: '展开其余 2 个会话' }))
     fireEvent.click(screen.getByText('Projects'))
     fireEvent.click(screen.getByText('Projects'))
-    expect(screen.queryByText('root-6')).toBeNull()
-    expect(screen.queryByText('child-6')).toBeNull()
+    expect(screen.queryByLabelText('root-6')).toBeNull()
+    expect(screen.queryByLabelText('child-6')).toBeNull()
   })
 
   it('does not raise a nested watermark while a folded ancestor hides it', () => {
@@ -2748,9 +2753,9 @@ describe('Workspace tree grouping', () => {
     rerender(b, { useSessionStatus: status(true) })
     rerender(b, { useSessionStatus: status(false) })
     fireEvent.click(screen.getByText('Projects'))
-    expect(screen.getByText('child-5')).toBeTruthy()
-    expect(screen.queryByText('child-6')).toBeNull()
-    expect(screen.queryByText('child-8')).toBeNull()
+    expect(screen.getByLabelText('child-5')).toBeTruthy()
+    expect(screen.queryByLabelText('child-6')).toBeNull()
+    expect(screen.queryByLabelText('child-8')).toBeNull()
   })
 
   it('nests newly registered ancestors and children while retaining each Workspace session', () => {
@@ -2762,12 +2767,12 @@ describe('Workspace tree grouping', () => {
     rerender(b, { useWorkspaces: hook(workspaceState([child, team, root])) })
     expect(within(section('Projects')).getByText('Team')).toBeTruthy()
     expect(within(section('Team')).getByText('Child')).toBeTruthy()
-    expect(within(section('Team')).queryByText('root-session')).toBeNull()
-    expect(within(section('Projects')).getByText('root-session')).toBeTruthy()
-    expect(within(section('Team')).getByText('team-session')).toBeTruthy()
+    expect(within(section('Team')).queryByLabelText('root-session')).toBeNull()
+    expect(within(section('Projects')).getByLabelText('root-session')).toBeTruthy()
+    expect(within(section('Team')).getByLabelText('team-session')).toBeTruthy()
     expect(screen.getAllByText('Child')).toHaveLength(1)
     fireEvent.click(screen.getByText('Child'))
-    expect(within(section('Child')).getByText('child-session')).toBeTruthy()
+    expect(within(section('Child')).getByLabelText('child-session')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: '在“Projects”中新建会话' }))
     expect(b.props.startSession).toHaveBeenCalledWith(root.workspaceId)
     rerender(b, { useWorkspaces: hook(workspaceState([child, root])) })
@@ -2830,7 +2835,7 @@ describe('Workspace tree grouping', () => {
     dragEnd(source)
     expect(b.props.insertWorkspaceBefore).toHaveBeenCalledExactlyOnceWith(root.workspaceId, undefined)
     rerender(b, { useWorkspaces: hook(workspaceState([team, child, other, outside, root])) })
-    expect(screen.getAllByRole('treeitem').map(row => row.textContent)).toEqual([
+    expect(screen.getAllByRole('treeitem').map(row => row.getAttribute('aria-label'))).toEqual([
       'outside', 'Projects', 'Team', 'Child', 'other',
     ])
     expect(within(section('Team')).getByText('Child')).toBeTruthy()
@@ -2855,7 +2860,7 @@ describe('Workspace tree grouping', () => {
     fireEvent.change(screen.getByPlaceholderText('搜索会话名称'), { target: { value: 'child-session' } })
     fireEvent.click(screen.getByRole('treeitem'))
     expect(b.store.getSnapshot().groupExpansion).toEqual({ child: true })
-    expect(screen.getByText('child-session')).toBeTruthy()
+    expect(screen.getByLabelText('child-session')).toBeTruthy()
   })
 
   it('keeps Workspace drag within its parent and uses the next displayed sibling as anchor', () => {

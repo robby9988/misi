@@ -62,6 +62,18 @@ Electron starts the private Desktop Host in Electron Node mode. The Host invokes
 | [`core/scope`](subsystems/scope.md) | The per-agent scoped-registration primitive | library, no key |
 | [`llm/llm`](subsystems/llm-streaming.md) | Message and stream vocabulary plus the adapter seam | `ctx.llm` |
 
+<a id="model-io"></a>
+
+## Model input and output
+
+The [driver](../packages/core/agent-loop/README.md#model-io) schedules steps, retries and cancellation.
+
+| Direction | Owners |
+|---|---|
+| Input | The inbox, [prompt contributors](subsystems/system-prompt.md), tool declarations and Session history supply one immutable request. |
+| Output | [Adapters](subsystems/llm-streaming.md) decode blocks. The loop commits replies and dispatches structured calls through [tools](subsystems/tools.md). |
+| Next input | The Session supplies committed replies and tool results. Additional context enters through the inbox. |
+
 <a id="events"></a>
 
 ## Events
@@ -82,7 +94,7 @@ AgentLoop rolls back failed initialization and awaits serial `agent/created` bef
 
 ## Turn flow
 
-A **step** is one model request plus the tools it calls. A **turn** is zero or more steps: it opens before its first input is claimed and closes once nothing is owed.
+A **step** groups a model request, its retries and its tool calls. A **turn** opens before claiming input and closes after zero or more steps.
 
 ```text
 turn/start
@@ -119,7 +131,7 @@ After acceptance and `step/start`, the deprecated `agent/request` hook adjusts c
 
 Retries retain their assembly and `ToolStep`; later source changes wait for the next assembly. Surface replacements and image-offload decisions start a new request series; unchanged resume continues it. Each attempt appends the assembly’s `systemUpdates()` writes; at the first attempt after a logged compaction summary, including a retry, they clear retained system additions and replace the initial system node with the captured instructions through ordinary `system/message` events. [Agent-loop](../packages/core/agent-loop/README.md#understand-the-implementation) owns request and retry timing.
 
-The loop sends immutable requests with live cancellation and reuses freeze evidence for frozen identities; [agent-loop](../packages/core/agent-loop/README.md) owns construction and cancellation causes.
+The [loop](../packages/core/agent-loop/README.md) keeps cancellation live and tracks frozen message identities per Agent.
 
 When enabled, [tool prefetch](../packages/core/agent-loop/README.md#use-this-package) starts read-only warm-ups from complete tool-call blocks during each model attempt.
 

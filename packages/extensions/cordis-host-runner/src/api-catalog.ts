@@ -2580,7 +2580,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote({ resources: { session: sessionId => sessionId } }) async inspectContext(sessionId: SessionId, options?: InspectContextOptions, signal?: AbortSignal): Promise<ContextInspectionResult>',
         description: 'Inspect the current context of one session.',
-        parameters: [{ name: 'sessionId', description: 'the live or persisted session to inspect.' }, { name: 'options', description: 'the largest-items limit; omitted applies the service default.' }, { name: 'signal', description: 'caller lifetime; an aborted call returns no inspection.' }],
+        parameters: [{ name: 'sessionId', description: 'the live or persisted session to inspect.' }, { name: 'options', description: 'the largest-items limit and settlement sequence, defaulting to the latest request.' }, { name: 'signal', description: 'caller lifetime; an aborted call returns no inspection.' }],
         returns: 'the inspection with every contributor\'s sections appended.',
         throws: ['RemoteError when the id or options are invalid, the session is unknown, no provider is active, or the call aborts.'],
       },
@@ -4074,9 +4074,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'async inspectContext(sessionId: SessionId, options?: InspectContextOptions): Promise<ContextInspectionResult>',
         description: 'Inspect the context of one session.',
-        parameters: [{ name: 'sessionId', description: 'the live or persisted session to inspect.' }, { name: 'options', description: 'the largest-items limit.' }],
+        parameters: [{ name: 'sessionId', description: 'the live or persisted session to inspect.' }, { name: 'options', description: 'the largest-items limit and optional assistant settlement sequence.' }],
         returns: 'the inspection with every contributor\'s sections appended.',
-        throws: ['{InsightsError} `INSIGHTS_SESSION_NOT_FOUND` when the session is not in the logical corpus.'],
+        throws: ['{InsightsError} `INSIGHTS_SESSION_NOT_FOUND` for a missing session or `INSIGHTS_INVALID_REQUEST` for an unknown settlement.'],
       },
       {
         signature: 'async getFleet(sessionId: SessionId): Promise<FleetLineageResult>',
@@ -4358,7 +4358,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'async readEvent(request: SessionEventReadRequest, signal?: AbortSignal): Promise<SessionEventWindow>',
         description: 'Read one full event plus a bounded raw-log context window.',
         parameters: [{ name: 'request', description: 'target session/seq and context sizes.' }, { name: 'signal', description: 'optional cancellation for persisted source resolution.' }],
-        returns: 'cloned target and neighboring events.',
+        returns: 'one detached copy of each event in the window, with the target also referenced by `target`.',
       },
     ],
   },
@@ -5575,10 +5575,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'getAll(scope?: ScopeKey): readonly ToolDefinition[]',
-        description: 'List the entries of the root a scope selects, which its model steps declare: a native root lists the scope\'s registrations after shadowing and restrictions, a PTC root only its program entry.',
+        description: 'List the entries of the root a scope selects, including tools awaiting declaration. A native root lists the scope\'s registrations after shadowing and restrictions, a PTC root only its program entry.',
         parameters: [{ name: 'scope', description: 'the viewing scope (the agent); omitted reads the root the unscoped context selects.' }],
         returns: 'the root\'s entries.',
         throws: ['ToolRegistryUnavailableError when the scope\'s selected root is missing or unloaded.', 'ToolCompositionError when a visible name has several definitions in its deciding scope, or when the root or an included registry reads `ctx.tools`.'],
+      },
+      {
+        signature: 'getDeclarations(scope?: ScopeKey): readonly ToolDefinition[]',
+        description: 'List the exact definitions a model step can declare after applying the root\'s loading policy.',
+        parameters: [{ name: 'scope', description: 'viewing Agent or preset. Unscoped inventory includes all entries.' }],
+        returns: 'the selected entries in registration order.',
       },
       {
         signature: 'setRoot(registry: ToolRegistry): () => void',
@@ -8065,7 +8071,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ContextInspectionResult',
-    declaration: 'export interface ContextInspectionResult {\n    sessionId: string;\n    provider: string | null;\n    model: string | null;\n    pressure: ContextPressure;\n    breakdown: {\n        systemTokens: number;\n        toolsTokens: number;\n        messageTokens: number;\n        heuristic: true;\n    };\n    systemSections: readonly ContextSystemSectionItem[];\n    tools: readonly ContextToolSchemaItem[];\n    largestItems: readonly ContextSurfaceItem[];\n    compactions: readonly ContextCompactionItem[];\n    extensions: readonly InsightsExtensionSection[];\n}',
+    declaration: 'export interface ContextInspectionResult {\n    sessionId: string;\n    requestInput: RequestInput | null;\n    provider: string | null;\n    model: string | null;\n    pressure: ContextPressure;\n    breakdown: {\n        systemTokens: number;\n        toolsTokens: number;\n        messageTokens: number;\n        heuristic: true;\n    };\n    systemSections: readonly ContextSystemSectionItem[];\n    tools: readonly ContextToolSchemaItem[];\n    largestItems: readonly ContextSurfaceItem[];\n    compactions: readonly ContextCompactionItem[];\n    extensions: readonly InsightsExtensionSection[];\n}',
   },
   {
     name: 'ContextPressure',
@@ -9581,7 +9587,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'InspectContextOptions',
-    declaration: 'export interface InspectContextOptions {\n    topItemsLimit?: number;\n}',
+    declaration: 'export interface InspectContextOptions {\n    topItemsLimit?: number;\n    requestSeq?: number;\n}',
   },
   {
     name: 'InspectOptions',
@@ -11216,12 +11222,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface RequestImageAttachment {\n    variantId: ImageVariantId;\n    attachment: ImageAttachmentRef;\n    data: Uint8Array;\n    mediaType: ImageMediaType;\n    bytes: number;\n    width: number;\n    height: number;\n    depth: \'uchar\';\n    space: \'srgb\';\n    hasAlpha: boolean;\n}',
   },
   {
+    name: 'RequestInput',
+    declaration: 'export interface RequestInput {\n    seq: number;\n    previousSeq: number | null;\n    nextSeq: number | null;\n    turn: number;\n    step: number;\n    attempt: number;\n    provider: string;\n    model: string;\n    reportedTokens: number | null;\n    items: readonly RequestInputItem[];\n}',
+  },
+  {
+    name: 'RequestInputItem',
+    declaration: 'export interface RequestInputItem {\n    seq: number;\n    time: number;\n    source: string;\n    role: string;\n    form: string | null;\n    blocks: readonly string[];\n    names: readonly string[];\n    reason: \'history\' | \'added\' | \'replacement\' | \'projection\' | \'declaration\';\n    estimatedTokens: number;\n    declarations?: readonly RequestToolDeclaration[];\n    pendingTools?: readonly string[];\n    toolTokenDelta?: number;\n}',
+  },
+  {
     name: 'RequestMessage',
     declaration: 'export type RequestMessage = Message | RequestUserInput;',
   },
   {
     name: 'RequestRunOutcome',
     declaration: 'export type RequestRunOutcome = \'approved\' | \'completed\' | \'rejected\' | \'cancelled\' | \'failed\';',
+  },
+  {
+    name: 'RequestToolDeclaration',
+    declaration: 'export interface RequestToolDeclaration extends ContextToolSchemaItem {\n    loading: \'eager\' | \'auto\' | \'model\';\n}',
   },
   {
     name: 'RequestUserInput',
@@ -13217,7 +13235,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolDefinition',
-    declaration: 'export interface ToolDefinition extends ToolSchema {\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    prepareRead?(args: unknown, exec: ToolRunContext): Promise<PreparedToolRead | undefined>;\n    prefetch?(args: unknown, signal: AbortSignal): Promise<void>;\n    projectContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly guidance?: ToolGuidance;\n    readonly accessMode?: \'read\' | \'write\';\n    lockKeys?(args: unknown): readonly string[];\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}',
+    declaration: 'export interface ToolDefinition extends ToolSchema {\n    readonly loading?: ToolLoading;\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    prepareRead?(args: unknown, exec: ToolRunContext): Promise<PreparedToolRead | undefined>;\n    prefetch?(args: unknown, signal: AbortSignal): Promise<void>;\n    projectContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly guidance?: ToolGuidance;\n    readonly accessMode?: \'read\' | \'write\';\n    lockKeys?(args: unknown): readonly string[];\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}',
   },
   {
     name: 'ToolDispatchExecution',
@@ -13284,6 +13302,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ToolInfo {\n    name: string;\n    description: string;\n}',
   },
   {
+    name: 'ToolLoading',
+    declaration: 'export type ToolLoading = {\n    readonly mode: \'eager\';\n} | {\n    readonly mode: \'on-demand\';\n    readonly summary: string;\n} | {\n    readonly mode: \'auto\';\n    readonly summary: string;\n    readonly matches: (text: string) => boolean;\n};',
+  },
+  {
     name: 'ToolMessageSource',
     declaration: 'export interface ToolMessageSource {\n    kind: \'tool\';\n    callId: ToolCallId;\n}',
   },
@@ -13297,7 +13319,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolRegistry',
-    declaration: 'export interface ToolRegistry {\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n}',
+    declaration: 'export interface ToolRegistry {\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    getDeclarations?(scope: ScopeKey): readonly ToolDefinition[];\n}',
   },
   {
     name: 'ToolRemovalBlock',
@@ -13333,11 +13355,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolsService',
-    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config: z<Config>;\n    constructor(ctx: Context, readonly config: Config = {});\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    setRoot(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
+    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config: z<Config>;\n    constructor(ctx: Context, readonly config: Config = {});\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    getDeclarations(scope?: ScopeKey): readonly ToolDefinition[];\n    setRoot(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
   },
   {
     name: 'ToolStep',
-    declaration: 'export class ToolStep {\n    static capture(tools: Pick<ToolRegistry, \'getAll\'>, agent: Agent): ToolStep;\n    get declarations(): readonly ToolDefinition[];\n    declares(definition: ToolDefinition): boolean;\n}',
+    declaration: 'export class ToolStep {\n    static capture(tools: Pick<ToolRegistry, \'getAll\' | \'getDeclarations\'>, agent: Agent): ToolStep;\n    get declarations(): readonly ToolDefinition[];\n    declares(definition: ToolDefinition): boolean;\n}',
   },
   {
     name: 'ToolUpdate',

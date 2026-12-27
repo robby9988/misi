@@ -27,8 +27,9 @@ export class ToolStep {
    * @throws ToolRegistryUnavailableError when `ctx.tools` has no available root for the Agent.
    * @throws ToolCompositionError when the registry offers several definitions under one name.
    */
-  static capture(tools: Pick<ToolRegistry, 'getAll'>, agent: Agent): ToolStep {
-    return new ToolStep(agent, resolveToolList(tools.getAll(agent)))
+  static capture(tools: Pick<ToolRegistry, 'getAll' | 'getDeclarations'>, agent: Agent): ToolStep {
+    const declarations = tools.getDeclarations?.(agent) ?? tools.getAll(agent)
+    return new ToolStep(agent, resolveToolList(declarations))
   }
 
   /** Declared root entries in declaration order. */

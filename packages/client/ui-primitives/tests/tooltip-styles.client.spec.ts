@@ -9,6 +9,7 @@ describe('tooltip overflow styles', () => {
     expect(stylesheet).toContain('box-sizing: border-box;')
     expect(stylesheet).toContain('max-width: min(50vw, calc(100vw - 24px));')
     expect(stylesheet).toContain('max-height: calc(100vh - 24px);')
+    expect(stylesheet).toMatch(/max-height: calc\(100vh - 24px\);\s*max-height: calc\(100dvh - 24px\);/)
     expect(stylesheet).toContain('overflow-wrap: break-word;')
     expect(stylesheet).toContain('.label { min-width: 0; }')
   })

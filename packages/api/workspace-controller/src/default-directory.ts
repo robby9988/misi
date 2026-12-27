@@ -2,6 +2,7 @@
 
 import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
 import { runNativeCommand, type NativeCommandRunner } from '@deepseek-ai/dsh-native-command'
 import { DEFAULT_WORKSPACE_DIRECTORY } from './default-workspace.ts'
 
@@ -10,6 +11,7 @@ interface DocumentsDirectoryInternals {
   readonly platform?: NodeJS.Platform
   readonly home?: string
   readonly run?: NativeCommandRunner
+  readonly windowsDocuments?: Context['windowsDocumentsDirectory']
 }
 
 /**
@@ -27,11 +29,21 @@ export function validateDocumentsDirectory(directory: string, platform: NodeJS.P
   return paths.normalize(directory)
 }
 
+/** An unavailable or invalid native result leaves the remaining lookup budget for PowerShell. */
+async function tryWindowsDocuments(lookup: NonNullable<Context['windowsDocumentsDirectory']>, signal: AbortSignal) {
+  try {
+    const directory = await lookup(signal)
+    return directory ? validateDocumentsDirectory(directory, 'win32') : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Resolve the first-use directory on the Host without creating files.
  * @param documentsDirectory - explicit deployment override for the system Documents directory.
  * @param signal - caller lifetime and lookup deadline.
- * @param internals - platform facts and native command runner.
+ * @param internals - platform facts, optional Windows known-folder lookup and native command runner.
  * @returns the absolute candidate path.
  */
 export async function defaultWorkspaceDirectory(
@@ -43,6 +55,10 @@ export async function defaultWorkspaceDirectory(
   const paths = platform === 'win32' ? win32 : posix
   signal.throwIfAborted()
   let directory = documentsDirectory
+  if (directory === undefined && platform === 'win32' && internals.windowsDocuments !== undefined) {
+    directory = await tryWindowsDocuments(internals.windowsDocuments, signal)
+    signal.throwIfAborted()
+  }
   if (directory === undefined) {
     const run = internals.run ?? runNativeCommand
     let stdout: string

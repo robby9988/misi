@@ -107,6 +107,17 @@
   --dsh-chat-end-reserve-transition: 160ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+@media (prefers-reduced-motion: reduce) {
+  /* A preference change during exit must still fire animationend for unmount. */
+  .panel[data-session-panel-motion] {
+    animation-duration: 0s;
+  }
+
+  :global([data-conversation-content]):has(.dockProbe[data-session-panel-moving]) {
+    --dsh-chat-end-reserve-transition: 0s;
+  }
+}
+
 /* Over the transcript the panel is narrower than docked, so it covers less of
    the transcript, and takes the prominent elevation. */
 .panel[data-session-panel='overlay'] {

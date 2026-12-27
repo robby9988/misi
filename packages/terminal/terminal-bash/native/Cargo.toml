@@ -1,0 +1,24 @@
+[package]
+name = "dsh_terminal_native"
+version = "0.2.3-alpha.3"
+edition = "2024"
+publish = false
+description = "UTF-8 terminal backlog control scanner for @deepseek-ai/dsh-terminal-bash"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+memchr = "2"
+napi = "3"
+napi-derive = "3"
+
+[build-dependencies]
+napi-build = "2"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[workspace]

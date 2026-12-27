@@ -315,4 +315,12 @@ describe('SQLite query identity and presentation', () => {
     expect(makeSnippet(`  x—${FTS_HIGHLIGHT_START}café${FTS_HIGHLIGHT_END}\n y  `, 20))
       .toBe('x—café y')
   })
+
+  it('keeps the first match after repeated whitespace and long Unicode prefixes', () => {
+    const prefix = '雪\t  🙂\n'.repeat(2_000)
+    const match = `${FTS_HIGHLIGHT_START}🌍${FTS_HIGHLIGHT_END}`
+    expect(makeSnippet(prefix + match + ' z', 7)).toBe('… 🙂 🌍 z')
+    expect(makeSnippet(prefix + match + ' a b c '.repeat(2_000) + match, 7)).toBe('…🙂 🌍 a…')
+    expect(makeSnippet(match + ' abc\n\t   ', 5)).toBe('🌍 abc')
+  })
 })

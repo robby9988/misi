@@ -830,6 +830,7 @@ function headerBindings(
   ]
 }
 
+/** Each highlighted span adds exactly one pair of reserved markers to the original UTF-8 bytes. */
 function selectedDocumentsSql(): { sql: string } {
   return {
     sql: `WITH candidates AS (
@@ -849,6 +850,7 @@ function selectedDocumentsSql(): { sql: string } {
         pd.type AS type,
         CAST(pd.time AS INTEGER) AS time,
         pd.surface AS surface,
+        length(CAST(pd.text AS BLOB)) AS text_bytes,
         highlight(persisted_docs, 0, ?, ?) AS marked_text,
         CAST(pd.codepoint_length AS INTEGER) AS document_length
       FROM persisted_docs AS pd
@@ -873,6 +875,7 @@ function selectedDocumentsSql(): { sql: string } {
         ld.type AS type,
         CAST(ld.time AS INTEGER) AS time,
         ld.surface AS surface,
+        length(CAST(ld.text AS BLOB)) AS text_bytes,
         highlight(live_docs, 0, ?, ?) AS marked_text,
         CAST(ld.codepoint_length AS INTEGER) AS document_length
       FROM temp.live_docs AS ld
@@ -880,10 +883,7 @@ function selectedDocumentsSql(): { sql: string } {
       WHERE live_docs MATCH ?
     ), matched AS (
       SELECT *,
-        (
-          length(CAST(marked_text AS BLOB))
-          - length(CAST(replace(marked_text, ?, '') AS BLOB))
-        ) / ? AS match_count
+        (length(CAST(marked_text AS BLOB)) - text_bytes) / (? + ?) AS match_count
       FROM candidates
     )`,
   }
@@ -901,8 +901,8 @@ function selectedDocumentsParams(query: string, persistenceVisible: boolean): Ar
     FTS_HIGHLIGHT_START,
     FTS_HIGHLIGHT_END,
     expression,
-    FTS_HIGHLIGHT_START,
     Buffer.byteLength(FTS_HIGHLIGHT_START, 'utf8'),
+    Buffer.byteLength(FTS_HIGHLIGHT_END, 'utf8'),
   ]
 }
 

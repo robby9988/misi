@@ -592,6 +592,65 @@ describe('AppFrame right panel presentation', () => {
   })
 })
 
+describe('AppFrame landmarks and keyboard resizing', () => {
+  it('names each separator after its visible sidebar and links it to that pane', () => {
+    const view = mountFrame()
+    expect(view.getByRole('main').contains(view.getByTestId('main-content'))).toBe(true)
+    expect(view.getAllByRole('complementary')).toHaveLength(1)
+    act(() => { view.instance.actions.openRightbar(true, false) })
+    for (const name of ['layout.leftSidebar', 'layout.rightSidebar']) {
+      const pane = view.getByRole('complementary', { name })
+      const separator = view.getByRole('separator', { name })
+      expect(separator.getAttribute('aria-controls')).toBe(pane.id)
+      expect(separator.getAttribute('aria-orientation')).toBe('vertical')
+      expect(separator.tabIndex).toBe(0)
+    }
+  })
+
+  it('moves the left separator in either direction within the stored width limits', () => {
+    const { frame, instance } = mountFrame()
+    const handle = handleFor(frame, 'sidebar')
+    handle.focus()
+    expect(handle.getAttribute('aria-valuemin')).toBe('264')
+    expect(handle.getAttribute('aria-valuemax')).toBe('420')
+    expect(handle.getAttribute('aria-valuenow')).toBe('280')
+    expect(fireEvent.keyDown(handle, { key: 'ArrowUp' })).toBe(true)
+    expect(fireEvent.keyDown(handle, { key: 'ArrowLeft' })).toBe(false)
+    expect(instance.getSnapshot().layoutInfo.sidebar).toBe(264)
+    expect(handle.getAttribute('aria-valuenow')).toBe('264')
+    expect(fireEvent.keyDown(handle, { key: 'ArrowRight' })).toBe(false)
+    expect(instance.getSnapshot().layoutInfo.sidebar).toBe(284)
+    expect(document.activeElement).toBe(handle)
+    pointer(handle, 'pointerdown', 284)
+    expect(fireEvent.keyDown(handle, { key: 'ArrowRight' })).toBe(true)
+    expect(instance.getSnapshot().layoutInfo.sidebar).toBe(284)
+    pointer(handle, 'pointerup', 284)
+  })
+
+  it('resizes from the visible right width and preserves a larger preference at the limit', () => {
+    const { frame, instance, rightOwner } = mountFrame()
+    act(() => { instance.actions.openRightbar(true, false) })
+    const handle = handleFor(frame, 'rightbar')
+    expect(handle.getAttribute('aria-valuemin')).toBe('300')
+    expect(handle.getAttribute('aria-valuemax')).toBe('1240')
+    resize(1100)
+    expect(handle.getAttribute('aria-valuemax')).toBe('420')
+    expect(handle.getAttribute('aria-valuenow')).toBe('420')
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+    expect(instance.getSnapshot().layoutInfo.rightbar).toBe(864)
+    fireEvent.keyDown(handle, { key: 'ArrowRight' })
+    expect(instance.getSnapshot().layoutInfo.rightbar).toBe(400)
+    expect(handle.getAttribute('aria-valuenow')).toBe('400')
+    fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+    expect(rightOwner().width).toBe(420)
+    act(() => { instance.actions.closeRightbar() })
+    resize(3000)
+    act(() => { instance.actions.openRightbar(true, false) })
+    expect(rightOwner().width).toBe(420)
+    expect(handleFor(frame, 'rightbar').getAttribute('aria-valuemax')).toBe('2100')
+  })
+})
+
 describe('AppFrame pointer resizing', () => {
   it('updates columns during the gesture and freezes the drag-start width', () => {
     const { frame, instance } = mountFrame()

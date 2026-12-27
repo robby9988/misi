@@ -140,6 +140,43 @@ export function createViewerDispatch(input: ViewerDispatchDeps): ViewerDispatch 
   const lifecycle = input.lifecycle
   const sessionsOf = (shareId: string): readonly string[] | undefined => deps.sharedSessionIds(shareId)
 
+  // Polls for one share can use the same fresh authority read. Seal the
+  // group before starting I/O so a later poll never inherits an older grant.
+  const pollChecks = new Map<string, { waiters: Set<PromiseWithResolvers<void>>; controller: AbortController }>()
+  function refreshPoll(shareId: string, signal: AbortSignal): Promise<void> {
+    const queued = pollChecks.get(shareId)
+    const batch = queued ?? {
+      waiters: new Set<PromiseWithResolvers<void>>(), controller: new AbortController(),
+    }
+    if (!queued) {
+      pollChecks.set(shareId, batch)
+      setImmediate(() => {
+        pollChecks.delete(shareId)
+        if (batch.waiters.size === 0) return
+        void lifecycle.refreshAdmission(shareId, batch.controller.signal).then(
+          () => {
+            for (const waiter of batch.waiters) waiter.resolve()
+          },
+          (error: unknown) => {
+            for (const waiter of batch.waiters) waiter.reject(error)
+          },
+        )
+      })
+    }
+    const waiter = Promise.withResolvers<void>()
+    batch.waiters.add(waiter)
+    const leave = (): void => {
+      // The last caller still owns the in-flight fetch through its teardown.
+      if (batch.waiters.size === 1 && pollChecks.get(shareId) !== batch) {
+        batch.controller.abort(signal.reason)
+        return
+      }
+      batch.waiters.delete(waiter)
+      waiter.reject(signal.reason)
+    }
+    signal.addEventListener('abort', leave, { once: true })
+    return waiter.promise.finally(() => { signal.removeEventListener('abort', leave) })
+  }
 
   const dispatch = async (
     path: string,
@@ -450,10 +487,11 @@ export function createViewerDispatch(input: ViewerDispatchDeps): ViewerDispatch 
     shareId: string,
     id: number,
     actor: ShareRpcActor,
+    original: OpenStream | undefined,
     signal?: AbortSignal,
   ): Promise<ViewerAnswer> => {
     const stream = lifecycle.streamOf(shareId, id)
-    if (stream === undefined || deps.gateway === undefined) {
+    if (stream === undefined || stream !== original || deps.gateway === undefined) {
       // The carrier signal a page uses to know it must re-open rather than poll this id forever.
       if (viewerReadDebugEnabled()) {
         console.log(`[liveshare] viewer stream missing share=${shareId} streamId=${String(id)}`)
@@ -525,10 +563,11 @@ export function createViewerDispatch(input: ViewerDispatchDeps): ViewerDispatch 
    */
   const drainStream = async (stream: OpenStream, first: unknown): Promise<readonly unknown[]> => {
     const batch: unknown[] = [first]
+    const deadline = deps.batchWindow?.(stream.shareId, STREAM_BATCH_WINDOW_MS)
     while (batch.length < STREAM_BATCH_MAX) {
       const pending = stream.iterator.next()
       stream.pending = pending
-      const raced = await pollStream(pending, STREAM_BATCH_WINDOW_MS, stream.controller.signal)
+      const raced = await pollStream(pending, deadline ?? STREAM_BATCH_WINDOW_MS, stream.controller.signal)
       // Anything other than another value ends the batch here; `stream.pending` keeps it, so the next
       // poll answers with the failure, the end, or the hold that this pull is still waiting for.
       if (raced.kind !== 'value' || raced.result.done === true) return batch
@@ -556,6 +595,7 @@ export function createViewerDispatch(input: ViewerDispatchDeps): ViewerDispatch 
     const abortStream = (): void => {
       if (request.op === 'call' || request.op === 'asset') return
       const stream = lifecycle.streamOf(shareId, request.id) ?? lifecycle.openingOf(shareId, request.id)
+      if (request.op === 'stream-next' && stream !== polledStream) return
       if (stream !== undefined && sameActor(stream.actor, actor)) lifecycle.release(shareId, request.id)
     }
     signal?.addEventListener('abort', abortStream, { once: true })
@@ -566,7 +606,11 @@ export function createViewerDispatch(input: ViewerDispatchDeps): ViewerDispatch 
       // the installation re-pushes the snapshot the page follows, so nothing here has to wait for it.
       // Both requests are one per page load, so no poll drives this.
       if (request.op === 'asset' || request.op === 'stream-open') deps.prepareSourceForReader?.(shareId)
-      await lifecycle.refreshAdmission(shareId, signal)
+      if (polledStream !== undefined && signal !== undefined && deps.refreshAdmission !== undefined) {
+        await refreshPoll(shareId, signal)
+      } else {
+        await lifecycle.refreshAdmission(shareId, signal)
+      }
       callerSignal?.throwIfAborted()
       if (polledStream !== undefined && sameActor(polledStream.actor, actor)) {
         const refused = lifecycle.shareRefusal(shareId, actor)
@@ -587,7 +631,7 @@ export function createViewerDispatch(input: ViewerDispatchDeps): ViewerDispatch 
           return answerStreamOpen(shareId, request.id, request.endpoint, request.payload, actor, signal)
         }
         case 'stream-next':
-          return answerStreamNext(shareId, request.id, actor, signal)
+          return answerStreamNext(shareId, request.id, actor, polledStream, signal)
         case 'asset': {
           const refused = lifecycle.shareRefusal(shareId, actor)
           if (refused !== undefined) return refused
@@ -657,9 +701,9 @@ function emptyViewerUplink(): AsyncIterable<unknown> {
 }
 
 
-/** Wait for one owned pull, bounded by time or cancellation, and always release its timer. */
+/** Wait for one pull until cancellation, a local timeout or the shared socket deadline. */
 async function pollStream(
-  pending: Promise<IteratorResult<unknown>>, ms: number, signal?: AbortSignal,
+  pending: Promise<IteratorResult<unknown>>, window: number | Promise<void>, signal?: AbortSignal,
 ): Promise<
   | { kind: 'value'; result: IteratorResult<unknown> }
   | { kind: 'failure'; error: unknown }
@@ -669,7 +713,9 @@ async function pollStream(
   let timer: ReturnType<typeof setTimeout> | undefined
   let abort!: () => void
   const stop = new Promise<{ kind: 'pending' }>((resolve, reject) => {
-    timer = setTimeout(() => { resolve({ kind: 'pending' }) }, ms)
+    const expire = (): void => { resolve({ kind: 'pending' }) }
+    if (typeof window === 'number') timer = setTimeout(expire, window)
+    else void window.then(expire, reject)
     abort = () => { reject(new Error('Viewer request cancelled', { cause: signal?.reason })) }
     signal?.addEventListener('abort', abort, { once: true })
   })

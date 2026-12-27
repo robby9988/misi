@@ -6,7 +6,7 @@
 .group {
   position: relative;
   display: inline-grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, 32px);
   align-items: center;
   gap: 2px;
   padding: 2px;
@@ -37,18 +37,13 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
   min-width: 0;
-  height: 22px;
+  height: 24px;
   padding: 0 8px;
   border: 0;
   border-radius: var(--dsw-radius-xs);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 16px;
   cursor: pointer;
   transition: color var(--dsh-motion-fast) var(--dsh-ease-out), transform var(--dsh-motion-instant) var(--dsh-ease-out);
 }
@@ -67,7 +62,6 @@
    the active scheme reads from the accent alone. */
 .selected {
   color: var(--dsw-alias-brand-text);
-  font-weight: 500;
 }
 
 .iconButton {

@@ -62,6 +62,18 @@ Electron 使用 Electron Node 模式启动私有 Desktop Host。Host 调用共�
 | [`core/scope`](subsystems/scope.zh.md) | 按 agent 划分作用域的注册原语 | 库，无 ctx 键 |
 | [`llm/llm`](subsystems/llm-streaming.zh.md) | 消息与流式词汇表，以及适配器 seam | `ctx.llm` |
 
+<a id="model-io"></a>
+
+## 模型输入与输出
+
+[主循环](../packages/core/agent-loop/README.zh.md#model-io) 负责步骤调度、重试和取消。
+
+| 方向 | 职责分工 |
+|---|---|
+| 输入 | 收件箱、[提示词贡献方](subsystems/system-prompt.zh.md)、工具声明和会话历史共同形成一次不可变的模型请求。 |
+| 输出 | [模型适配器](subsystems/llm-streaming.zh.md) 解析内容块。循环记录回复，通过[工具服务](subsystems/tools.zh.md) 执行结构化调用。 |
+| 回到输入 | 会话提供已经记录的回复和工具结果。工具附加的上下文通过收件箱进入下一步。 |
+
 <a id="events"></a>
 
 ## 事件
@@ -82,7 +94,7 @@ AgentLoop 回滚失败的初始化，并在启动已排队工作前等待串行 
 
 ## 轮次流程
 
-一个**步骤**是一次模型请求加上它调用的工具。一个**轮次**包含零个或多个步骤：它在领取首条输入之前打开，并在不再欠下任何工作时关闭。
+一个**步骤**包含一次模型请求、它的重试和工具调用。一个**轮次**在领取输入之前开始，经过零个或多个步骤后结束。
 
 ```text
 turn/start
@@ -119,7 +131,7 @@ fork 创建存储调用方提供的历史；共享前缀的后端先持久化父
 
 重试保留其组装结果与 `ToolStep`；此后的来源变化留到下一次组装处理。surface 替换和图片省略决定开启新请求序列；未变化的恢复延续序列。每次尝试追加该组装的 `systemUpdates()` 写入；在已记录压缩摘要之后的首次尝试（包括重试）中，这些写入通过普通 `system/message` 事件清空保留的系统增量，并以捕获的指令替换初始系统节点。[Agent-loop](../packages/core/agent-loop/README.zh.md#understand-the-implementation) 规定请求与重试时序。
 
-循环发送不可变请求，同时保持取消有效，仅对完全冻结的对象复用冻结证据；[agent-loop](../packages/core/agent-loop/README.zh.md) 负责请求构建与取消原因。
+[主循环](../packages/core/agent-loop/README.zh.md) 保持取消信号可用，并按 Agent 跟踪已冻结的消息对象。
 
 启用[工具预热](../packages/core/agent-loop/README.zh.md#use-this-package)后，每次模型尝试在收到完整工具调用块时启动只读预热。
 

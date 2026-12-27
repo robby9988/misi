@@ -124,12 +124,6 @@
   }
 }
 
-@media (hover: none), (pointer: coarse) {
-  .remove {
-    opacity: 1;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .remove {
     transition: none;
@@ -184,5 +178,22 @@
 @media (hover: none), (pointer: coarse) {
   .remove {
     opacity: 1;
+  }
+}
+
+@media (pointer: coarse) {
+  .remove {
+    top: 2px;
+    right: 2px;
+    width: 28px;
+    height: 28px;
+  }
+
+  .card {
+    padding-right: 34px;
+  }
+
+  .card:focus-within .name {
+    padding-right: 0;
   }
 }

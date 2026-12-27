@@ -46,12 +46,45 @@ beforeEach(() => {
 afterEach(clearThemePresentation)
 
 describe('ThemePresenter', () => {
+  it('replaces the startup colors with one live color through manual theme changes', () => {
+    for (const scheme of ['light', 'dark']) {
+      const meta = document.createElement('meta')
+      meta.name = 'theme-color'
+      meta.media = `(prefers-color-scheme: ${scheme})`
+      meta.dataset.dshStartup = ''
+      document.head.append(meta)
+    }
+    const presenter = new ThemePresenter()
+    expect(document.head.querySelectorAll('meta[name="theme-color"]')).toHaveLength(2)
+    presenter.apply(snapshot('light', {}, 14, 'system'))
+    const live = themeColorMeta()
+    expect(document.head.querySelectorAll('meta[name="theme-color"]')).toHaveLength(1)
+    expect(live?.hasAttribute('media')).toBe(false)
+    expect(live?.content).toBe(LIGHT_THEME_COLOR)
+    presenter.apply(snapshot('dark'))
+    expect(themeColorMeta()).toBe(live)
+    expect(live?.content).toBe(DARK_THEME_COLOR)
+    expect(document.head.querySelectorAll('meta[name="theme-color"]')).toHaveLength(1)
+    presenter.dispose()
+    expect(themeColorMeta()).toBeNull()
+  })
+
   it('light scheme sets root color-scheme and leaves the dark attribute absent', () => {
     const presenter = new ThemePresenter()
     presenter.apply(snapshot('light'))
     expect(document.documentElement.style.colorScheme).toBe('light')
     expect(document.body.hasAttribute(DARK_ATTRIBUTE)).toBe(false)
     expect(themeColorMeta()?.content).toBe(LIGHT_THEME_COLOR)
+  })
+
+  it('preserves a theme color supplied by an embedding document', () => {
+    const foreign = document.createElement('meta')
+    foreign.name = 'theme-color'
+    document.head.append(foreign)
+    const presenter = new ThemePresenter()
+    presenter.apply(snapshot('dark'))
+    presenter.dispose()
+    expect(themeColorMeta()).toBe(foreign)
   })
 
   it('dark scheme sets root color-scheme, the attribute, and metadata; switching to light updates one node', () => {

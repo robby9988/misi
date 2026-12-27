@@ -12,7 +12,7 @@
   --shiki-background: var(--dsw-alias-markdown-code-block);
   --shiki-token-constant: #0038c7;
   --shiki-token-string: #156a40;
-  --shiki-token-comment: #666d7b;
+  --shiki-token-comment: #59606e;
   --shiki-token-keyword: #b4234e;
   --shiki-token-parameter: #a64b00;
   --shiki-token-function: #5530b8;
@@ -24,11 +24,11 @@
 body[data-ds-dark-theme] {
   --shiki-token-constant: #79c0ff;
   --shiki-token-string: #7ee787;
-  --shiki-token-comment: #767e90;
+  --shiki-token-comment: #8c95a6;
   --shiki-token-keyword: #ff6b6b;
   --shiki-token-parameter: #f2b154;
   --shiki-token-function: #c4a5ff;
   --shiki-token-string-expression: #a5f3b2;
   --shiki-token-punctuation: #9aa2b2;
-  --shiki-token-link: #ff7b7a;
+  --shiki-token-link: #6b9aff;
 }

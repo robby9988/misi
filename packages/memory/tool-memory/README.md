@@ -50,10 +50,11 @@ Mount this plugin after `memory`, `tools`, `systemPrompt`, `sessionProjections`,
 
 | File | Role |
 |---|---|
-| [`src/projection.ts`](src/projection.ts) | Host-only `memoryBaseline` projection folding `memory-baseline`, `compaction/summary`, `turn/end`, and `assistant/message` |
-| [`src/tools.ts`](src/tools.ts) | `memory_search`, `memory_read`, `memory_write`, and `memory_delete` definitions built with `defineTool` |
-| [`src/extractor.ts`](src/extractor.ts) | Dual-track background auto-extractor with fail-closed JSON parsing, per-session concurrency lock, and abortable disposal |
-| [`src/index.ts`](src/index.ts) | Loader entry (`name`, `inject`, `Config`, `apply`), static `tool:memory` section, and `agent/pre-step` injector |
+| [`src/index.ts`](src/index.ts) | Register the projection and connect tool mutations to baseline version checks |
+| [`src/projection.ts`](src/projection.ts) | Shared session state for baseline injection and background extraction |
+| [`src/input/baseline.ts`](src/input/baseline.ts) | Static `tool:memory` guidance and frozen `agent/pre-step` baseline |
+| [`src/output/tools.ts`](src/output/tools.ts) | Declare and execute `memory_search`, `memory_read`, `memory_write` and `memory_delete` |
+| [`src/output/extractor.ts`](src/output/extractor.ts) | Extract candidates from summaries or idle conversations, validate JSON, serialize work per session and cancel on disposal |
 
 </details>
 

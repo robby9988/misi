@@ -138,7 +138,9 @@ node tests/.dsh-build/glob-native.perf.mjs
 
 ### 两类预算、两类产物
 
-原始 stdout 与 stderr 是内部传输细节；工具始终把完整结果收集到内存中，只有内联页面设有上限。当调用产生超过内联上限的逻辑结果时，尽力而为的 spill 会把完整格式化预览保存到 spill 存储，页面携带其 locator；完整值不会进入模型上下文的分派则跳过 spill。spill 缺失或失败时保留内联页面，并报告完整结果无法保存——绝不会成为错误。收集与 spill 交接位于 `src/search-core.ts` 与 `src/presentation.ts`。
+工具在原始输出预算内把完整搜索结果保存在内存中。`grep` 在 `matches` 中保留全部匹配行。面向模型的文本与搜索卡片元数据共用前 `grepMaxMatches` 条匹配的预览。卡片另有字节上限。
+
+顶层调用的结果超出内联上限且策略接受原始值和内容时，工具会先确认调用有所属 Session 且已挂载 spill 存储，再生成完整的 spill 文件内容。`grep` 复用内联预览，并对其余每条匹配应用 `grepMaxLineBytes` 上限。内联页面会给出已保存文件的 locator，或说明完整结果无法保存。两种情况下搜索都成功。
 
 </details>
 

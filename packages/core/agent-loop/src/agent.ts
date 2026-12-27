@@ -1,9 +1,9 @@
 /**
- * Default Agent driver over queued turns and step-boundary input. Every request
- * is derived from the session log.
+ * Scheduling, cancellation, and turn and step lifetimes for one Agent.
  * @module dsh-agent-loop/agent
  */
 
+import type { Context } from '@deepseek-ai/cordis'
 import type {
   Agent,
   AgentCancelCause,
@@ -11,35 +11,20 @@ import type {
   AgentOptions,
   AgentStatus,
   CancelOptions,
-  ModelSelection,
-  ModelSelectionProjectionState,
   InboxTarget,
-  PreStepDecision,
-  RequestErrorAction,
+  ModelSelectionProjectionState,
 } from '@deepseek-ai/dsh-agent'
-import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
-import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall, ToolCallBlock } from '@deepseek-ai/dsh-llm'
-import {
-  LlmError,
-  createAssistantMessage,
-  createDeveloperMessage,
-  errorChain,
-  markAgentLoopRequest,
-} from '@deepseek-ai/dsh-llm'
-import { assertNever, deepFreeze } from '@deepseek-ai/dsh-util-values'
+import { AgentModel, agentEvents } from '@deepseek-ai/dsh-agent'
+import { LlmError, errorChain } from '@deepseek-ai/dsh-llm'
+import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import { createScope } from '@deepseek-ai/dsh-scope'
-import type { EpochHeader, RequestContext, Session, SessionId, SessionSeq, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
-import { canonicalHeader, headerEquals, ToolCallRecovery } from '@deepseek-ai/dsh-session'
-import { renderContextSections } from '@deepseek-ai/dsh-system-prompt'
-import type { PromptAssembly } from '@deepseek-ai/dsh-system-prompt'
-import { ToolBatchExecutionError } from '@deepseek-ai/dsh-tools'
-import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
-import type { Context } from '@deepseek-ai/cordis'
-import { ReactLoopInbox, type InboxProjectionState } from './inbox.ts'
-import { RuntimeContextProjection } from './runtime-context.ts'
-import { AssistantStreamAttempt } from './assistant-stream.ts'
-import { AttemptPrefetcher } from './prefetch.ts'
+import type { Session, SessionId, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
+import { ReactLoopInbox, type InboxProjectionState } from './input/inbox.ts'
+import { ModelInput, type StepInput } from './input/index.ts'
+import { ModelOutput } from './output/index.ts'
+import { trackToolCalls } from './output/tool-calls.ts'
+import type { StepEndReason } from './step.ts'
 
 /** Projected facts consumed by this driver; registration stays with the factory. */
 interface LoopProjections {
@@ -58,29 +43,6 @@ type Phase =
     wakeRequested: boolean
   }
   | { kind: 'running'; abort: AbortController; turn: number; step: number; wakeRequested: boolean }
-
-type StepEndReason = Extract<TurnEndReason, { kind: 'completed' | 'max-tokens' }>
-
-type PreparedStep =
-  | { kind: 'reject' }
-  | {
-    kind: 'enter'
-    messages: UserMessage[]
-    startsRequestSeries?: true
-    assembly: PromptAssembly
-    selection: Readonly<ModelSelection>
-    /** Entries the step declared; its tool batch and program calls execute only these. */
-    toolStep: ToolStep
-  }
-
-/** Remove adapter-derived values before plugins propose the next request config. */
-function requestProposal(header: EpochHeader): LlmCallConfig {
-  if (header.adapterDefaults === undefined) return header.config
-  const proposal = { ...header.config }
-  if (header.adapterDefaults.reasoningEffort === true) delete proposal.reasoningEffort
-  if (header.adapterDefaults.maxTokens === true) delete proposal.maxTokens
-  return proposal
-}
 
 /**
  * Read the cause `cancel()` passed when aborting a loop-owned signal, copying
@@ -121,16 +83,8 @@ export class ReactLoopAgent implements Agent {
   /** Fused dispatcher, built once in the constructor so hot-path dispatches never allocate. */
   private readonly dispatch: AgentEventDispatch
 
-  /** Whether this loop instance has appended its initial/resume request anchor. */
-  private requestHeaderLogged = false
-  /** Surface generation at attachment or the preceding built request. */
-  private requestSurfaceGeneration: number
-  private readonly runtimeContext: RuntimeContextProjection
-  /** Process-local revision of assistant frames for this attached Session. */
-  private assistantStreamRevision = 0
-  private assistantAttemptCounter = 0
-  /** Identities fully frozen by this loop; weak references do not retain replaced history. */
-  private readonly frozenMessages = new WeakSet<Message>()
+  private readonly input: ModelInput
+  private readonly output: ModelOutput
 
   constructor(
     private loopCtx: Context,
@@ -141,14 +95,14 @@ export class ReactLoopAgent implements Agent {
     lastTurn: number,
     private readonly lifetimeSignal: AbortSignal,
   ) {
-    this.requestSurfaceGeneration = session.surface.contentGeneration
     this.dispatch = agentEvents(loopCtx, this)
     this.scope = createScope(loopCtx, this)
     this.ctx = this.scope.ctx
     this.model = new AgentModel(projections.modelSelection, session, options)
     this.inbox = new ReactLoopInbox(projections.inbox, session, this.dispatch)
     this.phase = { kind: 'idle', lastTurn }
-    this.runtimeContext = new RuntimeContextProjection(this.ctx, session)
+    this.input = new ModelInput(loopCtx, this, this.dispatch)
+    this.output = new ModelOutput(loopCtx, this, this.dispatch)
   }
 
   get status(): AgentStatus {
@@ -283,34 +237,6 @@ export class ReactLoopAgent implements Agent {
     }
   }
 
-  private async preStep(target: InboxTarget, position: { turn: number; step: number }): Promise<PreparedStep> {
-    /* v8 ignore next -- private callers establish the running phase before proposing a step */
-    if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": pre-step outside running phase`)
-    const signal = this.phase.abort.signal
-    const claimed = this.inbox.claim(target, position.turn)
-    const selection = this.model.current()
-    if (selection === undefined) {
-      throw new Error(`agent "${this.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or record a model selection`)
-    }
-    const toolStep = ToolStep.capture(this.loopCtx.tools, this)
-    const assembly = await this.loopCtx.systemPrompt.assemble({ ...assembleContextFor(this, signal), modelSelection: selection, toolStep })
-    signal.throwIfAborted()
-    const decision = await this.dispatch.waterfall(
-      'agent/pre-step', { messages: claimed, ...position, signal, modelSelection: selection },
-      (): Promise<PreStepDecision> => {
-        const sections = renderContextSections(assembly)
-        const context = this.runtimeContext.project(sections)
-        return Promise.resolve<PreStepDecision>({
-          kind: 'enter',
-          messages: context === undefined ? claimed : [...claimed, context],
-        })
-      },
-    )
-    signal.throwIfAborted()
-    if (decision.kind === 'reject') return decision
-    return { ...decision, assembly, selection, toolStep }
-  }
-
   /** Open one turn before claiming its first proposed step. */
   private async turn(): Promise<boolean> {
     if (this.phase.kind !== 'running') {
@@ -332,7 +258,8 @@ export class ReactLoopAgent implements Agent {
       while (true) {
         signal.throwIfAborted()
         const step = phase.step + 1
-        const decision = await this.preStep(target, { turn, step })
+        const claimed = this.inbox.claim(target, turn)
+        const decision = await this.input.prepareStep({ turn, step }, claimed, signal)
         if (decision.kind === 'reject') {
           turnEnds = { kind: 'blocked' }
           return false
@@ -347,31 +274,17 @@ export class ReactLoopAgent implements Agent {
         signal.throwIfAborted()
         this.session.append('step/start', { turn, step })
         phase.step = step
-        const toolRecovery = new ToolCallRecovery()
-        const stopRecovery = this.ctx.on('session/event', (session, event) => {
-          if (session === this.session) toolRecovery.observe(event)
-        })
+        const pending = trackToolCalls(this)
         try {
           // max-tokens is sticky: once any step hits the ceiling, later steps
           // that complete normally must not downgrade the turn outcome.
           const stepEnd = await this.step(decision)
-          // max-tokens stays sticky: a later completed step must not
-          // downgrade the turn outcome.
           if (turnEnds === null || turnEnds.kind !== 'max-tokens') turnEnds = stepEnd
         } catch (error: unknown) {
-          try {
-            for (const event of toolRecovery.results()) {
-              this.session.append('tool/result', event.data, {
-                surfaceOp: 'append',
-                ...event.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: event.sourceEventSeqs },
-              })
-            }
-          } catch (recoveryError: unknown) {
-            throw new AggregateError([error, recoveryError], 'Step failed and its pending tool results could not be recorded', { cause: error })
-          }
+          pending.recover(error)
           throw error
         } finally {
-          stopRecovery()
+          pending.dispose()
           this.session.append('step/end', { turn, step })
         }
         signal.throwIfAborted()
@@ -420,328 +333,16 @@ export class ReactLoopAgent implements Agent {
     return true
   }
 
-  private prefetchToolCall(prefetcher: AttemptPrefetcher, toolStep: ToolStep, block: ToolCallBlock): void {
-    const definition = this.loopCtx.tools.get(block.name, this)
-    if (definition?.accessMode !== 'read' || !toolStep.declares(definition)) return
-    const warm = definition.prefetch?.bind(definition)
-    if (warm === undefined) return
-    const args: unknown = JSON.parse(block.arguments)
-    if (args !== null && typeof args === 'object' && !Array.isArray(args)) {
-      prefetcher.offer(block.id, signal => warm(deepFreeze(args), signal))
-    }
-  }
-
-  private async step(decision: Extract<PreparedStep, { kind: 'enter' }>): Promise<StepEndReason | null> {
-    /* v8 ignore next -- private callers establish the running phase before executing a step */
-    if (this.phase.kind !== 'running') throw new Error(`agent "${this.id}": step outside running phase`)
-    const { turn, step, abort: { signal } } = this.phase
-    signal.throwIfAborted()
-
-    const { assembly } = decision
+  /** Retries reuse the selected model and tool definitions and admit user messages only once. */
+  private async step(input: StepInput): Promise<StepEndReason | null> {
+    input.signal.throwIfAborted()
     let firstAttempt = true
     while (true) {
-      const { config, preparedCall } = await this.prepareRequest(turn, step, decision.selection, signal)
-      const currentContext = this.loopCtx.systemPrompt.refreshContext(assembly, {
-        ...assembleContextFor(this, signal), modelSelection: decision.selection,
-      })
-      const sections = renderContextSections(currentContext)
-      const context = this.runtimeContext.project(sections)
-      signal.throwIfAborted()
-      const startsRequestSeries = firstAttempt && decision.startsRequestSeries === true
-      let contextAdmitted = false
-      // A retry writes only the rebuild that an intervening compaction requires.
-      for (const { message, intent } of assembly.systemUpdates(!firstAttempt)) {
-        this.session.append('system/message', { turn, step, message }, intent)
-      }
-      if (firstAttempt) {
-        for (const message of decision.messages) {
-          if (message.source.kind === 'runtime-context') {
-            if (context !== undefined && !contextAdmitted) {
-              this.session.append('user/message', context, { surfaceOp: 'append' })
-              contextAdmitted = true
-            }
-          } else {
-            this.session.append('user/message', message, { surfaceOp: 'append' })
-          }
-        }
-      }
-      if (context !== undefined && !contextAdmitted) {
-        this.session.append('user/message', context, { surfaceOp: 'append' })
-      }
+      const binding = await this.input.prepareCall(input)
+      const attempt = this.input.commit(input, binding, firstAttempt)
+      const result = await this.output.consume(attempt)
+      if (result?.kind !== 'retry') return result
       firstAttempt = false
-      const request = this.buildRequest(config, preparedCall, assembly.tools, { turn, step }, startsRequestSeries, signal)
-      const live = new AssistantStreamAttempt(
-        this.session.id,
-        ++this.assistantAttemptCounter,
-        () => ++this.assistantStreamRevision,
-        turn,
-        step,
-        (frame) => { this.dispatch.emit('agent/assistant-stream', { frame }) },
-      )
-      await using prefetcher = this.loopCtx.agentLoop.config.toolPrefetch ? new AttemptPrefetcher(signal) : undefined
-      let started = false
-      try {
-        const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
-        signal.throwIfAborted()
-        live.start()
-        started = true
-        for await (const chunk of stream) {
-          signal.throwIfAborted()
-          live.push(chunk)
-          if (prefetcher !== undefined && chunk.type === 'block-end' && chunk.block.type === 'tool-call') {
-            try {
-              this.prefetchToolCall(prefetcher, decision.toolStep, chunk.block)
-            } catch (_invalidWarmup) {
-              // The ordinary batch reports tool lookup and argument errors.
-            }
-          }
-        }
-        signal.throwIfAborted()
-      } catch (error: unknown) {
-        if (!started) throw error
-        try {
-          if (signal.aborted) {
-            const content = live.interruptedBlocks()
-            if (content.length > 0) {
-              live.settle('assistant/message', () => this.session.append('assistant/message', {
-                turn,
-                step,
-                message: createAssistantMessage({
-                  content,
-                  source: {
-                    provider: request.provider,
-                    model: request.model,
-                    ...live.replayState === undefined ? {} : { replayState: live.replayState },
-                  },
-                }),
-                interrupted: true,
-                ...live.usage === undefined ? {} : { usage: live.usage },
-                stream: live.stream,
-              }, { surfaceOp: 'append' }).seq)
-            } else {
-              live.settle(
-                'assistant/attempt',
-                () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
-              )
-            }
-          } else {
-            live.settle(
-              'assistant/attempt',
-              () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
-            )
-          }
-        } catch (settlementError: unknown) {
-          throw new AggregateError(
-            [error, settlementError],
-            'Assistant stream failed and its durable settlement was rejected',
-            { cause: error },
-          )
-        }
-        throw error
-      }
-      try {
-        const finish = live.finish
-        if (finish.kind === 'error' || finish.kind === 'aborted') {
-          prefetcher?.dispose()
-          live.settle(
-            'assistant/attempt',
-            () => this.session.append('assistant/attempt', { turn, step, stream: live.stream }).seq,
-          )
-          const action = await this.dispatch.waterfall(
-            'agent/request-error', {
-              turn,
-              step,
-              provider: request.provider,
-              failure: finish.failure,
-              retryPolicy: preparedCall?.retryPolicy,
-              signal,
-            },
-            () => Promise.resolve<RequestErrorAction>(undefined),
-          )
-          signal.throwIfAborted()
-          if (action?.kind !== 'retry') {
-            throw LlmError.fromFailure(finish.failure)
-          }
-          continue
-        }
-
-        const message = createAssistantMessage({
-          content: live.blocks(),
-          source: {
-            provider: request.provider,
-            model: request.model,
-            ...live.replayState !== undefined ? { replayState: live.replayState } : {},
-          },
-        })
-        live.settle(
-          'assistant/message',
-          () => this.session.append('assistant/message', {
-            turn,
-            step,
-            message,
-            ...live.usage === undefined ? {} : { usage: live.usage },
-            stream: live.stream,
-          }, { surfaceOp: 'append' }).seq,
-        )
-        if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
-
-        const toolCalls = message.content.filter(block => block.type === 'tool-call')
-        if (toolCalls.length === 0) return { kind: 'completed' }
-        const maxParallelToolCalls = this.loopCtx.agentLoop.config.maxParallelToolCalls.get()
-        try {
-          const result = await this.loopCtx.tools.execute({
-            calls: toolCalls, signal, agent: this, log: { turn, step },
-            maxParallelToolCalls, toolStep: decision.toolStep,
-          })
-          for (const context of result.additionalContexts) {
-            this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context])
-          }
-          return result.concluded ? { kind: 'completed' } : null
-        } catch (error: unknown) {
-          if (!(error instanceof ToolBatchExecutionError)) throw error
-          for (const context of error.partial.additionalContexts) {
-            this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context])
-          }
-          throw error.cause
-        }
-      } catch (error: unknown) {
-        if (!live.ended) live.abandon()
-        throw error
-      }
     }
-  }
-
-  /** Resolve request config for the step's selection and bind its adapter before admitting model-visible input. */
-  private async prepareRequest(
-    turn: number,
-    step: number,
-    selection: Readonly<ModelSelection>,
-    signal: AbortSignal,
-  ): Promise<{ config: LlmCallConfig; preparedCall?: PreparedLlmCall }> {
-    const { session } = this
-
-    // A loop instance seeds output controls from its options until it logs its
-    // own header; later steps re-resolve marked defaults.
-    const maxTokens = this.options.maxTokens
-    const persisted: Partial<LlmCallConfig> = this.requestHeaderLogged
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- the instance logged the header it now folds
-      ? requestProposal(session.requestHeader()!)
-      : maxTokens === undefined ? {} : { maxTokens }
-    const { provider: _provider, model: _model, reasoningEffort: _effort, ...controls } = persisted
-    const seedConfig = deepFreeze(structuredClone({ ...controls, ...selection }))
-    const proposedConfig = await this.dispatch.waterfall(
-      'agent/request', { turn, step, signal },
-      () => Promise.resolve(seedConfig),
-    )
-    signal.throwIfAborted()
-    if (proposedConfig.provider !== selection.provider || proposedConfig.model !== selection.model) {
-      throw new Error(`agent "${this.id}": agent/request proposed "${proposedConfig.provider}/${proposedConfig.model}" after step preparation fixed "${selection.provider}/${selection.model}"; use agent.model.select() before step preparation`)
-    }
-    if (proposedConfig.reasoningEffort !== selection.reasoningEffort) {
-      throw new Error(`agent "${this.id}": agent/request proposed reasoning effort "${proposedConfig.reasoningEffort ?? 'adapter default'}" after step preparation fixed "${selection.reasoningEffort ?? 'adapter default'}"; use agent.model.select() before step preparation`)
-    }
-    let config: LlmCallConfig
-    let preparedCall: PreparedLlmCall | undefined
-    try {
-      preparedCall = await this.loopCtx.llm.prepareCall(proposedConfig, signal)
-      config = preparedCall.config
-    } catch (error: unknown) {
-      // Middleware may serve an unregistered route; terminal dispatch still requires an adapter.
-      if (!(error instanceof LlmError) || error.code !== 'NO_ADAPTER') throw error
-      config = proposedConfig
-    }
-    signal.throwIfAborted()
-    return { config, ...preparedCall === undefined ? {} : { preparedCall } }
-  }
-
-  /** Log the resolved envelope and derive a frozen request from the admitted surface. */
-  private buildRequest(
-    config: LlmCallConfig,
-    preparedCall: PreparedLlmCall | undefined,
-    tools: GenerateOptions['tools'] & object,
-    position: { turn: number; step: number },
-    startsRequestSeries: boolean,
-    signal: AbortSignal,
-  ): GenerateOptions {
-    const { session } = this
-    const surfaceGeneration = session.surface.contentGeneration
-    const header = canonicalHeader({
-      config,
-      ...preparedCall === undefined ? {} : { adapterDefaults: preparedCall.adapterDefaults },
-      ...tools.length > 0 ? { tools } : {},
-    })
-    const baseline = this.session.requestHeader()
-    const startsSeries = startsRequestSeries
-      || this.requestSurfaceGeneration !== surfaceGeneration
-    let headerSeq: SessionSeq | undefined
-    if (!this.requestHeaderLogged) {
-      // Compaction during the first resumed pre-step must still mark a new series.
-      headerSeq = this.session.append('request/header', {
-        header,
-        reason: baseline === undefined ? 'initial' : 'resume',
-        ...startsSeries ? { startsSeries: true } : {},
-      }).seq
-      this.requestHeaderLogged = true
-    } else if (baseline === undefined || !headerEquals(baseline, header)) {
-      headerSeq = this.session.append('request/header', {
-        header,
-        reason: 'change',
-        ...startsSeries ? { startsSeries: true } : {},
-      }).seq
-    } else if (startsSeries) {
-      this.session.append('request/header', { header, reason: 'series' })
-    }
-    if (baseline !== undefined && headerSeq !== undefined) {
-      const previousNames = new Set(baseline.tools?.map(tool => tool.name))
-      const currentNames = new Set(tools.map(tool => tool.name))
-      const additions = tools.filter(tool => !previousNames.has(tool.name))
-        .map(tool => ({ type: 'tool-addition' as const, toolName: tool.name }))
-      const removals = (baseline.tools ?? []).filter(tool => !currentNames.has(tool.name))
-        .map(tool => ({ type: 'tool-removal' as const, toolName: tool.name }))
-      if (additions.length > 0 || removals.length > 0) {
-        session.append('developer/message', {
-          ...position,
-          message: createDeveloperMessage({ source: { kind: 'tool-registry' }, content: [...additions, ...removals] }),
-          ...additions.length > 0 ? { headerSeq } : {},
-        }, { surfaceOp: 'append' })
-      }
-    }
-    this.requestSurfaceGeneration = surfaceGeneration
-
-    const contextWindow = preparedCall?.context?.contextWindow
-    const systemPromptUpdate = preparedCall?.systemPromptUpdate
-    const requestContext: RequestContext = {
-      provider: config.provider,
-      model: config.model,
-      ...contextWindow === undefined ? {} : { contextWindow },
-      ...systemPromptUpdate === undefined ? {} : { systemPromptUpdate },
-    }
-    const previousContext = session.requestContext()
-    if (previousContext?.provider !== requestContext.provider
-      || previousContext.model !== requestContext.model
-      || previousContext.contextWindow !== requestContext.contextWindow
-      || previousContext.systemPromptUpdate !== requestContext.systemPromptUpdate) {
-      session.append('request/context', requestContext)
-    }
-    signal.throwIfAborted()
-
-    // canonicalHeader is shallow; append logs a detached snapshot, not these local values.
-    deepFreeze(header)
-    const boundaryMessages = session.deriveMessages()
-    for (const message of boundaryMessages) {
-      if (this.frozenMessages.has(message)) continue
-      deepFreeze(message)
-      this.frozenMessages.add(message)
-    }
-    Object.freeze(boundaryMessages)
-    const request = markAgentLoopRequest(Object.freeze({
-      ...header.config,
-      messages: boundaryMessages,
-      toolHistory: session.toolHistory(),
-      ...header.tools !== undefined ? { tools: header.tools } : {},
-      sessionId: this.session.id,
-      signal,
-    }))
-    return request
   }
 }

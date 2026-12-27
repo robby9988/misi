@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ComponentType, PointerEvent as ReactPointerEvent, ReactNode } from 'react'
+import { isBehindModal, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   ANNOTATE_COLORS,
   clampRect,
@@ -65,6 +66,8 @@ function colorLabel(color: (typeof ANNOTATE_COLORS)[number], labels: ImageAnnota
 export function ImageAnnotateModal({
   Portal, src, fileName, labels, onSave, onClose,
 }: ImageAnnotateModalProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null)
+  useModalLayer(dialogRef, true, onClose)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const imageRef = useRef<HTMLImageElement | null>(null)
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null)
@@ -161,19 +164,15 @@ export function ImageAnnotateModal({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        onClose()
-        return
-      }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        if (isBehindModal(dialogRef.current)) return
         event.preventDefault()
         undo()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => { window.removeEventListener('keydown', onKeyDown) }
-  }, [onClose, undo])
+  }, [undo])
 
   const activeStrokeRef = useRef<AnnotateStroke | null>(null)
 
@@ -266,7 +265,7 @@ export function ImageAnnotateModal({
       <div className={css.backdrop} onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}>
-        <div className={css.dialog} role="dialog" aria-modal="true" aria-label={labels.dialog}>
+        <div ref={dialogRef} className={css.dialog} role="dialog" aria-modal="true" aria-label={labels.dialog} tabIndex={-1}>
           <div className={css.toolbar}>
             <h2 className={css.title}>{labels.dialog}</h2>
             <div className={css.group}>

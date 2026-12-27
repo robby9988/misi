@@ -63,11 +63,11 @@ body {
      the same increment. */
   --dsh-code-font-delta: calc(var(--dsh-code-font-size, 11px) - 11px);
 
-  --dsw-font-markdown-h1: 700 calc(21px + var(--dsh-content-font-delta)) / calc(30px + var(--dsh-content-font-delta)) var(--dsw-font-family);
+  --dsw-font-markdown-h1: 700 calc(22px + var(--dsh-content-font-delta)) / calc(30px + var(--dsh-content-font-delta)) var(--dsw-font-family);
   --dsw-font-markdown-h1-font-family: var(--dsw-font-family);
   --dsw-font-markdown-h1-font-weight: 700;
   --dsw-font-markdown-h1-line-height: calc(30px + var(--dsh-content-font-delta));
-  --dsw-font-markdown-h1-font-size: calc(21px + var(--dsh-content-font-delta));
+  --dsw-font-markdown-h1-font-size: calc(22px + var(--dsh-content-font-delta));
   --dsw-font-markdown-h1-font-style: normal;
 
   --dsw-font-markdown-h2: 700 calc(19px + var(--dsh-content-font-delta)) / calc(28px + var(--dsh-content-font-delta)) var(--dsw-font-family);
@@ -77,11 +77,11 @@ body {
   --dsw-font-markdown-h2-font-size: calc(19px + var(--dsh-content-font-delta));
   --dsw-font-markdown-h2-font-style: normal;
 
-  --dsw-font-markdown-h3: 700 calc(18px + var(--dsh-content-font-delta)) / calc(26px + var(--dsh-content-font-delta)) var(--dsw-font-family);
+  --dsw-font-markdown-h3: 700 calc(16px + var(--dsh-content-font-delta)) / calc(24px + var(--dsh-content-font-delta)) var(--dsw-font-family);
   --dsw-font-markdown-h3-font-family: var(--dsw-font-family);
   --dsw-font-markdown-h3-font-weight: 700;
-  --dsw-font-markdown-h3-line-height: calc(26px + var(--dsh-content-font-delta));
-  --dsw-font-markdown-h3-font-size: calc(18px + var(--dsh-content-font-delta));
+  --dsw-font-markdown-h3-line-height: calc(24px + var(--dsh-content-font-delta));
+  --dsw-font-markdown-h3-font-size: calc(16px + var(--dsh-content-font-delta));
   --dsw-font-markdown-h3-font-style: normal;
 
   --dsw-font-markdown-h4: 600 var(--dsh-content-font-size, 14px) / calc(24px + var(--dsh-content-font-delta)) var(--dsw-font-family);
@@ -197,11 +197,11 @@ body {
   --dsw-font-l-20-font-size: 20px;
   --dsw-font-l-20-font-style: normal;
 
-  --dsw-font-m-18: 500 16px/28px var(--dsw-font-family);
+  --dsw-font-m-18: 500 18px/26px var(--dsw-font-family);
   --dsw-font-m-18-font-family: var(--dsw-font-family);
   --dsw-font-m-18-font-weight: 500;
-  --dsw-font-m-18-line-height: 28px;
-  --dsw-font-m-18-font-size: 16px;
+  --dsw-font-m-18-line-height: 26px;
+  --dsw-font-m-18-font-size: 18px;
   --dsw-font-m-18-font-style: normal;
 
   --dsw-font-base-16: 16px/24px var(--dsw-font-family);

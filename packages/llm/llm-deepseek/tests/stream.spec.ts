@@ -1,7 +1,7 @@
 /** Protocol invariants at JSON/SSE boundaries, including partial and failed responses. */
 import { describe, expect, it } from 'vitest'
-import { translate } from '../src/translate.ts'
-import { parseSse } from '../src/sse.ts'
+import { translate } from '../src/output/translate.ts'
+import { parseSse } from '../src/output/sse.ts'
 import { providerError } from '../src/transport.ts'
 import { assemble, chunks, end, events, MODEL, sse, start, textEvents } from './helpers.ts'
 

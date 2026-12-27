@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+[原生按需加载](../../core/tool-registry-native/README.zh.md)启用时，用户文本提到 `workflow` 或「工作流」时可自动加载工作流声明。
+
 `workflow` 工具运行由模型编写的编排脚本，把工作扇出到多个 subagent，并返回脚本的最终 JSON 值。仅当用户明确要求工作流或大型多 agent 编排时使用——例如跨多个文件的审计、一次迁移、多角度研究；一两项委派时优先使用普通 subagent 调用。
 
 ### 调用工具

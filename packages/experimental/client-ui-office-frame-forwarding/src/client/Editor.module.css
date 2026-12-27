@@ -21,7 +21,7 @@ button.toolButton:disabled { opacity: .35; }
 .pageGaps { z-index: 1; position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .pageGap { position: absolute; left: 0; width: 100%; background: var(--dsw-alias-bg-document-preview); pointer-events: none; }
 .opening, .painting, .pageLoading {
-  font-family: var(--dsw-font, sans-serif);
+  font-family: var(--dsw-font-family, sans-serif);
   font-size: var(--dsh-content-font-size, 14px);
   line-height: 1.5;
 }

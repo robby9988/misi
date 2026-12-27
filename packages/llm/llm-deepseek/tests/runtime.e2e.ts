@@ -24,7 +24,7 @@ import { LocalCredentialProvider } from '@deepseek-ai/dsh-credentials-local'
 import * as LlmDeepSeek from '@deepseek-ai/dsh-llm-deepseek-api-key'
 import type { Options as Config } from '@deepseek-ai/dsh-llm-deepseek'
 import DeepSeekAuth from '@deepseek-ai/dsh-deepseek-auth'
-import type { WireRequest } from '../src/wire-types.ts'
+import type { WireRequest } from '../src/input/wire-types.ts'
 import { assemble, type AssembledResult } from './assemble.ts'
 
 /**

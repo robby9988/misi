@@ -1,7 +1,7 @@
 import { setImmediate } from 'node:timers/promises'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it, vi } from 'vitest'
-import { AttemptPrefetcher } from '../src/prefetch.ts'
+import { AttemptPrefetcher } from '../src/output/prefetch.ts'
 
 describe('AttemptPrefetcher', () => {
   it('limits work to three concurrent warm-ups and ignores duplicate keys', async () => {
@@ -25,7 +25,7 @@ describe('AttemptPrefetcher', () => {
     const prefetcher = new AttemptPrefetcher(new AbortController().signal)
     const observed = Promise.withResolvers<undefined>()
     prefetcher.offer(ToolCallId('abort'), async (signal) => {
-      signal.addEventListener('abort', () => observed.resolve(undefined), { once: true })
+      signal.addEventListener('abort', () => { observed.resolve(undefined) }, { once: true })
       await observed.promise
     })
     prefetcher.offer(ToolCallId('failure'), async () => { throw new Error('warm-up failed') })
@@ -57,7 +57,7 @@ describe('AttemptPrefetcher', () => {
     const aborted = Promise.withResolvers<undefined>()
     const finished = Promise.withResolvers<undefined>()
     prefetcher.offer(ToolCallId('working'), async (signal) => {
-      signal.addEventListener('abort', () => aborted.resolve(undefined), { once: true })
+      signal.addEventListener('abort', () => { aborted.resolve(undefined) }, { once: true })
       started.resolve(undefined)
       await finished.promise
     })

@@ -371,6 +371,12 @@ function registerScheduleTools(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'schedule_create',
+    loading: {
+      mode: 'auto',
+      summary: 'Schedule a reminder or recurring task.',
+      matches: text => /提醒我|(?:创建|设置|新增|添加|新建)(?:一个|一条|个)?(?:定时任务|提醒)/u.test(text)
+        || /\b(?:remind me|schedule_create|set (?:a |an )?reminder|schedule (?:a |an )?(?:task|reminder))\b/iu.test(text),
+    },
     guidance,
     description: CREATE_DESCRIPTION,
     parameters: {
@@ -435,6 +441,12 @@ function registerScheduleTools(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'schedule_edit',
+    loading: {
+      mode: 'auto',
+      summary: 'Edit, pause, resume or delete a task.',
+      matches: text => /(?:修改|更改|暂停|恢复|取消|删除).{0,20}(?:定时任务|提醒)/u.test(text)
+        || /\bschedule_edit\b|\b(?:edit|change|pause|resume|cancel|delete)\b.{0,40}\b(?:reminder|scheduled task)\b/iu.test(text),
+    },
     guidance,
     description: EDIT_DESCRIPTION,
     parameters: {

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { contextMenuHook, responsiveHooks, themeHooks } from '@deepseek-ai/dsh-client-test-runtime'
+import { MISI_MS_MARK_M_PATH, MISI_MS_MARK_PATH, MISI_MS_MARK_S_PATH } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { GlobalStandardProps, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createContext, useContext, type ReactNode } from 'react'
@@ -26,7 +27,7 @@ import { ConversationHeader } from '../src/client/skeleton/ConversationHeader.ts
 import { ConversationMainPanel } from '../src/client/skeleton/ConversationMainPanel.tsx'
 import { ConversationSession, ConversationSessionHeader } from '../src/client/skeleton/ConversationSession.tsx'
 import { conversationPhase } from '../src/client/contract/snapshot.ts'
-import { HeroShell } from '../src/client/skeleton/EmptyHero.tsx'
+import { HeroShell, workspaceLabel } from '../src/client/skeleton/EmptyHero.tsx'
 import './control-row-dom.ts'
 import { InputBar } from '../src/client/skeleton/InputBar.tsx'
 import type { InputBarProps } from '../src/client/skeleton/InputBar.tsx'
@@ -435,21 +436,36 @@ function mount(
 }
 
 describe('Hero chrome', () => {
-  it('renders the English preview badge and Misi fallback hero mark through the hero locale seat', () => {
+  it('uses the last directory or the root path for a workspace without a title', () => {
+    expect(workspaceLabel('/projects/one/')).toBe('one')
+    expect(workspaceLabel('/')).toBe('/')
+  })
+
+  it('renders the localized headline with just the Misi fallback hero mark', () => {
     const renderSlot = vi.fn<(key: string, owner: object, opts?: { fallback?: ReactNode }) => ReactNode>(
       (_key, _owner, opts) => opts?.fallback ?? null,
     )
     const view = render(<HeroShell t={makeTranslate(en, commonEn)} renderSlot={renderSlot as never} />)
     expect(view.getByText('Into the Unknown')).toBeTruthy()
-    expect(view.getByText('Preview')).toBeTruthy()
+    expect(view.queryByText('Preview')).toBeNull()
+    expect(view.container.textContent).toBe('Into the Unknown')
     expect(renderSlot).toHaveBeenCalledOnce()
     expect(renderSlot.mock.calls[0]?.[0]).toBe('conversation.hero.brand.mark')
     // The occupant receives only the requested edge; it styles its own mark.
     expect(renderSlot.mock.calls[0]?.[1]).toEqual({ size: 34 })
     expect(renderSlot.mock.calls[0]?.[2]?.fallback).toBeTruthy()
-    const svg = view.container.querySelector('svg')
-    expect(svg?.getAttribute('viewBox')).toBe('0 0 100 100')
-    expect(svg?.querySelector('circle')).not.toBeNull()
+    const svg = view.container.querySelector('svg')!
+    expect(svg.getAttribute('viewBox')).toBe('0 0 100 100')
+    expect(svg.getAttribute('width')).toBe('34')
+    expect(svg.getAttribute('height')).toBe('34')
+    expect(svg.getAttribute('aria-hidden')).toBe('true')
+    expect(svg.getAttribute('stroke-width')).toBe('6.8')
+    expect([...svg.querySelectorAll('path')].map(path => path.getAttribute('d'))).toEqual([
+      MISI_MS_MARK_M_PATH, MISI_MS_MARK_S_PATH, MISI_MS_MARK_PATH,
+    ])
+    expect(svg.querySelector('path[pathLength="100"]')?.getAttribute('d')).toBe(MISI_MS_MARK_PATH)
+    expect(svg.querySelector('circle')?.getAttribute('r')).toBe('5.8')
+    expect(svg.querySelector('animate, [style]')).toBeNull()
   })
 
   it('shows an owner headline instead of the default headline and preview badge', () => {
@@ -625,7 +641,8 @@ describe('ConversationRoot resident composer', () => {
     expect(b.headerFactory).not.toHaveBeenCalled()
     expect(b.slotCalls).not.toContain('conversation.session.header.actions')
     expect(b.view.getByText('探索未至之境')).toBeTruthy()
-    expect(b.view.getByText('预览版')).toBeTruthy()
+    expect(b.view.queryByText('预览版')).toBeNull()
+    expect(b.view.getByRole('button', { name: '选择工作区', description: 'one' }).getAttribute('aria-haspopup')).toBe('menu')
     expect(b.view.queryByTestId('view-chat')).toBeNull()
     // The same machine-backed textarea is live in the hero, and the
     // persistence mirror stays bound (ConversationSession mounts chrome-hidden

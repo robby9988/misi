@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { EmulatorBuffer } from '../src/emulator-buffer.ts'
 
 function drain(buffer: EmulatorBuffer): string[] {
@@ -70,7 +70,6 @@ describe('EmulatorBuffer', () => {
   })
 
   it('retains crossing escape controls and skips earlier or oversized controls on overflow', () => {
-    // Existing buffered chunk with ESC falls back to concatenating and scanning retainedTail.
     const crossing = new EmulatorBuffer(12, 8)
     expect(crossing.append('\x1b[31m')).toBe(0)
     expect(crossing.append('xxxx\x1b[6n123456')).toBe(7)
@@ -87,6 +86,10 @@ describe('EmulatorBuffer', () => {
     expect(plainHuge.append('xx😀yy')).toBe(6)
     expect(drain(plainHuge).join('')).toBe('yy')
 
+    const shortEscape = new EmulatorBuffer(5, 5)
+    expect(shortEscape.append('xx\x1b7zzzz')).toBe(3)
+    expect(drain(shortEscape)).toEqual(['\x1b7zzz'])
+
     // Control larger than remaining budget is discarded rather than replayed partially.
     const oversizedControl = new EmulatorBuffer(8, 8)
     expect(oversizedControl.append(`aa\x1b]0;${'x'.repeat(12)}\x07OK`)).toBe(19)
@@ -96,6 +99,77 @@ describe('EmulatorBuffer', () => {
     const allOversized = new EmulatorBuffer(6, 6)
     expect(allOversized.append(`\x1b]0;${'z'.repeat(10)}\x07`)).toBe(15)
     expect(allOversized.bytes).toBe(0)
+  })
+
+  it.each(['\x1b]0;x\x07', '\x1b]0;x\x1b\\', '\x1b[31m', '\x1b7'])(
+    'keeps a control crossing the cut even when its last byte arrives in another block (%j)',
+    (control) => {
+      const prefix = 'abcdefgh'
+      const chunkBytes = prefix.length + control.length - 1
+      const buffer = new EmulatorBuffer(16, chunkBytes)
+      expect(buffer.append(prefix + control.slice(0, -1))).toBe(0)
+      expect(buffer.append(control.slice(-1) + '0123456789abcd')).toBe(control.length + 6)
+      expect(drain(buffer).join('')).toBe(control + '0123456789abcd'.slice(control.length - 2))
+    },
+  )
+
+  it('drops complete controls at a block boundary and preserves a later unfinished control', () => {
+    const buffer = new EmulatorBuffer(16, 8)
+    buffer.append('a\x1b]0;x\x1b\\')
+    buffer.append('b\x1b[1mXYZ')
+    expect(buffer.append('c\x1b[12\x1b]0')).toBe(8)
+    expect(buffer.append(';')).toBe(1)
+    expect(drain(buffer).join('')).toBe('\x1b[1mXYZc\x1b[12\x1b]0;')
+  })
+
+  it('recognizes incomplete and malformed CSI and OSC when reserving a crossing control', () => {
+    const buffer = new EmulatorBuffer(8, 4)
+    buffer.append('xx\x1b[')
+    expect(buffer.append('3\x01abcdef')).toBe(4)
+    expect(drain(buffer).join('')).toBe('\x1b[3bcdef')
+    expect(buffer.append('abcdef\x1b]xyz')).toBe(3)
+    expect(buffer.append('01234')).toBe(13)
+    expect(drain(buffer).join('')).toBe('')
+  })
+
+  it.each(['native', 'missing', 'disabled', 'incompatible'])(
+    'checks block endings before evicting split escapes with the %s scanner',
+    async (mode) => {
+      const canEvictPrefix = vi.fn((prefix: Buffer) => prefix.at(-1) === 7)
+      const load = vi.fn(() => {
+        if (mode === 'missing') throw new Error('no local binary')
+        return mode === 'incompatible' ? {} : { canEvictPrefix }
+      })
+      vi.stubEnv('FAST_ANYTHING_DISABLE', mode === 'disabled' ? '1' : undefined)
+      vi.resetModules()
+      vi.doMock('@deepseek-ai/dsh-lazy-require', () => ({ createLazyRequire: () => load }))
+      try {
+        const { EmulatorBuffer: Queue } = await import('../src/emulator-buffer.ts')
+        const buffer = new Queue(12, 6)
+        buffer.append('plain!')
+        buffer.append('\x1b]abc\x07')
+        buffer.append('1234\x1b[')
+        expect(load).not.toHaveBeenCalled()
+        buffer.append('6nABCD')
+        expect(buffer.append('EFGHIJ')).toBe(6)
+        expect(drain(buffer)).toEqual(['\x1b[6nCD', 'EFGHIJ'])
+        expect(load).toHaveBeenCalledTimes(mode === 'disabled' ? 0 : 1)
+        expect(canEvictPrefix).toHaveBeenCalledTimes(mode === 'native' ? 2 : 0)
+      } finally {
+        vi.doUnmock('@deepseek-ai/dsh-lazy-require')
+        vi.unstubAllEnvs()
+        vi.resetModules()
+      }
+    },
+  )
+
+  it('repacks a partial cut before the next write and subsequent eviction', () => {
+    const buffer = new EmulatorBuffer(12, 6)
+    buffer.append('a\x1b[3mb123456')
+    expect(buffer.append('7')).toBe(1)
+    expect(buffer.shift()).toBe('\x1b[3mb1')
+    expect(buffer.append('890abcd')).toBe(1)
+    expect(drain(buffer).join('')).toBe('34567890abcd')
   })
 
   it('clears queued chunks and resets byte count for subsequent appends', () => {

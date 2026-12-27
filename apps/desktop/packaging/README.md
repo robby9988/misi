@@ -15,9 +15,11 @@ pnpm install --frozen-lockfile
 pnpm --dir apps/desktop run package:win:x64:unsigned --standalone
 ```
 
-This mode uses the fork identity `io.github.robby9988.misi.standalone`, the product name **Misi**, and an unsigned installer. It does not read official release presets or signing credentials. The output is under `apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/`.
+The unsigned installer is `apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/misi-<version>-win-x64-unsigned.exe`. The release workflow checks its filename, the packaged name `@robby9988/misi-desktop` and the app ID `io.github.robby9988.misi.standalone`. This mode builds **Misi** without reading official release presets or signing credentials.
 
 Use `--check` for configuration and toolchain preflight, or `--dir` for an unpacked application. The retained [Windows release workflow](../../../.github/workflows/fork-windows-release.yml) builds this same distribution; [release recovery](../../../.github/workflows/fork-windows-release-recover.yml) handles its own retained artifacts. Installation is manual.
+
+The Windows x64 build uses the [pinned Rust toolchain](../../../packages/subprocess/win32-process/native/rust-toolchain.toml) to compile the patch, terminal and Session accelerators. Run `pnpm run build:native-rust` at the repository root to build just these three, or `pnpm run verify:native-rust` to check their records and load the binaries. Desktop and npm packaging verify each DLL against the package version, source and binary hashes, and target before signing. Users can run the packaged code without installing Rust.
 
 ## Release versions
 

@@ -67,10 +67,15 @@ it('ships install metadata with the built web application', async () => {
   expect(index).toContain('<link rel="apple-touch-icon" href="./apple-touch-icon.png" />')
   expect(index).toContain('<meta name="mobile-web-app-capable" content="yes" />')
   expect(index).toContain('<meta name="apple-mobile-web-app-title" content="Misi" />')
-  // No `theme-color` here: `ThemePresenter` owns the single metadata node and
-  // follows the resolved in-application theme, which a static media query
-  // cannot. The manifest's `theme_color` covers the surrounding chrome before
-  // the presenter runs, and `settings-chrome.e2e.ts` pins the live contract.
+  // ThemePresenter replaces the startup pair with the resolved application color.
+  expect(index).toContain('<meta name="theme-color" media="(prefers-color-scheme: light)" content="#FAF8F3" data-dsh-startup />')
+  expect(index).toContain('<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121316" data-dsh-startup />')
+  for (const weight of ['medium', 'light']) {
+    const preload = index.match(new RegExp(`<link rel="preload" href="(\\./assets/fonts/montserrat-${weight}-[\\w-]+\\.woff2)" as="font" type="font/woff2" crossorigin />`))
+    expect(preload).not.toBeNull()
+    const font = await readFile(join(DIST_ROOT, preload![1]!))
+    expect(font.readUInt32BE(0)).toBe(0x774f4632)
+  }
 
   const manifest: unknown = JSON.parse(await readFile(join(DIST_ROOT, 'manifest.webmanifest'), 'utf8'))
   // No `id`: a browser resolves an explicit `id` against the start URL's origin,

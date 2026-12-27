@@ -23,6 +23,8 @@
   },
   "files": [
     "lib/index.js",
+    "native/dsh_fs_patch_native.node",
+    "native/dsh_fs_patch_native.json",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.d.ts.map",
     "lib/**/*.js.map",
@@ -36,6 +38,6 @@
     "@deepseek-ai/cordis": "workspace:~"
   },
   "scripts": {
-    "build:native": "node scripts/build-native.mjs"
+    "build:native": "node ../../../scripts/build-rust-addons.ts --package fs-patch"
   }
 }

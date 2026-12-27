@@ -17,7 +17,8 @@ import {
 } from '../client-build-environment.ts'
 import { ON_DEMAND_BUNDLES } from '../../packages/util/official-bundles/src/bundles.ts'
 import { packedManifest, tarballFiles } from './tarball.ts'
-import { verifyWindowsProcessTarball, WINDOWS_PROCESS_NATIVE_FILES } from './windows-native.ts'
+import { rustAddonFor } from '../rust-addons.ts'
+import { verifyRustTarball, verifyWindowsProcessTarball, WINDOWS_PROCESS_NATIVE_FILES } from './windows-native.ts'
 
 /**
  * Dependency sections a consumer must publish after, because npm resolves them
@@ -424,6 +425,10 @@ class DshFamily extends ReleaseFamily {
 
   override validateTarball(member: ReleaseMember, tarball: string, purpose: PackPurpose): void {
     super.validateTarball(member, tarball, purpose)
+    const addon = rustAddonFor(member.name)
+    if (addon && (purpose === 'publication' || (process.platform === 'win32' && process.arch === 'x64'))) {
+      verifyRustTarball(tarball, addon, member.version)
+    }
     if (purpose !== 'publication' || member.name !== '@deepseek-ai/dsh-win32-process') return
     const files = tarballFiles(tarball)
     for (const file of WINDOWS_PROCESS_NATIVE_FILES) {

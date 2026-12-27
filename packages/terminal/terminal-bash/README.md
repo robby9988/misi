@@ -93,7 +93,9 @@ This section explains the design behind the backend and points at the code that 
 
 One backend serves both dialects: bash and pwsh share the same session machinery — sanitizer, bounded buffers, readiness polling, cancellation, and teardown — and differ only in argv, environment, and prompt installation. Bash receives a private marker through `PS1` plus `PROMPT_COMMAND`. Pwsh writes a prompt function, pins UTF-8 console encoding, and publishes startup only after the backend reports `stdin_read`; echoed setup text cannot publish the shell. A zero-scrollback `@xterm/headless` instance consumes raw PTY data and returns terminal-protocol replies through the same handle, while the line sanitizer remains the only output projection.
 
-Scrollback and unread send output retain independently owned strings with incremental byte and newline counts, so sanitized slices cannot retain discarded control sequences. Appending and evicting text takes amortized time proportional to incoming text; reads assemble the retained chunks. Retention preserves code-point boundaries and counts the empty line after a trailing newline. The [historical retention decision](../../../.agents/notes/archived/bug-fix/2026-09-11-incremental-terminal-retention.md) records the complexity and measurement rationale.
+Scrollback and unread send output share immutable text after the backend detaches filtered slices from discarded controls. Each buffer tracks its own bytes and newlines and evicts single-line ASCII runs in bulk. Reads assemble the retained chunks. Retention preserves code-point boundaries and counts the empty line after a trailing newline. The [historical retention decision](../../../.agents/notes/archived/bug-fix/2026-09-11-incremental-terminal-retention.md) records the complexity and measurement rationale.
+
+On overflow, the emulator queue can discard a complete block directly when its control sequences end within the block. A control spanning the cut requires checking the surrounding bytes. The npm package and Desktop include a Rust scanner for Windows x64. In a source checkout, `pnpm --filter @deepseek-ai/dsh-terminal-bash build:native` builds the scanner for the current platform. Each queue selects its scanner on the first eligible eviction. A missing or incompatible binary or a nonempty `FAST_ANYTHING_DISABLE` selects TypeScript.
 
 ### Source map
 
@@ -102,6 +104,7 @@ Scrollback and unread send output retain independently owned strings with increm
 | [`src/index.ts`](src/index.ts) | Backend registration, sandbox-mode fence, argv and environment assembly, startup sequence |
 | [`src/config.ts`](src/config.ts) | Dialect resolution, defaults, and validation of every timing field |
 | [`src/session.ts`](src/session.ts) | `LocalPtySession`: send lifecycle, readiness polling, scrollback, signals, close |
+| [`src/emulator-buffer.ts`](src/emulator-buffer.ts) | Bounded UTF-8 writes and control handling at the eviction point |
 | [`src/sanitize.ts`](src/sanitize.ts) | Streaming control-sequence sanitizer and line normalization |
 
 <a id="readiness-model"></a>

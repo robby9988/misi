@@ -1,13 +1,53 @@
-/** Context details stay inside the viewport with and without Chat's statistics contribution. */
+/** Context meter placement and request inspection after a recorded tool call. */
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { chromium, webkit } from 'playwright'
+import { chromium, webkit, type Page } from 'playwright'
 import { describe, expect, it } from 'vitest'
-import { fixtureUserPrompts, launchWebScaffold, selectedSessionFixture, watchConsole, webSnapshotMode } from './scaffold.ts'
+import { compareOrRefreshGolden, fixtureUserPrompts, launchWebScaffold, selectedSessionFixture, watchConsole, webSnapshotMode } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage } from './support.ts'
 
 const FIXTURE = fileURLToPath(new URL('../../../snapshots/web/fresh-round-trip/session.v3.jsonl', import.meta.url))
+const INPUT_EXPECTED = fileURLToPath(new URL('../../../snapshots/web/fresh-round-trip/request-inputs.expected.md', import.meta.url))
 const NO_CHAT = fileURLToPath(new URL('./fixtures/context-meter-no-chat.patch.yml', import.meta.url))
+
+async function inspectRequestInputs(page: Page): Promise<void> {
+  await page.getByRole('button', { name: /% of context used$/ }).click()
+  await page.getByRole('button', { name: 'Inspect context' }).click()
+  const inputs = page.getByRole('region', { name: 'Request inputs' })
+  const previous = inputs.getByRole('button', { name: 'Previous' })
+  const latest = inputs.getByRole('button', { name: 'Latest' })
+  const bash = inputs.getByText('Tool result · bash', { exact: true })
+  expect(await inputs.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  // Workspace paths and clock values affect the estimates.
+  const inventory = () => inputs.locator('summary').evaluateAll(rows => rows.map((row) => {
+    const [source, reason] = row.children
+    return `- ${source?.textContent} · ${reason?.textContent}`
+  }).join('\n'))
+  await inputs.getByText('Turn 1 · Step 2 · Attempt 1').waitFor()
+  const second = await inventory()
+  const declarations = inputs.locator('details').filter({ hasText: 'Declared tools' })
+  await declarations.locator('summary').click()
+  const schedule = declarations.getByRole('listitem').filter({ hasText: 'schedule_create' })
+  await schedule.getByText('Eager', { exact: true }).waitFor()
+  expect(await declarations.getByText('load_tools', { exact: true }).count()).toBe(0)
+  await declarations.getByText('0 tokens vs. previous request').waitFor()
+  const declaration = (await schedule.locator('span').allTextContents()).slice(0, 2).join(' · ')
+  expect(await declarations.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+  await declarations.locator('summary').click()
+  await bash.click()
+  await inputs.getByText('Source tool · Role tool').waitFor()
+  expect(await latest.isDisabled()).toBe(true)
+  await previous.click()
+  await inputs.getByText('Turn 1 · Step 1 · Attempt 1').waitFor()
+  expect(await previous.isDisabled()).toBe(true)
+  expect(await bash.count()).toBe(0)
+  const first = await inventory()
+  await latest.click()
+  await bash.waitFor()
+  expect(await inventory()).toBe(second)
+  await compareOrRefreshGolden(INPUT_EXPECTED,
+    `## Step 1\n\n${first}\n\n## Step 2\n\n${second}\n\n${declaration}`, webSnapshotMode())
+}
 
 describe.skipIf(webSnapshotMode() === 'record').each([
   { name: 'Chromium', engine: chromium },
@@ -102,6 +142,7 @@ describe.skipIf(webSnapshotMode() === 'record').each([
           await page.keyboard.press('Escape')
           await dialog.waitFor({ state: 'hidden' })
         }
+        if (withStats) await inspectRequestInputs(page)
         expect(tripwire.pageErrors).toEqual([])
         expect(tripwire.warnings).toEqual([])
       } finally {

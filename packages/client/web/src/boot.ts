@@ -115,6 +115,7 @@ export class AppWebEntry {
       const mounted = boot.ready.then(async () => {
         if (this.isStopped()) return
         performance.measure('dsh:client-required-ready', { start: started })
+        this.page.markReady()
         this.stopDragRecall = installWindowDragRecall({ document: this.container.ownerDocument })
         this.mountScope = ctx.plugin({ apply: (scope: Context) => mountClient(scope, this.container) })
         await this.mountScope.await()

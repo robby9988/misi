@@ -79,7 +79,10 @@ agent 可以在会话期间发现并加载 skill。对于注册了 `skill` 工�
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口：工具注册、目录与手势 pre-step 监听器、渲染与 digest |
+| [`src/index.ts`](src/index.ts) | 注册顺序、统一排除名单与持久化目录来源 |
+| [`src/input/catalog.ts`](src/input/catalog.ts) | 发布技能目录、比较当前可见条目、渲染更新 |
+| [`src/input/invocation.ts`](src/input/invocation.ts) | 将用户通过 `/name` 指定的技能正文追加在目录之后 |
+| [`src/output/skill.ts`](src/output/skill.ts) | 声明 `skill` 工具，在调用方作用域内加载并返回技能正文 |
 
 ### 目录生命周期
 

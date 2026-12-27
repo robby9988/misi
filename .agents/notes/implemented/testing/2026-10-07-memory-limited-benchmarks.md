@@ -10,7 +10,7 @@ Benchmarks run on hosted runners with 16 GB of memory and on developer machines 
 
 ## Decision
 
-[run-memory-pressure-bench.ts](../../../../scripts/run-memory-pressure-bench.ts) builds the benchmark artifacts unconfined, then reruns a fixed list of existing benchmark files inside a cgroup v2 whose `memory.max` is 4 or 8 GiB and whose `memory.swap.max` is zero. The files keep their own workloads and budgets; the scenario fails when a case misses its normal budget or the cgroup kills a process.
+On Linux, [run-memory-pressure-bench.ts](../../../../scripts/run-memory-pressure-bench.ts) builds the benchmark artifacts unconfined, then reruns a fixed list of existing benchmark files inside a cgroup v2 whose `memory.max` is 4 or 8 GiB and whose `memory.swap.max` is zero. The files keep their own workloads and budgets. The scenario fails when a case misses its normal budget or the cgroup kills a process.
 
 ### Cases
 
@@ -19,6 +19,14 @@ The list holds the files with the largest measured resident memory or the long-h
 ### Limit and endpoint
 
 The cgroup contains Vitest, every benchmark worker, the scaffold Host, and Chromium. Node 24 sizes its default heap from the cgroup limit, and page cache from Session logs is charged to the same limit, so eviction and rereads appear in the timings. On Linux hosts a `systemd-run --user --scope` provides a fresh cgroup. In a container that already enforces the limit, `--scoped` uses the container cgroup. Before running, the launcher requires `memory.max`, `memory.swap.max`, and `process.constrainedMemory()` to match the machine. After the run it reports the cgroup's `memory.peak` and `oom_kill`; both cover the cgroup's lifetime.
+
+### Windows x64 diagnostics
+
+With the CLI, libraries, Windows subprocess addon and benchmark workers built, run `pnpm run test:bench:memory 4g` or `pnpm run test:bench:memory 8g`. The [Windows checks](../../../../scripts/memory-pressure/windows-bench.ts) use fresh, private directories for a headless configuration dump, first Host history from 30,123 synthetic events, ten concurrent reads of one file and a 20 MiB stdout spill. Each check requires successful exit, verified output and a drained process tree. Timings are diagnostic. Browser and Linux budget checks run in the cgroup lane.
+
+The [Job supervisor](../../../../scripts/memory-pressure/windows-job.ts) assigns an idle relay to a fresh kill-on-close Job, checks the limits and releases the workload through IPC. The workload inherits one logical processor on each of two available cores and a shared 4 or 8 GiB commit limit. The relay starts plain Node with the low tier's Host old-space ceiling and `DSH_MEMORY_TIER=low` because Node can report the machine's full RAM in a Job. A rejected limit stops the run. On timeout or exit the supervisor terminates outstanding members and verifies zero active processes. Leftover members fail an otherwise successful check.
+
+`wallMs` spans workload process creation through exit. `peakJobMemoryBytes` reports the Windows Job commit high-water mark including the relay and descendants. A rejected allocation can raise this counter above the limit. Check allocation success separately. Worker RSS measures the worker's resident pages. Windows paging and the host file cache follow system policy. CPU affinity selects processors on the current host, whose clock speeds and physical memory still affect the results.
 
 ## Calibration evidence
 

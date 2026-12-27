@@ -33,7 +33,7 @@ Mount this package as a Loader entry beside the session and settings controllers
 |---|---|---|
 | `getOverview(request?, signal?)` | `global` | The usage and cost overview of one reporting window |
 | `getDaySessions(request, signal?)` | `global` | The sessions with a request on one UTC day |
-| `inspectContext(sessionId, options?, signal?)` | `session` | The current context composition of one session |
+| `inspectContext(sessionId, options?, signal?)` | `session` | Current composition and inputs to the latest settled request. Set `options.requestSeq` to a nonnegative settlement sequence to inspect another attempt. |
 | `getFleet(sessionId, signal?)` | `session` | The lineage tree around one session and its rollup |
 | `listPricingCatalog(options?)` | `global` | The effective pricing catalog under the live overrides |
 

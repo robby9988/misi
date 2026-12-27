@@ -100,7 +100,11 @@ The replacement sits inside the lock bracket, so a crash between `compaction/sta
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: abstract `CompactionEngine`, `CompactionTrigger`, `ManualCompactionError`, `ctx.compaction` merge |
+| [`src/index.ts`](src/index.ts) | `CompactionEngine` defines the service. `AutomaticCompactionEngine` connects backend pressure checks and retry limits to the shared listeners. |
+| [`src/automatic.ts`](src/automatic.ts) | Create a set of listeners for each backend instance |
+| [`src/route.ts`](src/route.ts) | Choose the route for pricing, model switches and summary requests |
+| [`src/input/pressure.ts`](src/input/pressure.ts) | Check the selected model before accepting step input |
+| [`src/output/overflow.ts`](src/output/overflow.ts) | Retry after history replacement and reset the retry count on a reply or idle transition |
 | [`src/types.ts`](src/types.ts) | `CompactionResult` and the declaration-merged `compaction/*` session events |
 | [`src/tool-pairing.ts`](src/tool-pairing.ts) | Per-session cut-balance cache behind the two boundary helpers |
 | [`src/checkpoint.ts`](src/checkpoint.ts) | Cordis-free checkpoint source constructor and predicate (`./checkpoint` leaf) |

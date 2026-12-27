@@ -24,6 +24,7 @@ import type {
 import SessionQueryEngine, {
   SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY,
   type SessionEventSurface,
+  type SessionEventWindow,
   type SessionQueryErrorCode,
 } from '@deepseek-ai/dsh-session-query'
 import type { SessionTitleProviderId } from '@deepseek-ai/dsh-session-title/types'
@@ -1044,7 +1045,16 @@ describe('session-query exact reads', () => {
       )
     }
 
-    const result = await ctx.sessionQuery.readEvent({ sessionId: session.id, seq: SessionSeq(2), before: 1, after: 1 })
+    let result: SessionEventWindow
+    const clone = vi.spyOn(globalThis, 'structuredClone')
+    try {
+      result = await ctx.sessionQuery.readEvent({ sessionId: session.id, seq: SessionSeq(2), before: 1, after: 1 })
+      const copies = clone.mock.calls.filter(([value]) => typeof value === 'object' && value !== null && 'seq' in value)
+      expect(copies).toHaveLength(3)
+    } finally {
+      clone.mockRestore()
+    }
+    expect(result.target).toBe(result.events[1])
     expect([result.startSeq, result.endSeq, result.target.seq]).toEqual([1, 3, 2])
     expect(result.session).toEqual(session.header)
     Object.assign(result.session, { createdAt: -1 })

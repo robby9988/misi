@@ -165,6 +165,33 @@ function failPositiveRead(stream: PassThrough, error: Error): void {
 }
 
 describe('asynchronous output lifecycle', () => {
+  it('retains independent stdout and stderr byte order through UTF-8 splits and exact spill caps', async () => {
+    const stdout = Buffer.from('ab中🚀cde')
+    const stderr = Buffer.from('x🌱yz文')
+    const spec = request({
+      stdio: {
+        stdin: 'ignore',
+        stdout: { maxBytes: 8, spill: { maxBytes: stdout.length } },
+        stderr: { maxBytes: 6, spill: { maxBytes: stderr.length } },
+      },
+    })
+    const value = bind(launchFixture(), spec, 2)
+    value.stdout.write(stdout.subarray(0, 4))
+    value.stderr.write(stderr.subarray(0, 2))
+    value.stdout.end(stdout.subarray(4))
+    value.stderr.end(stderr.subarray(2))
+    value.direct.resolve({ exitCode: 0, signal: null })
+    await value.handle.done
+    const collected = value.handle.collected
+    for (const [reader, expected, cap] of [[collected.stdout!, stdout, 8], [collected.stderr!, stderr, 6]] as const) {
+      const result = reader.readFrom(0)
+      expect(await readFile(result.spillPath!)).toEqual(expected)
+      expect(result).toMatchObject({ text: expected.subarray(-cap).toString(), nextOffset: expected.length, lossy: true })
+      expect(reader.readFrom(expected.length - cap)).toEqual({ ...result, lossy: false })
+      expect(reader.readFrom(0)).toEqual(result)
+    }
+  })
+
   it('keeps done pending until a complete spill has closed', async () => {
     const held = holdFileOperation('close')
     const value = bind()

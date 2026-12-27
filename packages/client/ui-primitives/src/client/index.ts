@@ -30,6 +30,8 @@ export type { TagTone } from './Tag.tsx'
 export { PathLabel } from './PathLabel.tsx'
 export { MarqueeText, useHoverMarquee } from './Marquee.tsx'
 export type { HoverMarquee, HoverMarqueeOptions, MarqueeTextProps } from './Marquee.tsx'
+export { TypesetTitle, extractTailAnchor, segmentTitle } from './TypesetTitle.tsx'
+export type { TitleToken } from './TypesetTitle.tsx'
 export { Switch } from './Switch.tsx'
 export { SegmentedControl } from './SegmentedControl.tsx'
 export type { SegmentedControlOption } from './SegmentedControl.tsx'
@@ -59,6 +61,11 @@ export type { ConnectionIndicatorState } from './ConnectionIndicator.tsx'
 export {
   MisiLogo,
   MISI_LOGO_VIEWBOX,
+  MISI_MS_MARK_M_PATH,
+  MISI_MS_MARK_S_PATH,
+  MISI_MS_MARK_PATH,
+  MISI_MS_MARK_SPARK,
+  MISI_MS_MARK_STROKE_WIDTH,
   MISI_LOGO_INK_PATHS,
   MISI_LOGO_BLUE_PATH,
   MISI_LOGO_RED_DOT,

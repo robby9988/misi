@@ -35,6 +35,8 @@ export const ja = {
   'expand': '展開',
   'back': '戻る',
   'brand.localBuild': 'Misi ローカルビルド',
+  'layout.leftSidebar': '左サイドバー',
+  'layout.rightSidebar': '右サイドバー',
   'workspace.defaultName': 'デフォルトワークスペース',
   'unknown': '不明',
   'none': 'なし',

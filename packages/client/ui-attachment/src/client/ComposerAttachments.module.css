@@ -128,6 +128,18 @@
   }
 }
 
+@media (pointer: coarse) {
+  .remove,
+  .edit {
+    width: 28px;
+    height: 28px;
+    right: 2px;
+  }
+
+  .remove { top: 2px; }
+  .edit { bottom: 2px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .remove,
   .edit {

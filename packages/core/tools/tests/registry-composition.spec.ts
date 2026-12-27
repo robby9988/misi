@@ -81,6 +81,52 @@ const misconfigured = (name: string): unknown => ({
 })
 
 describe('root registries', () => {
+  it('limits loads to scoped entries and freezes callability for the captured model step', async () => {
+    const ctx = await mount({ root: false })
+    const root = await ctx.plugin(NativeRoot, { onDemand: true })
+    const { agent, scope } = await agentScope(ctx, 'a')
+    const other = await agentScope(ctx, 'b')
+    expect(ctx.tools.get('load_tools', agent)).toBeUndefined()
+    expect(ctx.tools.getAll(agent)).toEqual([])
+    expect(ctx.tools.getDeclarations(agent)).toEqual([])
+    const optional = (name: string): ToolDefinition => ({
+      ...tool(name), loading: { mode: 'on-demand', summary: 'Optional lookup.' },
+    })
+    const remove = ctx.tools.register(optional('first'))
+    ctx.tools.register(optional('second'))
+    ctx.tools.register({ ...tool('read'), loading: { mode: 'eager' } })
+    const deny = scope.ctx.tools.restrict({ deny: ['second'] })
+    const step = ToolStep.capture(ctx.tools, agent)
+    expect(names(step.declarations)).toEqual(['read', 'load_tools'])
+    expect(names(ctx.tools.getAll(agent))).toEqual(['load_tools', 'first', 'read'])
+    expect(ctx.tools.get('load_tools', agent)?.description).not.toContain('second')
+    expect(text(await call(ctx, 'first', agent))).toBe('ran:first')
+    const load = (tools: string[]) => executeModelToolFixture(ctx, {
+      name: 'load_tools', arguments: { tools }, signal, callId: brandString<ToolCallId>('load'), agent,
+      toolStep: ToolStep.capture(ctx.tools, agent),
+    })
+    expect((await load([])).isError).toBe(true)
+    expect((await load(['first', 'second'])).isError).toBe(true)
+    expect(names(ctx.tools.getDeclarations(agent))).toEqual(['read', 'load_tools'])
+    deny()
+    expect(text(await load(['first', 'second', 'first']))).toBe('Loaded: first, second.')
+    expect(text(await load(['first']))).toBe('Already loaded.')
+    expect((await call(ctx, 'first', agent, step)).error?.info?.code).toBe('UNKNOWN_TOOL')
+    const next = ToolStep.capture(ctx.tools, agent)
+    expect(text(await call(ctx, 'first', agent, next))).toBe('ran:first')
+    expect(names(ctx.tools.getDeclarations(other.agent))).toEqual(['read', 'load_tools'])
+    remove()
+    ctx.tools.register(optional('first'))
+    expect(names(ctx.tools.getDeclarations(agent))).toEqual(['second', 'read', 'load_tools'])
+    expect((await call(ctx, 'first', agent, next)).error?.info?.code).toBe('UNKNOWN_TOOL')
+    other.scope.ctx.tools.restrict({ allow: ['first'] })
+    expect(names(ctx.tools.getDeclarations(other.agent))).toEqual(['first'])
+    await root.dispose()
+    expect(() => ctx.tools.getDeclarations(agent)).toThrow(ToolRegistryUnavailableError)
+    await ctx.plugin(NativeRoot)
+    expect(ctx.tools.get('load_tools', agent)).toBeUndefined()
+  })
+
   it('declares and runs the tools a native root\'s scope sees', async () => {
     const ctx = await mount()
     const { scope, agent } = await agentScope(ctx, 'a')

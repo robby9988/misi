@@ -499,6 +499,8 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
   }
   /** Requests deferred loading of the tool definition; see {@link @deepseek-ai/dsh-llm#ToolSchema.deferLoading}. */
   readonly deferLoading?: true
+  /** Host-only declaration policy for native roots that support on-demand tools. */
+  readonly loading?: ToolDefinition['loading']
   /** Optional positive cooperative timeout budget in milliseconds. */
   readonly timeoutMs?: number
   /** Existing prompt guidance; see {@link ToolDefinition.guidance}. */
@@ -627,6 +629,7 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
       } : {},
     },
     ...(options.deferLoading === true ? { deferLoading: options.deferLoading } : {}),
+    ...(options.loading === undefined ? {} : { loading: options.loading }),
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.guidance !== undefined ? { guidance: options.guidance } : {}),
     ...(options.accessMode !== undefined ? { accessMode: options.accessMode } : {}),

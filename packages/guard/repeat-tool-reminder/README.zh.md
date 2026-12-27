@@ -97,7 +97,9 @@ guard 建立在四项承诺之上：
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口：`Config` schema、快速失败校验、链监听器 |
+| [`src/index.ts`](src/index.ts) | 验证配置，收到用户输入时重置计数，将提醒加入 `additionalContexts` |
+| [`src/output/repeats.ts`](src/output/repeats.ts) | 比较完整参数，按 Agent 追踪重复的模型直接调用 |
+| [`src/input/reminder.ts`](src/input/reminder.ts) | 生成下一步提醒，限制其中显示的参数长度 |
 
 </details>
 

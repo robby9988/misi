@@ -62,6 +62,8 @@ const COALESCED_CHUNK_UNITS = 4096
 interface TextChunk {
   text: string
   start: number
+  /** Byte offsets equal string offsets and no line break can be lost. */
+  plain: boolean
   next: TextChunk | undefined
 }
 
@@ -89,9 +91,8 @@ class BoundedTextBuffer {
 
   append(text: string): void {
     if (text.length === 0) return
-    // Sanitized text can be a slice retaining discarded controls; copy UTF-16 without replacing lone surrogates.
-    text = Buffer.from(text, 'utf16le').toString('utf16le')
-    this.bytes += Buffer.byteLength(text)
+    const bytes = Buffer.byteLength(text)
+    this.bytes += bytes
     const tail = this.tail
     if (tail !== undefined) {
       const last = this.lastCodeUnit
@@ -99,19 +100,22 @@ class BoundedTextBuffer {
       // Concatenation can turn two three-byte lone surrogates into one four-byte code point.
       if (last >= 0xd800 && last <= 0xdbff && first >= 0xdc00 && first <= 0xdfff) this.bytes -= 2
     }
-    for (let index = text.indexOf('\n'); index !== -1; index = text.indexOf('\n', index + 1)) {
+    const newline = text.indexOf('\n')
+    const plain = bytes === text.length && newline === -1
+    for (let index = newline; index !== -1; index = text.indexOf('\n', index + 1)) {
       this.newlines += 1
     }
     this.lastCodeUnit = text.charCodeAt(text.length - 1)
     // The head never grows, so eviction never rescans a growing string.
     if (tail !== undefined && tail !== this.head && tail.text.length + text.length <= COALESCED_CHUNK_UNITS) {
       tail.text += text
+      tail.plain &&= plain
     } else {
       if (tail !== undefined && tail.text.length <= COALESCED_CHUNK_UNITS) {
         // Copy coalesced fragments into one string; large tails already own their storage.
         tail.text = Buffer.from(tail.text, 'utf16le').toString('utf16le')
       }
-      const chunk: TextChunk = { text, start: 0, next: undefined }
+      const chunk: TextChunk = { text, start: 0, plain, next: undefined }
       if (tail === undefined) this.head = chunk
       else tail.next = chunk
       this.tail = chunk
@@ -120,6 +124,15 @@ class BoundedTextBuffer {
     while (this.head !== undefined
       && (this.bytes > this.maxBytes || (this.maxLines !== undefined && this.newlines >= this.maxLines))) {
       const head = this.head
+      this.dropped = true
+      if (head.plain) {
+        const available = head.text.length - head.start
+        const count = this.maxLines !== undefined && this.newlines >= this.maxLines
+          ? available : Math.min(available, this.bytes - this.maxBytes)
+        this.bytes -= count
+        this.advance(count)
+        continue
+      }
       const first = head.text.charCodeAt(head.start)
       const second = head.start + 1 < head.text.length
         ? head.text.charCodeAt(head.start + 1)
@@ -129,7 +142,6 @@ class BoundedTextBuffer {
       this.bytes -= paired ? 4 : first < 0x80 ? 1 : first < 0x800 ? 2 : 3
       if (first === 10) this.newlines -= 1
       this.advance(paired ? 2 : 1)
-      this.dropped = true
     }
     const head = this.head
     if (head !== undefined && head.start >= head.text.length / 2) {
@@ -585,7 +597,7 @@ export class LocalPtySession implements TerminalBackendSession {
 
   private onData(data: string): void {
     const sanitized = this.sanitizer.push(data)
-    this.appendOutput(sanitized.text)
+    this.appendOutput(sanitized.text, data)
     if (sanitized.prompt) {
       // TODO(pty-delayed-signal-prompt): With a reproducer, define a marker-generation boundary
       // before attributing a signal-delayed prompt to a later send.
@@ -623,11 +635,13 @@ export class LocalPtySession implements TerminalBackendSession {
     void this.terminal.terminate().catch(() => {})
   }
 
-  private appendOutput(text: string): void {
+  private appendOutput(text: string, decoded?: string): void {
     if (text.length === 0) return
     this.lastOutputAt = Date.now()
-    this.scrollback.append(text)
-    this.active?.append(text)
+    // A filtered slice can pin the entire decoded chunk. Share one owned string across both windows.
+    const owned = text === decoded ? decoded : Buffer.from(text, 'utf16le').toString('utf16le')
+    this.scrollback.append(owned)
+    this.active?.append(owned)
   }
 
   private schedulePoll(operation: LocalSendOperation, delayMs = this.config.pollIntervalMs): void {

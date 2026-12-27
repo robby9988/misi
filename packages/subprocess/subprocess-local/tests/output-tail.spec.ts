@@ -132,6 +132,63 @@ describe('OutputTail', () => {
     expect(tail.readFrom(4)).toEqual({ text: 'efgh', nextOffset: 8, lossy: false })
   })
 
+  it('reuses a full owned allocation across one-byte evictions and reads across its wrap point', () => {
+    const cap = 64 * 1024
+    const head = Buffer.alloc(cap, 97)
+    const storage = head.buffer
+    const tail = new OutputTail(cap, true)
+    tail.pushOwned(head)
+    const snapshot = tail.snapshot()
+    const suffix = Buffer.from('中🚀'.repeat(300))
+    for (const byte of suffix) tail.pushOwned(Buffer.of(byte))
+    const retained = tail.buffers()
+    expect(retained).toHaveLength(2)
+    expect(retained.every(part => part.buffer === storage)).toBe(true)
+    expect(snapshot.bytes.equals(Buffer.alloc(cap, 97))).toBe(true)
+    expect(tail.readFrom(cap)).toEqual({ text: suffix.toString(), nextOffset: cap + suffix.length, lossy: false })
+    expect(tail.readFrom(0).text).toBe('a'.repeat(cap - suffix.length) + suffix.toString())
+  })
+
+  it('keeps logical byte order when an append spans owned chunks and the end of the window', () => {
+    const tail = new OutputTail(9, true)
+    const data = Buffer.from('abcde中🚀文字😀xyz')
+    let cursor = 0
+    for (const length of [5, 2, 2, 3, 5, 1, 4, data.length - 22]) {
+      const chunk = Buffer.from(data.subarray(cursor, cursor + length))
+      tail.push(chunk)
+      chunk.fill(0)
+      cursor += length
+      const start = Math.max(cursor - 9, 0)
+      expect(tail.snapshot()).toEqual({ bytes: data.subarray(start, cursor), totalBytes: cursor })
+      for (let pos = 0; pos <= cursor; pos++) {
+        const read = { text: data.toString('utf8', Math.max(pos, start), cursor), nextOffset: cursor, lossy: pos < start }
+        expect(tail.readFrom(pos)).toEqual(read)
+        expect(tail.readFrom(pos)).toEqual(read)
+      }
+    }
+  })
+
+  it('replaces fragmented storage when subsequent owned chunks evict whole buffers', () => {
+    const tail = new OutputTail(64, true)
+    for (let i = 0; i < 64; i++) tail.pushOwned(Buffer.of(i))
+    const next = Array.from({ length: 4 }, (_, i) => Buffer.alloc(16, 97 + i))
+    for (const part of next) tail.pushOwned(part)
+    const retained = tail.buffers()
+    expect(retained).toHaveLength(4)
+    for (let i = 0; i < next.length; i++) expect(retained[i]).toBe(next[i])
+  })
+
+  it('retains the packed prefix when the whole owned window fits one write', () => {
+    const tail = new OutputTail(8, true)
+    tail.push(Buffer.from('abc'))
+    tail.push(Buffer.from('defgh'))
+    const [prefix] = tail.spillPrefix(8)
+    expect(prefix?.toString()).toBe('abcdefgh')
+    expect(tail.buffers()[0]).toBe(prefix)
+    tail.push(Buffer.from('ij'))
+    expect(tail.readFrom(0)).toEqual({ text: 'cdefghij', nextOffset: 10, lossy: true })
+  })
+
   it('transfers small owned chunks but copies a partially discarded head', () => {
     const first = Buffer.allocUnsafeSlow(6)
     first.write('abcdef')

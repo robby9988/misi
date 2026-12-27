@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import { projectToolUpdates } from '@deepseek-ai/dsh-llm'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { resolveAdapterOptions } from '../../src/config.ts'
-import { serialize } from '../../src/serialize.ts'
+import { serialize } from '../../src/input/serialize.ts'
 
 export const name = 'messages-all-deferred-tools-snapshot'
 export const inject = ['tools', 'llm']

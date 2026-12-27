@@ -440,6 +440,59 @@ describe('NodePtcRuntime user-perspective worker pool', () => {
     expect(h.workers[2]!.terminate).toHaveBeenCalledTimes(2)
   })
 
+  it.each(['complete', 'fail', 'release', 'abort', 'dispose'])('joins idle eviction before reusing the same owner (%s)', async (action) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const h = await mountPool({ maxWorkers: 1, idleTimeoutMs: 50 })
+    const owner = {}
+    const run = (options: { signal?: AbortSignal } = {}) => h.runtime.run(h.runtime.resolve({
+      program: '1', bindings: [], stateOwner: owner, ...options,
+    }))
+    await run()
+    const worker = h.workers[0]!
+    const stopped = Promise.withResolvers<boolean>()
+    worker.waitForExit.mockReturnValueOnce(stopped.promise)
+    try {
+      await vi.advanceTimersByTimeAsync(50)
+      expect(worker.waitForExit).toHaveBeenCalledOnce()
+      const controller = new AbortController()
+      const result = Promise.allSettled([run({ signal: controller.signal })])
+      await vi.advanceTimersByTimeAsync(0)
+      await expect(run()).rejects.toMatchObject({ code: 'PTC_RUNTIME_CONFLICT' })
+      expect(h.spawn).toHaveBeenCalledOnce()
+      if (action === 'complete') {
+        stopped.resolve(true)
+        await expect(result).resolves.toMatchObject([{ status: 'fulfilled', value: { value: 1 } }])
+        expect(worker.waitForExit).toHaveBeenCalledOnce()
+        expect(h.spawn).toHaveBeenCalledTimes(2)
+        return
+      }
+      if (action === 'fail') {
+        stopped.reject(new Error('lost process observation'))
+        await expect(result).resolves.toMatchObject([{ status: 'rejected', reason: { code: 'PTC_RUNTIME_UNAVAILABLE' } }])
+        await expect(run()).rejects.toMatchObject({ code: 'PTC_RUNTIME_UNAVAILABLE' })
+        expect(worker.waitForExit).toHaveBeenCalledOnce()
+        await h.runtime.release(owner)
+        expect(worker.waitForExit).toHaveBeenCalledTimes(2)
+      } else {
+        let closing: Promise<void> | undefined
+        if (action === 'release') closing = h.runtime.release(owner)
+        else if (action === 'dispose') closing = h.fiber.dispose()
+        else controller.abort()
+        stopped.resolve(true)
+        await closing
+        await expect(result).resolves.toMatchObject([{ status: 'fulfilled', value: { error: { kind: 'abort' } } }])
+        expect(worker.waitForExit).toHaveBeenCalledOnce()
+      }
+      expect(h.spawn).toHaveBeenCalledOnce()
+      if (action === 'dispose') return
+      await expect(run()).resolves.toMatchObject({ value: 1 })
+      expect(h.spawn).toHaveBeenCalledTimes(2)
+    } finally {
+      stopped.resolve(true)
+    }
+  })
+
   it('logs a warning if idle eviction fails and removes a standby worker that fails during warmup', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     onTestFinished(() => { vi.useRealTimers() })

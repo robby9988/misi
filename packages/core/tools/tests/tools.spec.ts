@@ -1954,6 +1954,23 @@ describe('ToolRuntime', () => {
     expect(observed).toBe(1)
   })
 
+  it('freezes nested values when completion receives a shallow-frozen result from outside dispatch', async ({ onTestFinished }) => {
+    const ctx = await setup()
+    onTestFinished(() => ctx.fiber.dispose())
+    const pipeline = new ToolExecutionPipeline(ctx, { get: () => echoTool })
+    const prepared = await pipeline.prepare({
+      callId: brandString<ToolCallId>('external-result'), name: 'echo', arguments: { text: 'hi' }, signal: testToolSignal,
+    })
+    const value = Object.freeze({ nested: [{ text: 'hi' }] })
+    const result = await pipeline.complete(prepared.exec, {
+      kind: 'final-result', result: { isError: false, value, content: [{ type: 'text', text: 'hi' }] },
+    })
+    expect(result.value).toBe(value)
+    expect(Object.isFrozen(value.nested)).toBe(true)
+    expect(Object.isFrozen(value.nested[0])).toBe(true)
+    expect(Object.isFrozen(result.content[0])).toBe(true)
+  })
+
   it('reports cancellation before a registry refusal without entering policy', async ({ onTestFinished }) => {
     const ctx = await setup()
     onTestFinished(() => ctx.fiber.dispose())

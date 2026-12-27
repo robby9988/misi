@@ -78,7 +78,7 @@ describe('bootstrap failure rendering', () => {
     const failure = vi.fn()
     await entry.run(failure)
     expect(failure).toHaveBeenCalledWith(new Error('web boot: window.__ModuleLoader__ bootstrap facade is missing'))
-    expect(container.textContent).toContain('Loading plugins')
+    expect(container.textContent).toContain('Starting workbench')
     expect(container.textContent).not.toContain('Failed to load plugins')
     expect(container.querySelector('[data-dsh-boot-spinner]')).not.toBeNull()
     await entry.dispose()
@@ -213,6 +213,7 @@ describe('plugin activation', () => {
         target.load({ id: REQUIRED_ID, factory: () => ({ apply: () => {} }) })
         target.load({ id: RENDERER_ID, factory: () => ({ apply: (ctx: Context) => {
           ctx.reflect.provide('uiRenderer', { mount: (element: HTMLElement) => {
+            expect(element.querySelector('[data-boot-phase]')?.getAttribute('data-boot-phase')).toBe('ready')
             element.textContent = 'usable application'
             mounted.resolve(undefined)
             return unmount

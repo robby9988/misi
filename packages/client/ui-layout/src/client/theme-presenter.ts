@@ -8,8 +8,8 @@
  * (`--dsh-font-family-<role>`), `html[data-ds-theme-source]`
  * for native-chrome mirroring, and one presenter-owned
  * `meta[name="theme-color"]` for surrounding browser UI. Pure DOM writes, no
- * React involvement; the presenter only ever retracts what it wrote itself,
- * so foreign attributes, metadata, and inline styles survive.
+ * React involvement. The first live color replaces the shell's startup colors.
+ * Foreign attributes, metadata, and inline styles survive.
  */
 import type { FontRole, ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
 
@@ -126,7 +126,9 @@ export class ThemePresenter {
 
   private refreshThemeColor(): void {
     this.themeColorMeta.content = getComputedStyle(document.body).backgroundColor
-    if (!this.themeColorMeta.isConnected) document.head.append(this.themeColorMeta)
+    if (this.themeColorMeta.isConnected) return
+    document.head.append(this.themeColorMeta)
+    document.head.querySelectorAll('meta[name="theme-color"][data-dsh-startup]').forEach(node => { node.remove() })
   }
 
   /**

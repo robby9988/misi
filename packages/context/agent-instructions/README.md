@@ -93,7 +93,10 @@ The plugin is built on one principle: workspace instructions are durable convers
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: pre-step listener, `tools/result` touch tracking, inbox composition |
+| [`src/index.ts`](src/index.ts) | Connect committed file paths to inbox refreshes and cancel pending work on disposal |
+| [`src/input/compose.ts`](src/input/compose.ts) | Reconcile the baseline and file-specific changes into one instruction message |
+| [`src/input/inbox.ts`](src/input/inbox.ts) | Serialize refreshes per agent and settle pending instructions at `agent/pre-step` |
+| [`src/output/file-touches.ts`](src/output/file-touches.ts) | Collect successful `read`, `write` and `edit` paths until the parent call and open step finish |
 | [`src/config.ts`](src/config.ts) | `Config` schema, budget resolution, baseline identity |
 | [`src/files.ts`](src/files.ts) | Candidate discovery, project-root search, bounded streaming reads |
 | [`src/render.ts`](src/render.ts) | Instruction rendering, per-chain budget truncation, change records |
