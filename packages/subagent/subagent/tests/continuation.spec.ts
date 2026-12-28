@@ -779,7 +779,7 @@ describe('SubagentRuntime.startActivation', () => {
 
     await expect(ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' }))
       .rejects.toThrow(expect.objectContaining({
-        errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('start publication failed') })]),
+        errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('start publication failed') as unknown })]) as unknown,
       }))
 
     await vi.waitFor(() => {

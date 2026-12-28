@@ -124,7 +124,7 @@ it('validates hotwords and only merges workspace hotwords for host-local provide
 
   await api.transcribe({ audioBase64: recording(), providerId: cloudId, hotwords: ['Cordis'] }, new AbortController().signal)
   expect(cloudRecognize).toHaveBeenCalledWith(
-    expect.not.objectContaining({ hotwords: expect.anything() }),
+    expect.not.objectContaining({ hotwords: expect.anything() as unknown }) as unknown,
     expect.any(AbortSignal),
   )
 })

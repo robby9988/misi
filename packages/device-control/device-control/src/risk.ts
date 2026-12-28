@@ -270,7 +270,7 @@ export function describeAction(
     case 'key_combo':
       return { en: `Press ${action.keys.join('+')}`, zh: `按下 ${action.keys.join('+')}` }
     case 'type_text': {
-      const length = [...action.text].length
+      const length = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(action.text)].length
       return { en: `Type ${length} characters with the keyboard`, zh: `使用键盘输入 ${length} 个字符` }
     }
     case 'touch_tap':

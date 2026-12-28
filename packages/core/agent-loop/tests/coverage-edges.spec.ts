@@ -130,10 +130,10 @@ describe('opt-in tool prefetch', () => {
         ...defineContentToolFixture({ name: 'reader', description: 'Read a value.', parameters: {}, execute: async () => [] }),
         accessMode: 'read',
         async prefetch(_args, signal) {
-          await new Promise<void>(resolve => signal.addEventListener('abort', () => {
+          await new Promise<void>((resolve) => { signal.addEventListener('abort', () => {
             trace.push('cancel')
             resolve()
-          }, { once: true }))
+          }, { once: true }) })
         },
       })
       ctx.on('agent/request-error', async () => {

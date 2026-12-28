@@ -141,7 +141,7 @@ export async function readArchive(url: string, bytes: Uint8Array, limits: Archiv
     parser.on('error', (error) => {
       /* v8 ignore next -- stream abort resolves via refusal check below */
       if (aborted) resolve()
-      else reject(error)
+      else reject(error instanceof Error ? error : new Error(String(error)))
     })
     parser.on('end', () => {
       resolve()
@@ -161,10 +161,14 @@ export async function readArchive(url: string, bytes: Uint8Array, limits: Archiv
   source.pipe(gunzip)
   try {
     await Promise.race([parsed, broken])
-    if (!aborted) await Promise.all(kept)
+    if (!streamsAborted(aborted)) await Promise.all(kept)
   } catch (error) {
     throw invalid(`the archive could not be read: ${messageOf(error)}`, error)
   }
   if (refusal !== undefined) throw invalid(refusal)
   return files
+}
+
+function streamsAborted(aborted: boolean): boolean {
+  return aborted
 }

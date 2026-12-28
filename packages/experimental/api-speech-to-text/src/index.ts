@@ -128,7 +128,7 @@ export default class SpeechController extends TypertRemoteService {
   }
 
   private workspacePaths(): string[] {
-    const registry = this.ctx.get('workspaceRegistry' as never) as { list?: () => readonly { readonly path: string }[] } | undefined
+    const registry = this.ctx.get('workspaceRegistry') as { list?: () => readonly { readonly path: string }[] } | undefined
     const items = registry?.list?.()
     return items ? items.map(item => item.path) : []
   }

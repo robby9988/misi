@@ -111,7 +111,7 @@ describe('skillUsageProjectionDefinition', () => {
       { seq: SessionSeq(0), time: 10, type: 'turn/start', data: { turn: 1 } },
       userMessageEvent(1, 11, { kind: 'user' }),
       userMessageEvent(2, 12, { kind: 'skill-invocation', name: 'Bad_Name', form: 'instructions' }),
-      userMessageEvent(3, 13, JSON.parse('{"kind":"skill-invocation","name":123,"form":"instructions"}')),
+      userMessageEvent(3, 13, { kind: 'skill-invocation', name: 123, form: 'instructions' } as unknown as SessionEventMap['user/message']['source']),
       toolCallEvent(4, 14, 'bash', '{"name":"alpha"}'),
       toolCallEvent(5, 15, 'skill', '{not-json'),
       toolCallEvent(6, 16, 'skill', 'null'),

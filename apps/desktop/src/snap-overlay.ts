@@ -64,6 +64,10 @@ export class DesktopSnapOverlayController {
   private starting = false
   private disposed = false
 
+  private isDisposed(): boolean {
+    return this.disposed
+  }
+
   /** @param options - Preload path and main-process lifecycle/result callbacks. */
   constructor(private readonly options: DesktopSnapOverlayControllerOptions) {
     ipcMain.handle(DESKTOP_SNAP_IPC.init, (event) => {
@@ -99,7 +103,7 @@ export class DesktopSnapOverlayController {
           height: Math.max(1, Math.round(height * scaleFactor)),
         },
       })
-      if (this.disposed) return false
+      if (this.isDisposed()) return false
       const matched = sources.find(source => source.display_id === String(display.id)) ?? sources[0]
       if (matched === undefined) return false
 
@@ -161,7 +165,7 @@ export class DesktopSnapOverlayController {
       })
       this.window = created
       await created.loadURL(SNAP_PAGE)
-      if (this.disposed) {
+      if (this.isDisposed()) {
         if (!created.isDestroyed()) created.destroy()
         return false
       }

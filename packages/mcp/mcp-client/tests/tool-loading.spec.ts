@@ -109,12 +109,15 @@ it('reuses a short-lived metadata snapshot on reconnect and refreshes it on list
   const ctx = await host()
   const server = await onDemand(ctx)
   const cachedTools = [{ name: 'cached', description: 'Cached definition.', inputSchema: object }]
-  const metadataCache = {
+  const metadataCacheGet = vi.fn(() => cachedTools)
+  const metadataCacheSet = vi.fn()
+  const metadataCacheClear = vi.fn()
+  const metadataCache: McpToolMetadataCache = {
     revision: 0,
-    get: vi.fn(() => cachedTools),
-    set: vi.fn(),
-    clear: vi.fn(),
-  } satisfies McpToolMetadataCache
+    get: metadataCacheGet,
+    set: metadataCacheSet,
+    clear: metadataCacheClear,
+  }
   const options: ToolBridgeOptions = {
     serverName: 'srv',
     toolCallTimeoutMs: 60_000,
@@ -129,16 +132,16 @@ it('reuses a short-lived metadata snapshot on reconnect and refreshes it on list
   expect(ctx.tools.get('mcp__srv__cached')).toBeDefined()
   const cached = ctx.tools.inspectRegistrations().find(row => row.name === 'mcp__srv__cached')!
   expect(ctx.tools.get('mcp__srv__unexpected-network-tool')).toBeUndefined()
-  expect(metadataCache.set).not.toHaveBeenCalled()
+  expect(metadataCacheSet).not.toHaveBeenCalled()
 
   const refreshedTools = [{ name: 'fresh', description: 'Fresh definition.', inputSchema: object }]
   const changedClient = createMockClient(refreshedTools)
   disposers = await syncTools(changedClient as never, server.owner, { ...options, refreshMetadata: true }, disposers)
 
   expect(changedClient.listTools).toHaveBeenCalledOnce()
-  expect(metadataCache.get).toHaveBeenCalledOnce()
-  expect(metadataCache.clear).toHaveBeenCalledOnce()
-  expect(metadataCache.set).toHaveBeenCalledWith(refreshedTools, 0)
+  expect(metadataCacheGet).toHaveBeenCalledOnce()
+  expect(metadataCacheClear).toHaveBeenCalledOnce()
+  expect(metadataCacheSet).toHaveBeenCalledWith(refreshedTools, 0)
   expect(ctx.tools.get('mcp__srv__cached')).toBeUndefined()
   expect(cached.registration.state).toBe('disposed')
   expect(ctx.tools.get('mcp__srv__fresh')).toBeDefined()

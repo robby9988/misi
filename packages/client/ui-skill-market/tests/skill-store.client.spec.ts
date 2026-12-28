@@ -475,8 +475,8 @@ describe('SkillMarketController', () => {
     })
     let resolveExtPolicy!: (v: { ok: true; value: ExternalSkillEntry }) => void
     let resolveExtAudit!: (v: { ok: true; value: InstalledSkillAuditResult }) => void
-    extMgr.setExternalPolicy.mockImplementationOnce(() => new Promise((r) => { resolveExtPolicy = r }))
-    extMgr.auditExternal.mockImplementationOnce(() => new Promise((r) => { resolveExtAudit = r }))
+    extMgr.setExternalPolicy.mockReturnValueOnce(new Promise((r) => { resolveExtPolicy = r }))
+    extMgr.auditExternal.mockReturnValueOnce(new Promise((r) => { resolveExtAudit = r }))
     extFace.toggleExternalPolicy(EXTERNAL_PATHFINDER, { enabled: true })
     extFace.auditExternalSkill(otherExternal)
     extCtrl.dispose()
@@ -543,7 +543,7 @@ describe('SkillMarketController', () => {
 
     // In-flight saveSources blocks duplicate removeSource.
     let resolveSave!: (value: { ok: true; value: undefined }) => void
-    skillMarket.setSources.mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve }))
+    skillMarket.setSources.mockReturnValueOnce(new Promise((resolve) => { resolveSave = resolve }))
     face.removeSource('repo')
     face.removeSource('repo')
     await vi.waitFor(() => { expect(skillMarket.setSources).toHaveBeenCalledTimes(7) })
@@ -613,7 +613,7 @@ describe('SkillMarketController', () => {
       face.openInspect('skills-sh', ENTRY_ALPHA)
       await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().inspection?.status).toBe('ready') })
       controller.store.set({ ...controller.store.getSnapshot(), listing: null })
-      skillMarket.installSkill.mockImplementationOnce(() => new Promise((resolve) => { resolveInstall = resolve }))
+      skillMarket.installSkill.mockReturnValueOnce(new Promise((resolve) => { resolveInstall = resolve }))
       face.installInspected(false)
       face.closeInspect()
       resolveInstall({ ok: true, value: { entry: INSTALLED_ALPHA, audit: CLEAN_AUDIT, lock: INSTALLED_ALPHA.lock! } })
@@ -623,7 +623,7 @@ describe('SkillMarketController', () => {
       face.openInstalledDetail(INSTALLED_ALPHA)
       await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().installedDetail?.fileLoading).toBe(false) })
 
-      skillManager.previewFile.mockImplementationOnce(() => new Promise((resolve) => { resolvePreview = resolve }))
+      skillManager.previewFile.mockReturnValueOnce(new Promise((resolve) => { resolvePreview = resolve }))
       face.previewInstalledFile('notes.md')
       face.closeInstalledDetail()
       resolvePreview({ ok: true, value: { path: 'notes.md', size: 1, binary: false, truncated: false, content: 'x' } })
@@ -631,7 +631,7 @@ describe('SkillMarketController', () => {
 
       face.openInstalledDetail(INSTALLED_ALPHA)
       await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().installedDetail?.fileLoading).toBe(false) })
-      skillManager.auditInstalled.mockImplementationOnce(() => new Promise((resolve) => { resolveAudit = resolve }))
+      skillManager.auditInstalled.mockReturnValueOnce(new Promise((resolve) => { resolveAudit = resolve }))
       face.auditInstalledSkill()
       face.closeInstalledDetail()
       resolveAudit({ ok: true, value: { name: 'alpha', scope: 'user', report: CLEAN_AUDIT, lockedHash: CLEAN_AUDIT.digest, tampered: false } })
@@ -639,7 +639,7 @@ describe('SkillMarketController', () => {
 
       face.openInstalledDetail(INSTALLED_ALPHA)
       await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().installedDetail?.fileLoading).toBe(false) })
-      skillManager.rollback.mockImplementationOnce(() => new Promise((resolve) => { resolveRollback = resolve }))
+      skillManager.rollback.mockReturnValueOnce(new Promise((resolve) => { resolveRollback = resolve }))
       face.rollbackInstalledSkill('snap-1')
       face.closeInstalledDetail()
       resolveRollback({ ok: true, value: { entry: INSTALLED_ALPHA, restored: INSTALLED_ALPHA.snapshots[0]! } })
@@ -647,7 +647,7 @@ describe('SkillMarketController', () => {
 
       face.openInstalledDetail(INSTALLED_ALPHA)
       await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().installedDetail?.fileLoading).toBe(false) })
-      skillManager.rollback.mockImplementationOnce(() => new Promise((resolve) => { resolveRollbackFail = resolve }))
+      skillManager.rollback.mockReturnValueOnce(new Promise((resolve) => { resolveRollbackFail = resolve }))
       face.rollbackInstalledSkill('snap-1')
       face.closeInstalledDetail()
       resolveRollbackFail(fail('skill-manager/snapshot-not-found', 'gone'))
@@ -655,7 +655,7 @@ describe('SkillMarketController', () => {
 
       face.openInstalledDetail(INSTALLED_ALPHA)
       await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().installedDetail?.fileLoading).toBe(false) })
-      skillManager.uninstall.mockImplementationOnce(() => new Promise((resolve) => { resolveUninstallFail = resolve }))
+      skillManager.uninstall.mockReturnValueOnce(new Promise((resolve) => { resolveUninstallFail = resolve }))
       face.confirmUninstall()
       face.closeInstalledDetail()
       resolveUninstallFail(fail('skill-manager/operation-failed', 'busy'))
@@ -677,7 +677,7 @@ describe('SkillMarketController', () => {
           const { controller, face, skillMarket } = createHarness()
           face.ensure()
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().listing?.status).toBe('ready') })
-          skillMarket.search.mockImplementationOnce(() => new Promise((r) => { res = r }))
+          skillMarket.search.mockReturnValueOnce(new Promise((r) => { res = r }))
           face.search('late')
           controller.dispose()
           res({ ok: true, value: { sourceId: 'skills-sh', entries: [], total: 0, nextOffset: null, installedScopes: {}, warnings: [] } })
@@ -688,7 +688,7 @@ describe('SkillMarketController', () => {
           const { controller, face, skillMarket } = createHarness()
           face.ensure()
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().listing?.status).toBe('ready') })
-          skillMarket.search.mockImplementationOnce(() => new Promise((r) => { res = r }))
+          skillMarket.search.mockReturnValueOnce(new Promise((r) => { res = r }))
           face.loadMore()
           controller.dispose()
           res({ ok: true, value: { sourceId: 'skills-sh', entries: [], total: 2, nextOffset: null, installedScopes: {}, warnings: [] } })
@@ -699,7 +699,7 @@ describe('SkillMarketController', () => {
           const { controller, face, skillMarket } = createHarness()
           face.ensure()
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().status).toBe('ready') })
-          skillMarket.inspect.mockImplementationOnce(() => new Promise((r) => { res = r }))
+          skillMarket.inspect.mockReturnValueOnce(new Promise((r) => { res = r }))
           face.openInspect('skills-sh', ENTRY_ALPHA)
           controller.dispose()
           res({ ok: true, value: makeInspection() })
@@ -712,7 +712,7 @@ describe('SkillMarketController', () => {
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().status).toBe('ready') })
           face.openInspect('skills-sh', ENTRY_ALPHA)
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().inspection?.status).toBe('ready') })
-          skillMarket.installSkill.mockImplementationOnce(() => new Promise((r) => { res = r }))
+          skillMarket.installSkill.mockReturnValueOnce(new Promise((r) => { res = r }))
           face.installInspected(false)
           controller.dispose()
           res({ ok: true, value: { entry: INSTALLED_ALPHA, audit: CLEAN_AUDIT, lock: INSTALLED_ALPHA.lock! } })
@@ -723,7 +723,7 @@ describe('SkillMarketController', () => {
           const { controller, face, skillManager } = createHarness()
           face.ensure()
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().installed).toHaveLength(2) })
-          skillManager.previewFile.mockImplementationOnce(() => new Promise((r) => { res = r }))
+          skillManager.previewFile.mockReturnValueOnce(new Promise((r) => { res = r }))
           face.openInstalledDetail(INSTALLED_ALPHA)
           controller.dispose()
           res({ ok: true, value: { path: 'SKILL.md', size: 1, binary: false, truncated: false, content: 'x' } })
@@ -736,7 +736,7 @@ describe('SkillMarketController', () => {
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().installed).toHaveLength(2) })
           face.openInstalledDetail(INSTALLED_ALPHA)
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().installedDetail?.fileLoading).toBe(false) })
-          skillManager.auditInstalled.mockImplementationOnce(() => new Promise((r) => { res = r }))
+          skillManager.auditInstalled.mockReturnValueOnce(new Promise((r) => { res = r }))
           face.auditInstalledSkill()
           controller.dispose()
           res({ ok: true, value: { name: 'alpha', scope: 'user', report: CLEAN_AUDIT, lockedHash: CLEAN_AUDIT.digest, tampered: false } })
@@ -749,7 +749,7 @@ describe('SkillMarketController', () => {
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().installed).toHaveLength(2) })
           face.openInstalledDetail(INSTALLED_ALPHA)
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().installedDetail?.fileLoading).toBe(false) })
-          skillManager.rollback.mockImplementationOnce(() => new Promise((r) => { res = r }))
+          skillManager.rollback.mockReturnValueOnce(new Promise((r) => { res = r }))
           face.rollbackInstalledSkill('snap-1')
           controller.dispose()
           res({ ok: true, value: { entry: INSTALLED_ALPHA, restored: INSTALLED_ALPHA.snapshots[0]! } })
@@ -762,7 +762,7 @@ describe('SkillMarketController', () => {
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().installed).toHaveLength(2) })
           face.openInstalledDetail(INSTALLED_ALPHA)
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().installedDetail?.fileLoading).toBe(false) })
-          skillManager.uninstall.mockImplementationOnce(() => new Promise((r) => { res = r }))
+          skillManager.uninstall.mockReturnValueOnce(new Promise((r) => { res = r }))
           face.confirmUninstall()
           controller.dispose()
           res({ ok: true, value: { removed: true } })
@@ -773,7 +773,7 @@ describe('SkillMarketController', () => {
           const { controller, face, skillMarket } = createHarness()
           face.ensure()
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().status).toBe('ready') })
-          skillMarket.setSources.mockImplementationOnce(() => new Promise((r) => { res = r }))
+          skillMarket.setSources.mockReturnValueOnce(new Promise((r) => { res = r }))
           face.removeSource('repo')
           controller.dispose()
           res({ ok: true, value: undefined })
@@ -784,7 +784,7 @@ describe('SkillMarketController', () => {
           const { controller, face, skillMarket } = createHarness()
           face.ensure()
           await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().status).toBe('ready') })
-          skillMarket.listSources.mockImplementationOnce(() => new Promise((r) => { resList = r }))
+          skillMarket.listSources.mockReturnValueOnce(new Promise((r) => { resList = r }))
           face.removeSource('repo')
           await vi.waitFor(() => { expect(skillMarket.listSources).toHaveBeenCalledTimes(2) })
           controller.dispose()
@@ -804,7 +804,7 @@ describe('SkillMarketController', () => {
     await vi.waitFor(() => { expect(face.hooks.skillMarket.getSnapshot().status).toBe('ready') })
 
     // Close inspection before inspect resolves -> late response ignored.
-    skillMarket.inspect.mockImplementationOnce(() => new Promise((resolve) => { resolveInspect = resolve }))
+    skillMarket.inspect.mockReturnValueOnce(new Promise((resolve) => { resolveInspect = resolve }))
     face.openInspect('skills-sh', ENTRY_ALPHA)
     face.closeInspect()
     resolveInspect({ ok: true, value: makeInspection() })
@@ -812,7 +812,7 @@ describe('SkillMarketController', () => {
     expect(face.hooks.skillMarket.getSnapshot().inspection).toBeNull()
 
     // Concurrent policy toggle for the same skill is ignored while first is in flight.
-    skillManager.setPolicy.mockImplementationOnce(() => new Promise((resolve) => { resolvePolicy = resolve }))
+    skillManager.setPolicy.mockReturnValueOnce(new Promise((resolve) => { resolvePolicy = resolve }))
     face.toggleInstalledPolicy(INSTALLED_ALPHA, { enabled: false })
     face.toggleInstalledPolicy(INSTALLED_ALPHA, { enabled: true })
     expect(skillManager.setPolicy).toHaveBeenCalledTimes(1)
@@ -883,7 +883,7 @@ describe('SkillMarketController', () => {
 
     // Concurrent duplicate recommendation id is ignored, and disposal suppresses late settlement.
     let resolveExt!: (v: { ok: true; value: ExternalSkillEntry }) => void
-    skillManager.setExternalPolicy.mockImplementationOnce(() => new Promise((r) => { resolveExt = r }))
+    skillManager.setExternalPolicy.mockReturnValueOnce(new Promise((r) => { resolveExt = r }))
     const extRec: SkillGovernanceRecommendation = {
       id: 'rec-inflight', kind: 'demote-stale', skillName: 'pathfinder', targetKind: 'external', suggestedAction: 'demote-to-manual',
     }

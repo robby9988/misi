@@ -263,11 +263,11 @@ it('rejects non-regular files and symlinks pointing to non-regular files', async
   vi.mocked(fsp.lstat).mockImplementation(async (target) => {
     const stats = await actualFsp.lstat(target)
     if (String(target).endsWith('fifo')) {
-      return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, {
+      return Object.assign(Object.create(Object.getPrototypeOf(stats) as object), stats, {
         isSymbolicLink: () => false,
         isDirectory: () => false,
         isFile: () => false,
-      })
+      }) as typeof stats
     }
     return stats
   })
@@ -280,10 +280,10 @@ it('rejects non-regular files and symlinks pointing to non-regular files', async
   vi.mocked(fsp.stat).mockImplementation(async (target) => {
     const stats = await actualFsp.stat(target)
     if (String(target).endsWith('target-fifo')) {
-      return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, {
+      return Object.assign(Object.create(Object.getPrototypeOf(stats) as object), stats, {
         isDirectory: () => false,
         isFile: () => false,
-      })
+      }) as typeof stats
     }
     return stats
   })

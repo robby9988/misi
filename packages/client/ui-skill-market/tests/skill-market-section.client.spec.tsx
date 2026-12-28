@@ -3,13 +3,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type {
   ExternalSkillEntry, InstalledSkillEntry, SkillCatalogBudget, SkillGovernanceRecommendation,
-  SkillGovernanceReport, SkillMarketEntry, SkillMarketInspection, SkillMarketSourceSummary,
+  SkillGovernanceReport, SkillMarketEntry, SkillMarketInspection, SkillMarketSourceSummary, SkillScope,
 } from '@deepseek-ai/dsh-api-remotes/client'
 import { useSyncExternalStore } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { en, type SkillMarketLocaleKey } from '../src/client/locales.ts'
 import { SkillMarketSection, type SkillMarketSectionProps } from '../src/client/SkillMarketSection.tsx'
-import type { SkillMarketFace, SkillMarketState } from '../src/client/skill-store.ts'
+import type { SkillDetailTab, SkillMarketFace, SkillMarketMode, SkillMarketState } from '../src/client/skill-store.ts'
 
 type SkillAuditReport = SkillMarketInspection['audit']
 
@@ -191,22 +191,22 @@ function renderSection(initial: SkillMarketState) {
   const actions: Omit<SkillMarketFace, 'hooks'> = {
     ensure: vi.fn(),
     reload: vi.fn(),
-    setMode: vi.fn((mode) => { store.set({ ...store.getSnapshot(), mode }) }),
+    setMode: vi.fn((mode: SkillMarketMode) => { store.set({ ...store.getSnapshot(), mode }) }),
     selectSource: vi.fn(),
     search: vi.fn(),
     refreshSearch: vi.fn(),
     loadMore: vi.fn(),
     openInspect: vi.fn(),
     closeInspect: vi.fn(),
-    setDetailTab: vi.fn((activeTab) => {
+    setDetailTab: vi.fn((activeTab: SkillDetailTab) => {
       const current = store.getSnapshot().inspection
       if (current !== null) store.set({ ...store.getSnapshot(), inspection: { ...current, activeTab } })
     }),
-    selectInspectFile: vi.fn((selectedFile) => {
+    selectInspectFile: vi.fn((selectedFile: string) => {
       const current = store.getSnapshot().inspection
       if (current !== null) store.set({ ...store.getSnapshot(), inspection: { ...current, selectedFile, activeTab: 'files' } })
     }),
-    setInspectScope: vi.fn((scope) => {
+    setInspectScope: vi.fn((scope: SkillScope) => {
       const current = store.getSnapshot().inspection
       if (current !== null) store.set({ ...store.getSnapshot(), inspection: { ...current, scope } })
     }),
@@ -240,7 +240,7 @@ function renderSection(initial: SkillMarketState) {
     closePage: vi.fn(),
     t: translate as SkillMarketSectionProps['t'],
     useSkillMarket: <T,>(selector: (snapshot: SkillMarketState) => T): T =>
-      useSyncExternalStore(store.subscribe, () => selector(store.getSnapshot())),
+      useSyncExternalStore(store.subscribe.bind(store), () => selector(store.getSnapshot())),
     ...actions,
   } as SkillMarketSectionProps
   const view = render(<SkillMarketSection {...props} />)
@@ -361,7 +361,7 @@ describe('SkillMarketSection', () => {
       },
     }))
     expect(screen.getByText(en.installBlockedTitle)).toBeTruthy()
-    expect((screen.getByRole('button', { name: en.installBlocked }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: en.installBlocked }).disabled).toBe(true)
 
     // Clean audit with unchanged diff + no-diff + loading/error inspection states.
     setState(baseState({

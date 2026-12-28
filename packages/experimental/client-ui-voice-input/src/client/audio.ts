@@ -103,6 +103,8 @@ export class Recording {
   private context: AudioContext | undefined
   private source: MediaStreamAudioSourceNode | undefined
   private analyser: AnalyserNode | undefined
+  // ScriptProcessor remains the PCM tap; AudioWorklet needs a separately loaded module.
+  // oxlint-disable-next-line typescript/no-deprecated -- ScriptProcessor is the supported PCM capture path here.
   private processor: ScriptProcessorNode | undefined
   private muteGain: GainNode | undefined
   private samples = new Float32Array(256)
@@ -166,12 +168,16 @@ export class Recording {
   }
 
   private attachPcmTap(context: AudioContext, source: MediaStreamAudioSourceNode): void {
+    // oxlint-disable-next-line typescript/no-deprecated -- feature-detect the ScriptProcessor PCM tap.
     if (typeof context.createScriptProcessor !== 'function' || typeof context.createGain !== 'function') return
+    // oxlint-disable-next-line typescript/no-deprecated -- create the ScriptProcessor PCM tap.
     const processor = context.createScriptProcessor(4096, 1, 1)
     const muteGain = context.createGain()
     muteGain.gain.value = 0
+    // oxlint-disable-next-line typescript/no-deprecated -- ScriptProcessor delivers PCM through onaudioprocess.
     processor.onaudioprocess = (event: AudioProcessingEvent) => {
       if (this.lifetime.signal.aborted) return
+      // oxlint-disable-next-line typescript/no-deprecated -- read PCM from the ScriptProcessor event.
       const input = event.inputBuffer.getChannelData(0)
       if (input.length === 0) return
       const resampled = resampleMono(input, context.sampleRate, TARGET_SAMPLE_RATE)
@@ -288,6 +294,7 @@ export class Recording {
     this.source?.disconnect()
     this.source = undefined
     if (this.processor) {
+      // oxlint-disable-next-line typescript/no-deprecated -- clear the ScriptProcessor handler before disconnect.
       this.processor.onaudioprocess = null
       this.processor.disconnect()
       this.processor = undefined

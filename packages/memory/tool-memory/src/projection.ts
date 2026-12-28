@@ -84,7 +84,7 @@ export const memoryBaselineProjectionDefinition: ProjectionDefinition<
         turnsCompleted: state.turnsCompleted + 1,
       }
     }
-    if (event.type === 'assistant/message' && event.data.message.source.kind === 'model') {
+    if (event.type === 'assistant/message') {
       return {
         ...state,
         answeredRoute: {

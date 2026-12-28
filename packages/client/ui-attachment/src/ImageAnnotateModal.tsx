@@ -183,7 +183,7 @@ export function ImageAnnotateModal({
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>): void => {
     if (crop === null) return
     const point = pointerToImage(event, crop)
-    event.currentTarget.setPointerCapture?.(event.pointerId)
+    event.currentTarget.setPointerCapture(event.pointerId)
     dragOrigin.current = point
     if (tool === 'crop') {
       setPendingCrop({ x: point.x, y: point.y, width: 0, height: 0 })

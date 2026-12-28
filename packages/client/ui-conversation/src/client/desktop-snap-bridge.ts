@@ -62,7 +62,7 @@ export interface DesktopSnapBridgeDeps {
   /** Optional fallback notice surface when no Session is active. */
   onNoSession?(text: string): void
   /** Optional override for reading the Desktop bridge (defaults to `window.dshDesktop?.multimodal`). */
-  readBridge?(): DesktopMultimodalBridge | undefined
+  readBridge?: () => DesktopMultimodalBridge | undefined
 }
 
 /** Read the Desktop multimodal bridge from `globalThis`, when present. */

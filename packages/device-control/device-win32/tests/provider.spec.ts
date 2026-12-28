@@ -512,7 +512,7 @@ describe('Win32DeviceProvider', () => {
       }, { once: true })
     }))
     fakes.disposes.set('uia', async () => { throw new Error('uia stuck') })
-    fakes.disposes.set('capture', async () => Promise.reject('cap stuck'))
+    fakes.disposes.set('capture', async () => { const pending = Promise.withResolvers<never>(); pending.reject('cap stuck'); return pending.promise })
 
     const provider = new Win32DeviceProvider({
       config: resolveDeviceWin32Config({ capture: { enabled: true }, input: { allowTier3SendInput: true } }),

@@ -72,7 +72,7 @@ const DEFAULT_POLL_INTERVAL_MS = 25
 
 const voiceCapsuleStateSchema = z.object({
   phase: z.enum(['idle', 'requesting', 'recording', 'transcribing', 'feedback']),
-  level: z.number().finite().min(0).max(1),
+  level: z.number().min(0).max(1),
   partialText: z.string().max(16_384),
   message: z.string().max(2_048).optional(),
   theme: z.enum(['light', 'dark']),
@@ -84,7 +84,7 @@ const snapTranscriptSchema = z.object({
   partialText: z.string().max(16_384),
   finalText: z.string().max(16_384).optional(),
   recording: z.boolean(),
-  level: z.number().finite().min(0).max(1),
+  level: z.number().min(0).max(1),
 })
 
 const voiceConsumerActiveSchema = z.boolean()
@@ -116,6 +116,10 @@ export class DesktopMultimodalController {
   private pollTimer: ReturnType<typeof setInterval> | undefined
   private suspended = false
   private disposed = false
+
+  private isDisposed(): boolean {
+    return this.disposed
+  }
   private activeInit: Promise<void> | undefined
   private pttSync: Promise<void> = Promise.resolve()
   private serializeUpdate: Promise<DesktopMultimodalStatus> = Promise.resolve({
@@ -144,9 +148,9 @@ export class DesktopMultimodalController {
     if (this.disposed) return
     if (this.activeInit === undefined) {
       const next = this.serializeUpdate.then(async () => {
-        if (this.disposed) return this.getStatus()
+        if (this.isDisposed()) return this.getStatus()
         this.preferences = await readMultimodalPreferences(this.options.userData, this.platform)
-        if (this.disposed) return this.getStatus()
+        if (this.isDisposed()) return this.getStatus()
         this.applyGlobalShortcuts()
         await this.enqueuePttSync()
         return this.getStatus()
@@ -195,10 +199,10 @@ export class DesktopMultimodalController {
    */
   updatePreferences(patch: unknown): Promise<DesktopMultimodalStatus> {
     const next = this.serializeUpdate.then(async () => {
-      if (this.disposed) return this.getStatus()
+      if (this.isDisposed()) return this.getStatus()
       const merged = mergeMultimodalPreferences(this.preferences, patch)
       await writeMultimodalPreferences(this.options.userData, merged)
-      if (this.disposed) return this.getStatus()
+      if (this.isDisposed()) return this.getStatus()
       this.preferences = merged
       this.applyGlobalShortcuts()
       await this.enqueuePttSync()
@@ -456,7 +460,7 @@ export class DesktopMultimodalController {
     this.pollTimer = setInterval(() => {
       this.pollPttOnce()
     }, this.pollIntervalMs)
-    this.pollTimer.unref?.()
+    this.pollTimer.unref()
   }
 
   private pollPttOnce(): void {

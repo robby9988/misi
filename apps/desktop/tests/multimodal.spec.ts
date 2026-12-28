@@ -256,21 +256,26 @@ describe('DesktopMultimodalController', () => {
     }
     const powerMonitor = new EventEmitter()
     const mainWindow = options.mainWindow ?? makeFakeMainWindow()
+    const voiceCapsuleUpdate = vi.fn()
+    const voiceCapsuleDispose = vi.fn()
     const voiceCapsule: VoiceCapsuleSink = {
-      update: vi.fn(),
+      update: voiceCapsuleUpdate,
       syncMainWindowVisibility: vi.fn(),
-      dispose: vi.fn(),
+      dispose: voiceCapsuleDispose,
     }
+    const snapOverlayStart = vi.fn(async () => true)
+    const snapOverlaySendTranscript = vi.fn()
+    const snapOverlayDispose = vi.fn()
     const snapOverlay: SnapOverlaySink = {
-      start: vi.fn(async () => true),
-      sendTranscript: vi.fn(),
-      dispose: vi.fn(),
+      start: snapOverlayStart,
+      sendTranscript: snapOverlaySendTranscript,
+      dispose: snapOverlayDispose,
     }
     const assertProductSender = vi.fn((event: IpcMainInvokeEvent) => {
       if (event.sender !== (mainWindow.webContents as never) || event.senderFrame !== mainWindow.webContents.mainFrame) {
         throw new Error('rejected unowned renderer')
       }
-      return mainWindow as never as BrowserWindow
+      return mainWindow as unknown as BrowserWindow
     })
     const loadPttAdapter = vi.fn(async () => {
       if (options.pttAdapter === undefined) throw new Error('unexpected PTT adapter load')
@@ -282,7 +287,7 @@ describe('DesktopMultimodalController', () => {
       platform: options.platform ?? 'win32',
       globalShortcut,
       powerMonitor: powerMonitor as never,
-      getMainWindow: () => mainWindow as never as BrowserWindow,
+      getMainWindow: () => mainWindow as unknown as BrowserWindow,
       assertProductSender,
       getTheme: () => 'dark',
       getLocale: () => 'zh-CN',
@@ -293,8 +298,20 @@ describe('DesktopMultimodalController', () => {
     })
 
     return {
-      controller, registered, globalShortcut, powerMonitor, mainWindow, voiceCapsule, snapOverlay,
-      assertProductSender, loadPttAdapter,
+      controller,
+      registered,
+      globalShortcut,
+      powerMonitor,
+      mainWindow,
+      voiceCapsule,
+      snapOverlay,
+      assertProductSender,
+      loadPttAdapter,
+      voiceCapsuleUpdate,
+      voiceCapsuleDispose,
+      snapOverlayStart,
+      snapOverlaySendTranscript,
+      snapOverlayDispose,
     }
   }
 
@@ -325,8 +342,8 @@ describe('DesktopMultimodalController', () => {
     expect(f.globalShortcut.unregister).toHaveBeenCalledWith('Alt+Shift+A')
 
     f.controller.dispose()
-    expect(f.voiceCapsule.dispose).toHaveBeenCalledOnce()
-    expect(f.snapOverlay.dispose).toHaveBeenCalledOnce()
+    expect(f.voiceCapsuleDispose).toHaveBeenCalledOnce()
+    expect(f.snapOverlayDispose).toHaveBeenCalledOnce()
   })
 
   it('polls Win32 PTT hook events, emits voice commands, and handles suspend/resume', async () => {
@@ -336,20 +353,23 @@ describe('DesktopMultimodalController', () => {
       { kind: 'up', key: 'right_alt', timestampMs: 410, durationMs: 400 },
       { kind: 'cancelled', key: 'right_alt', timestampMs: 500, reason: 'combo' },
     ]
+    const adapterStart = vi.fn()
+    const adapterStop = vi.fn()
+    const adapterPoll = vi.fn(() => {
+      const out = pending
+      pending = []
+      return out
+    })
     const adapter: Win32PttAdapter = {
       isSupported: vi.fn(() => true),
-      start: vi.fn(),
-      poll: vi.fn(() => {
-        const out = pending
-        pending = []
-        return out
-      }),
-      stop: vi.fn(),
+      start: adapterStart,
+      poll: adapterPoll,
+      stop: adapterStop,
     }
     const f = setupController({ userData: dir, platform: 'win32', pttAdapter: adapter })
     await f.controller.initialize()
     expect(f.controller.getStatus().win32Ptt).toBe('inactive')
-    expect(adapter.start).not.toHaveBeenCalled()
+    expect(adapterStart).not.toHaveBeenCalled()
     expect(f.loadPttAdapter).not.toHaveBeenCalled()
 
     const owned = { sender: f.mainWindow.webContents, senderFrame: f.mainWindow.webContents.mainFrame } as never
@@ -357,7 +377,7 @@ describe('DesktopMultimodalController', () => {
     await vi.waitFor(() => {
       expect(f.controller.getStatus().win32Ptt).toBe('active')
     })
-    expect(adapter.start).toHaveBeenCalledWith({ key: 'right_alt' })
+    expect(adapterStart).toHaveBeenCalledWith({ key: 'right_alt' })
 
     await vi.waitFor(() => {
       expect(f.mainWindow.sent).toHaveLength(3)
@@ -370,7 +390,7 @@ describe('DesktopMultimodalController', () => {
     ])
 
     f.powerMonitor.emit('suspend')
-    expect(adapter.stop).toHaveBeenCalled()
+    expect(adapterStop).toHaveBeenCalled()
     expect(f.controller.getStatus().win32Ptt).toBe('disabled')
 
     f.powerMonitor.emit('resume')
@@ -379,7 +399,7 @@ describe('DesktopMultimodalController', () => {
     })
 
     // Poll error degrades cleanly to unavailable instead of throwing unhandled.
-    vi.mocked(adapter.poll).mockImplementation(() => { throw new Error('native crash') })
+    adapterPoll.mockImplementation(() => { throw new Error('native crash') })
     await vi.waitFor(() => {
       expect(f.controller.getStatus().win32Ptt).toBe('unavailable')
     })
@@ -493,7 +513,7 @@ describe('DesktopMultimodalController', () => {
     } as never
     expect(getStatus(ownedInvokeEvent)).toEqual(f.controller.getStatus())
     expect(await startSnap(ownedInvokeEvent)).toBe(true)
-    expect(f.snapOverlay.start).toHaveBeenCalledWith({ theme: 'dark', locale: 'zh-CN' })
+    expect(f.snapOverlayStart).toHaveBeenCalledWith({ theme: 'dark', locale: 'zh-CN' })
 
     const validCapsule: DesktopVoiceCapsuleState = {
       phase: 'recording',
@@ -504,24 +524,24 @@ describe('DesktopMultimodalController', () => {
       target: 'composer',
     }
     emitOn(DESKTOP_IPC.multimodalUpdateVoiceCapsule, foreignEvent as never, validCapsule)
-    expect(f.voiceCapsule.update).not.toHaveBeenCalled()
+    expect(f.voiceCapsuleUpdate).not.toHaveBeenCalled()
 
     emitOn(DESKTOP_IPC.multimodalUpdateVoiceCapsule, ownedInvokeEvent as never, validCapsule)
-    expect(f.voiceCapsule.update).toHaveBeenCalledWith(validCapsule)
+    expect(f.voiceCapsuleUpdate).toHaveBeenCalledWith(validCapsule)
 
     emitOn(DESKTOP_IPC.multimodalSnapTranscript, foreignEvent as never, {
       partialText: 'spoof',
       recording: true,
       level: 0.4,
     })
-    expect(f.snapOverlay.sendTranscript).not.toHaveBeenCalled()
+    expect(f.snapOverlaySendTranscript).not.toHaveBeenCalled()
 
     emitOn(DESKTOP_IPC.multimodalSnapTranscript, ownedInvokeEvent as never, {
       partialText: '测试',
       recording: true,
       level: 0.4,
     })
-    expect(f.snapOverlay.sendTranscript).toHaveBeenCalledWith({
+    expect(f.snapOverlaySendTranscript).toHaveBeenCalledWith({
       partialText: '测试',
       recording: true,
       level: 0.4,

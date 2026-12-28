@@ -23,7 +23,7 @@ export class ToolMetadataCache implements McpToolMetadataCache {
   set(tools: readonly Tool[], revision: number): void {
     if (revision !== this.invalidations || this.ttlMs === 0) return
     let serialized: string | undefined
-    try { serialized = JSON.stringify(tools) }
+    try { serialized = serializeTools(tools) }
     catch (_error) {
       // An uncacheable list remains usable by its live generation.
       this.snapshot = undefined
@@ -37,4 +37,9 @@ export class ToolMetadataCache implements McpToolMetadataCache {
     this.invalidations++
     this.snapshot = undefined
   }
+}
+
+/** JSON.stringify can return undefined for non-serializable values. */
+function serializeTools(tools: readonly Tool[]): string | undefined {
+  return JSON.stringify(tools)
 }

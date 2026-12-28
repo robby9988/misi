@@ -105,7 +105,7 @@ export const typeText = () => ({ completed: true });
     child.stdin.write(JSON.stringify({ id: 't3', operation: 'type_text', args: { windowHandle: '1', processId: 2, text: 'hi' } }) + '\n')
     child.stdin.write(JSON.stringify({ id: 'int', operation: 'interrupt_input', args: {} }) + '\n')
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Timed out waiting for worker replies')), 10_000)
+      const timer = setTimeout(() => { reject(new Error('Timed out waiting for worker replies')) }, 10_000)
       const check = () => {
         if (replies.length >= 2) {
           clearTimeout(timer)
@@ -117,7 +117,7 @@ export const typeText = () => ({ completed: true });
       check()
     })
     child.stdin.end()
-    await new Promise<void>(resolve => child.once('exit', () => resolve()))
+    await new Promise<void>(resolve => child.once('exit', () => { resolve() }))
     expect(replies.find(r => r.id === 'int')).toEqual({ id: 'int', ok: true, value: { interrupted: true } })
     expect(replies.find(r => r.id === 't3')).toEqual({ id: 't3', ok: true, value: { completed: true } })
   })

@@ -94,7 +94,7 @@ describe('Windows registry process lifetime', () => {
     subprocess.waitForExit = () => Promise.reject(new Error('range inspection failed'))
     await expect(new McpWindowsRegistry(subprocess, options).discover(new AbortController().signal)).rejects.toMatchObject({
       code: 'MCP_WINDOWS_REGISTRY_CLEANUP',
-      cause: expect.any(AggregateError),
+      cause: expect.any(AggregateError) as unknown,
     })
   })
 })
