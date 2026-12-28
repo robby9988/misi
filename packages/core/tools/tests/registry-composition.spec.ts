@@ -240,7 +240,7 @@ describe('root registries', () => {
     })
     const root = new NativeToolRegistry()
     expect(() => ctx.tools.setRoot(root)).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') as unknown })]) as unknown,
     }))
     expect(() => ctx.tools.getAll()).toThrow(ToolRegistryUnavailableError)
     expect(names(root.getAll())).toEqual([])
@@ -250,14 +250,14 @@ describe('root registries', () => {
     const preset = await presetScope(ctx)
     threw = false
     expect(() => preset.scope.ctx.tools.setRoot(new NativeToolRegistry())).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') as unknown })]) as unknown,
     }))
     expect(names(ctx.tools.getAll(preset.key))).toEqual(['a'])
     const unset = preset.scope.ctx.tools.setRoot(new NativeToolRegistry())
     unset()
     threw = false
     expect(() => preset.scope.ctx.tools.setRoot(new NativeToolRegistry())).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') as unknown })]) as unknown,
     }))
     expect(() => ctx.tools.getAll(preset.key)).toThrow(ToolRegistryUnavailableError)
   })
@@ -283,7 +283,7 @@ describe('root registries', () => {
       return () => { inclusions--; remove() }
     }
     expect(() => preset.scope.ctx.tools.setRoot(failing)).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') as unknown })]) as unknown,
     }))
     // Every observer sees the failed selection before the restoring notification, because
     // listener errors are isolated and the remaining listeners still run.

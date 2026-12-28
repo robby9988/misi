@@ -42,18 +42,22 @@ function createFakeShell(initial: Partial<DesktopSnapShell['snapshot']> = {}) {
     attachmentIds: initial.attachmentIds ?? [],
   }
   const insertText = vi.fn(() => true)
+  const notify = vi.fn()
+  const focus = vi.fn()
+  const submit = vi.fn()
+  const setDraft = vi.fn((text: string) => { snapshot.draft = text })
   const shell: DesktopSnapShell = {
     snapshot,
     actions: {
       captureInsertion: vi.fn(() => ({ start: 0, end: 0, draftRev: 0 })),
       insertText,
     },
-    setDraft: vi.fn((text: string) => { snapshot.draft = text }),
-    notify: vi.fn(),
-    focus: vi.fn(),
-    submit: vi.fn(),
+    setDraft,
+    notify,
+    focus,
+    submit,
   }
-  return { shell, snapshot, insertText }
+  return { shell, snapshot, insertText, notify, focus, submit, setDraft }
 }
 
 describe('installDesktopSnapBridge', () => {
@@ -73,7 +77,7 @@ describe('installDesktopSnapBridge', () => {
 
   it('handles missing session, rejected intake, note insertion, fallback append, and focus', () => {
     const fake = createFakeBridge()
-    const { shell, snapshot, insertText } = createFakeShell({ draft: 'hello' })
+    const { shell, snapshot, insertText, notify, focus, submit, setDraft } = createFakeShell({ draft: 'hello' })
     const onNoSession = vi.fn()
     const state: { active: SessionId | undefined } = { active: undefined }
     const addFiles = vi.fn((_id: SessionId, _files: readonly File[]) => null as string | null)
@@ -100,33 +104,33 @@ describe('installDesktopSnapBridge', () => {
     state.active = SID
     addFiles.mockReturnValueOnce('blocked')
     fake.emitSnap({ pngBytes: Uint8Array.of(1), fileName: 'snap.png', note: 'note', submit: true })
-    expect(shell.notify).toHaveBeenCalledWith('error', 'blocked')
-    expect(shell.submit).not.toHaveBeenCalled()
+    expect(notify).toHaveBeenCalledWith('error', 'blocked')
+    expect(submit).not.toHaveBeenCalled()
 
     // Normal note insertion without submit.
     fake.emitSnap({ pngBytes: Uint8Array.of(1, 2, 3), fileName: 'snap.png', note: 'look here', submit: false })
     expect(insertText).toHaveBeenCalledWith('look here', { start: 0, end: 0, draftRev: 0 })
-    expect(shell.focus).toHaveBeenCalled()
+    expect(focus).toHaveBeenCalled()
 
     // Fallback append when insertText fails (non-empty draft).
     insertText.mockReturnValueOnce(false)
     snapshot.attachmentIds = []
     fake.emitSnap({ pngBytes: Uint8Array.of(4), fileName: 'snap2.png', note: 'extra', submit: false })
-    expect(shell.setDraft).toHaveBeenCalledWith('hello\nextra')
+    expect(setDraft).toHaveBeenCalledWith('hello\nextra')
 
     // Fallback replace when draft is empty.
     insertText.mockReturnValueOnce(false)
     snapshot.draft = ''
     snapshot.attachmentIds = []
     fake.emitSnap({ pngBytes: Uint8Array.of(5), fileName: 'snap3.png', note: 'fresh', submit: false })
-    expect(shell.setDraft).toHaveBeenLastCalledWith('fresh')
+    expect(setDraft).toHaveBeenLastCalledWith('fresh')
 
     // Fallback does not overwrite draft while phase is busy.
     insertText.mockReturnValueOnce(false)
     snapshot.phase = 'sending'
     snapshot.attachmentIds = []
     fake.emitSnap({ pngBytes: Uint8Array.of(6), fileName: 'snap4.png', note: 'ignored', submit: false })
-    expect(shell.setDraft).toHaveBeenLastCalledWith('fresh')
+    expect(setDraft).toHaveBeenLastCalledWith('fresh')
 
     dispose()
     expect(fake.disposeSnap).toHaveBeenCalledOnce()
@@ -135,7 +139,7 @@ describe('installDesktopSnapBridge', () => {
 
   it('waits for pending upload before submitting and handles inline, ready, error, removed, and disposed states', () => {
     const fake = createFakeBridge()
-    const { shell, snapshot } = createFakeShell()
+    const { shell, snapshot, notify, submit } = createFakeShell()
     const fileUploads = createSnapshotStore<DraftFileUploads>({})
     let hasSession = true
     const dispose = installDesktopSnapBridge({
@@ -155,39 +159,39 @@ describe('installDesktopSnapBridge', () => {
 
     // Inline image (no upload entry) submits immediately.
     fake.emitSnap({ pngBytes: Uint8Array.of(1), fileName: 'a.png', note: '', submit: true })
-    expect(shell.submit).toHaveBeenCalledTimes(1)
+    expect(submit).toHaveBeenCalledTimes(1)
 
     // Already error does not submit and notifies.
     snapshot.attachmentIds = []
     fileUploads.set({ [DRAFT_ID]: { status: 'error', message: 'boom' } })
     fake.emitSnap({ pngBytes: Uint8Array.of(1), fileName: 'b.png', note: '', submit: true })
-    expect(shell.submit).toHaveBeenCalledTimes(1)
-    expect(shell.notify).toHaveBeenCalledWith('error', en['snap.uploadFailed'])
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledWith('error', en['snap.uploadFailed'])
 
     // Uploading -> ready submits once settled.
     snapshot.attachmentIds = []
     fileUploads.set({ [DRAFT_ID]: { status: 'uploading', loaded: 0 } })
     fake.emitSnap({ pngBytes: Uint8Array.of(1), fileName: 'c.png', note: '', submit: true })
-    expect(shell.submit).toHaveBeenCalledTimes(1)
+    expect(submit).toHaveBeenCalledTimes(1)
     fileUploads.set({ [DRAFT_ID]: { status: 'uploading', loaded: 5, total: 10 } })
-    expect(shell.submit).toHaveBeenCalledTimes(1)
+    expect(submit).toHaveBeenCalledTimes(1)
     fileUploads.set({ [DRAFT_ID]: { status: 'ready', receiptId: 'r1' as never } })
-    expect(shell.submit).toHaveBeenCalledTimes(2)
+    expect(submit).toHaveBeenCalledTimes(2)
 
     // Uploading -> error notifies instead of submitting.
     snapshot.attachmentIds = []
     fileUploads.set({ [DRAFT_ID]: { status: 'uploading', loaded: 0 } })
     fake.emitSnap({ pngBytes: Uint8Array.of(1), fileName: 'd.png', note: '', submit: true })
     fileUploads.set({ [DRAFT_ID]: { status: 'error', message: 'fail' } })
-    expect(shell.submit).toHaveBeenCalledTimes(2)
-    expect(shell.notify).toHaveBeenCalledTimes(2)
+    expect(submit).toHaveBeenCalledTimes(2)
+    expect(notify).toHaveBeenCalledTimes(2)
 
     // Uploading -> removed cancels silently.
     snapshot.attachmentIds = []
     fileUploads.set({ [DRAFT_ID]: { status: 'uploading', loaded: 0 } })
     fake.emitSnap({ pngBytes: Uint8Array.of(1), fileName: 'e.png', note: '', submit: true })
     fileUploads.set({})
-    expect(shell.submit).toHaveBeenCalledTimes(2)
+    expect(submit).toHaveBeenCalledTimes(2)
 
     // Uploading -> session lost cancels silently.
     snapshot.attachmentIds = []
@@ -195,7 +199,7 @@ describe('installDesktopSnapBridge', () => {
     fake.emitSnap({ pngBytes: Uint8Array.of(1), fileName: 'f.png', note: '', submit: true })
     hasSession = false
     fileUploads.set({ [DRAFT_ID]: { status: 'ready', receiptId: 'r2' as never } })
-    expect(shell.submit).toHaveBeenCalledTimes(2)
+    expect(submit).toHaveBeenCalledTimes(2)
 
     // Pending submit is cancelled cleanly on dispose.
     hasSession = true
@@ -204,12 +208,12 @@ describe('installDesktopSnapBridge', () => {
     fake.emitSnap({ pngBytes: Uint8Array.of(1), fileName: 'g.png', note: '', submit: true })
     dispose()
     fileUploads.set({ [DRAFT_ID]: { status: 'ready', receiptId: 'r3' as never } })
-    expect(shell.submit).toHaveBeenCalledTimes(2)
+    expect(submit).toHaveBeenCalledTimes(2)
   })
 
   it('opens Plugins and hints when a voice toggle arrives without an activity entry', () => {
     const fake = createFakeBridge()
-    const { shell } = createFakeShell()
+    const { shell, notify } = createFakeShell()
     const openPlugins = vi.fn()
     let activity = false
     let active: SessionId | undefined = SID
@@ -235,12 +239,12 @@ describe('installDesktopSnapBridge', () => {
     activity = false
     fake.emitVoice({ kind: 'toggle' })
     expect(openPlugins).toHaveBeenCalledTimes(1)
-    expect(shell.notify).toHaveBeenCalledWith('info', en['voice.enableHint'])
+    expect(notify).toHaveBeenCalledWith('info', en['voice.enableHint'])
 
     active = undefined
     fake.emitVoice({ kind: 'toggle' })
     expect(openPlugins).toHaveBeenCalledTimes(2)
-    expect(shell.notify).toHaveBeenCalledTimes(1)
+    expect(notify).toHaveBeenCalledTimes(1)
 
     dispose()
   })

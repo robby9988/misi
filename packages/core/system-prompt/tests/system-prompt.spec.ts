@@ -416,7 +416,7 @@ describe('SystemPrompt', () => {
     })
 
     expect(() => ctx.systemPrompt.section({ name: 'p', order: 0, text: 'persona' })).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') as unknown })]) as unknown,
     }))
     expect(contributed(await ctx.systemPrompt.assemble())).toHaveLength(0) // nothing leaked
 
@@ -437,7 +437,7 @@ describe('SystemPrompt', () => {
     })
 
     expect(() => ctx.systemPrompt.tools(() => ({ schemas: [{ name: 't', description: '', parameters: {} }] }))).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') as unknown })]) as unknown,
     }))
     expect((await ctx.systemPrompt.assemble()).tools).toHaveLength(0) // nothing leaked
 
@@ -476,7 +476,7 @@ describe('SystemPrompt', () => {
     })
 
     expect(() => ctx.systemPrompt.variable('v', () => 'x')).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') as unknown })]) as unknown,
     }))
     expect((await ctx.systemPrompt.assemble()).variables).toEqual({}) // nothing leaked
 

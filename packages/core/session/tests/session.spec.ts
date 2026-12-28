@@ -1617,7 +1617,7 @@ describe('SessionStore', () => {
     expect(() => session.append('turn/start', {
       turn: 1,
     })).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('reject first candidate') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('reject first candidate') as unknown })]) as unknown,
     }))
     expect(session.snapshotEvents()).toEqual([])
     expect(observed).toEqual([])
@@ -1661,7 +1661,7 @@ describe('SessionStore', () => {
       surfaceOp: { op: 'replace', startSeq: SessionSeq(2), endSeq: SessionSeq(2) },
       sourceEventSeqs: [SessionSeq(2)],
     })).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('reject surface candidate') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('reject surface candidate') as unknown })]) as unknown,
     }))
     expect(session.snapshotEvents()).toHaveLength(3)
     expect(surface.nodes).toEqual([2])
@@ -1688,7 +1688,7 @@ describe('SessionStore', () => {
     expect(() => session.append('turn/start', {
       turn: 1,
     })).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('dispatch instrumentation rejected the carrier') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('dispatch instrumentation rejected the carrier') as unknown })]) as unknown,
     }))
     expect(session.snapshotEvents()).toEqual([])
     expect(observed).toEqual([])

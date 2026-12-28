@@ -203,7 +203,7 @@ describe('multiple Session appends', () => {
       ['turn/start', { turn: 1 }],
       ['user/message', message('candidate'), { surfaceOp: 'append' }],
     ])).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('veto final event') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('veto final event') as unknown })]) as unknown,
     }))
     expect(session.seq).toBe(0)
     expect(session.surface.nodes).toEqual([])

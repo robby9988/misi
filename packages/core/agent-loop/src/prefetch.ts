@@ -8,7 +8,7 @@ export class AttemptPrefetcher implements AsyncDisposable {
   private readonly controller = new AbortController()
   private readonly seen = new Set<ToolCallId>()
   private readonly pending = new Set<Promise<void>>()
-  private readonly onParentAbort = (): void => this.dispose()
+  private readonly onParentAbort = (): void => { this.dispose() }
 
   constructor(private readonly parent: AbortSignal) {
     if (parent.aborted) this.dispose()

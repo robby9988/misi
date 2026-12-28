@@ -334,7 +334,7 @@ describe('registration', () => {
       expect(subprocess.spawns).toEqual([])
       expect(result.results[0]?.result).toMatchObject({
         value: { root: '.', paths: ['indexed.ts'], indexed: true },
-        content: [{ type: 'text', text: expect.stringContaining('File index results') }],
+        content: [{ type: 'text', text: expect.stringContaining('File index results') as string }],
       })
     } finally {
       indexedSearch.mockRestore()
@@ -346,7 +346,7 @@ describe('registration', () => {
     const { ctx, subprocess } = await setup()
     try {
       const glob = ctx.tools.get('glob')
-      expect(glob?.prefetch).toBeTypeOf('function')
+      expect(typeof Reflect.get(glob ?? {}, 'prefetch')).toBe('function')
       await glob?.prefetch?.({ pattern: '*.ts' }, testToolSignal)
       expect(subprocess.spawns).toEqual([])
     } finally {

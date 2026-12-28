@@ -114,7 +114,7 @@ export function parseExtractedCandidates(rawText: string): MemoryExtractedCandid
       summary,
       content,
       confidence,
-      ...(verifiedPaths === undefined ? {} : { verifiedPaths: verifiedPaths as string[] }),
+      ...(verifiedPaths === undefined ? {} : { verifiedPaths }),
     })
   }
   return candidates

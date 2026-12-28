@@ -854,7 +854,7 @@ it('logs a warning if restoring skills-lock.json fails during rollback after a c
   Reflect.set(manager, 'writeLock', async (...args: unknown[]) => {
     calls += 1
     if (calls >= 2) throw new Error('restore boom')
-    return await origWriteLock.apply(manager, args)
+    await origWriteLock.apply(manager, args)
   })
   await writeFile(join(stateDir, 'state.json'), '{broken', 'utf8')
   await expect(manager.installSkill(installRequest('demo', { files: variant('demo', 'second') }))).rejects.toThrow()

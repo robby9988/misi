@@ -256,7 +256,7 @@ export class RecallableCompactionEngine extends CompactionEngine {
         result = await this.compactIfNeeded(agent, 'context-overflow', signal)
       } catch (recoveryError: unknown) {
         const message = recoveryError instanceof Error ? recoveryError.message : String(recoveryError)
-        if (!signal.aborted && agent.session.surface.replaceGeneration > generation) {
+        if (!isAborted(signal) && agent.session.surface.replaceGeneration > generation) {
           ctx.logger.warn(
             `context-overflow compaction failed after durable surface progress: ${message}; `
             + 'retrying from the replacement surface',
@@ -265,13 +265,13 @@ export class RecallableCompactionEngine extends CompactionEngine {
           return { kind: 'retry' }
         }
         ctx.logger.warn(
-          `context-overflow compaction failed: ${message}; ${signal.aborted
+          `context-overflow compaction failed: ${message}; ${isAborted(signal)
             ? 'cancellation prevents retry'
             : 'preserving the original request error'}`,
         )
         return next()
       }
-      if (signal.aborted || agent.session.surface.replaceGeneration <= generation) return next()
+      if (isAborted(signal) || agent.session.surface.replaceGeneration <= generation) return next()
       if (result !== null) logResult(result, 'context overflow recovery')
       this.overflowRetries.set(agent, retries + 1)
       return { kind: 'retry' }
@@ -577,9 +577,13 @@ export class RecallableCompactionEngine extends CompactionEngine {
         error,
         ...signal === undefined ? {} : { signal },
       }, () => false),
-      warn: message => this.ctx.logger.warn(message),
+      warn: (message) => { this.ctx.logger.warn(message) },
     }
   }
 }
 
 export default RecallableCompactionEngine
+
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted
+}

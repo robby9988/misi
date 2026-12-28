@@ -422,7 +422,7 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange, cr
     const offSnap = bridge.onSnapLifecycle((event) => {
       if (event.phase === 'annotating') {
         if (!current.current && usableRef.current) void handlersRef.current.start('snap')
-      } else if (event.phase === 'closed' && current.current?.target === 'snap') {
+      } else if (current.current?.target === 'snap') {
         handlersRef.current.cancel()
       }
     })

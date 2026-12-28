@@ -901,7 +901,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     source: 'packages/connector/windows-desktop/src/tools.ts',
     requires: ['ctx.tools', 'ctx.subprocess', 'a calling Agent', 'ctx.approval (writes)'],
     writes: ['tool/call', 'tool/result', 'approval/asked + approval/decided (writes)', 'attached Excel cells, Outlook drafts, or Windows clipboard (approved writes)'],
-    async mount(ctx) {
+    mount(ctx) {
       // Harvest every Office, clipboard, and query capability without probing Windows or spawning a worker.
       const config = resolveDesktopConfig({ enableMutations: true })
       const invoke = () => {
@@ -913,6 +913,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
         word: true,
         outlook: true,
       }, invoke, lifecycle)
+      return Promise.resolve()
     },
     note: 'Optional Windows connector for attached Office COM documents, clipboard writes, CIM system queries, and toast notifications. Mutations are disabled by default and require host approval; installed COM registrations determine available Office tools. GUI automation lives in @deepseek-ai/dsh-device-control, @deepseek-ai/dsh-device-win32, and @deepseek-ai/dsh-tool-device-control.',
   },

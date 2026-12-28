@@ -216,7 +216,7 @@ it('captures incremental 16 kHz PCM snapshots without stopping capture and resam
         Object.defineProperty(processor, 'onaudioprocess', {
           configurable: true,
           get: () => onAudioProcess,
-          set: (fn) => { onAudioProcess = fn },
+          set: (fn: typeof onAudioProcess) => { onAudioProcess = fn },
         })
         return processor
       },

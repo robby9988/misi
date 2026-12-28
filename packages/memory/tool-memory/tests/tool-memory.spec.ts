@@ -15,7 +15,7 @@ import {
 import { MemoryId } from '@deepseek-ai/dsh-memory'
 import LocalMemoryService from '@deepseek-ai/dsh-memory-local'
 import { bindScopeParent, createScope, scopeOf } from '@deepseek-ai/dsh-scope'
-import { SessionId, SessionLogOffset, SessionSeq, type Session } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import SqliteSessionQueryEngine from '@deepseek-ai/dsh-session-query-sqlite'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
@@ -65,7 +65,7 @@ function mountFakeSessionQuery(ctx: Context): void {
     }
 
     async readSession(sessionId: SessionId) {
-      const session = this.ctx.sessions.get(sessionId) as Session | undefined
+      const session = this.ctx.sessions.get(sessionId)
       if (session === undefined) throw new Error(`missing session ${sessionId}`)
       const events = Array.from({ length: session.seq }, (_, i) => session.eventAt(SessionSeq(i)))
       return {
@@ -620,7 +620,7 @@ describe('dual-track background auto-extractor', () => {
             return
           }
           await new Promise<void>((_, reject) => {
-            options.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+            options.signal?.addEventListener('abort', () => { reject(new Error('aborted')) })
           })
           return
         }
@@ -675,7 +675,7 @@ describe('dual-track background auto-extractor', () => {
           hangStarted = true
           return (async function* () {
             await new Promise<void>((resolve) => {
-              opts.signal?.addEventListener('abort', () => resolve(), { once: true })
+              opts.signal?.addEventListener('abort', () => { resolve() }, { once: true })
             })
             yield { type: 'finish', reason: { kind: 'aborted', failure: { message: 'aborted', code: 'ABORTED' } } }
           })()
@@ -684,7 +684,7 @@ describe('dual-track background auto-extractor', () => {
       })
       agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Third turn triggering hung extractor stream.' }], source: { kind: 'user' } }))
       await agent.whenIdle()
-      await vi.waitFor(() => expect(hangStarted).toBe(true))
+      await vi.waitFor(() => { expect(hangStarted).toBe(true) })
       // Overlapping compaction trigger while idle extraction is in-flight is ignored
       agent.session.append('compaction/summary', {
         compactionId: CompactionId('cmp-overlap'),
@@ -743,7 +743,7 @@ describe('dual-track background auto-extractor', () => {
         started = true
         return (async function* () {
           await new Promise<void>((_, reject) => {
-            opts.signal?.addEventListener('abort', () => reject(new Error('disposed')), { once: true })
+            opts.signal?.addEventListener('abort', () => { reject(new Error('disposed')) }, { once: true })
           })
           yield { type: 'finish', reason: { kind: 'stop' } }
         })()
@@ -753,7 +753,7 @@ describe('dual-track background auto-extractor', () => {
     try {
       agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Trigger abort rejection path.' }], source: { kind: 'user' } }))
       await agent.whenIdle()
-      await vi.waitFor(() => expect(started).toBe(true))
+      await vi.waitFor(() => { expect(started).toBe(true) })
     } finally {
       await ctx.fiber.dispose()
       await rm(dir, { recursive: true, force: true })
@@ -884,7 +884,7 @@ describe('dual-track background auto-extractor', () => {
         provider: 'mock',
         model: 'mock-1',
       })
-      await vi.waitFor(() => expect(extractedPayloads).toHaveLength(1))
+      await vi.waitFor(() => { expect(extractedPayloads).toHaveLength(1) })
       // Ensure preset B did not duplicate extraction for preset A's session
       await new Promise(resolve => setTimeout(resolve, 25))
       expect(extractedPayloads).toHaveLength(1)
@@ -973,7 +973,7 @@ describe('dual-track background auto-extractor', () => {
         provider: 'mock',
         model: 'mock-1',
       })
-      await vi.waitFor(() => expect(adapter.requests.length).toBeGreaterThanOrEqual(1))
+      await vi.waitFor(() => { expect(adapter.requests.length).toBeGreaterThanOrEqual(1) })
       finishKind = 'length'
       agent.session.append('compaction/summary', {
         compactionId: CompactionId('cmp-trunc-2'),
@@ -984,7 +984,7 @@ describe('dual-track background auto-extractor', () => {
         provider: 'mock',
         model: 'mock-1',
       })
-      await vi.waitFor(() => expect(adapter.requests.length).toBeGreaterThanOrEqual(2))
+      await vi.waitFor(() => { expect(adapter.requests.length).toBeGreaterThanOrEqual(2) })
       expect(repoDir.length).toBeGreaterThan(0)
     } finally {
       await ctx.fiber.dispose()

@@ -217,6 +217,10 @@ export class SkillMarketController {
   /** Shared reactive tab state. */
   readonly store: SnapshotStore<SkillMarketState> = createSnapshotStore<SkillMarketState>(INITIAL_STATE)
   private disposed = false
+
+  private isDisposed(): boolean {
+    return this.disposed
+  }
   private sourcesSeq = 0
   private searchSeq = 0
   private inspectSeq = 0
@@ -829,7 +833,7 @@ export class SkillMarketController {
     }
     if (selectId !== undefined) this.patch({ selectedSourceId: selectId })
     await this.loadSources()
-    if (this.disposed) return
+    if (this.isDisposed()) return
     this.patch({
       savingSources: false,
       ...resetDraft ? { sourceDraft: INITIAL_DRAFT } : {},

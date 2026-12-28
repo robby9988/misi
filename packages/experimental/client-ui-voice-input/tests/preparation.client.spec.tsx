@@ -290,9 +290,11 @@ it('renders Desktop global shortcut controls and surfaces update failures and co
 
 it('reports Desktop shortcut status load failures', async () => {
   const deferred = Promise.withResolvers<DesktopMultimodalStatus>()
+  const getStatus = vi.fn(() => deferred.promise)
+  const updatePreferences = vi.fn()
   const bridge: DesktopMultimodalApi = {
-    getStatus: vi.fn(() => deferred.promise),
-    updatePreferences: vi.fn(),
+    getStatus,
+    updatePreferences,
     startSnap: async () => true,
     updateVoiceCapsule: () => {},
     onVoiceCommand: () => () => {},
@@ -318,7 +320,7 @@ it('reports Desktop shortcut status load failures', async () => {
     await act(async () => {})
 
     const resolveAfterUnmount = Promise.withResolvers<DesktopMultimodalStatus>()
-    vi.mocked(bridge.getStatus).mockReturnValueOnce(resolveAfterUnmount.promise)
+    getStatus.mockReturnValueOnce(resolveAfterUnmount.promise)
     const view2 = render(<VoicePreparation {...baseProps} />)
     view2.unmount()
     resolveAfterUnmount.resolve({
@@ -327,11 +329,11 @@ it('reports Desktop shortcut status load failures', async () => {
     })
     await act(async () => {})
 
-    vi.mocked(bridge.getStatus).mockRejectedValueOnce('load failed')
+    getStatus.mockRejectedValueOnce('load failed')
     render(<VoicePreparation {...baseProps} />)
     await screen.findByText('更新桌面快捷键失败：load failed')
 
-    vi.mocked(bridge.getStatus).mockRejectedValueOnce(new Error('load boom'))
+    getStatus.mockRejectedValueOnce(new Error('load boom'))
     cleanup()
     render(<VoicePreparation {...baseProps} />)
     await screen.findByText('更新桌面快捷键失败：load boom')
@@ -342,8 +344,8 @@ it('reports Desktop shortcut status load failures', async () => {
       voiceShortcut: 'registered', snapShortcut: 'registered', win32Ptt: 'active',
     }
     const upd1 = Promise.withResolvers<DesktopMultimodalStatus>()
-    vi.mocked(bridge.getStatus).mockResolvedValueOnce(okStatus)
-    vi.mocked(bridge.updatePreferences).mockReturnValueOnce(upd1.promise)
+    getStatus.mockResolvedValueOnce(okStatus)
+    updatePreferences.mockReturnValueOnce(upd1.promise)
     cleanup()
     const v3 = render(<VoicePreparation {...baseProps} />)
     await screen.findByText(zh['desktop.shortcutsTitle'])
@@ -353,8 +355,8 @@ it('reports Desktop shortcut status load failures', async () => {
     await act(async () => {})
 
     const upd2 = Promise.withResolvers<DesktopMultimodalStatus>()
-    vi.mocked(bridge.getStatus).mockResolvedValueOnce(okStatus)
-    vi.mocked(bridge.updatePreferences).mockReturnValueOnce(upd2.promise)
+    getStatus.mockResolvedValueOnce(okStatus)
+    updatePreferences.mockReturnValueOnce(upd2.promise)
     const v4 = render(<VoicePreparation {...baseProps} />)
     await screen.findByText(zh['desktop.shortcutsTitle'])
     fireEvent.click(screen.getByRole('switch', { name: zh['desktop.win32Ptt'] }))
