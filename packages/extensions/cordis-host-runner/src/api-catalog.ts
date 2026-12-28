@@ -82,6 +82,78 @@ export interface TypeApiEntry {
 /** Every harness `ctx.<key>` service, sorted by key. */
 export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
+    key: 'a2ui',
+    summary: '`ctx.a2ui`: the surface catalog registry, the surface projection, and the surface writes.',
+    description: '`ctx.a2ui`: the surface catalog registry, the surface projection, and the surface writes.',
+    methods: [
+      {
+        signature: 'registerCatalog(descriptor: A2UICatalogDescriptor): () => Promise<void>',
+        description: 'Register one component catalog a surface may be compiled against.',
+        parameters: [{ name: 'descriptor', description: 'catalog identity and the component types it renders.' }],
+        returns: 'the disposer that removes the catalog again.',
+        throws: ['{A2UIError} `DUPLICATE_CATALOG` when the id is already registered.'],
+      },
+      {
+        signature: 'getCatalog(id: string): A2UICatalogDescriptor | undefined',
+        description: 'Read one registered catalog.',
+        parameters: [{ name: 'id', description: 'catalog identity.' }],
+        returns: 'the registered catalog, or undefined when no catalog holds that id.',
+      },
+      {
+        signature: '@Remote listCatalogs(): readonly A2UICatalogDescriptor[]',
+        description: 'List every registered catalog.',
+        parameters: [],
+        returns: 'the registered catalogs in registration order.',
+      },
+      {
+        signature: 'listSurfaces(session: Session): readonly A2UIProjectedSurface[]',
+        description: 'List every surface one Session still retains.',
+        parameters: [{ name: 'session', description: 'Session whose surfaces are read.' }],
+        returns: 'the retained surfaces in creation order.',
+      },
+      {
+        signature: 'getSurface(session: Session, surfaceId: A2UISurfaceId): A2UIProjectedSurface | undefined',
+        description: 'Read one retained surface.',
+        parameters: [{ name: 'session', description: 'Session whose surfaces are read.' }, { name: 'surfaceId', description: 'surface identity.' }],
+        returns: 'the surface, or undefined when this Session retains none by that id.',
+      },
+      {
+        signature: 'createSurface( agent: Agent, input: A2UISurfaceCompileInput, options: { callId?: ToolCallId; waitForAction?: boolean } = {}, ): A2UICompiledSurface',
+        description: 'Render one new surface in a Session.',
+        parameters: [{ name: 'agent', description: 'Live root agent owning the Session.' }, { name: 'input', description: 'surface as the model submitted it.' }, { name: 'options', description: 'tool call and foreground-wait declaration.' }],
+        returns: 'the compiled surface the Session now records.',
+        throws: ['{A2UIError} `INVALID_SURFACE` with one issue per rejected property, `SURFACE_LIMIT` when a surface id the Session does not retain would exceed the configured maximum, `CALLER_NOT_LIVE`, `DELEGATED_CALLER`, or `TURN_REQUIRED`.'],
+      },
+      {
+        signature: 'updateSurface( agent: Agent, surfaceId: A2UISurfaceId, update: A2UISurfaceUpdateInput, options: { callId?: ToolCallId } = {}, ): A2UICompiledSurface & { readonly revision: number }',
+        description: 'Apply one partial change to a rendered surface.',
+        parameters: [{ name: 'agent', description: 'Live root agent owning the Session.' }, { name: 'surfaceId', description: 'surface the change applies to.' }, { name: 'update', description: 'partial change.' }, { name: 'options', description: 'tool call that wrote the change.' }],
+        returns: 'the surface as it now stands.',
+        throws: ['{A2UIError} `SURFACE_NOT_FOUND`, `SURFACE_CLOSED`, `INVALID_SURFACE`, `CALLER_NOT_LIVE`, `DELEGATED_CALLER`, or `TURN_REQUIRED`.'],
+      },
+      {
+        signature: 'deleteSurface(agent: Agent, surfaceId: A2UISurfaceId, options: { callId?: ToolCallId; reason?: string } = {}): void',
+        description: 'Close one rendered surface and release any foreground wait on it.',
+        parameters: [{ name: 'agent', description: 'Live root agent owning the Session.' }, { name: 'surfaceId', description: 'surface being closed.' }, { name: 'options', description: 'tool call that closed the surface and the recorded reason.' }],
+        throws: ['{A2UIError} `SURFACE_NOT_FOUND`, `SURFACE_CLOSED`, `CALLER_NOT_LIVE`, `DELEGATED_CALLER`, or `TURN_REQUIRED`.'],
+      },
+      {
+        signature: 'awaitAction( agent: Agent, surfaceId: A2UISurfaceId, options: { timeoutMs?: number; signal: AbortSignal }, ): Promise<A2UIAwaitActionResult>',
+        description: 'Wait in the foreground for the user to trigger an action on one surface.\n\nA timeout leaves the surface active, so a later click still steers the action into the agent.',
+        parameters: [{ name: 'agent', description: 'Live root agent owning the Session.' }, { name: 'surfaceId', description: 'surface the wait attaches to.' }, { name: 'options', description: 'optional timeout and the caller\'s cancellation signal.' }],
+        returns: 'the dispatched action, or a pending result when the window closed. A wait this surface already holds is settled as pending and released first.',
+        throws: ['{A2UIError} `SURFACE_NOT_FOUND`, `SURFACE_CLOSED`, `CALLER_NOT_LIVE`, or `DELEGATED_CALLER`; the caller\'s abort reason when the signal aborts.'],
+      },
+      {
+        signature: '@Remote dispatchAction(agent: Agent, input: A2UIDispatchActionInput): A2UIDispatchActionResult',
+        description: 'Dispatch one user action from a rendered surface into the agent.\n\nData-model edits the user made before the action are committed to the Session log first, so the agent reads the state the user saw. A foreground wait on the surface resolves with the action; otherwise the action is steered into the running turn as a user message.',
+        parameters: [{ name: 'agent', description: 'Live root agent owning the Session.' }, { name: 'input', description: 'surface, action, and the edits the user made.' }],
+        returns: 'how the action was delivered, or why the surface refused it.',
+        throws: ['{A2UIError} `INVALID_PATCHES` when the surface cannot accept the user\'s edits or the patched data model exceeds the configured byte bound, `CALLER_NOT_LIVE`, or `DELEGATED_CALLER`.'],
+      },
+    ],
+  },
+  {
     key: 'agentDefaultModel',
     summary: 'Owns the default model selection independently of any Host or transport.',
     description: 'Owns the default model selection independently of any Host or transport. Each operation reads the owning Config references.',
@@ -720,7 +792,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'configuration(): Array<{ entry: Entry; inherited: Record<string, unknown>; override: Record<string, unknown>; inserted: boolean }>',
-        description: 'Read inherited and explicit profile values for the active entries.',
+        description: 'Read inherited and explicit values of each entry\'s written layer.',
         parameters: [],
         returns: 'Detached layer values alongside their Loader entries. `inserted` marks a row that an `insert` item of the profile patch lists directly; `remove()` accepts only such a row.',
       },
@@ -1155,6 +1227,73 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Compute every currently registered header for one model request. A provider that returns `undefined` contributes nothing. A provider that throws, or returns a value other than non-empty printable ASCII without leading or trailing whitespace, is omitted from this request; the first such omission per header is logged.',
         parameters: [{ name: 'request', description: 'request identity and auxiliary purpose.' }],
         returns: 'frozen header names and values to add to the HTTP request.',
+      },
+    ],
+  },
+  {
+    key: 'deviceControl',
+    summary: 'Provider-neutral device-control gateway (`ctx.deviceControl`).',
+    description: 'Provider-neutral device-control gateway (`ctx.deviceControl`). Providers register through DeviceControlService.registerProvider; every read and write passes the privacy deny-list, and every write passes the risk gate before dispatch.',
+    methods: [
+      {
+        signature: 'registerProvider(provider: DeviceProvider): () => Promise<void>',
+        description: 'Reserve one device identity until the contribution is disposed; a second registration of the identity fails, including while the first is closing.',
+        parameters: [{ name: 'provider', description: 'provider implementation that owns its device resources.' }],
+        returns: 'the effect disposer that releases this exact registration.',
+      },
+      {
+        signature: 'listDevices(): readonly DeviceSummary[]',
+        description: 'Report every registered provider with its display name and capabilities.',
+        parameters: [],
+        returns: 'the registered devices in registration order.',
+      },
+      {
+        signature: 'advanceSteeringEpoch(agent: Agent, reason: string): SteeringEpoch',
+        description: 'Move an Agent to the next steering epoch; actions planned under earlier epochs are superseded. Providers with an `interrupt` hook stop in-flight work for the superseded epoch.',
+        parameters: [{ name: 'agent', description: 'Agent whose steering changed, such as by a new user instruction.' }, { name: 'reason', description: 'human-readable interruption reason forwarded to providers.' }],
+        returns: 'the new epoch.',
+      },
+      {
+        signature: 'currentSteeringEpoch(agent: Agent): SteeringEpoch',
+        description: 'Read an Agent\'s current steering epoch.',
+        parameters: [{ name: 'agent', description: 'Agent to read.' }],
+        returns: 'the current epoch; `0` before the first advance.',
+      },
+      {
+        signature: 'async listTargets(deviceId: DeviceId, signal: AbortSignal): Promise<readonly DeviceTarget[]>',
+        description: 'List the addressable targets of one device, omitting targets the privacy deny-list blocks.',
+        parameters: [{ name: 'deviceId', description: 'registered device.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'allowed targets in provider order.',
+      },
+      {
+        signature: 'async inspect(request: DeviceInspectRequest, signal: AbortSignal): Promise<DeviceInspectResult>',
+        description: 'Capture a UI tree snapshot after the privacy check and render it as model-visible XML.',
+        parameters: [{ name: 'request', description: 'device and target to inspect.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the snapshot, its XML, and the rectangles to mask in any image of the target.',
+      },
+      {
+        signature: 'async capture(request: DeviceCaptureRequest, signal: AbortSignal): Promise<DeviceCaptureResult>',
+        description: 'Capture one redacted image of a target after the privacy check; the provider applies the masks.',
+        parameters: [{ name: 'request', description: 'device and target to capture.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the persisted redacted image.',
+      },
+      {
+        signature: 'async observeShadow(request: DeviceShadowRequest, signal: AbortSignal): Promise<ShadowObservation>',
+        description: 'Observe a target without producing model-visible output; the privacy check still applies.',
+        parameters: [{ name: 'request', description: 'device and target to observe.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the shadow observation.',
+      },
+      {
+        signature: 'pendingApprovalOf(callId: DeviceExecContext[\'callId\']): PendingApprovalContext | undefined',
+        description: 'The approval context registered for a pending high-risk action.',
+        parameters: [{ name: 'callId', description: 'tool call that requested the action.' }],
+        returns: 'the context while the action waits for a decision; `undefined` otherwise.',
+      },
+      {
+        signature: 'async act(request: DeviceActRequest, exec: DeviceExecContext): Promise<DeviceActResult>',
+        description: 'Perform one action: require mutations to be enabled, pass the privacy deny-list and the risk gate, obtain a human decision for high-risk actions, re-check the steering epoch before and after that decision, dispatch to the provider, plan L0–L3 feedback, and emit the audit record.',
+        parameters: [{ name: 'request', description: 'target, planned snapshot, action, optional baseline, optional planned steering epoch and approval preview, and explicit feedback overrides.' }, { name: 'exec', description: 'owning Agent, tool call, tool name, and caller cancellation.' }],
+        returns: 'the canonical result with the model-visible feedback XML.',
       },
     ],
   },
@@ -2019,6 +2158,36 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Abstract filesystem provider. Targets must preserve identity across aliases; reads expose regular UTF-8 text or typed errors, listings are stable and content-free, and single-file publication is atomic. Moves can retain their source after publishing the destination. Optional guards add stale protection without changing the unguarded provider contract.',
     methods: [
       {
+        signature: 'readCompanionMetadata(target: FsTarget, signal?: AbortSignal): Promise<FsCompanionMetadataRead>',
+        description: 'Read derived metadata and verify that it still describes the file\'s current bytes.',
+        parameters: [{ name: 'target', description: 'resolved regular file.' }, { name: 'signal', description: 'aborts before completion; omission permits normal completion.' }],
+        returns: 'present, absent, or stale; unsupported providers reject with FS_METADATA_UNAVAILABLE.',
+      },
+      {
+        signature: 'writeCompanionMetadata(target: FsTarget, metadata: FsCompanionMetadata | null, expected?: { version: FsVersion }, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<{ version: FsVersion }>',
+        description: 'Replace derived metadata without changing primary file bytes; null clears the record. Metadata publication is not an atomic document edit and is not included in file checkpoints.',
+        parameters: [{ name: 'target', description: 'existing regular file; this operation never creates the primary file.' }, { name: 'metadata', description: 'bounded summary/index identifier, or null for a cleared record.' }, { name: 'expected', description: 'optional current-file version guard; omission selects the current file.' }, { name: 'signal', description: 'cancellation checked before publication; the mutation settles once started.' }, { name: 'sandboxPolicy', description: 'per-call filesystem policy; unsupported providers do not delegate.' }],
+        returns: 'the file\'s version after its metadata update.',
+      },
+      {
+        signature: 'async captureChanges<T>(owner: object, action: () => Promise<T>): Promise<{ value: T; checkpoint?: FsCheckpointSummary }>',
+        description: 'Group mutations under a live owner. Providers without checkpoints run the action unchanged. A failed action keeps its original failure; supporting providers retain any captured changes for listing.',
+        parameters: [{ name: 'owner', description: 'live Agent or other trusted caller identity; never a caller-supplied ID string.' }, { name: 'action', description: 'filesystem work whose lifetime owns the capture scope.' }],
+        returns: 'the action value and an optional retained checkpoint.',
+      },
+      {
+        signature: 'listCheckpoints(owner: object): Promise<FsCheckpointSummary[]>',
+        description: 'List retained checkpoints belonging to the exact live owner.',
+        parameters: [{ name: 'owner', description: 'identity used when capturing changes.' }],
+        returns: 'checkpoints available to that owner, newest first; unsupported providers return none.',
+      },
+      {
+        signature: 'rollbackCheckpoint( owner: object, id: FsCheckpointId, signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy, ): Promise<FsCheckpointRollbackReport>',
+        description: 'Restore retained original file states after checking current versions and current write permissions. Restoration is sequential, not a multi-file atomic transaction.',
+        parameters: [{ name: 'owner', description: 'exact identity that captured the checkpoint.' }, { name: 'id', description: 'provider-issued checkpoint identity.' }, { name: 'signal', description: 'cancellation before restoration or between file commits.' }, { name: 'sandboxPolicy', description: 'current call\'s policy; prior escalation does not authorize restoration.' }],
+        returns: 'completed paths or a partial result with the first failure.',
+      },
+      {
         signature: 'watch(target: FsTarget, changed: (error?: Error) => void, signal: AbortSignal): Promise<() => Promise<void>>',
         description: 'Observe one file or a directory\'s direct entries in this provider\'s execution world.',
         parameters: [{ name: 'target', description: 'resolved file or directory, including an absent path to observe for creation.' }, { name: 'changed', description: 'invalidation callback; errors can be reported during or after initialization.' }, { name: 'signal', description: 'cancels watcher initialization; the caller closes an initialized watcher.' }],
@@ -2386,6 +2555,48 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'A snapshot of the deployment: bots, sources, sessions, pending work and recent messages.',
         parameters: [],
         returns: 'the current status.',
+      },
+    ],
+  },
+  {
+    key: 'insightsController',
+    summary: 'Host service backing the generated `ctx.remote.insights` namespace.',
+    description: 'Host service backing the generated `ctx.remote.insights` namespace. The namespace stays registered while `ctx.sessionInsights` is absent, so a profile without the session-insights plugin answers `insights/unavailable` instead of an unknown endpoint. Every request is validated against its wire schema before the provider runs, and an aborted call never reaches the provider. The two Session-addressed reads declare the `session` resource so `remoteAccess` decides them per Session; the other three touch `global`.',
+    methods: [
+      {
+        signature: '@Remote async getOverview(request?: InsightsOverviewRequest, signal?: AbortSignal): Promise<InsightsOverviewResult>',
+        description: 'The usage and cost overview of one reporting window over the derived index.',
+        parameters: [{ name: 'request', description: 'the window, the session and route filters, and the clock; omitted reports the trailing 30 days.' }, { name: 'signal', description: 'caller lifetime; an aborted call returns no overview.' }],
+        returns: 'the overview with every contributor\'s sections appended.',
+        throws: ['RemoteError when the request is invalid, no provider is active, the index is disabled or fails, or the call aborts.'],
+      },
+      {
+        signature: '@Remote async getDaySessions(request: InsightsDaySessionsRequest, signal?: AbortSignal): Promise<InsightsDaySessionsResult>',
+        description: 'The sessions with a request on one UTC day.',
+        parameters: [{ name: 'request', description: 'the day, the session and route filters, and the clock.' }, { name: 'signal', description: 'caller lifetime; an aborted call returns no listing.' }],
+        returns: 'the day listing.',
+        throws: ['RemoteError when the day is malformed, no provider is active, the index is disabled or fails, or the call aborts.'],
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) async inspectContext(sessionId: SessionId, options?: InspectContextOptions, signal?: AbortSignal): Promise<ContextInspectionResult>',
+        description: 'Inspect the current context of one session.',
+        parameters: [{ name: 'sessionId', description: 'the live or persisted session to inspect.' }, { name: 'options', description: 'the largest-items limit; omitted applies the service default.' }, { name: 'signal', description: 'caller lifetime; an aborted call returns no inspection.' }],
+        returns: 'the inspection with every contributor\'s sections appended.',
+        throws: ['RemoteError when the id or options are invalid, the session is unknown, no provider is active, or the call aborts.'],
+      },
+      {
+        signature: '@Remote({ resources: { session: sessionId => sessionId } }) async getFleet(sessionId: SessionId, signal?: AbortSignal): Promise<FleetLineageResult>',
+        description: 'The fleet lineage of one session: the tree from its outermost known ancestor and its rollup.',
+        parameters: [{ name: 'sessionId', description: 'the session the tree is rooted around.' }, { name: 'signal', description: 'caller lifetime; an aborted call returns no lineage.' }],
+        returns: 'the lineage tree and rollup.',
+        throws: ['RemoteError when the id is invalid, the session is unknown, no provider is active, or the call aborts.'],
+      },
+      {
+        signature: '@Remote listPricingCatalog(options?: PricingCatalogListingOptions): readonly ModelPricingEntry[]',
+        description: 'The effective pricing catalog: the live user overrides first, then the verified rows, then optionally the catalog fallback rows.',
+        parameters: [{ name: 'options', description: 'extra overrides listed before the configured ones, and whether to append the catalog fallback rows.' }],
+        returns: 'the merged rows in precedence order.',
+        throws: ['RemoteError when the options are invalid or no provider is active.'],
       },
     ],
   },
@@ -2790,7 +3001,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async whenSettled(signal: AbortSignal): Promise<string[]>',
-        description: 'Wait until no listed server is in the first attempt of a connection: `list()` reports none as `connecting` with `attempt: 0`. Every later state counts, including failures, reconnect attempts, and waiting for credentials or authorization. Servers that join while the wait runs are included. Host callers only; this is not a Remote method.',
+        description: 'Wait until no listed server is in the first attempt of a connection: `list()` reports none as `connecting` with `attempt: 0`. Idle on-demand servers and later states count as settled, including failures, reconnect attempts, and waiting for credentials or authorization. Servers that join while the wait runs are included. Host callers only; this is not a Remote method.',
         parameters: [{ name: 'signal', description: 'ends the wait before every server leaves its first attempt.' }],
         returns: 'the names still in their first attempt when the signal or manager disposal ended the wait; empty once settled.',
       },
@@ -2837,10 +3048,142 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Scoped resource access plus three tools shared by configured MCP servers.',
     methods: [
       {
+        signature: 'servers(scope: ScopeKey): string[]',
+        description: 'List registered resource server names in one caller\'s scope without contacting them.',
+        parameters: [{ name: 'scope', description: 'Calling Agent or preset scope, as used by resource tool execution.' }],
+        returns: 'A detached, sorted list matching the server-name prompt; tool restrictions still govern every operation.',
+      },
+      {
         signature: 'register(server: string, provider: McpResourceProvider): () => void',
         description: 'Register one server and expose resource tools while that scope has providers.',
         parameters: [{ name: 'server', description: 'configured server name, unique in this scope.' }, { name: 'provider', description: 'connection-owned resource operations.' }],
         returns: 'the effect disposer for this exact registration.',
+      },
+    ],
+  },
+  {
+    key: 'mcpToolDirectory',
+    summary: 'Optional metadata service.',
+    description: 'Optional metadata service. Deferred catalogs follow their exact discovery entry\'s visibility; eager catalogs contain only the Agent\'s current entries. A PTC root exposes no MCP entries, so this service reveals none of its bindings.',
+    methods: [
+      {
+        signature: 'register(server: string, source: McpCatalogSource): () => void',
+        description: 'Contribute a client\'s producer state for that client\'s scope and lifetime.',
+        parameters: [{ name: 'server', description: 'Configured server identity.' }, { name: 'source', description: 'Connection-owned definitions, never returned to consumers.' }],
+        returns: 'The exact registration disposer.',
+      },
+      {
+        signature: 'servers(agent: Agent): McpCatalogServer[]',
+        description: 'List server identities without transport settings or network requests.',
+        parameters: [{ name: 'agent', description: 'Exact caller whose tool scope determines visibility.' }],
+        returns: 'Servers in name order; disconnected or hidden catalogs are absent.',
+        throws: ['McpCatalogError after this service is disposed.'],
+      },
+      {
+        signature: 'search(agent: Agent, server: string, options: McpCatalogSearch = {}): McpToolSearchPage',
+        description: 'Search the caller-visible generation using the server\'s existing page budgets.',
+        parameters: [{ name: 'agent', description: 'Exact calling Agent.' }, { name: 'server', description: 'Configured server identity.' }, { name: 'options', description: 'Literal query and optional continuation; omission lists tools.' }],
+        returns: 'A detached, bounded search page without schemas or loaded tools.',
+        throws: ['McpCatalogError for an unavailable catalog; McpToolSearchError for an invalid cursor or oversized item.'],
+      },
+      {
+        signature: 'schema(agent: Agent, server: string, rawName: string): McpCatalogToolSchema',
+        description: 'Read one full schema without adding it to the model\'s tool list.',
+        parameters: [{ name: 'agent', description: 'Exact calling Agent.' }, { name: 'server', description: 'Configured server identity.' }, { name: 'rawName', description: 'Literal name from a catalog page.' }],
+        returns: 'Detached metadata including the canonical public name and result schema.',
+        throws: ['McpCatalogError for an unavailable tool or a complete response exceeding maxSchemaBytes.'],
+      },
+      {
+        signature: 'loadedToolName(agent: Agent, server: string, rawName: string): string | undefined',
+        description: 'Resolve a loaded tool by exact current definition identity, without granting execution.',
+        parameters: [{ name: 'agent', description: 'Exact calling Agent.' }, { name: 'server', description: 'Configured server identity.' }, { name: 'rawName', description: 'Original MCP tool name.' }],
+        returns: 'Its public name only while this Agent\'s registry resolves that same definition; otherwise undefined.',
+        throws: ['McpCatalogError after this service is disposed. Callers must re-resolve through the original execution pipeline.'],
+      },
+    ],
+  },
+  {
+    key: 'memory',
+    summary: 'Abstract persistent memory service mounted at `ctx.memory`.',
+    description: 'Abstract persistent memory service mounted at `ctx.memory`. Providers store durable user and project memories, enforce Muse entropy rules, and generate deterministic KV-cache-safe baseline snapshots.',
+    methods: [
+      {
+        signature: 'abstract resolveWorkspace(cwd: string, signal?: AbortSignal): Promise<MemoryResolvedWorkspace>',
+        description: 'Resolve the canonical workspace key and project root for `cwd`.',
+        parameters: [{ name: 'cwd', description: 'working directory inside or outside a Git repository.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'canonical workspace identity shared across linked Git worktrees.',
+      },
+      {
+        signature: 'abstract buildBaseline(cwd: string, signal?: AbortSignal): Promise<MemoryBaselineSnapshot>',
+        description: 'Run maintenance and build a frozen `MEMORY.md` baseline snapshot for `cwd`.',
+        parameters: [{ name: 'cwd', description: 'active session working directory.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'combined baseline index text, digest, included ids, and UTF-8 byte length.',
+      },
+      {
+        signature: 'abstract search(request: MemorySearchRequest, signal?: AbortSignal): Promise<MemorySearchHit[]>',
+        description: 'Search memories matching the supplied query and filters.',
+        parameters: [{ name: 'request', description: 'query string, scope/state filters, and hit-recording preference.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'ranked search hits.',
+      },
+      {
+        signature: 'abstract get(id: MemoryId, options?: MemoryGetOptions, signal?: AbortSignal): Promise<MemoryEntry | undefined>',
+        description: 'Fetch a single memory entry by id.',
+        parameters: [{ name: 'id', description: 'target memory identifier.' }, { name: 'options', description: 'optional hit-recording control (`recordHit` defaults to `true`).' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'the entry, or `undefined` when absent.',
+      },
+      {
+        signature: 'abstract write(input: MemoryWriteInput, signal?: AbortSignal): Promise<MemoryEntry>',
+        description: 'Create or update a memory entry after noise validation and path fingerprinting.',
+        parameters: [{ name: 'input', description: 'entry payload and scope metadata.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'the persisted memory entry.',
+      },
+      {
+        signature: 'abstract admitExtracted( cwd: string, candidates: readonly MemoryExtractedCandidate[], sourceSessionId?: SessionId, signal?: AbortSignal, ): Promise<MemoryAdmissionResult[]>',
+        description: 'Filter and admit auto-extracted memory candidates through the dual-track policy.',
+        parameters: [{ name: 'cwd', description: 'active session working directory.' }, { name: 'candidates', description: 'extracted candidates to evaluate.' }, { name: 'sourceSessionId', description: 'optional originating session id.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'one disposition per input candidate in order.',
+      },
+      {
+        signature: 'abstract setPinned(id: MemoryId, pinned: boolean, signal?: AbortSignal): Promise<MemoryEntry>',
+        description: 'Pin or unpin an existing entry.',
+        parameters: [{ name: 'id', description: 'target memory identifier.' }, { name: 'pinned', description: 'desired pinned state.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'the updated entry.',
+      },
+      {
+        signature: 'abstract promote(id: MemoryId, signal?: AbortSignal): Promise<MemoryEntry>',
+        description: 'Promote a `candidate`, `stale`, or `archived` entry back to `active`.',
+        parameters: [{ name: 'id', description: 'target memory identifier.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'the updated entry.',
+      },
+      {
+        signature: 'abstract archive(id: MemoryId, signal?: AbortSignal): Promise<MemoryEntry>',
+        description: 'Transition an entry to `archived`.',
+        parameters: [{ name: 'id', description: 'target memory identifier.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'the updated entry.',
+      },
+      {
+        signature: 'abstract delete(id: MemoryId, signal?: AbortSignal): Promise<boolean>',
+        description: 'Permanently delete an entry from storage and regenerate its scope index.',
+        parameters: [{ name: 'id', description: 'target memory identifier.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: '`true` if the entry existed and was deleted, `false` otherwise.',
+      },
+      {
+        signature: 'abstract list(filter?: MemoryListFilter, signal?: AbortSignal): Promise<MemoryEntry[]>',
+        description: 'List memories matching the supplied filter without incrementing hit counts.',
+        parameters: [{ name: 'filter', description: 'optional scope, workspace, kind, and state filters.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'matching entries in deterministic order.',
+      },
+      {
+        signature: 'abstract maintain(cwd: string, signal?: AbortSignal): Promise<MemoryMaintenanceReport>',
+        description: 'Reconcile disk edits, detect verified-path drift, decay zero-hit entries, and rewrite `MEMORY.md`.',
+        parameters: [{ name: 'cwd', description: 'active workspace directory.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'summary of reconciled, stale, and archived entries.',
+      },
+      {
+        signature: 'abstract dashboard(cwd: string, signal?: AbortSignal): Promise<MemoryDashboardSnapshot>',
+        description: 'Compute a human-readable dashboard snapshot for the user store and active workspace.',
+        parameters: [{ name: 'cwd', description: 'active workspace directory.' }, { name: 'signal', description: 'optional cancellation signal.' }],
+        returns: 'state counts, baseline byte size, and visible entries.',
       },
     ],
   },
@@ -3216,7 +3559,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'release(owner: object): Promise<void>',
-        description: 'Release an owner\'s retained environment and await its execution resources. Stateless providers have no retained resources to release.',
+        description: 'Cancel an owner\'s admitted runs and release its retained environment. Runs still waiting to start are canceled as well. New runs for the owner are rejected until release settles; failed cleanup must be retried before reuse. Stateless providers have no retained resources to release.',
         parameters: [{ name: 'owner', description: 'The exact object supplied as the request\'s state owner.' }],
         returns: 'Completion after all owned execution resources have been released.',
         throws: ['When managed resource cleanup fails.'],
@@ -3704,6 +4047,54 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'sessionInsights',
+    summary: 'The `ctx.sessionInsights` service.',
+    description: 'The `ctx.sessionInsights` service.',
+    methods: [
+      {
+        signature: 'async getOverview(request: InsightsOverviewRequest = {}): Promise<InsightsOverviewResult>',
+        description: 'The overview of one reporting window over the reconciled derived index.',
+        parameters: [{ name: 'request', description: 'the range, the session and route filters, and the clock; defaults to the trailing 30 days.' }],
+        returns: 'the overview with every contributor\'s sections appended.',
+        throws: ['{InsightsError} `INSIGHTS_SQLITE_DISABLED` under `openAt: \'never\'`; `INSIGHTS_INVALID_REQUEST` for a malformed range; `INSIGHTS_DATABASE_FAILED` when SQLite fails.'],
+      },
+      {
+        signature: 'async getDaySessions(request: InsightsDaySessionsRequest): Promise<InsightsDaySessionsResult>',
+        description: 'The sessions with a request on one UTC day.',
+        parameters: [{ name: 'request', description: 'the day, the session and route filters, and the clock.' }],
+        returns: 'the day listing.',
+        throws: ['{InsightsError} `INSIGHTS_SQLITE_DISABLED` under `openAt: \'never\'`; `INSIGHTS_INVALID_REQUEST` for a malformed day; `INSIGHTS_DATABASE_FAILED` when SQLite fails.'],
+      },
+      {
+        signature: 'async inspectContext(sessionId: SessionId, options?: InspectContextOptions): Promise<ContextInspectionResult>',
+        description: 'Inspect the context of one session.',
+        parameters: [{ name: 'sessionId', description: 'the live or persisted session to inspect.' }, { name: 'options', description: 'the largest-items limit.' }],
+        returns: 'the inspection with every contributor\'s sections appended.',
+        throws: ['{InsightsError} `INSIGHTS_SESSION_NOT_FOUND` when the session is not in the logical corpus.'],
+      },
+      {
+        signature: 'async getFleet(sessionId: SessionId): Promise<FleetLineageResult>',
+        description: 'The fleet lineage of one session.',
+        parameters: [{ name: 'sessionId', description: 'the session the tree is rooted around.' }],
+        returns: 'the tree from the outermost known ancestor and its rollup.',
+        throws: ['{InsightsError} `INSIGHTS_SESSION_NOT_FOUND` when the session is not in the logical corpus.'],
+      },
+      {
+        signature: 'listPricingCatalog(options: PricingCatalogListingOptions = {}): readonly ModelPricingEntry[]',
+        description: 'The effective pricing catalog: the configured overrides first, then the verified rows, then optionally the pi-ai rows.',
+        parameters: [{ name: 'options', description: 'extra overrides listed before the configured ones, and whether to append the catalog fallback.' }],
+        returns: 'the merged rows in precedence order.',
+      },
+      {
+        signature: 'registerContributor(contributor: InsightsContributor): () => void',
+        description: 'Register a contributor whose sections every overview and inspection appends. The registration is an effect on the calling fiber, so disposing that fiber removes the contributor; the returned disposer removes it earlier.',
+        parameters: [{ name: 'contributor', description: 'the contributor to register.' }],
+        returns: 'an idempotent disposer.',
+        throws: ['{InsightsError} `INSIGHTS_DUPLICATE_CONTRIBUTOR` when the id is already registered.'],
+      },
+    ],
+  },
+  {
     key: 'sessionPersistence',
     summary: 'Durable append-only session storage addressed through per-session handles.',
     description: 'Durable append-only session storage addressed through per-session handles.\n\nStorage semantics shared by every backend: events are contiguous from seq 0 and never rewritten; a torn physical tail is never returned to a reader and is truncated by the write path before its first append; reads validate current-format records only and refuse unknown vocabulary fail-closed. `append` persists best-effort; `flush` — per handle or service-wide — is the durability barrier.\n\nVisibility: a created session is observable through `stat`/`list`/`open` in this process from the moment `create` resolves, even while a backend defers physical materialization (a pure optimization); other processes see the session only once it materializes, and a session that never materialized before a crash never existed. `SessionHandle.flush` forces materialization.\n\nFreshness: once an `append` or `flush` resolves, reads started afterwards on this backend instance observe at least that prefix.',
@@ -4097,9 +4488,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'get(session: Session): SessionTitleSnapshot | undefined',
-        description: 'Read the latest folded title from one live or replayed session.',
+        description: 'Read the latest folded title from one live or replayed session through the host-only snapshot projection.',
         parameters: [{ name: 'session', description: 'session whose log is the title source of truth.' }],
-        returns: 'latest title snapshot, or `undefined` before eligible input.',
+        returns: 'latest immutable title snapshot, or `undefined` before the first accepted title.',
       },
       {
         signature: 'rename(session: Session, title: string): SessionTitleSnapshot',
@@ -4264,9 +4655,133 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'skillManager',
+    summary: 'Host service that installs, verifies, toggles, and rolls back managed skills.',
+    description: 'Host service that installs, verifies, toggles, and rolls back managed skills.',
+    methods: [
+      {
+        signature: '@Remote async list(request: ManagedSkillListRequest): Promise<InstalledSkillEntry[]>',
+        description: 'Every managed skill the caller may see, sorted by name.',
+        parameters: [{ name: 'request', description: 'Workspace whose workspace-scoped skills are included.' }],
+        returns: 'One entry per managed skill; a skill whose directory or document cannot be read is skipped.',
+      },
+      {
+        signature: '@Remote async installSkill(request: SkillInstallFilesRequest): Promise<SkillInstallResult>',
+        description: 'Install one proposed skill tree into its scope.',
+        parameters: [{ name: 'request', description: 'Proposed files, lock metadata, and the acknowledged audit digest for a risky tree.' }],
+        returns: 'The installed entry, the audit report that admitted it, and the retained copy a replacement created.',
+      },
+      {
+        signature: '@Remote async previewDiff(request: SkillDiffRequest): Promise<SkillFileDiff[]>',
+        description: 'Compare one proposal against the installed tree without writing anything.',
+        parameters: [{ name: 'request', description: 'Installed skill to compare against and the proposed files.' }],
+        returns: 'One diff per path in either tree, sorted by path; binary and oversized files carry no text.',
+      },
+      {
+        signature: '@Remote async previewFile(request: SkillFilePreviewRequest): Promise<SkillFilePreview>',
+        description: 'Bounded text view of one installed file.',
+        parameters: [{ name: 'request', description: 'Installed skill and the file\'s skill-relative path.' }],
+        returns: 'The file\'s size and binary flag, plus its text when it is text within `maxPreviewFileBytes`.',
+      },
+      {
+        signature: '@Remote async auditInstalled(request: SkillLocationRequest): Promise<InstalledSkillAuditResult>',
+        description: 'Re-audit the installed tree and compare its digest with the lock entry.',
+        parameters: [{ name: 'request', description: 'Location of the installed skill.' }],
+        returns: 'The live audit report, the locked hash when one exists, and whether the tree no longer matches it.',
+      },
+      {
+        signature: '@Remote async rollback(request: SkillRollbackRequest): Promise<SkillRollbackResult>',
+        description: 'Restore a retained pre-replacement copy.',
+        parameters: [{ name: 'request', description: 'Location of the skill and the snapshot to restore; omitted selects the newest.' }],
+        returns: 'The restored entry and the snapshot it came from.',
+      },
+      {
+        signature: '@Remote async setPolicy(request: SkillPolicyRequest): Promise<InstalledSkillEntry>',
+        description: 'Persist the visibility and model-invocation override of one managed skill. Session-scoped overrides remain in memory only.',
+        parameters: [{ name: 'request', description: 'Location of the skill and the overrides to persist.' }],
+        returns: 'The entry as it reads after the override.',
+      },
+      {
+        signature: '@Remote async listInventory(request: ManagedSkillListRequest): Promise<SkillInventorySnapshot>',
+        description: 'Combined inventory of managed skills and unmanaged local or bundled skills.',
+        parameters: [{ name: 'request', description: 'Optional workspace whose workspace-scoped skills are included.' }],
+        returns: 'Managed skills alongside unmanaged external and bundled skills sorted by name.',
+      },
+      {
+        signature: '@Remote async getGovernance(request: SkillGovernanceRequest): Promise<SkillGovernanceReport>',
+        description: 'Compute catalog token budget, aggregated session usage telemetry, routing description overlaps, and actionable entropy-reduction recommendations for the target workspace.',
+        parameters: [{ name: 'request', description: 'Optional workspace scope whose workspace-scoped skills are included.' }],
+        returns: 'The deterministic governance report.',
+      },
+      {
+        signature: '@Remote async setExternalPolicy(request: ExternalSkillPolicyRequest): Promise<ExternalSkillEntry>',
+        description: 'Persist the visibility and model-invocation override of one unmanaged local or bundled skill.',
+        parameters: [{ name: 'request', description: 'External skill name, optional workspace path, and overrides to persist.' }],
+        returns: 'The updated external skill entry including cached metadata.',
+      },
+      {
+        signature: '@Remote async auditExternal(request: ExternalSkillAuditRequest): Promise<InstalledSkillAuditResult>',
+        description: 'Run a read-only static security audit against one unmanaged local or bundled skill directory.',
+        parameters: [{ name: 'request', description: 'External skill name and optional workspace path.' }],
+        returns: 'The live audit report without modifying skill files.',
+      },
+      {
+        signature: '@Remote async uninstall(request: SkillUninstallRequest): Promise<void>',
+        description: 'Remove one managed skill, its retained copies, and its lock entry.',
+        parameters: [{ name: 'request', description: 'Location of the skill to remove.' }],
+      },
+    ],
+  },
+  {
+    key: 'skillMarket',
+    summary: 'Reads configured skill sources within bounded host limits, audits candidate trees before any write, and delegates confirmed installs to `ctx.skillManager`.',
+    description: 'Reads configured skill sources within bounded host limits, audits candidate trees before any write, and delegates confirmed installs to `ctx.skillManager`.',
+    methods: [
+      {
+        signature: 'registerAdapter(adapter: SkillSourceAdapter): void',
+        description: 'Register one source adapter; a source selects an adapter by its `kind`.',
+        parameters: [{ name: 'adapter', description: 'the adapter to register; it replaces the adapter registered for the same kind.' }],
+      },
+      {
+        signature: '@Remote listSources(): SkillMarketSourceSummary[]',
+        description: 'List the configured sources.',
+        parameters: [],
+        returns: 'one summary per configured source, carrying the reason a source is unusable.',
+      },
+      {
+        signature: '@Remote async setSources(sources: SkillMarketSourceConfig[]): Promise<void>',
+        description: 'Replace the configured sources in Settings.',
+        parameters: [{ name: 'sources', description: 'every source to configure; a source must be usable and carry a unique id.' }],
+        returns: 'nothing once Settings holds the new list.',
+        throws: ['{RemoteError} `skill-market/invalid-request` for a malformed list, `skill-market/invalid-source` for an unusable or duplicated source, and `skill-market/unavailable` when Settings cannot write this plugin.'],
+      },
+      {
+        signature: '@Remote async search(sourceId: string, query: SkillMarketQuery): Promise<SkillMarketSearchResult>',
+        description: 'Search one source\'s entries.',
+        parameters: [{ name: 'sourceId', description: 'the id of a configured source.' }, { name: 'query', description: 'the text to match, the page to return, and whether to bypass the cache.' }],
+        returns: 'one page of matching entries, the scopes each is installed in, and what the source could not describe.',
+        throws: ['{RemoteError} `skill-market/unknown-source`, `skill-market/invalid-source`, `skill-market/invalid-request` for a malformed query, and the source\'s own fetch failures.'],
+      },
+      {
+        signature: '@Remote async inspect(sourceId: string, entryId: string, request: SkillMarketInspectRequest): Promise<SkillMarketInspection>',
+        description: 'Read one entry\'s files, audit them, and compare them with an installed skill.',
+        parameters: [{ name: 'sourceId', description: 'the id of a configured source.' }, { name: 'entryId', description: 'the id of an entry that source lists.' }, { name: 'request', description: 'the scope to compare against, and whether to bypass the cache.' }],
+        returns: 'the entry, bounded file previews, the audit report, and the lock fields its source records.',
+        throws: ['{RemoteError} `skill-market/unknown-source`, `skill-market/invalid-source`, `skill-market/unknown-entry`, `skill-market/invalid-entry`, `skill-market/too-large`, and the source\'s own fetch failures.'],
+      },
+      {
+        signature: '@Remote async installSkill(sourceId: string, entryId: string, request: SkillMarketInstallRequest): Promise<SkillMarketInstallResult>',
+        description: 'Install one entry into a managed scope.',
+        parameters: [{ name: 'sourceId', description: 'the id of a configured source.' }, { name: 'entryId', description: 'the id of an entry that source lists.' }, { name: 'request', description: 'the scope, its workspace path, the model-invocation policy, and the audit digest the user acknowledged.' }],
+        returns: 'the installed entry, the audit report that admitted it, and its lock entry.',
+        throws: ['{RemoteError} the `inspect` failures, `skill-market/unavailable` when no skill manager is mounted, `skill-market/audit-blocked`, `skill-market/confirmation-required`, and the manager\'s own install failures.'],
+      },
+    ],
+  },
+  {
     key: 'skills',
     summary: 'Layered registry of skill providers, the host+per-scope shape the tools registry established.',
-    description: 'Layered registry of skill providers, the host+per-scope shape the tools registry established. A registration files into the layer of its calling context\'s scope (scopeOf): host rows and repository plugins land in the global layer, while a plugin mounted by an agent preset\'s standing composition lands in that preset\'s layer. A read merges the global layer with the viewing scope\'s chain — the nearest layer\'s entry wins a duplicate name outright, and the rank order decides duplicates only within one layer. It exposes sorted invocation-neutral summaries and loads full skill bodies on demand.',
+    description: 'Layered registry of skill providers, the host+per-scope shape the tools registry established. A registration files into the layer of its calling context\'s scope (scopeOf): host rows and repository plugins land in the global layer, while a plugin mounted by an agent preset\'s standing composition lands in that preset\'s layer. A read merges the global layer with the viewing scope\'s chain — the nearest layer\'s entry wins a duplicate name outright, and the rank order decides duplicates only within one layer. It exposes sorted invocation-neutral summaries and loads full skill bodies on demand. Registered policy overrides adjust that outcome on every read: they can hide a winning skill or replace its invocation controls without touching the provider that contributed it.',
     methods: [
       {
         signature: 'registerProvider(create: (control: SkillProviderControl) => SkillProvider): () => void',
@@ -4279,6 +4794,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Register a borrowed readonly runtime skill into the calling context\'s layer. Project entries outrank runtime entries, which outrank user entries, within one layer. Same-name runtime entries in one layer are first-wins; a duplicate logs a warning and receives a no-op disposer so it cannot remove the winner.',
         parameters: [{ name: 'skill', description: 'the skill definition input; omitted invocation and provider fields receive defaults.' }],
         returns: 'the exact Cordis effect disposer, preserving composite teardown order and invalidating caches.',
+      },
+      {
+        signature: 'registerPolicy(policy: SkillPolicyOverride): () => void',
+        description: 'Register a reversible policy override into the calling context\'s layer, synchronously during plugin apply: a scoped context registers for that scope alone, an unscoped context registers globally. Every winning skill of a read that merges this layer is evaluated by the policy in registration order, global layer first and the viewing scope\'s chain last. Registration and fiber disposal invalidate catalog caches and notify consumers, so a policy never has to stay registered to keep its decisions reversible.',
+        parameters: [{ name: 'policy', description: 'policy override; its name must be unique within the calling layer.' }],
+        returns: 'the exact Cordis effect disposer that unregisters this policy.',
+      },
+      {
+        signature: 'invalidatePolicies(): void',
+        description: 'Invalidate completed catalogs and notify consumers after a registered policy changed what it decides, for example when its persisted overrides were rewritten on disk. Policies own no registry state, so this is the one signal a policy owner needs after mutating its own inputs.',
+        parameters: [],
       },
       {
         signature: 'async list(options: SkillViewOptions = {}): Promise<SkillSummary[]>',
@@ -5050,10 +5576,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'setRoot(registry: ToolRegistry): () => void',
-        description: 'Select the root registry for the calling scope; an unscoped call selects the root for every scope without its own. Agents use the nearest selected root. The root includes the registrations each viewing scope sees, and keeps them after unloading so accepted batches settle their calls; selecting the same registry again does not include them twice. A root must not include or read `ctx.tools`: such a read fails with `ToolCompositionError` when the root is selected or, for a root that reads it later, in the lookup or batch that reaches it. Register tools through `ctx.tools`: a tool registered directly in a root skips the scope\'s conflict check, so another definition registered under its name through `ctx.tools` is accepted and the next `ctx.tools.getAll()` throws. Selecting or unloading a root emits `tools/change`; an observer that throws fails the selection, which restores the scope\'s earlier selection, or none, and emits `tools/change` again.',
+        description: 'Select the root registry for the calling scope; an unscoped call selects the root for every scope without its own. Agents use the nearest selected root. The root includes the registrations each viewing scope sees, and keeps them after unloading so accepted batches settle their calls; selecting the same registry again does not include them twice. A root must not include or read `ctx.tools`: such a read fails with `ToolCompositionError` when the root is selected or, for a root that reads it later, in the lookup or batch that reaches it. Register tools through `ctx.tools`: a tool registered directly in a root skips the scope\'s conflict check, so another definition registered under its name through `ctx.tools` is accepted and the next `ctx.tools.getAll()` throws. Selecting or unloading a root emits `tools/change`; every observer runs, and an observer that throws fails the selection, which restores the scope\'s earlier selection, or none, and emits `tools/change` again.',
         parameters: [{ name: 'registry', description: 'initialized root owned by the contributing plugin.' }],
         returns: 'the effect disposer. Unloading leaves the selection unavailable until it is replaced.',
-        throws: ['Error when the calling scope already has a live root.', 'ToolCompositionError when the root\'s own entries conflict with the registrations, or when the root reads `ctx.tools`.', 'the error a `tools/change` observer throws for the selection.'],
+        throws: ['Error when the calling scope already has a live root.', 'ToolCompositionError when the root\'s own entries conflict with the registrations, or when the root reads `ctx.tools`.', 'an `AggregateError` whose `errors` holds the observer failures when a `tools/change` observer fails the selection.'],
       },
       {
         signature: 'async execute(input: ToolBatchInput): Promise<ToolBatchResult>',
@@ -5948,6 +6474,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'device-control/action',
+    mode: 'parallel',
+    signature: '\'device-control/action\'(record: DeviceActionAuditRecord): void',
+    summary: 'One device action finished through the gateway, whether approved automatically or by a human.',
+    description: 'One device action finished through the gateway, whether approved automatically or by a human. Listeners receive the durable audit record; a listener failure is logged and does not undo the action.',
+    parameters: [{ name: 'record', description: 'audit facts of the finished action.' }],
+  },
+  {
     name: 'domain/changed',
     mode: 'emit',
     signature: '\'domain/changed\'(change: DomainChanged): void',
@@ -6228,6 +6762,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'pwsh-persistent/command',
+    mode: 'waterfall',
+    signature: '\'pwsh-persistent/command\'(this: Scoped<ToolsService>, command: PersistentPwshCommand, next: () => Promise<string>): Promise<string>',
+    summary: 'Wrap one serialized command.',
+    description: 'Wrap one serialized command. Extensions delegate once, keep authority inside this awaited lifetime, and revoke and drain it before returning.',
+    parameters: [{ name: 'command', description: 'exact owner, shell, execution context, and initialization capability.' }],
+  },
+  {
+    name: 'pwsh-persistent/session-close',
+    mode: 'parallel',
+    signature: '\'pwsh-persistent/session-close\'(this: Scoped<ToolsService>, owner: Agent, sessionId: TerminalSessionId): Promise<void>',
+    summary: 'Release extension resources when a shell is reset, exits, or is disposed.',
+    description: 'Release extension resources when a shell is reset, exits, or is disposed.',
+    parameters: [{ name: 'owner', description: 'exact shell owner.' }, { name: 'sessionId', description: 'session being closed, including one no longer in the terminal registry.' }],
+  },
+  {
     name: 'schedule/changed',
     mode: 'emit',
     signature: '\'schedule/changed\'(): void',
@@ -6282,6 +6832,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'One profile entry\'s form values, availability, or page policy changed.',
     description: 'One profile entry\'s form values, availability, or page policy changed. Form clients re-read its schema, resolved values, and revision.',
     parameters: [{ name: 'ns', description: 'Profile entry id.' }, { name: 'revision', description: 'The entry\'s new revision.' }],
+  },
+  {
+    name: 'skill-manager/changed',
+    mode: 'emit',
+    signature: '\'skill-manager/changed\'(): void',
+    summary: 'An installed skill, its lock entry, its snapshots, or its policy override changed.',
+    description: 'An installed skill, its lock entry, its snapshots, or its policy override changed. The notification carries no diff; consumers refetch the entries they display.',
+    parameters: [],
+  },
+  {
+    name: 'skill-market/changed',
+    mode: 'emit',
+    signature: '\'skill-market/changed\'(): void',
+    summary: 'The configured sources changed, or a cached listing was dropped.',
+    description: 'The configured sources changed, or a cached listing was dropped. The notification carries no diff; consumers refetch the sources they display.',
+    parameters: [],
   },
   {
     name: 'skills/change',
@@ -6360,7 +6926,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
     mode: 'emit',
     signature: '\'tools/change\'(): void',
     summary: 'A tool was registered or unregistered, a registry inclusion changed, a scoped restriction changed, or a root registry was selected or unloaded.',
-    description: 'A tool was registered or unregistered, a registry inclusion changed, a scoped restriction changed, or a root registry was selected or unloaded. Entries an included registry adds or removes later do not emit this event. When `ctx.tools` emits it for a registration, inclusion, restriction, or root selection, a listener that throws fails that contribution, which is undone and emits this event again; a removal is not undone. Another producer may handle a listener failure differently, for example by logging it. Unfiltered registry notification: scoped listeners receive changes from every scope because a global contribution can affect every agent\'s next assembly.',
+    description: 'A tool was registered or unregistered, a registry inclusion changed, a scoped restriction changed, or a root registry was selected or unloaded. Entries an included registry adds or removes later do not emit this event. When `ctx.tools` emits it for a registration, inclusion, restriction, or root selection, every listener runs; the listener failures are rethrown together as an `AggregateError`, which fails that contribution, undoes it, and emits this event again; a removal is not undone. Another producer may handle a listener failure differently, for example by logging it. Unfiltered registry notification: scoped listeners receive changes from every scope because a global contribution can affect every agent\'s next assembly.',
     parameters: [],
   },
   {
@@ -6370,6 +6936,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Around-dispatch waterfall for timeout, retry, or metrics.',
     description: 'Around-dispatch waterfall for timeout, retry, or metrics. `next()` returns a normalized result; wrappers may change only `exec.signal`, while call identity remains immutable. The registry re-fuses the original caller signal before the body, so replacement cannot detach caller cancellation; wrappers must still restore their signal and reach quiescence. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent\'s calls.',
     parameters: [{ name: 'exec', description: 'the allowed call about to dispatch (name, parsed arguments, caller agent, signal).' }],
+  },
+  {
+    name: 'tools/metrics',
+    mode: 'emit',
+    signature: '\'tools/metrics\'(this: Scoped<ToolsService>, metrics: Readonly<ToolExecutionMetrics>): undefined',
+    summary: 'Observe a completed invocation when `tools.executionMetrics` is enabled.',
+    description: 'Observe a completed invocation when `tools.executionMetrics` is enabled. Durations stop before result observers run. Metrics are frozen, contain no arguments or results, and are neither model-visible nor persisted in Sessions. Listener failures are contained and do not prevent later listeners from running. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): keyed by the calling Agent. Calls skipped by the batch scheduler before preparation emit no timing event.',
+    parameters: [{ name: 'metrics', description: 'call identity, outcome, and mutually exclusive stage durations.' }],
   },
   {
     name: 'tools/post-execute',
@@ -6391,8 +6965,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'tools/ptc-dispatch-log',
     mode: 'waterfall',
     signature: '\'tools/ptc-dispatch-log\'(this: Scoped<ToolsService>, dispatch: PtcDispatchLog, next: () => Promise<ContentBlock[]>): Promise<ContentBlock[]>',
-    summary: 'Allow a listener to replace content in the DURABLE LOG COPY of one `run_code` sub-dispatch outcome before the bridge appends its `tool/ptc-dispatch` event.',
-    description: 'Allow a listener to replace content in the DURABLE LOG COPY of one `run_code` sub-dispatch outcome before the bridge appends its `tool/ptc-dispatch` event. `next()` keeps the content unchanged; a listener may return replacement blocks (e.g. the spill policy\'s preview + locator for an oversized text result). Only the logged copy is affected — the program already received the complete value, and the model sees neither. A throwing listener is contained: the bridge falls back to logging the original settled content. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent\'s dispatches.',
+    summary: 'Allow a listener to replace content in the DURABLE LOG COPY of one program sub-dispatch outcome before the bridge appends its `tool/ptc-dispatch` event.',
+    description: 'Allow a listener to replace content in the DURABLE LOG COPY of one program sub-dispatch outcome before the bridge appends its `tool/ptc-dispatch` event. `next()` keeps the content unchanged; a listener may return replacement blocks (e.g. the spill policy\'s preview + locator for an oversized text result). Only the logged copy is affected — the program already received the complete value, and the model sees neither. A throwing listener is contained: the bridge falls back to logging the original settled content. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent\'s dispatches.',
     parameters: [{ name: 'dispatch', description: 'the parent execution, sub-call identity, and the settled content to log.' }],
   },
   {
@@ -6458,6 +7032,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Handle an admitted upgrade before its registered protocol handler.',
     description: 'Handle an admitted upgrade before its registered protocol handler.',
     parameters: [{ name: 'request', description: 'original upgrade request.' }, { name: 'socket', description: 'transport owned by the upgrade.' }, { name: 'head', description: 'bytes received after the HTTP headers.' }, { name: 'peer', description: 'authenticated identity, absent for anonymous admission.' }, { name: 'next', description: 'delegate to the next listener or protocol handler.' }],
+  },
+  {
+    name: 'windows-desktop/notification',
+    mode: 'emit',
+    signature: '\'windows-desktop/notification\'(event: Readonly<DesktopNotification>): void',
+    summary: 'A newly added toast was read under current OS permission.',
+    description: 'A newly added toast was read under current OS permission.',
+    parameters: [{ name: 'event', description: 'bounded untrusted notification metadata and text.' }],
+  },
+  {
+    name: 'windows-desktop/notification-stopped',
+    mode: 'emit',
+    signature: '\'windows-desktop/notification-stopped\'(error: Error): void',
+    summary: 'Notification listening stopped after a permission, protocol, queue, or worker failure.',
+    description: 'Notification listening stopped after a permission, protocol, queue, or worker failure.',
+    parameters: [{ name: 'error', description: 'the failure that stopped this listener; no automatic replay occurs.' }],
   },
   {
     name: 'workflow/agent-end',
@@ -6560,6 +7150,98 @@ export const EVENT_API: readonly EventApiEntry[] = [
 /** Shapes of every exported type the Service and Event signatures reference (transitively), sorted by name. */
 export const TYPE_API: readonly TypeApiEntry[] = [
   {
+    name: 'A2UIAction',
+    declaration: 'export type A2UIAction = {\n    readonly kind: \'setData\';\n    readonly patches: readonly A2UILocalPatch[];\n} | {\n    readonly kind: \'event\';\n    readonly name: string;\n    readonly context?: Readonly<Record<string, A2UIDynamicValue>>;\n    readonly includePaths?: readonly string[];\n    readonly confirm?: {\n        readonly title: string;\n        readonly message: string;\n    };\n};',
+  },
+  {
+    name: 'A2UIActionRecord',
+    declaration: 'export interface A2UIActionRecord {\n    readonly actionName: string;\n    readonly sourceComponentId: string;\n    readonly context: Readonly<Record<string, JsonValue>>;\n    readonly time: number;\n}',
+  },
+  {
+    name: 'A2UIAwaitActionResult',
+    declaration: 'export type A2UIAwaitActionResult = {\n    readonly status: \'resolved\';\n    readonly action: A2UIDispatchActionInput;\n} | {\n    readonly status: \'pending\';\n};',
+  },
+  {
+    name: 'A2UICatalogDescriptor',
+    declaration: 'export interface A2UICatalogDescriptor {\n    readonly id: A2UICatalogId;\n    readonly components: readonly string[];\n    readonly description?: string;\n}',
+  },
+  {
+    name: 'A2UICatalogId',
+    declaration: 'export type A2UICatalogId = string;',
+  },
+  {
+    name: 'A2UICheckRule',
+    declaration: 'export interface A2UICheckRule {\n    readonly condition: A2UIDynamicValue;\n    readonly message: string;\n    readonly severity?: \'error\' | \'warning\';\n}',
+  },
+  {
+    name: 'A2UICompiledSurface',
+    declaration: 'export interface A2UICompiledSurface {\n    readonly surfaceId: A2UISurfaceId;\n    readonly catalogId: A2UICatalogId;\n    readonly title: string;\n    readonly placement: A2UIPlacement;\n    readonly root: A2UIComponentId;\n    readonly components: readonly A2UIFlatComponent[];\n    readonly dataModel: Readonly<Record<string, JsonValue>>;\n}',
+  },
+  {
+    name: 'A2UIComponentId',
+    declaration: 'export type A2UIComponentId = Branded<\'A2UIComponentId\'>;',
+  },
+  {
+    name: 'A2UIDataPatch',
+    declaration: 'export type A2UIDataPatch = {\n    readonly path: string;\n    readonly value: JsonValue;\n} | {\n    readonly path: string;\n    readonly remove: true;\n};',
+  },
+  {
+    name: 'A2UIDispatchActionInput',
+    declaration: 'export interface A2UIDispatchActionInput {\n    readonly surfaceId: A2UISurfaceId;\n    readonly actionName: string;\n    readonly sourceComponentId: string;\n    readonly context?: Readonly<Record<string, JsonValue>>;\n    readonly dataPatches?: readonly A2UIDataPatch[];\n}',
+  },
+  {
+    name: 'A2UIDispatchActionResult',
+    declaration: 'export type A2UIDispatchActionResult = {\n    readonly accepted: true;\n    readonly delivery: \'resolved_wait\' | \'steered\';\n} | {\n    readonly accepted: false;\n    readonly reason: \'not_found\' | \'closed\';\n};',
+  },
+  {
+    name: 'A2UIDynamicValue',
+    declaration: 'export type A2UIDynamicValue = string | number | boolean | null | {\n    readonly path: string;\n} | {\n    readonly call: A2UIFunctionName;\n    readonly args: readonly A2UIDynamicValue[];\n};',
+  },
+  {
+    name: 'A2UIFlatComponent',
+    declaration: 'export interface A2UIFlatComponent {\n    readonly id: A2UIComponentId;\n    readonly type: string;\n    readonly props?: Readonly<Record<string, JsonValue>>;\n    readonly visible?: A2UIDynamicValue;\n    readonly checks?: readonly A2UICheckRule[];\n    readonly action?: A2UIAction;\n    readonly children?: readonly A2UIComponentId[];\n}',
+  },
+  {
+    name: 'A2UIFlatComponentInput',
+    declaration: 'export interface A2UIFlatComponentInput {\n    readonly id: string;\n    readonly type: string;\n    readonly props?: Readonly<Record<string, JsonValue>>;\n    readonly visible?: A2UIDynamicValue;\n    readonly checks?: readonly A2UICheckRule[];\n    readonly action?: A2UIAction;\n    readonly children?: readonly string[];\n}',
+  },
+  {
+    name: 'A2UIFunctionName',
+    declaration: 'export type A2UIFunctionName = \'add\' | \'sub\' | \'mul\' | \'div\' | \'mod\' | \'pow\' | \'min\' | \'max\' | \'abs\' | \'round\' | \'floor\' | \'ceil\' | \'clamp\' | \'eq\' | \'neq\' | \'gt\' | \'gte\' | \'lt\' | \'lte\' | \'and\' | \'or\' | \'not\' | \'if\' | \'coalesce\' | \'concat\' | \'formatString\' | \'formatNumber\' | \'formatPercent\' | \'upper\' | \'lower\' | \'trim\' | \'contains\' | \'length\' | \'count\' | \'sum\' | \'avg\' | \'at\' | \'filterEq\' | \'filterContains\' | \'required\' | \'regex\' | \'email\' | \'range\' | \'minLength\' | \'maxLength\';',
+  },
+  {
+    name: 'A2UILocalPatch',
+    declaration: 'export interface A2UILocalPatch {\n    readonly path: string;\n    readonly value: A2UIDynamicValue;\n}',
+  },
+  {
+    name: 'A2UIPlacement',
+    declaration: 'export type A2UIPlacement = \'inline\' | \'sidebar\' | \'float\';',
+  },
+  {
+    name: 'A2UIProjectedSurface',
+    declaration: 'export interface A2UIProjectedSurface {\n    readonly surfaceId: A2UISurfaceId;\n    readonly catalogId: string;\n    readonly title: string;\n    readonly placement: A2UIPlacement;\n    readonly root: A2UIComponentId;\n    readonly components: readonly A2UIFlatComponent[];\n    readonly dataModel: Readonly<Record<string, JsonValue>>;\n    readonly status: A2UISurfaceStatus;\n    readonly turn: number;\n    readonly step: number;\n    readonly callId?: ToolCallId;\n    readonly revision: number;\n    readonly lastAction?: A2UIActionRecord;\n}',
+  },
+  {
+    name: 'A2UISurfaceCompileInput',
+    declaration: 'export interface A2UISurfaceCompileInput {\n    readonly surfaceId: string;\n    readonly catalogId?: A2UICatalogId;\n    readonly title: string;\n    readonly placement: A2UIPlacement;\n    readonly dataModel?: Readonly<Record<string, JsonValue>>;\n    readonly tree?: A2UITreeComponentInput;\n    readonly root?: string;\n    readonly components?: readonly A2UIFlatComponentInput[];\n}',
+  },
+  {
+    name: 'A2UISurfaceId',
+    declaration: 'export type A2UISurfaceId = Branded<\'A2UISurfaceId\'>;',
+  },
+  {
+    name: 'A2UISurfaceStatus',
+    declaration: 'export type A2UISurfaceStatus = \'active\' | \'awaiting_action\' | \'closed\';',
+  },
+  {
+    name: 'A2UISurfaceUpdateInput',
+    declaration: 'export interface A2UISurfaceUpdateInput {\n    readonly title?: string;\n    readonly placement?: A2UIPlacement;\n    readonly tree?: A2UITreeComponentInput;\n    readonly root?: string;\n    readonly components?: readonly A2UIFlatComponentInput[];\n    readonly replaceComponents?: boolean;\n    readonly dataPatches?: readonly A2UIDataPatch[];\n    readonly replaceDataModel?: Readonly<Record<string, JsonValue>>;\n}',
+  },
+  {
+    name: 'A2UITreeComponentInput',
+    declaration: 'export interface A2UITreeComponentInput {\n    readonly id?: string;\n    readonly type: string;\n    readonly props?: Readonly<Record<string, unknown>>;\n    readonly visible?: A2UIDynamicValue;\n    readonly checks?: readonly A2UICheckRule[];\n    readonly action?: A2UIAction;\n    readonly children?: readonly A2UITreeComponentInput[];\n}',
+  },
+  {
     name: 'AccountClientMetadata',
     declaration: 'export interface AccountClientMetadata {\n    readonly version: string;\n    readonly locale: string;\n    readonly timezoneOffsetSeconds: number;\n}',
   },
@@ -6614,6 +7296,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AccountWallet',
     declaration: 'export interface AccountWallet {\n    readonly currency: \'CNY\' | \'USD\';\n    readonly balance: string;\n}',
+  },
+  {
+    name: 'ActionId',
+    declaration: 'export type ActionId = Branded<\'ActionId\'>;',
   },
   {
     name: 'AdapterRegistrationHandle',
@@ -6836,6 +7522,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AudioFrame {\n    readonly pcm: string;\n}',
   },
   {
+    name: 'AuditDecision',
+    declaration: 'export type AuditDecision = \'auto-low-risk\' | \'human-approved\';',
+  },
+  {
     name: 'AuthenticationProvider',
     declaration: 'export interface AuthenticationProvider {\n    authenticate(request: ConnectionTrustRequest): PeerScope | undefined;\n}',
   },
@@ -6918,6 +7608,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'BashEnvVariableInfo',
     declaration: 'export interface BashEnvVariableInfo extends BashEnvVariable {\n    contributor: string;\n    key: DshEnvironmentKey;\n}',
+  },
+  {
+    name: 'BilingualText',
+    declaration: 'export interface BilingualText {\n    readonly en: string;\n    readonly zh: string;\n    readonly [locale: string]: string;\n}',
   },
   {
     name: 'BindingOrigin',
@@ -7352,8 +8046,32 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ContentBlockType = keyof ContentBlockMap;',
   },
   {
+    name: 'ContextCompactionItem',
+    declaration: 'export interface ContextCompactionItem {\n    seq: number;\n    time: number;\n    kind: \'summary\' | \'prune\';\n    shadowedTokens: number;\n    summaryChars: number | null;\n    provider: string | null;\n    model: string | null;\n}',
+  },
+  {
+    name: 'ContextInspectionResult',
+    declaration: 'export interface ContextInspectionResult {\n    sessionId: string;\n    provider: string | null;\n    model: string | null;\n    pressure: ContextPressure;\n    breakdown: {\n        systemTokens: number;\n        toolsTokens: number;\n        messageTokens: number;\n        heuristic: true;\n    };\n    systemSections: readonly ContextSystemSectionItem[];\n    tools: readonly ContextToolSchemaItem[];\n    largestItems: readonly ContextSurfaceItem[];\n    compactions: readonly ContextCompactionItem[];\n    extensions: readonly InsightsExtensionSection[];\n}',
+  },
+  {
+    name: 'ContextPressure',
+    declaration: 'export interface ContextPressure {\n    pressureTokens: number | null;\n    projectedTokens: number | null;\n    contextWindow: number | null;\n    occupancyPercent: number | null;\n}',
+  },
+  {
     name: 'ContextPressureProjection',
     declaration: 'export interface ContextPressureProjection {\n    pressureTokens?: number;\n    projectedTokens?: number;\n    contextWindow?: number;\n}',
+  },
+  {
+    name: 'ContextSurfaceItem',
+    declaration: 'export interface ContextSurfaceItem {\n    seq: number;\n    turn: number | null;\n    step: number | null;\n    callId: string | null;\n    kind: \'system\' | \'user\' | \'assistant\' | \'tool-result\' | \'other\';\n    role: string;\n    label: string | null;\n    chars: number;\n    estimatedTokens: number;\n    preview: string;\n}',
+  },
+  {
+    name: 'ContextSystemSectionItem',
+    declaration: 'export interface ContextSystemSectionItem {\n    seq: number;\n    source: string | null;\n    chars: number;\n    estimatedTokens: number;\n    preview: string;\n}',
+  },
+  {
+    name: 'ContextToolSchemaItem',
+    declaration: 'export interface ContextToolSchemaItem {\n    name: string;\n    estimatedTokens: number;\n}',
   },
   {
     name: 'ContinuableCreateRequest',
@@ -7592,8 +8310,88 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface DeliveryRetentionBounds {\n    readonly days: number;\n    readonly records: number;\n}',
   },
   {
+    name: 'DesktopNotification',
+    declaration: 'export interface DesktopNotification {\n    readonly id: number;\n    readonly appId: string;\n    readonly appName: string;\n    readonly createdAt: string;\n    readonly text: string;\n    readonly truncated: boolean;\n}',
+  },
+  {
     name: 'DeveloperMessage',
     declaration: 'export interface DeveloperMessage extends MessageBase {\n    readonly role: \'developer\';\n}',
+  },
+  {
+    name: 'DeviceAction',
+    declaration: 'export type DeviceAction = InvokeAction | SetValueAction | ToggleAction | SelectAction | ExpandCollapseAction | ScrollAction | WindowOpAction | PostClickAction | PointerClickAction | PointerDragAction | PointerScrollAction | KeyComboAction | TypeTextAction | TouchTapAction | TouchSwipeAction | TouchLongPressAction | DeviceKeyAction | LaunchAppAction;',
+  },
+  {
+    name: 'DeviceActionAuditRecord',
+    declaration: 'export interface DeviceActionAuditRecord {\n    readonly actionId: ActionId;\n    readonly deviceId: DeviceId;\n    readonly targetId: TargetId;\n    readonly appIdentifier: string;\n    readonly actionType: DeviceAction[\'type\'];\n    readonly riskLevel: RiskLevel;\n    readonly riskRuleId: string;\n    readonly decision: AuditDecision;\n    readonly controlMode: ControlMode;\n    readonly steeringEpoch: SteeringEpoch;\n    readonly timestampMs: number;\n}',
+  },
+  {
+    name: 'DeviceActRequest',
+    declaration: 'export interface DeviceActRequest {\n    readonly deviceId: DeviceId;\n    readonly target: DeviceTarget;\n    readonly snapshotId: SnapshotId;\n    readonly action: DeviceAction;\n    readonly baseline?: UiTreeSnapshot;\n    readonly steeringEpoch?: SteeringEpoch;\n    readonly previewAttachment?: ImageAttachmentRef;\n    readonly explicitVisual?: \'auto\' | \'full\';\n    readonly explicitSom?: boolean;\n}',
+  },
+  {
+    name: 'DeviceActResult',
+    declaration: 'export interface DeviceActResult {\n    readonly actionId: ActionId;\n    readonly audit: DeviceActionAuditRecord;\n    readonly tier: FeedbackTier;\n    readonly xml: string;\n    readonly detail: string;\n    readonly postSnapshot: UiTreeSnapshot;\n    readonly treeDiff: TreeDiff;\n    readonly visual: VisualObservation;\n    readonly attachments: readonly ImageAttachmentRef[];\n}',
+  },
+  {
+    name: 'DeviceCapabilities',
+    declaration: 'export interface DeviceCapabilities {\n    readonly supportsBackgroundSemantics: boolean;\n    readonly supportsBoundedMessageFallback: boolean;\n    readonly supportsPointerFallback: boolean;\n    readonly supportsHardwareKillSwitch: boolean;\n    readonly supportsOverlayPreview: boolean;\n    readonly supportsMultiFrameBurst: boolean;\n    readonly supportsLocalOcr: boolean;\n    readonly supportsVirtualDisplay: boolean;\n    readonly supportsTouchGestures: boolean;\n}',
+  },
+  {
+    name: 'DeviceCaptureRequest',
+    declaration: 'export interface DeviceCaptureRequest {\n    readonly deviceId: DeviceId;\n    readonly targetId: TargetId;\n}',
+  },
+  {
+    name: 'DeviceCaptureResult',
+    declaration: 'export interface DeviceCaptureResult {\n    readonly target: DeviceTarget;\n    readonly attachment: ImageAttachmentRef;\n    readonly capturedAtMs: number;\n    readonly width: number;\n    readonly height: number;\n    readonly maskedRects: readonly PhysicalRect[];\n}',
+  },
+  {
+    name: 'DeviceExecContext',
+    declaration: 'export interface DeviceExecContext {\n    readonly agent: Agent;\n    readonly callId: ToolCallId;\n    readonly toolName: string;\n    readonly signal: AbortSignal;\n}',
+  },
+  {
+    name: 'DeviceId',
+    declaration: 'export type DeviceId = Branded<\'DeviceId\'>;',
+  },
+  {
+    name: 'DeviceInspectRequest',
+    declaration: 'export interface DeviceInspectRequest {\n    readonly deviceId: DeviceId;\n    readonly targetId: TargetId;\n}',
+  },
+  {
+    name: 'DeviceInspectResult',
+    declaration: 'export interface DeviceInspectResult {\n    readonly snapshot: UiTreeSnapshot;\n    readonly xml: string;\n    readonly sensitiveMaskRects: readonly PhysicalRect[];\n}',
+  },
+  {
+    name: 'DeviceKeyAction',
+    declaration: 'export interface DeviceKeyAction {\n    readonly type: \'device_key\';\n    readonly key: string;\n}',
+  },
+  {
+    name: 'DeviceKind',
+    declaration: 'export type DeviceKind = \'windows-desktop\' | \'android\' | \'ios\';',
+  },
+  {
+    name: 'DeviceProvider',
+    declaration: 'export interface DeviceProvider {\n    readonly deviceId: DeviceId;\n    readonly displayName: string;\n    readonly capabilities: DeviceCapabilities;\n    listTargets(signal: AbortSignal): Promise<readonly DeviceTarget[]>;\n    inspectTree(request: DeviceInspectRequest, signal: AbortSignal): Promise<UiTreeSnapshot>;\n    capture(request: DeviceCaptureRequest, signal: AbortSignal): Promise<DeviceCaptureResult>;\n    act(request: DeviceProviderActRequest, signal: AbortSignal): Promise<DeviceProviderActOutcome>;\n    observeShadow(request: DeviceShadowRequest, signal: AbortSignal): Promise<ShadowObservation>;\n    interrupt?(reason: string): void;\n}',
+  },
+  {
+    name: 'DeviceProviderActOutcome',
+    declaration: 'export interface DeviceProviderActOutcome {\n    readonly detail: string;\n    readonly postSnapshot: UiTreeSnapshot;\n    readonly visual: VisualObservation;\n}',
+  },
+  {
+    name: 'DeviceProviderActRequest',
+    declaration: 'export interface DeviceProviderActRequest {\n    readonly target: DeviceTarget;\n    readonly action: DeviceAction;\n    readonly snapshotId: SnapshotId;\n}',
+  },
+  {
+    name: 'DeviceShadowRequest',
+    declaration: 'export interface DeviceShadowRequest {\n    readonly deviceId: DeviceId;\n    readonly targetId: TargetId;\n}',
+  },
+  {
+    name: 'DeviceSummary',
+    declaration: 'export interface DeviceSummary {\n    readonly deviceId: DeviceId;\n    readonly displayName: string;\n    readonly capabilities: DeviceProvider[\'capabilities\'];\n}',
+  },
+  {
+    name: 'DeviceTarget',
+    declaration: 'export interface DeviceTarget {\n    readonly deviceId: DeviceId;\n    readonly targetId: TargetId;\n    readonly kind: DeviceKind;\n    readonly title: string;\n    readonly appIdentifier: string;\n    readonly displayAppName: string;\n    readonly bounds: PhysicalRect;\n    readonly dpiScale: number;\n    readonly foreground: boolean;\n    readonly win32?: Win32WindowMetadata;\n    readonly mobile?: MobileAppMetadata;\n}',
   },
   {
     name: 'DiffCallView',
@@ -7808,6 +8606,22 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface EveryScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'every\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly everySeconds: number;\n    readonly scheduledAt: string;\n}',
   },
   {
+    name: 'ExpandCollapseAction',
+    declaration: 'export interface ExpandCollapseAction {\n    readonly type: \'expand_collapse\';\n    readonly shortId: string;\n}',
+  },
+  {
+    name: 'ExternalSkillAuditRequest',
+    declaration: 'export type ExternalSkillAuditRequest = {\n    readonly name: string;\n    readonly workspacePath?: string;\n};',
+  },
+  {
+    name: 'ExternalSkillEntry',
+    declaration: 'export type ExternalSkillEntry = {\n    readonly name: string;\n    readonly description: string;\n    readonly source: string;\n    readonly provider: string;\n    readonly path?: string;\n    readonly enabled: boolean;\n    readonly modelInvocable: boolean;\n    readonly userInvocable: boolean;\n    readonly packGuides: readonly string[];\n    readonly lastAudit?: SkillAuditSummary;\n};',
+  },
+  {
+    name: 'ExternalSkillPolicyRequest',
+    declaration: 'export type ExternalSkillPolicyRequest = {\n    readonly name: string;\n    readonly workspacePath?: string;\n    readonly enabled: boolean;\n    readonly modelInvocable: boolean;\n};',
+  },
+  {
     name: 'FeedbackCategory',
     declaration: 'export type FeedbackCategory = \'task-result\' | \'instruction-following\' | \'product-interaction\' | \'service-stability\' | \'resource-cost\' | \'security-privacy-permission\' | \'other\';',
   },
@@ -7850,6 +8664,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'FinishReasonMap',
     declaration: 'export interface FinishReasonMap {\n    \'stop\': {\n        kind: \'stop\';\n    };\n    \'tool-calls\': {\n        kind: \'tool-calls\';\n    };\n    \'max-tokens\': {\n        kind: \'max-tokens\';\n    };\n    \'aborted\': {\n        kind: \'aborted\';\n        failure: LlmFailure;\n    };\n    \'error\': {\n        kind: \'error\';\n        failure: LlmFailure;\n    };\n}',
+  },
+  {
+    name: 'FleetAgentNode',
+    declaration: 'export interface FleetAgentNode {\n    sessionId: string;\n    parentSessionId: string | null;\n    title: string | null;\n    createdAt: number;\n    cwd: string | null;\n    live: boolean;\n    isTarget: boolean;\n    tokenUsage: {\n        uncachedInputTokens: number;\n        outputTokens: number;\n        cacheReadTokens: number;\n        cacheWriteTokens: number;\n    };\n    cacheHitRate: number | null;\n    contextPressure: ContextPressure;\n    stats: {\n        turns: number;\n        steps: number;\n        llmMs: number;\n        toolMs: number;\n    };\n    costSummary: SessionCostSummary;\n    children: readonly FleetAgentNode[];\n}',
+  },
+  {
+    name: 'FleetLineageResult',
+    declaration: 'export interface FleetLineageResult {\n    targetSessionId: string;\n    root: FleetAgentNode;\n    rollup: {\n        agentCount: number;\n        liveCount: number;\n        tokens: InsightsTokenTotals;\n        estimatedCostUsd: number | null;\n        unpricedRequests: number;\n        turns: number;\n        steps: number;\n    };\n}',
   },
   {
     name: 'ForgeActionFailure',
@@ -8228,6 +9050,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ForgeWorktreeWaiting = \'creation\' | \'restoration\';',
   },
   {
+    name: 'FsCheckpointId',
+    declaration: 'export type FsCheckpointId = Branded<\'FsCheckpointId\'>;',
+  },
+  {
+    name: 'FsCheckpointRollbackReport',
+    declaration: 'export type FsCheckpointRollbackReport = {\n    status: \'completed\';\n    restoredPaths: string[];\n} | {\n    status: \'partial\';\n    restoredPaths: string[];\n    failure: {\n        path: string;\n        code: FsErrorCode;\n        message: string;\n    };\n};',
+  },
+  {
+    name: 'FsCheckpointSummary',
+    declaration: 'export interface FsCheckpointSummary {\n    id: FsCheckpointId;\n    createdAt: number;\n    paths: string[];\n    bytes: number;\n    state: \'ready\' | \'unknown\';\n}',
+  },
+  {
+    name: 'FsCompanionMetadata',
+    declaration: 'export interface FsCompanionMetadata {\n    summary?: string;\n    indexId?: string;\n}',
+  },
+  {
+    name: 'FsCompanionMetadataRead',
+    declaration: 'export type FsCompanionMetadataRead = {\n    state: \'absent\';\n} | {\n    state: \'stale\';\n} | {\n    state: \'present\';\n    metadata: FsCompanionMetadata;\n};',
+  },
+  {
     name: 'FsDeleteOutcome',
     declaration: 'export interface FsDeleteOutcome {\n    before: string | null;\n}',
   },
@@ -8386,6 +9228,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'HostResolver',
     declaration: 'export type HostResolver = (hostname: string) => Promise<readonly string[]>;',
+  },
+  {
+    name: 'HumanReadableApprovalCopy',
+    declaration: 'export interface HumanReadableApprovalCopy {\n    readonly appSummary: BilingualText;\n    readonly actionSummary: BilingualText;\n    readonly reasonSummary: BilingualText;\n    readonly controlModeSummary: BilingualText;\n    readonly displayReason: BilingualText;\n}',
   },
   {
     name: 'ImActivity',
@@ -8648,6 +9494,82 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type IndexInjectionPlacement = \'head\' | \'body\';',
   },
   {
+    name: 'InsightsContextContribution',
+    declaration: 'export interface InsightsContextContribution {\n    readonly sessionId: SessionId;\n    readonly breakdown: ContextInspectionResult[\'breakdown\'];\n}',
+  },
+  {
+    name: 'InsightsContributor',
+    declaration: 'export interface InsightsContributor {\n    readonly id: string;\n    overview?(input: InsightsOverviewContribution): InsightsMaybePromise<readonly InsightsExtensionSection[]>;\n    context?(input: InsightsContextContribution): InsightsMaybePromise<readonly InsightsExtensionSection[]>;\n}',
+  },
+  {
+    name: 'InsightsDailyPoint',
+    declaration: 'export interface InsightsDailyPoint extends InsightsTokenTotals {\n    day: string;\n    costUsd: number | null;\n    requests: number;\n    compactionCount: number;\n    shadowedTokens: number;\n}',
+  },
+  {
+    name: 'InsightsDateRange',
+    declaration: 'export type InsightsDateRange = \'7d\' | \'30d\' | \'90d\' | \'365d\' | \'all\' | {\n    readonly fromDay: string;\n    readonly toDay: string;\n};',
+  },
+  {
+    name: 'InsightsDaySessionsRequest',
+    declaration: 'export interface InsightsDaySessionsRequest {\n    day: string;\n    cwd?: string | null;\n    provider?: string;\n    model?: string;\n    nowMs?: number;\n}',
+  },
+  {
+    name: 'InsightsDaySessionsResult',
+    declaration: 'export interface InsightsDaySessionsResult {\n    day: string;\n    sessions: readonly InsightsSessionSummaryRow[];\n}',
+  },
+  {
+    name: 'InsightsExtensionMetric',
+    declaration: 'export interface InsightsExtensionMetric {\n    key: string;\n    label: string;\n    value: string;\n    detail?: string;\n    tone?: \'neutral\' | \'positive\' | \'warning\';\n}',
+  },
+  {
+    name: 'InsightsExtensionSection',
+    declaration: 'export interface InsightsExtensionSection {\n    id: string;\n    title: string;\n    metrics: readonly InsightsExtensionMetric[];\n}',
+  },
+  {
+    name: 'InsightsHeatmapPoint',
+    declaration: 'export interface InsightsHeatmapPoint {\n    day: string;\n    totalTokens: number;\n    costUsd: number | null;\n    sessionCount: number;\n    requestCount: number;\n}',
+  },
+  {
+    name: 'InsightsMaybePromise',
+    declaration: 'export type InsightsMaybePromise<T> = T | Promise<T>;',
+  },
+  {
+    name: 'InsightsModelBreakdown',
+    declaration: 'export interface InsightsModelBreakdown extends InsightsTokenTotals {\n    provider: string;\n    model: string;\n    requests: number;\n    costUsd: number | null;\n    sourceKind: PricingSourceKind;\n    freshness: PricingFreshness;\n    sourceUrl?: string;\n    verifiedAt?: string;\n    upcomingChange?: ScheduledPriceChange;\n}',
+  },
+  {
+    name: 'InsightsOverviewContribution',
+    declaration: 'export interface InsightsOverviewContribution {\n    readonly request: InsightsOverviewRequest;\n    readonly kpis: InsightsOverviewKpis;\n}',
+  },
+  {
+    name: 'InsightsOverviewKpis',
+    declaration: 'export interface InsightsOverviewKpis extends InsightsTokenTotals {\n    estimatedCostUsd: number | null;\n    pricedRequests: number;\n    unpricedRequests: number;\n    unpricedModels: readonly string[];\n    activeDays: number;\n    currentStreak: number;\n    longestStreak: number;\n    sessionCount: number;\n    requestCount: number;\n    turns: number;\n    steps: number;\n    avgTtftMs: number | null;\n    avgTps: number | null;\n    compactionCount: number;\n    pruneCount: number;\n    shadowedTokens: number;\n}',
+  },
+  {
+    name: 'InsightsOverviewRequest',
+    declaration: 'export interface InsightsOverviewRequest {\n    range?: InsightsDateRange;\n    cwd?: string | null;\n    provider?: string;\n    model?: string;\n    nowMs?: number;\n}',
+  },
+  {
+    name: 'InsightsOverviewResult',
+    declaration: 'export interface InsightsOverviewResult {\n    fromDay: string | null;\n    toDay: string | null;\n    kpis: InsightsOverviewKpis;\n    heatmap: readonly InsightsHeatmapPoint[];\n    dailySeries: readonly InsightsDailyPoint[];\n    byModel: readonly InsightsModelBreakdown[];\n    byWorkspace: readonly InsightsWorkspaceBreakdown[];\n    topSessions: readonly InsightsSessionSummaryRow[];\n    extensions: readonly InsightsExtensionSection[];\n}',
+  },
+  {
+    name: 'InsightsSessionSummaryRow',
+    declaration: 'export interface InsightsSessionSummaryRow extends InsightsTokenTotals {\n    sessionId: string;\n    title: string | null;\n    cwd: string | null;\n    createdAt: number;\n    live: boolean;\n    requests: number;\n    turns: number;\n    steps: number;\n    costUsd: number | null;\n}',
+  },
+  {
+    name: 'InsightsTokenTotals',
+    declaration: 'export interface InsightsTokenTotals {\n    uncachedInputTokens: number;\n    outputTokens: number;\n    cacheReadTokens: number;\n    cacheWriteTokens: number;\n    cacheWriteLongTokens: number;\n    totalPromptTokens: number;\n    totalTokens: number;\n    cacheHitRate: number | null;\n}',
+  },
+  {
+    name: 'InsightsWorkspaceBreakdown',
+    declaration: 'export interface InsightsWorkspaceBreakdown extends InsightsTokenTotals {\n    cwd: string | null;\n    sessionCount: number;\n    requests: number;\n    costUsd: number | null;\n}',
+  },
+  {
+    name: 'InspectContextOptions',
+    declaration: 'export interface InspectContextOptions {\n    topItemsLimit?: number;\n}',
+  },
+  {
     name: 'InspectOptions',
     declaration: 'export interface InspectOptions {\n    readonly registry?: Registry;\n}',
   },
@@ -8672,6 +9594,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface InstallBundleOptions {\n    enabled?: boolean;\n    saveExact?: boolean;\n    requestId?: PluginInstallRequestId;\n    approvedBuilds?: string[];\n    registry?: Registry;\n    expected?: {\n        readonly name: string;\n        readonly version: string;\n    };\n}',
   },
   {
+    name: 'InstalledSkillAuditResult',
+    declaration: 'export type InstalledSkillAuditResult = {\n    readonly name: string;\n    readonly scope: SkillScope;\n    readonly report: SkillAuditReport;\n    readonly lockedHash?: string;\n    readonly tampered: boolean;\n};',
+  },
+  {
+    name: 'InstalledSkillEntry',
+    declaration: 'export type InstalledSkillEntry = {\n    readonly name: string;\n    readonly description: string;\n    readonly scope: SkillScope;\n    readonly path?: string;\n    readonly enabled: boolean;\n    readonly modelInvocable: boolean;\n    readonly userInvocable: boolean;\n    readonly lock?: SkillLockEntry;\n    readonly lastAudit?: SkillAuditSummary;\n    readonly snapshots: readonly SkillSnapshotSummary[];\n    readonly files: readonly string[];\n    readonly packGuides?: readonly string[];\n};',
+  },
+  {
     name: 'InstallSpecKind',
     declaration: 'export type InstallSpecKind = \'registry\' | \'path\' | \'git\' | \'tarball\';',
   },
@@ -8686,6 +9616,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'InvocationSourceLocation',
     declaration: 'export interface InvocationSourceLocation {\n    readonly file: string;\n    readonly line: number;\n    readonly column: number;\n}',
+  },
+  {
+    name: 'InvokeAction',
+    declaration: 'export interface InvokeAction {\n    readonly type: \'invoke\';\n    readonly shortId: string;\n}',
   },
   {
     name: 'InvokeRemoteRequest',
@@ -8820,6 +9754,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type JsonValue = null | boolean | number | string | JsonValue[] | {\n    [key: string]: JsonValue;\n};',
   },
   {
+    name: 'KeyComboAction',
+    declaration: 'export interface KeyComboAction {\n    readonly type: \'key_combo\';\n    readonly keys: readonly string[];\n}',
+  },
+  {
     name: 'KnownSubagentCatalogFields',
     declaration: 'export type KnownSubagentCatalogFields = {\n    readonly mode: \'one-shot\';\n    readonly label?: string;\n} | {\n    readonly mode: \'external\';\n    readonly label?: string;\n    readonly name?: string;\n} | {\n    readonly mode: \'continuable\';\n    readonly label: string;\n    readonly name?: string;\n};',
   },
@@ -8838,6 +9776,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'KvUnitDescriptor',
     declaration: 'export interface KvUnitDescriptor {\n    readonly name: string;\n    readonly version: number;\n    readonly tables: readonly string[];\n    readonly hasGlobal: boolean;\n    readonly layout?: \'single\' | \'per-record\';\n    readonly compatibleVersions?: readonly number[];\n}',
+  },
+  {
+    name: 'LaunchAppAction',
+    declaration: 'export interface LaunchAppAction {\n    readonly type: \'launch_app\';\n    readonly packageName: string;\n}',
   },
   {
     name: 'ListVersionsOptions',
@@ -8984,6 +9926,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface LspRange {\n    readonly start: LspPosition;\n    readonly end: LspPosition;\n}',
   },
   {
+    name: 'ManagedSkillListRequest',
+    declaration: 'export type ManagedSkillListRequest = {\n    readonly workspacePath?: string;\n};',
+  },
+  {
     name: 'ManagementError',
     declaration: 'export interface ManagementError {\n    code: ReadOnlyReason | \'unknown-plugin\' | \'invalid-spec\' | \'already-installed\' | \'ambiguous-install\' | \'not-bundle\' | \'not-removable\' | \'stop-profile\' | \'bundle-in-use\' | \'stale-approval\' | \'incompatible-version\' | \'unsupported-platform\' | \'unexpected-package\' | \'operation-error\';\n    diagnostic?: string;\n    incompatible?: IncompatiblePlugin[];\n    platforms?: string[];\n}',
   },
@@ -9084,12 +10030,32 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type McpAuthorizationReason = \'missing\' | \'expired\' | \'binding\' | \'rejected\' | \'scope\';',
   },
   {
+    name: 'McpCatalogGeneration',
+    declaration: 'export interface McpCatalogGeneration {\n    readonly tools: ReadonlyMap<string, ToolDefinition>;\n    readonly discovery?: ToolDefinition;\n    readonly signal: AbortSignal;\n}',
+  },
+  {
+    name: 'McpCatalogSearch',
+    declaration: 'export interface McpCatalogSearch {\n    query?: string;\n    cursor?: string;\n}',
+  },
+  {
+    name: 'McpCatalogServer',
+    declaration: 'export interface McpCatalogServer {\n    name: string;\n    toolLoading: \'eager\' | \'on-demand\' | \'search\';\n    toolCount: number;\n}',
+  },
+  {
+    name: 'McpCatalogSource',
+    declaration: 'export class McpCatalogSource {\n    constructor(readonly toolLoading: \'eager\' | \'on-demand\' | \'search\', readonly searchOptions: McpToolSearchOptions);\n    publish(tools: ReadonlyMap<string, ToolDefinition>, signal: AbortSignal, discovery?: ToolDefinition): void;\n    clear(): void;\n    current(): McpCatalogGeneration | undefined;\n}',
+  },
+  {
+    name: 'McpCatalogToolSchema',
+    declaration: 'export interface McpCatalogToolSchema {\n    name: string;\n    publicName: string;\n    description: string;\n    inputSchema: JsonValue;\n    outputSchema: JsonValue;\n}',
+  },
+  {
     name: 'McpCloseResult',
     declaration: 'export interface McpCloseResult {\n    closeConfirmed: boolean;\n    cleanupError?: string;\n}',
   },
   {
     name: 'McpConnectionStatus',
-    declaration: 'export type McpConnectionStatus = {\n    state: \'closed\';\n    result: McpCloseResult;\n} | {\n    state: \'waiting-credentials\';\n    lastError: string;\n} | {\n    state: \'waiting-authorization\';\n    reason: McpAuthorizationReason;\n    lastError: string;\n} | {\n    state: \'connecting\';\n    attempt: number;\n} | {\n    state: \'connected\';\n    toolCount: number;\n    connectedAt: number;\n} | {\n    state: \'reconnecting\';\n    attempt: number;\n    maxAttempts: number;\n    nextRetryAtMs: number;\n    lastError: string;\n} | {\n    state: \'failed\';\n    reason: \'gave-up\' | \'reconnect-disabled\' | \'unclosed-generation\';\n    lastError?: string;\n};',
+    declaration: 'export type McpConnectionStatus = {\n    state: \'idle\';\n} | {\n    state: \'closed\';\n    result: McpCloseResult;\n} | {\n    state: \'waiting-credentials\';\n    lastError: string;\n} | {\n    state: \'waiting-authorization\';\n    reason: McpAuthorizationReason;\n    lastError: string;\n} | {\n    state: \'connecting\';\n    attempt: number;\n} | {\n    state: \'connected\';\n    toolCount: number;\n    connectedAt: number;\n} | {\n    state: \'reconnecting\';\n    attempt: number;\n    maxAttempts: number;\n    nextRetryAtMs: number;\n    lastError: string;\n} | {\n    state: \'failed\';\n    reason: \'gave-up\' | \'reconnect-disabled\' | \'unclosed-generation\';\n    lastError?: string;\n};',
   },
   {
     name: 'McpConnectionStatusHandle',
@@ -9154,6 +10120,94 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'McpServerRegistration',
     declaration: 'export type McpServerRegistration = Omit<EntryInput, \'enabled\'>;',
+  },
+  {
+    name: 'McpToolSearchCursor',
+    declaration: 'export type McpToolSearchCursor = Branded<\'McpToolSearchCursor\'>;',
+  },
+  {
+    name: 'McpToolSearchOptions',
+    declaration: 'export interface McpToolSearchOptions {\n    descriptionMaxLength: number;\n    pageSize: number;\n    maxBytes: number;\n}',
+  },
+  {
+    name: 'McpToolSearchPage',
+    declaration: 'export interface McpToolSearchPage {\n    tools: Array<{\n        name: string;\n        description: string;\n    }>;\n    total: number;\n    nextCursor?: McpToolSearchCursor;\n}',
+  },
+  {
+    name: 'MemoryAdmissionResult',
+    declaration: 'export interface MemoryAdmissionResult {\n    readonly status: \'admitted\' | \'updated\' | \'rejected\';\n    readonly entry?: MemoryEntry;\n    readonly reason?: string;\n}',
+  },
+  {
+    name: 'MemoryBaselineSnapshot',
+    declaration: 'export interface MemoryBaselineSnapshot {\n    readonly workspaceKey: MemoryWorkspaceKey;\n    readonly text: string;\n    readonly digest: string;\n    readonly userEntryIds: readonly MemoryId[];\n    readonly projectEntryIds: readonly MemoryId[];\n    readonly totalBytes: number;\n}',
+  },
+  {
+    name: 'MemoryDashboardCounts',
+    declaration: 'export interface MemoryDashboardCounts {\n    readonly active: number;\n    readonly candidate: number;\n    readonly stale: number;\n    readonly archived: number;\n}',
+  },
+  {
+    name: 'MemoryDashboardSnapshot',
+    declaration: 'export interface MemoryDashboardSnapshot {\n    readonly workspaceKey: MemoryWorkspaceKey;\n    readonly projectRoot: string;\n    readonly counts: MemoryDashboardCounts;\n    readonly baselineBytes: number;\n    readonly entries: readonly MemoryEntry[];\n}',
+  },
+  {
+    name: 'MemoryEntry',
+    declaration: 'export interface MemoryEntry {\n    readonly id: MemoryId;\n    readonly scope: MemoryScope;\n    readonly workspaceKey?: MemoryWorkspaceKey;\n    readonly kind: MemoryKind;\n    readonly state: MemoryState;\n    readonly origin: MemoryOrigin;\n    readonly title: string;\n    readonly summary: string;\n    readonly content: string;\n    readonly pinned: boolean;\n    readonly hitCount: number;\n    readonly lastHitAt?: number;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n    readonly sourceSessionId?: SessionId;\n    readonly verifiedPaths: readonly VerifiedPathDigest[];\n    readonly staleReason?: string;\n}',
+  },
+  {
+    name: 'MemoryExtractedCandidate',
+    declaration: 'export interface MemoryExtractedCandidate {\n    readonly scope: MemoryScope;\n    readonly kind: MemoryKind;\n    readonly title: string;\n    readonly summary: string;\n    readonly content: string;\n    readonly confidence: \'high\' | \'low\';\n    readonly verifiedPaths?: readonly string[];\n}',
+  },
+  {
+    name: 'MemoryGetOptions',
+    declaration: 'export interface MemoryGetOptions {\n    readonly recordHit?: boolean;\n}',
+  },
+  {
+    name: 'MemoryId',
+    declaration: 'export type MemoryId = Branded<\'MemoryId\'>;',
+  },
+  {
+    name: 'MemoryKind',
+    declaration: 'export type MemoryKind = \'user\' | \'feedback\' | \'project\' | \'reference\';',
+  },
+  {
+    name: 'MemoryListFilter',
+    declaration: 'export interface MemoryListFilter {\n    readonly cwd?: string;\n    readonly workspaceKey?: MemoryWorkspaceKey;\n    readonly scope?: MemoryScope;\n    readonly kind?: MemoryKind;\n    readonly state?: MemoryState | \'all\';\n}',
+  },
+  {
+    name: 'MemoryMaintenanceReport',
+    declaration: 'export interface MemoryMaintenanceReport {\n    readonly workspaceKey: MemoryWorkspaceKey;\n    readonly checkedCount: number;\n    readonly markedStale: readonly MemoryId[];\n    readonly archivedByDecay: readonly MemoryId[];\n    readonly reconciledFromDisk: readonly MemoryId[];\n}',
+  },
+  {
+    name: 'MemoryOrigin',
+    declaration: 'export type MemoryOrigin = \'explicit\' | \'auto-high\' | \'auto-low\' | \'user\';',
+  },
+  {
+    name: 'MemoryResolvedWorkspace',
+    declaration: 'export interface MemoryResolvedWorkspace {\n    readonly workspaceKey: MemoryWorkspaceKey;\n    readonly projectRoot: string;\n    readonly sharedGitDir?: string;\n}',
+  },
+  {
+    name: 'MemoryScope',
+    declaration: 'export type MemoryScope = \'user\' | \'project\';',
+  },
+  {
+    name: 'MemorySearchHit',
+    declaration: 'export interface MemorySearchHit {\n    readonly entry: MemoryEntry;\n    readonly score: number;\n}',
+  },
+  {
+    name: 'MemorySearchRequest',
+    declaration: 'export interface MemorySearchRequest {\n    readonly query: string;\n    readonly cwd?: string;\n    readonly workspaceKey?: MemoryWorkspaceKey;\n    readonly scope?: MemoryScope;\n    readonly kind?: MemoryKind;\n    readonly includeArchived?: boolean;\n    readonly includeCandidates?: boolean;\n    readonly includeStale?: boolean;\n    readonly limit?: number;\n    readonly recordHit?: boolean;\n}',
+  },
+  {
+    name: 'MemoryState',
+    declaration: 'export type MemoryState = \'active\' | \'candidate\' | \'stale\' | \'archived\';',
+  },
+  {
+    name: 'MemoryWorkspaceKey',
+    declaration: 'export type MemoryWorkspaceKey = Branded<\'MemoryWorkspaceKey\'>;',
+  },
+  {
+    name: 'MemoryWriteInput',
+    declaration: 'export interface MemoryWriteInput {\n    readonly id?: MemoryId;\n    readonly scope: MemoryScope;\n    readonly workspaceKey?: MemoryWorkspaceKey;\n    readonly cwd?: string;\n    readonly kind: MemoryKind;\n    readonly state?: MemoryState;\n    readonly origin?: MemoryOrigin;\n    readonly title: string;\n    readonly summary: string;\n    readonly content: string;\n    readonly pinned?: boolean;\n    readonly sourceSessionId?: SessionId;\n    readonly verifiedPaths?: readonly string[];\n}',
   },
   {
     name: 'Mergeability',
@@ -9260,6 +10314,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MessageSourceMap {\n    user: {\n        kind: \'user\';\n    };\n    model: ModelMessageSource;\n    tool: ToolMessageSource;\n    \'system-prompt\': SystemPromptMessageSource;\n}',
   },
   {
+    name: 'MobileAppMetadata',
+    declaration: 'export interface MobileAppMetadata {\n    readonly packageName: string;\n    readonly activityName?: string;\n    readonly displayId: number;\n    readonly isVirtualDisplay: boolean;\n    readonly screenLocked: boolean;\n}',
+  },
+  {
     name: 'ModDefinition',
     declaration: 'export interface ModDefinition {\n    readonly name: string;\n    readonly version?: string;\n    readonly root?: string;\n    readonly options?: PluginOptions;\n    readonly register: ModRegister;\n}',
   },
@@ -9280,6 +10338,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ModelCatalogModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly reasoning?: ModelReasoning;\n    readonly badge?: LlmModelBadge;\n}',
   },
   {
+    name: 'ModelCostSummary',
+    declaration: 'export interface ModelCostSummary {\n    provider: string;\n    model: string;\n    costUsd: number | null;\n    requests: number;\n    sourceKind: PricingSourceKind;\n    freshness: PricingFreshness;\n}',
+  },
+  {
     name: 'ModelMessageSource',
     declaration: 'export interface ModelMessageSource extends AssistantProviderMetadata {\n    kind: \'model\';\n}',
   },
@@ -9290,6 +10352,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ModelModalityMap',
     declaration: 'export interface ModelModalityMap {\n    text: \'text\';\n    image: \'image\';\n}',
+  },
+  {
+    name: 'ModelPricingEntry',
+    declaration: 'export interface ModelPricingEntry {\n    key: string;\n    provider: string;\n    model: string;\n    displayName?: string;\n    sourceKind: PricingSourceKind;\n    sourceUrl?: string;\n    verifiedAt?: string;\n    rates: TokenRates;\n    offPeakRates?: TokenRates;\n    peakSchedule?: PeakWindowRule[\'kind\'];\n    tiers?: readonly PromptTierRates[];\n    scheduledChanges?: readonly ScheduledPriceChange[];\n    knownFree?: boolean;\n    notes?: string;\n    updatedAt?: string;\n}',
   },
   {
     name: 'ModelProviderGroup',
@@ -9334,6 +10400,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'NormalRetryPolicyConfig',
     declaration: 'export interface NormalRetryPolicyConfig {\n    mode: \'normal\';\n    maxRetries?: number;\n    retryableCodes?: string[];\n    backoff?: BackoffConfig;\n}',
+  },
+  {
+    name: 'NormPoint',
+    declaration: 'export type NormPoint = readonly [\n    number,\n    number\n];',
   },
   {
     name: 'NpmFileSource',
@@ -9492,6 +10562,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PatchHunk {\n    lineNumber: number;\n    context?: string;\n    oldLines: string[];\n    newLines: string[];\n    isEndOfFile: boolean;\n}',
   },
   {
+    name: 'PeakWindowRule',
+    declaration: 'export interface PeakWindowRule {\n    kind: \'deepseek-utc-weekday\';\n    offPeakRates: TokenRates;\n    note: string;\n}',
+  },
+  {
     name: 'PeerAdmission',
     declaration: 'export type PeerAdmission = {\n    readonly peer: PeerScope;\n} | {\n    readonly rejection: 401 | 403 | 503;\n};',
   },
@@ -9502,6 +10576,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PeerScope',
     declaration: 'export interface PeerScope {\n    readonly id: PeerId;\n    readonly ctx: Context;\n    readonly principal: Principal;\n    readonly signal: AbortSignal;\n    readonly interactions: \'answer\' | \'none\';\n    dispose(): Promise<void>;\n}',
+  },
+  {
+    name: 'PendingApprovalContext',
+    declaration: 'export interface PendingApprovalContext {\n    readonly callId: ToolCallId;\n    readonly target: DeviceTarget;\n    readonly action: DeviceAction;\n    readonly risk: RiskEvaluation;\n    readonly previewAttachment?: ImageAttachmentRef;\n}',
   },
   {
     name: 'PendingModule',
@@ -9526,6 +10604,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PermissionSelection',
     declaration: 'export interface PermissionSelection {\n    currentValue: string;\n}',
+  },
+  {
+    name: 'PersistentPwshCommand',
+    declaration: 'export interface PersistentPwshCommand {\n    readonly owner: Agent;\n    readonly sessionId: TerminalSessionId;\n    readonly exec: ToolRunContext;\n    readonly signal: AbortSignal;\n    readonly fresh: boolean;\n    initialize(script: string, signal?: AbortSignal): Promise<string>;\n    synchronize(script: string, signal?: AbortSignal): Promise<string>;\n    reset(reason: string): Promise<void>;\n}',
+  },
+  {
+    name: 'PhysicalRect',
+    declaration: 'export interface PhysicalRect {\n    readonly x: number;\n    readonly y: number;\n    readonly width: number;\n    readonly height: number;\n}',
   },
   {
     name: 'PiAiCompatProfile',
@@ -9676,6 +10762,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PluginVersionList = {\n    readonly status: \'listed\';\n    readonly installed: string;\n    readonly registry: Registry;\n    readonly attempts: readonly RegistryAttempt[];\n    readonly versions: readonly PluginVersion[];\n    readonly omitted: number;\n} | {\n    readonly status: \'refused\';\n    readonly problem: \'not-updatable\' | \'not-found\' | \'network\' | \'unknown\';\n    readonly reason: string;\n    readonly attempts: readonly RegistryAttempt[];\n};',
   },
   {
+    name: 'PointerButton',
+    declaration: 'export type PointerButton = \'left\' | \'right\' | \'middle\';',
+  },
+  {
+    name: 'PointerClickAction',
+    declaration: 'export interface PointerClickAction {\n    readonly type: \'pointer_click\';\n    readonly point: NormPoint;\n    readonly button: PointerButton;\n}',
+  },
+  {
+    name: 'PointerDragAction',
+    declaration: 'export interface PointerDragAction {\n    readonly type: \'pointer_drag\';\n    readonly from: NormPoint;\n    readonly to: NormPoint;\n    readonly button: PointerButton;\n}',
+  },
+  {
+    name: 'PointerScrollAction',
+    declaration: 'export interface PointerScrollAction {\n    readonly type: \'pointer_scroll\';\n    readonly point: NormPoint;\n    readonly direction: \'up\' | \'down\' | \'left\' | \'right\';\n    readonly amount: number;\n}',
+  },
+  {
+    name: 'PostClickAction',
+    declaration: 'export interface PostClickAction {\n    readonly type: \'post_click\';\n    readonly shortId: string;\n}',
+  },
+  {
     name: 'PostToolDecision',
     declaration: 'export type PostToolDecision = {\n    kind: \'accept\';\n    content?: ContentBlock[];\n    value?: never;\n    additionalContexts?: UserMessage[];\n} | {\n    kind: \'accept\';\n    value: JsonValue;\n    content?: never;\n    additionalContexts?: UserMessage[];\n} | {\n    kind: \'block\';\n    feedback: ContentBlock[];\n    info?: ToolErrorInfo;\n    additionalContexts?: UserMessage[];\n};',
   },
@@ -9700,6 +10806,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PreparedReferencedMessage {\n    content: ContentBlock[];\n    additionalContext?: UserMessage;\n}',
   },
   {
+    name: 'PreparedToolRead',
+    declaration: 'export interface PreparedToolRead {\n    readonly scope: object;\n    readonly key: string;\n    run(signal: AbortSignal): Promise<unknown>;\n}',
+  },
+  {
     name: 'PrepareSessionOptions',
     declaration: 'export type PrepareSessionOptions = (CreateSessionOptions & {\n    readonly eventState?: undefined;\n}) | RestoredSessionOptions;',
   },
@@ -9722,6 +10832,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PreToolDecision',
     declaration: 'export type PreToolDecision = {\n    kind: \'allow\';\n} | {\n    kind: \'deny\';\n    reason: string;\n    info?: ToolErrorInfo;\n} | {\n    kind: \'cancel\';\n} | {\n    kind: \'ask\';\n    reason?: string;\n    displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n};',
+  },
+  {
+    name: 'PricingCatalogListingOptions',
+    declaration: 'export interface PricingCatalogListingOptions {\n    overrides?: readonly UserPricingOverride[];\n    includeCatalogFallback?: boolean;\n}',
+  },
+  {
+    name: 'PricingFreshness',
+    declaration: 'export type PricingFreshness = \'fresh\' | \'upcoming-change\' | \'stale\' | \'user-override\' | \'catalog-fallback\' | \'unpriced\';',
+  },
+  {
+    name: 'PricingSourceKind',
+    declaration: 'export type PricingSourceKind = \'user-override\' | \'official-verified\' | \'pi-ai-catalog\' | \'unpriced\';',
   },
   {
     name: 'Principal',
@@ -9816,6 +10938,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PromptSubmitResult = {\n    text: string;\n    context?: readonly string[];\n    drop?: undefined;\n} | {\n    drop: string;\n    text?: undefined;\n    context?: undefined;\n};',
   },
   {
+    name: 'PromptTierRates',
+    declaration: 'export interface PromptTierRates {\n    inputTokensAbove: number;\n    rates: TokenRates;\n}',
+  },
+  {
     name: 'ProviderRequestId',
     declaration: 'export type ProviderRequestId = Branded<\'ProviderRequestId\'>;',
   },
@@ -9833,7 +10959,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PtcBindingFunction',
-    declaration: 'export type PtcBindingFunction = (args: unknown) => Promise<PtcJsonValue>;',
+    declaration: 'export type PtcBindingFunction = (args: unknown, signal?: AbortSignal) => Promise<PtcJsonValue>;',
   },
   {
     name: 'PtcBindingNamespace',
@@ -10144,6 +11270,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ReviewVerdict = \'approved\' | \'changes-requested\' | \'commented\' | \'dismissed\';',
   },
   {
+    name: 'RiskEvaluation',
+    declaration: 'export interface RiskEvaluation {\n    readonly level: RiskLevel;\n    readonly ruleId: string;\n    readonly controlMode: ControlMode;\n    readonly copy: HumanReadableApprovalCopy;\n}',
+  },
+  {
+    name: 'RiskLevel',
+    declaration: 'export type RiskLevel = \'L0-read\' | \'L1-low-risk\' | \'L2-high-risk\';',
+  },
+  {
     name: 'RpcId',
     declaration: 'export type RpcId = Branded<\'rpc-id\'>;',
   },
@@ -10240,6 +11374,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ScheduleDeliveryRecord extends ScheduleDeliveryReceipt {\n    readonly prompt?: string;\n}',
   },
   {
+    name: 'ScheduledPriceChange',
+    declaration: 'export interface ScheduledPriceChange {\n    effectiveFrom: string;\n    rates?: Partial<TokenRates>;\n    cacheWriteInputMultiplier?: number;\n    note: string;\n}',
+  },
+  {
     name: 'ScheduleEditRequest',
     declaration: 'export type ScheduleEditRequest = {\n    readonly id: ScheduleId;\n    readonly action: \'update\';\n    readonly patch: SchedulePatch;\n    readonly expectedUpdatedAt?: string | null;\n} | {\n    readonly id: ScheduleId;\n    readonly action: \'delete\';\n    readonly expectedUpdatedAt?: string | null;\n};',
   },
@@ -10316,6 +11454,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ScopeKey = object;',
   },
   {
+    name: 'ScrollAction',
+    declaration: 'export interface ScrollAction {\n    readonly type: \'scroll\';\n    readonly shortId: string;\n    readonly direction: \'up\' | \'down\' | \'left\' | \'right\';\n    readonly amount: number;\n}',
+  },
+  {
     name: 'SearchFileMatches',
     declaration: 'export interface SearchFileMatches {\n    path: string;\n    matches: SearchLineMatch[];\n}',
   },
@@ -10336,8 +11478,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SearchResultView = SearchMatchesResultView | SearchPathsResultView;',
   },
   {
+    name: 'SegmentId',
+    declaration: 'export type SegmentId = Branded<\'SegmentId\'>;',
+  },
+  {
     name: 'SegmentRequest',
     declaration: 'export interface SegmentRequest extends ReadingTarget, ReadingSegment {\n    readonly seq: number;\n    readonly voice: string;\n}',
+  },
+  {
+    name: 'SelectAction',
+    declaration: 'export interface SelectAction {\n    readonly type: \'select\';\n    readonly shortId: string;\n    readonly itemShortId?: string;\n}',
+  },
+  {
+    name: 'SemanticRole',
+    declaration: 'export type SemanticRole = \'window\' | \'dialog\' | \'pane\' | \'toolbar\' | \'menu\' | \'menuitem\' | \'button\' | \'input\' | \'checkbox\' | \'radio\' | \'switch\' | \'combobox\' | \'list\' | \'listitem\' | \'tab\' | \'tabitem\' | \'tree\' | \'treeitem\' | \'table\' | \'cell\' | \'text\' | \'image\' | \'link\' | \'slider\' | \'spinner\' | \'progress\' | \'custom\';',
   },
   {
     name: 'SerializedElement',
@@ -10434,6 +11588,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionControlFrame',
     declaration: 'export type SessionControlFrame = {\n    readonly type: \'baseline\';\n    readonly value: SessionControlBaseline;\n} | ({\n    readonly type: \'projection\';\n} & SessionProjectionUpdate);',
+  },
+  {
+    name: 'SessionCostSummary',
+    declaration: 'export interface SessionCostSummary {\n    totalUsd: number | null;\n    unpricedRequests: number;\n    byModel: readonly ModelCostSummary[];\n}',
   },
   {
     name: 'SessionCreateRequest',
@@ -11032,6 +12190,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SettingsSecretView {\n    path: string[];\n    set: boolean;\n}',
   },
   {
+    name: 'SetValueAction',
+    declaration: 'export interface SetValueAction {\n    readonly type: \'set_value\';\n    readonly shortId: string;\n    readonly value: string;\n}',
+  },
+  {
+    name: 'ShadowObservation',
+    declaration: 'export interface ShadowObservation {\n    readonly target: DeviceTarget;\n    readonly observedAtMs: number;\n    readonly seamContinuity: SeamContinuity;\n    readonly dirtyPct: number;\n    readonly summary: string;\n}',
+  },
+  {
     name: 'ShareAccess',
     declaration: 'export interface ShareAccess {\n    readonly mode: \'open\' | \'selected\';\n    readonly selected: readonly ShareAccessSelection[];\n    readonly deploymentAllowedSubjectIds: readonly string[];\n    readonly shareAllowedSubjectIds: readonly string[];\n    readonly broadenedByDeploymentSubjects: boolean;\n    readonly identityKeyAcl: true;\n}',
   },
@@ -11136,8 +12302,36 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SignInErrorCode = \'no-response\' | \'network\' | \'protocol\' | \'expired\' | \'storage\';',
   },
   {
+    name: 'SkillAuditFinding',
+    declaration: 'export type SkillAuditFinding = {\n    readonly severity: SkillAuditSeverity;\n    readonly ruleId: string;\n    readonly file: string;\n    readonly line: number;\n    readonly excerpt: string;\n    readonly summary: string;\n};',
+  },
+  {
+    name: 'SkillAuditReport',
+    declaration: 'export type SkillAuditReport = {\n    readonly digest: string;\n    readonly riskLevel: SkillAuditRiskLevel;\n    readonly requiresConfirmation: boolean;\n    readonly blocked: boolean;\n    readonly companionScripts: readonly string[];\n    readonly blockedBinaries: readonly string[];\n    readonly findings: readonly SkillAuditFinding[];\n};',
+  },
+  {
+    name: 'SkillAuditRiskLevel',
+    declaration: 'export type SkillAuditRiskLevel = \'clean\' | \'info\' | \'warn\' | \'high\' | \'blocked\';',
+  },
+  {
+    name: 'SkillAuditSeverity',
+    declaration: 'export type SkillAuditSeverity = \'info\' | \'warn\' | \'high\' | \'blocked\';',
+  },
+  {
+    name: 'SkillAuditSummary',
+    declaration: 'export type SkillAuditSummary = {\n    readonly riskLevel: SkillAuditRiskLevel;\n    readonly digest: string;\n    readonly companionScripts: readonly string[];\n    readonly findingCount: number;\n};',
+  },
+  {
     name: 'SkillCandidate',
     declaration: 'export interface SkillCandidate extends SkillSummary {\n    readonly rank: number;\n    readonly locator: unknown;\n    readonly metadata?: Readonly<Record<string, unknown>>;\n}',
+  },
+  {
+    name: 'SkillCatalogBudget',
+    declaration: 'export type SkillCatalogBudget = {\n    readonly activeModelSkillCount: number;\n    readonly totalInstalledCount: number;\n    readonly totalCatalogChars: number;\n    readonly estimatedTokens: number;\n    readonly budgetTokens: number;\n    readonly ratio: number;\n    readonly status: SkillCatalogBudgetStatus;\n};',
+  },
+  {
+    name: 'SkillCatalogBudgetStatus',
+    declaration: 'export type SkillCatalogBudgetStatus = \'healthy\' | \'elevated\' | \'over-budget\';',
   },
   {
     name: 'SkillCatalogSnapshot',
@@ -11148,8 +12342,52 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SkillDefinition extends SkillSummary {\n    readonly content: string;\n    readonly metadata?: Readonly<Record<string, unknown>>;\n}',
   },
   {
+    name: 'SkillDescriptionOverlap',
+    declaration: 'export type SkillDescriptionOverlap = {\n    readonly skillA: string;\n    readonly skillB: string;\n    readonly similarity: number;\n    readonly sharedTerms: readonly string[];\n};',
+  },
+  {
+    name: 'SkillDiffRequest',
+    declaration: 'export type SkillDiffRequest = {\n    readonly name: string;\n    readonly scope: SkillScope;\n    readonly workspacePath?: string;\n    readonly files: Readonly<Record<string, string>>;\n    readonly binaryFiles?: Readonly<Record<string, string>>;\n};',
+  },
+  {
     name: 'SkillEntry',
     declaration: 'export interface SkillEntry {\n    readonly path?: string;\n    readonly name: string;\n    readonly description: string;\n    readonly whenToUse?: string;\n    readonly modelInvocable: boolean;\n}',
+  },
+  {
+    name: 'SkillFileDiff',
+    declaration: 'export type SkillFileDiff = {\n    readonly path: string;\n    readonly status: \'added\' | \'modified\' | \'removed\' | \'unchanged\';\n    readonly binary: boolean;\n    readonly before?: string;\n    readonly after?: string;\n};',
+  },
+  {
+    name: 'SkillFilePreview',
+    declaration: 'export type SkillFilePreview = {\n    readonly path: string;\n    readonly size: number;\n    readonly binary: boolean;\n    readonly truncated: boolean;\n    readonly content?: string;\n};',
+  },
+  {
+    name: 'SkillFilePreviewRequest',
+    declaration: 'export type SkillFilePreviewRequest = {\n    readonly name: string;\n    readonly scope: SkillScope;\n    readonly workspacePath?: string;\n    readonly path: string;\n};',
+  },
+  {
+    name: 'SkillGovernanceRecommendation',
+    declaration: 'export type SkillGovernanceRecommendation = {\n    readonly id: string;\n    readonly kind: \'demote-stale\' | \'resolve-overlap\' | \'resolve-shadow\';\n    readonly skillName: string;\n    readonly relatedSkillName?: string;\n    readonly targetKind: \'managed\' | \'external\';\n    readonly scope?: SkillScope;\n    readonly workspacePath?: string;\n    readonly daysUnused?: number;\n    readonly similarity?: number;\n    readonly sharedTerms?: readonly string[];\n    readonly scopes?: readonly string[];\n    readonly suggestedAction: \'demote-to-manual\' | \'disable\';\n};',
+  },
+  {
+    name: 'SkillGovernanceReport',
+    declaration: 'export type SkillGovernanceReport = {\n    readonly generatedAt: number;\n    readonly staleAfterDays: number;\n    readonly budget: SkillCatalogBudget;\n    readonly usage: Readonly<Record<string, SkillUsageStats>>;\n    readonly overlaps: readonly SkillDescriptionOverlap[];\n    readonly recommendations: readonly SkillGovernanceRecommendation[];\n};',
+  },
+  {
+    name: 'SkillGovernanceRequest',
+    declaration: 'export type SkillGovernanceRequest = {\n    readonly workspacePath?: string;\n};',
+  },
+  {
+    name: 'SkillInstallFilesRequest',
+    declaration: 'export type SkillInstallFilesRequest = {\n    readonly name: string;\n    readonly scope: SkillScope;\n    readonly workspacePath?: string;\n    readonly files: Readonly<Record<string, string>>;\n    readonly binaryFiles?: Readonly<Record<string, string>>;\n    readonly lock: Omit<SkillLockEntry, \'computedHash\' | \'installMode\'>;\n    readonly acknowledgedAuditDigest?: string;\n    readonly modelInvocable?: boolean;\n};',
+  },
+  {
+    name: 'SkillInstallResult',
+    declaration: 'export type SkillInstallResult = {\n    readonly entry: InstalledSkillEntry;\n    readonly report: SkillAuditReport;\n    readonly snapshotCreated?: SkillSnapshotSummary;\n};',
+  },
+  {
+    name: 'SkillInventorySnapshot',
+    declaration: 'export type SkillInventorySnapshot = {\n    readonly managed: readonly InstalledSkillEntry[];\n    readonly external: readonly ExternalSkillEntry[];\n};',
   },
   {
     name: 'SkillInvocationPolicy',
@@ -11164,8 +12402,72 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SkillListValue {\n    readonly skills: readonly SkillEntry[];\n}',
   },
   {
+    name: 'SkillLocationRequest',
+    declaration: 'export type SkillLocationRequest = {\n    readonly name: string;\n    readonly scope: SkillScope;\n    readonly workspacePath?: string;\n};',
+  },
+  {
+    name: 'SkillLockEntry',
+    declaration: 'export type SkillLockEntry = {\n    readonly source: string;\n    readonly sourceType: SkillLockSourceType;\n    readonly computedHash: string;\n    readonly sourceUrl?: string;\n    readonly ref?: string;\n    readonly commit?: string;\n    readonly skillPath?: string;\n    readonly skillName?: string;\n    readonly version?: string;\n    readonly via?: string;\n    readonly computedHashScope?: \'skill-file\';\n    readonly wellKnownDigest?: string;\n    readonly installMode?: \'copy\';\n};',
+  },
+  {
+    name: 'SkillLockSourceType',
+    declaration: 'export type SkillLockSourceType = \'github\' | \'git\' | \'well-known\' | \'dsh-index\' | \'local\';',
+  },
+  {
     name: 'SkillLookupOptions',
     declaration: 'export interface SkillLookupOptions {\n    readonly cwd?: string | undefined;\n    readonly signal?: AbortSignal | undefined;\n}',
+  },
+  {
+    name: 'SkillMarketEntry',
+    declaration: 'export type SkillMarketEntry = {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly author?: string;\n    readonly version?: string;\n    readonly tags: readonly string[];\n    readonly homepage?: string;\n    readonly sourceUrl: string;\n    readonly ref?: string;\n    readonly commit?: string;\n    readonly skillPath?: string;\n};',
+  },
+  {
+    name: 'SkillMarketInspection',
+    declaration: 'export type SkillMarketInspection = {\n    readonly entry: SkillMarketEntry;\n    readonly files: readonly SkillFilePreview[];\n    readonly diff?: readonly SkillFileDiff[];\n    readonly audit: SkillAuditReport;\n    readonly totalBytes: number;\n    readonly origin: SkillMarketOrigin;\n    readonly packGuides: readonly string[];\n};',
+  },
+  {
+    name: 'SkillMarketInspectRequest',
+    declaration: 'export type SkillMarketInspectRequest = {\n    readonly scope?: SkillScope;\n    readonly workspacePath?: string;\n    readonly refresh?: boolean;\n};',
+  },
+  {
+    name: 'SkillMarketInstallRequest',
+    declaration: 'export type SkillMarketInstallRequest = {\n    readonly scope: SkillScope;\n    readonly workspacePath?: string;\n    readonly modelInvocable?: boolean;\n    readonly acknowledgedAuditDigest?: string;\n};',
+  },
+  {
+    name: 'SkillMarketInstallResult',
+    declaration: 'export type SkillMarketInstallResult = {\n    readonly entry: InstalledSkillEntry;\n    readonly audit: SkillAuditReport;\n    readonly lock: SkillLockEntry;\n    readonly snapshotCreated?: SkillSnapshotSummary;\n};',
+  },
+  {
+    name: 'SkillMarketOrigin',
+    declaration: 'export type SkillMarketOrigin = Omit<SkillLockEntry, \'computedHash\' | \'installMode\'>;',
+  },
+  {
+    name: 'SkillMarketQuery',
+    declaration: 'export type SkillMarketQuery = {\n    readonly text: string;\n    readonly offset: number;\n    readonly limit: number;\n    readonly refresh?: boolean;\n    readonly workspacePath?: string;\n};',
+  },
+  {
+    name: 'SkillMarketSearchResult',
+    declaration: 'export type SkillMarketSearchResult = {\n    readonly sourceId: string;\n    readonly entries: readonly SkillMarketEntry[];\n    readonly total: number;\n    readonly nextOffset: number | null;\n    readonly installedScopes: Readonly<Record<string, readonly SkillScope[]>>;\n    readonly warnings: readonly string[];\n};',
+  },
+  {
+    name: 'SkillMarketSourceConfig',
+    declaration: 'export type SkillMarketSourceConfig = {\n    readonly id: string;\n    readonly kind: string;\n    readonly url: string;\n    readonly title?: string;\n};',
+  },
+  {
+    name: 'SkillMarketSourceSummary',
+    declaration: 'export type SkillMarketSourceSummary = {\n    readonly id: string;\n    readonly kind: string;\n    readonly url: string;\n    readonly title?: string;\n    readonly error?: string;\n};',
+  },
+  {
+    name: 'SkillPolicyDecision',
+    declaration: 'export interface SkillPolicyDecision {\n    readonly enabled?: boolean;\n    readonly modelInvocable?: boolean;\n    readonly userInvocable?: boolean;\n}',
+  },
+  {
+    name: 'SkillPolicyOverride',
+    declaration: 'export interface SkillPolicyOverride {\n    readonly name: string;\n    readonly evaluate: (skill: SkillSummary) => SkillPolicyDecision | undefined;\n}',
+  },
+  {
+    name: 'SkillPolicyRequest',
+    declaration: 'export type SkillPolicyRequest = {\n    readonly name: string;\n    readonly scope: SkillScope;\n    readonly workspacePath?: string;\n    readonly enabled: boolean;\n    readonly modelInvocable: boolean;\n};',
   },
   {
     name: 'SkillProvider',
@@ -11188,16 +12490,60 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SkillResourceBase = {\n    readonly kind: \'directory\';\n    readonly path: string;\n} | {\n    readonly kind: \'url\';\n    readonly url: string;\n} | {\n    readonly kind: \'opaque\';\n    readonly description: string;\n};',
   },
   {
+    name: 'SkillRollbackRequest',
+    declaration: 'export type SkillRollbackRequest = {\n    readonly name: string;\n    readonly scope: SkillScope;\n    readonly workspacePath?: string;\n    readonly snapshotId?: string;\n};',
+  },
+  {
+    name: 'SkillRollbackResult',
+    declaration: 'export type SkillRollbackResult = {\n    readonly entry: InstalledSkillEntry;\n    readonly restored: SkillSnapshotSummary;\n};',
+  },
+  {
+    name: 'SkillScope',
+    declaration: 'export type SkillScope = \'user\' | \'workspace\' | \'session\';',
+  },
+  {
+    name: 'SkillSnapshotSummary',
+    declaration: 'export type SkillSnapshotSummary = {\n    readonly id: string;\n    readonly digest: string;\n    readonly createdAt: number;\n    readonly version?: string;\n    readonly commit?: string;\n    readonly source?: string;\n};',
+  },
+  {
     name: 'SkillSource',
     declaration: 'export type SkillSource = \'project-dsh\' | \'project-agents\' | \'runtime\' | \'user-dsh\' | \'user-agents\' | \'custom\' | \'bundled\' | (string & {});',
+  },
+  {
+    name: 'SkillSourceAdapter',
+    declaration: 'export interface SkillSourceAdapter {\n    readonly kind: string;\n    problem(source: SkillMarketSourceConfig, options: SkillSourceOptions): string | undefined;\n    list(source: SkillMarketSourceConfig, options: SkillSourceOptions): Promise<SkillSourceListing>;\n    fetch(source: SkillMarketSourceConfig, entryId: string, options: SkillSourceOptions): Promise<SkillSourceTree>;\n}',
+  },
+  {
+    name: 'SkillSourceListing',
+    declaration: 'export interface SkillSourceListing {\n    readonly entries: readonly SkillMarketEntry[];\n    readonly warnings: readonly string[];\n}',
+  },
+  {
+    name: 'SkillSourceOptions',
+    declaration: 'export interface SkillSourceOptions {\n    readonly signal: AbortSignal;\n    readonly text: string;\n    readonly timeoutMs: number;\n    readonly maxIndexBytes: number;\n    readonly maxArchiveBytes: number;\n    readonly maxArchiveFiles: number;\n    readonly blockedHosts: readonly string[];\n    readonly allowPrivateHosts?: boolean;\n}',
+  },
+  {
+    name: 'SkillSourceTree',
+    declaration: 'export interface SkillSourceTree {\n    readonly entry: SkillMarketEntry;\n    readonly files: ReadonlyMap<string, Uint8Array>;\n    readonly origin: SkillMarketOrigin;\n}',
   },
   {
     name: 'SkillSummary',
     declaration: 'export interface SkillSummary {\n    readonly path?: string;\n    readonly name: string;\n    readonly description: string;\n    readonly whenToUse?: string;\n    readonly invocation: SkillInvocationPolicy;\n    readonly source: SkillSource;\n    readonly provider: string;\n    readonly resourceBase?: SkillResourceBase;\n}',
   },
   {
+    name: 'SkillUninstallRequest',
+    declaration: 'export type SkillUninstallRequest = {\n    readonly name: string;\n    readonly scope: SkillScope;\n    readonly workspacePath?: string;\n};',
+  },
+  {
+    name: 'SkillUsageStats',
+    declaration: 'export type SkillUsageStats = {\n    readonly totalCount: number;\n    readonly modelCount: number;\n    readonly manualCount: number;\n    readonly lastUsedAt: number | null;\n    readonly sessionCount: number;\n};',
+  },
+  {
     name: 'SkillViewOptions',
     declaration: 'export interface SkillViewOptions extends SkillLookupOptions {\n    readonly scope?: ScopeKey | undefined;\n}',
+  },
+  {
+    name: 'SnapshotId',
+    declaration: 'export type SnapshotId = Branded<\'SnapshotId\'>;',
   },
   {
     name: 'SpeechAutomaticChoice',
@@ -11213,7 +12559,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SpeechInput',
-    declaration: 'export interface SpeechInput {\n    readonly audio: Uint8Array;\n    readonly language: string;\n}',
+    declaration: 'export interface SpeechInput {\n    readonly audio: Uint8Array;\n    readonly language: string;\n    readonly preview?: boolean;\n    readonly hotwords?: readonly string[];\n}',
   },
   {
     name: 'SpeechPreparation',
@@ -11253,7 +12599,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SpeechRequest',
-    declaration: 'export interface SpeechRequest {\n    readonly audio: Uint8Array;\n    readonly providerId?: SpeechProviderId;\n    readonly language?: string;\n}',
+    declaration: 'export interface SpeechRequest {\n    readonly audio: Uint8Array;\n    readonly providerId?: SpeechProviderId;\n    readonly language?: string;\n    readonly preview?: boolean;\n    readonly hotwords?: readonly string[];\n}',
   },
   {
     name: 'SpeechSelection',
@@ -11277,7 +12623,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SpeechUnavailableReason',
-    declaration: 'export type SpeechUnavailableReason = \'sign-in-required\';',
+    declaration: 'export type SpeechUnavailableReason = \'sign-in-required\' | \'cpu-unsupported\';',
   },
   {
     name: 'SpillLocator',
@@ -11302,6 +12648,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'StagedAttachment',
     declaration: 'export type StagedAttachment = {\n    readonly type: \'file\';\n    readonly attachment: FileAttachmentRef;\n} | {\n    readonly type: \'image\';\n    readonly attachment: ImageAttachmentRef;\n    readonly encodedBytes: number;\n};',
+  },
+  {
+    name: 'SteeringEpoch',
+    declaration: 'export type SteeringEpoch = number;',
   },
   {
     name: 'StopShareRequest',
@@ -11329,7 +12679,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'StreamableHttpConfig',
-    declaration: 'export interface StreamableHttpConfig {\n    oauth?: McpOAuthConfig;\n    transport: \'streamable-http\';\n    serverName: string;\n    url: string;\n    headers: Record<string, string>;\n    toolCallTimeoutMs: number;\n    startupTimeoutMs?: number;\n    closeTimeoutMs: number;\n    expandTemplates: boolean;\n    failOnStartupError: boolean;\n    maxInstructionBytes?: number;\n    reconnect?: ReconnectConfig;\n    toolLoading: \'eager\' | \'on-demand\';\n    catalogDescriptionMaxLength: number;\n}',
+    declaration: 'export interface StreamableHttpConfig {\n    oauth?: McpOAuthConfig;\n    transport: \'streamable-http\';\n    serverName: string;\n    url: string;\n    headers: Record<string, string>;\n    toolCallTimeoutMs: number;\n    startupTimeoutMs?: number;\n    closeTimeoutMs: number;\n    expandTemplates: boolean;\n    failOnStartupError: boolean;\n    maxInstructionBytes?: number;\n    reconnect?: ReconnectConfig;\n    connectionMode: \'eager\' | \'on-demand\';\n    toolLoading: \'eager\' | \'on-demand\' | \'search\';\n    catalogDescriptionMaxLength: number;\n    toolSearchPageSize: number;\n    toolSearchMaxBytes: number;\n    toolMetadataCacheTtlMs: number;\n    toolMetadataCacheMaxBytes: number;\n}',
   },
   {
     name: 'StreamChunk',
@@ -11632,6 +12982,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type TableValueOf<S extends DomainSpec, N extends keyof S[\'tables\']> = S[\'tables\'][N] extends DomainTableSpec<string, infer V> ? V : never;',
   },
   {
+    name: 'TargetId',
+    declaration: 'export type TargetId = Branded<\'TargetId\'>;',
+  },
+  {
     name: 'TeamTaskAction',
     declaration: 'export type TeamTaskAction = \'claim\' | \'release\' | \'edit\' | \'set_dependencies\' | \'complete\' | \'reopen\' | \'reassign\' | \'delete\';',
   },
@@ -11725,7 +13079,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'TerminalSendRequest',
-    declaration: 'export interface TerminalSendRequest {\n    text: string;\n    submit: boolean;\n    signal?: AbortSignal;\n}',
+    declaration: 'export interface TerminalSendRequest {\n    text: string;\n    submit: boolean;\n    signal?: AbortSignal;\n    promptAfter?: string;\n}',
   },
   {
     name: 'TerminalSendResult',
@@ -11792,12 +13146,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ToastOptions {\n    timeoutMs?: number;\n}',
   },
   {
+    name: 'ToggleAction',
+    declaration: 'export interface ToggleAction {\n    readonly type: \'toggle\';\n    readonly shortId: string;\n}',
+  },
+  {
     name: 'TokenMeasurement',
     declaration: 'export interface TokenMeasurement {\n    readonly logRevision: SessionLogOffset;\n    readonly baseline: TokenMeasurementBaseline;\n    readonly surfaceDeltaTokens: number;\n    readonly totalTokens: number;\n    readonly surfaceTokens: number;\n    readonly nodes: readonly TokenSurfaceNode[];\n}',
   },
   {
     name: 'TokenMeasurementBaseline',
     declaration: 'export type TokenMeasurementBaseline = {\n    readonly kind: \'none\';\n    readonly tokens: 0;\n} | {\n    readonly kind: \'estimated\';\n    readonly tokens: number;\n} | {\n    readonly kind: \'usage\';\n    readonly tokens: number;\n    readonly usage: Readonly<TokenUsage>;\n};',
+  },
+  {
+    name: 'TokenRates',
+    declaration: 'export interface TokenRates {\n    input: number;\n    output: number;\n    cacheRead: number;\n    cacheWrite: number;\n    cacheWriteLong?: number;\n}',
   },
   {
     name: 'TokenSurfaceNode',
@@ -11841,7 +13203,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolDefinition',
-    declaration: 'export interface ToolDefinition extends ToolSchema {\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    projectContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly guidance?: ToolGuidance;\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}',
+    declaration: 'export interface ToolDefinition extends ToolSchema {\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    prepareRead?(args: unknown, exec: ToolRunContext): Promise<PreparedToolRead | undefined>;\n    prefetch?(args: unknown, signal: AbortSignal): Promise<void>;\n    projectContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly guidance?: ToolGuidance;\n    readonly accessMode?: \'read\' | \'write\';\n    lockKeys?(args: unknown): readonly string[];\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}',
   },
   {
     name: 'ToolDispatchExecution',
@@ -11862,6 +13224,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ToolExecutionInput',
     declaration: 'export interface ToolExecutionInput {\n    readonly callId: ToolCallId;\n    readonly rootCallId?: ToolCallId;\n    readonly name: string;\n    readonly schema?: ToolSchema;\n    readonly arguments: unknown;\n    readonly agent?: Agent;\n    readonly toolStep?: ToolStep;\n    readonly parent?: ToolExecutionToken;\n    readonly signal: AbortSignal;\n}',
+  },
+  {
+    name: 'ToolExecutionMetrics',
+    declaration: 'export interface ToolExecutionMetrics {\n    readonly toolName: string;\n    readonly callId: ToolCallId;\n    readonly rootCallId: ToolCallId;\n    readonly isError: boolean;\n    readonly dispatched: boolean;\n    readonly singleflightHit: boolean;\n    readonly phasesMs: ToolExecutionPhases;\n}',
+  },
+  {
+    name: 'ToolExecutionPhases',
+    declaration: 'export interface ToolExecutionPhases {\n    readonly prepare: number;\n    readonly policy: number;\n    readonly dispatch: number;\n    readonly finalize: number;\n    readonly settlementWait: number;\n    readonly total: number;\n}',
   },
   {
     name: 'ToolExecutionResult',
@@ -11949,7 +13319,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolsService',
-    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config;\n    constructor(ctx: Context);\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    setRoot(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
+    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config: z<Config>;\n    constructor(ctx: Context, readonly config: Config = {});\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    setRoot(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
   },
   {
     name: 'ToolStep',
@@ -11964,16 +13334,40 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ToolUseSummary {\n    tool_use_id: string;\n    tool: string;\n    input: Record<string, unknown>;\n}',
   },
   {
+    name: 'TouchLongPressAction',
+    declaration: 'export interface TouchLongPressAction {\n    readonly type: \'touch_long_press\';\n    readonly point: NormPoint;\n}',
+  },
+  {
+    name: 'TouchSwipeAction',
+    declaration: 'export interface TouchSwipeAction {\n    readonly type: \'touch_swipe\';\n    readonly from: NormPoint;\n    readonly to: NormPoint;\n    readonly durationMs: number;\n}',
+  },
+  {
+    name: 'TouchTapAction',
+    declaration: 'export interface TouchTapAction {\n    readonly type: \'touch_tap\';\n    readonly point: NormPoint;\n}',
+  },
+  {
     name: 'Transcript',
     declaration: 'export interface Transcript {\n    readonly text: string;\n    readonly audioSeconds: number;\n    readonly inferenceSeconds: number;\n}',
   },
   {
     name: 'TranscriptionRequest',
-    declaration: 'export interface TranscriptionRequest {\n    readonly audioBase64: string;\n    readonly providerId?: SpeechProviderId;\n    readonly language?: string;\n}',
+    declaration: 'export interface TranscriptionRequest {\n    readonly audioBase64: string;\n    readonly providerId?: SpeechProviderId;\n    readonly language?: string;\n    readonly preview?: boolean;\n    readonly hotwords?: readonly string[];\n}',
   },
   {
     name: 'Transport',
     declaration: 'export type Transport = \'streamable-http\' | \'stdio\';',
+  },
+  {
+    name: 'TreeDiff',
+    declaration: 'export interface TreeDiff {\n    readonly changes: readonly TreeDiffChange[];\n    readonly unionBox: PhysicalRect | undefined;\n}',
+  },
+  {
+    name: 'TreeDiffChange',
+    declaration: 'export interface TreeDiffChange {\n    readonly kind: TreeDiffChangeKind;\n    readonly shortId: string;\n    readonly role: SemanticRole;\n    readonly name: string;\n    readonly physicalBox: PhysicalRect;\n}',
+  },
+  {
+    name: 'TreeDiffChangeKind',
+    declaration: 'export type TreeDiffChangeKind = \'added\' | \'removed\' | \'state\' | \'name\' | \'enabled\';',
   },
   {
     name: 'TurnBoundaryProjection',
@@ -12140,6 +13534,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface TypertTypeModel {\n    readonly name: string;\n    readonly declaration: string;\n}',
   },
   {
+    name: 'TypeTextAction',
+    declaration: 'export interface TypeTextAction {\n    readonly type: \'type_text\';\n    readonly text: string;\n}',
+  },
+  {
     name: 'UiElement',
     declaration: 'export interface UiElement {\n    readonly type: \'Box\' | \'Text\' | \'Button\';\n    readonly props: Readonly<Record<string, unknown>>;\n}',
   },
@@ -12152,16 +13550,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface UiLogOptions {\n    to?: \'transcript\' | \'debug\';\n}',
   },
   {
-    name: 'UiNode',
-    declaration: 'export type UiNode = UiElement | string | number | null | undefined | false | readonly UiNode[];',
-  },
-  {
     name: 'UiRenderInput',
     declaration: 'export interface UiRenderInput {\n    component: \'AbovePrompt\' | \'Pane\';\n    surface: string;\n    requestId?: string;\n    props: Readonly<Record<string, unknown>>;\n    viewport: {\n        readonly columns: number;\n        readonly rows?: number;\n    };\n}',
   },
   {
     name: 'UiRenderResult',
     declaration: 'export type UiRenderResult = UiNode;',
+  },
+  {
+    name: 'UiTreeSnapshot',
+    declaration: 'export interface UiTreeSnapshot {\n    readonly snapshotId: SnapshotId;\n    readonly target: DeviceTarget;\n    readonly capturedAtMs: number;\n    readonly seamContinuity: SeamContinuity;\n    readonly nodes: readonly UiNode[];\n    readonly truncated: boolean;\n}',
   },
   {
     name: 'UpdateBundleOptions',
@@ -12196,6 +13594,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface UserMessage extends MessageBase {\n    readonly role: \'user\';\n}',
   },
   {
+    name: 'UserPricingOverride',
+    declaration: 'export interface UserPricingOverride {\n    key: string;\n    rates: TokenRates;\n    offPeakRates?: TokenRates | undefined;\n    knownFree?: boolean;\n    note?: string;\n    updatedAt?: string;\n}',
+  },
+  {
+    name: 'VerifiedPathDigest',
+    declaration: 'export interface VerifiedPathDigest {\n    readonly path: string;\n    readonly exists: boolean;\n    readonly size?: number;\n    readonly sha256?: string;\n}',
+  },
+  {
     name: 'VerifiedWebhookDelivery',
     declaration: 'export interface VerifiedWebhookDelivery<K extends string = string> {\n    readonly kind: K;\n    readonly source: WebhookSourceId;\n    readonly deliveryId: WebhookDeliveryId;\n    readonly event: WebhookEventOf<K>;\n    readonly receivedAt: number;\n}',
   },
@@ -12206,6 +13612,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ViewerPluginPolicy',
     declaration: 'export interface ViewerPluginPolicy {\n    readonly plugin: string;\n    readonly mode: \'all\' | \'none\' | \'selected\';\n    readonly endpoints?: readonly string[];\n}',
+  },
+  {
+    name: 'VisualLayout',
+    declaration: 'export type VisualLayout = \'static\' | \'roi_strip_only\' | \'anchor_with_roi_strip\' | \'anchor_with_transition_strip\' | \'full_clean\';',
+  },
+  {
+    name: 'VisualObservation',
+    declaration: 'export interface VisualObservation {\n    readonly segments: readonly VisualSegment[];\n    readonly quiet: boolean;\n    readonly observedMs: number;\n}',
+  },
+  {
+    name: 'VisualSegment',
+    declaration: 'export interface VisualSegment {\n    readonly segmentId: SegmentId;\n    readonly layout: VisualLayout;\n    readonly dirtyPct: number;\n    readonly dirtyBoxes: readonly PhysicalRect[];\n    readonly attachment?: ImageAttachmentRef;\n}',
   },
   {
     name: 'VoiceSelection',
@@ -12378,6 +13796,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WeeklyScheduleRecord',
     declaration: 'export interface WeeklyScheduleRecord {\n    readonly id: ScheduleId;\n    readonly kind: \'weekly\';\n    readonly title: string;\n    readonly prompt: string;\n    readonly time: string;\n    readonly timeZone: string;\n    readonly weekdays: number[];\n    readonly scheduledAt: string;\n}',
+  },
+  {
+    name: 'Win32WindowMetadata',
+    declaration: 'export interface Win32WindowMetadata {\n    readonly windowHandle: string;\n    readonly processId: number;\n    readonly windowClass: string;\n    readonly integrityLevel: \'untrusted\' | \'low\' | \'medium\' | \'high\' | \'system\' | \'unknown\';\n    readonly aumid?: string;\n}',
+  },
+  {
+    name: 'WindowOpAction',
+    declaration: 'export interface WindowOpAction {\n    readonly type: \'window_op\';\n    readonly op: \'focus\' | \'minimize\' | \'maximize\' | \'restore\' | \'close\';\n}',
   },
   {
     name: 'WorkflowAgentEndInfo',

@@ -1,50 +1,40 @@
-# DeepSeek Harness
+<p align="center">
+  <img src="assets/brand/misi-lockup-vertical.svg" alt="Misi (迷思)" width="180" />
+</p>
+
+# Misi (迷思)
 
 English | [中文](README.zh.md)
 
-DeepSeek Harness (`dsh`) is an open-source agent harness developed by [DeepSeek AI](https://deepseek.com).
+Misi (`misi`, 迷思) is an independent Windows-first, plugin-native agent workbench created by Ye Zhe (叶喆), built on the kernel of the open-source [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) project under the MIT License (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 
-It is built on an **everything-is-a-plugin** architecture and powered by [Cordis](https://github.com/cordiverse/cordis), whose design is described in [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512).
-
-Documentation: [https://deepseek-harness.github.io/deepseek-harness/](https://deepseek-harness.github.io/deepseek-harness/)
+It is built on an **everything-is-a-plugin** architecture powered by [Cordis](https://github.com/cordiverse/cordis), whose design is described in [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512), and features a Windows 11 dual-theme workbench, native multimodal voice and screen-snap workflows, declarative A2UI surfaces, and first-class Windows desktop/PowerShell tooling.
 
 ## Developer preview
 
-DeepSeek Harness is in _developer preview_ and iterating rapidly. **THERE WILL BE COMPATIBILITY-BREAKING CHANGES.**
+Misi is in _developer preview_ and iterating rapidly. **THERE WILL BE COMPATIBILITY-BREAKING CHANGES.**
 
 Review the [safety notice](SAFETY.md) before running the project.
 
 ## Run
-
-### Run from `npm`
-
-Install `Node.js`, then run:
-
-```sh
-npx @deepseek-ai/dsh web
-```
-
-The command starts the Web UI at `http://127.0.0.1:3080` by default and opens it in the default browser for a local launch. An SSH launch only prints the host URL because the SSH client or editor owns the local forwarded address. Pass `--no-open` to run the server without opening a browser. See [Web UI guide](docs/user/guide/index.md).
 
 ### Run from source
 
 To run from a repository checkout:
 
 ```sh
-git clone https://github.com/deepseek-ai/deepseek-harness.git
-cd deepseek-harness
+git clone https://github.com/robby9988/misi.git
+cd misi
 pnpm install
 pnpm run build
-pnpm dsh web
+pnpm misi web
 ```
 
-`pnpm run build` prepares the repository artifacts. `pnpm dsh web` uses those built artifacts without rebuilding.
+`pnpm run build` prepares the repository artifacts. `pnpm misi web` starts the Web UI at `http://127.0.0.1:3080` and opens it in the default browser for a local launch (pass `--no-open` to skip opening a browser). User data lives under `~/.misi` (overridable via `MISI_HOME`). See [Web UI guide](docs/user/guide/index.md).
 
-## Community and support
+## Brand assets
 
-- Submit feedback or bug reports through [GitHub Discussions](https://github.com/deepseek-ai/deepseek-harness/discussions).
-- Add the [`dsh-plugin`](https://github.com/topics/dsh-plugin) topic to your plugin repository for discoverability.
-- Join <a href="https://discord.gg/4MrtZUhpxg">DeepSeek Harness Discord community</a>.
+Reusable standalone vector assets live under [`assets/brand/`](assets/brand/misi-mark.svg): the full Brain-Leaf-Maze mark (`misi-mark.svg`, `misi-mark-light.svg`, `misi-mark-dark.svg`), compact 16px–28px LOD mark (`misi-mark-compact.svg`), geometric wordmark (`misi-wordmark.svg`), and vertical/horizontal lockups (`misi-lockup-vertical.svg`, `misi-lockup-horizontal.svg`).
 
 ## Contributing
 
@@ -58,20 +48,35 @@ Start with the [development guide](docs/development.md) and [architecture docume
 
 For agents, follow [AGENTS.md](AGENTS.md).
 
-## Citation
+## Acknowledgements
 
-```bibtex
-@misc{deepseek-harness2026,
-  title={DeepSeek Harness: Everything is a Plugin},
-  author={DeepSeek-AI},
-  year={2026},
-  publisher={GitHub},
-  howpublished={\url{https://github.com/deepseek-ai/deepseek-harness}},
-}
-```
+Misi is an independent project. It builds on the DeepSeek Harness kernel and draws on the open-source projects and community work listed below. Each project remains under its own license.
 
-## License
+### Kernel and framework
 
-[MIT](LICENSE)
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (MIT) — the kernel Misi is built on. See [NOTICE](NOTICE).
+- [Cordis](https://github.com/cordiverse/cordis) (MIT) — the plugin framework behind the everything-is-a-plugin architecture.
+
+### Open-source projects and community inspirations
+
+- [fast-anything](https://github.com/EL4CTEO/fast-anything) (Apache-2.0) — used to accelerate the native patch engine and measure the performance gain.
+- [vercel-labs/skills](https://github.com/vercel-labs/skills) v1.12.2 (MIT) — the skill tree digest algorithm followed by the skill audit.
+- [skills.sh](https://skills.sh/) — the default skill marketplace source of the skill market.
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0) — the local speech recognition runtime.
+- [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) and [Fun-ASR](https://github.com/FunAudioLLM/Fun-ASR) (Apache-2.0) — the Qwen3-ASR-0.6B and Fun-ASR-Nano models used for local speech recognition.
+- [A2UI](https://github.com/a2ui-project/a2ui) (Apache-2.0) — the A2UI v1.0 protocol and component specification behind the declarative A2UI surfaces.
+- [Pathfinder](https://github.com/liliMozi/pathfinder) (MIT) — design inspiration for the bundled `skill-pack-pathfinder` layered reasoning pack.
+- [@poteto (Lauren Tan)](https://x.com/poteto) and [pstack](https://github.com/cursor/plugins/tree/main/pstack) (MIT) — agent prompt engineering and workflow principles.
+
+### Upstream third-party components
+
+DeepSeek Harness itself adapts or includes the following work, which Misi inherits with the kernel:
+
+- [OpenAI Codex](https://github.com/openai/codex) `apply-patch` (Apache-2.0) — patch parsing and text updates in `packages/fs/fs-patch` (see its [LICENSE](packages/fs/fs-patch/LICENSE)).
+- [kermanx/dsh-progress-check](https://github.com/kermanx/dsh-progress-check) (MIT) — scheduler and report mechanism in the experimental timeline (see its [third-party notices](packages/experimental/timeline/docs/THIRD_PARTY_NOTICES.md)).
 
 Third-party dependencies and their licenses are disclosed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## License & Attribution
+
+[MIT](LICENSE) — see [NOTICE](NOTICE) for upstream DeepSeek Harness attribution.

@@ -28,6 +28,7 @@ import { installWindowsDirectoryInstaller } from './windows-directory-installer.
 import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
 import { prepareWindowsAsarUnpack, verifyWindowsAsarUnpack } from './windows-asar-unpack.mjs'
 import { recordPackagingEvent } from './packaging-run.mjs'
+import { buildWindowsIdentity } from '../windows-identity/build.mjs'
 /**
  * Create electron-builder configuration from one release environment.
  * @param {NodeJS.ProcessEnv} env - Packaging environment.
@@ -50,6 +51,10 @@ export function createElectronBuilderConfig(
     throw new Error('desktop package: DSH_DESKTOP_UNSIGNED must be 0 or 1')
   }
   const unsigned = env.DSH_DESKTOP_UNSIGNED === '1'
+  const identityConfig = env.DSH_DESKTOP_WINDOWS_IDENTITY_CONFIG
+  if (identityConfig !== undefined && (resolvedPlatform !== 'win32' || unsigned || identityConfig.trim() === '')) {
+    throw new Error('Windows identity packaging requires an explicit configuration and a signed Windows build')
+  }
   const skipNotarization = env.DSH_DESKTOP_MACOS_SKIP_NOTARIZATION === '1'
   if (env.DSH_DESKTOP_MACOS_SKIP_NOTARIZATION !== undefined && !['0', '1'].includes(env.DSH_DESKTOP_MACOS_SKIP_NOTARIZATION)) {
     throw new Error('desktop package: DSH_DESKTOP_MACOS_SKIP_NOTARIZATION must be 0 or 1')
@@ -66,6 +71,7 @@ export function createElectronBuilderConfig(
   let primaryRuntimeDestination
   let dshDestination
   let windowsCode = []
+  const identityModified = new Set()
   const receiverBase = `lib/native/${resolvedPlatform}-${resolvedArch}/frame-forwarding`
   const unpack = [`${receiverBase}.json`, '**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@vscode/ripgrep-*/bin/rg',
     `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`]
@@ -76,6 +82,7 @@ export function createElectronBuilderConfig(
         tokenPin: env.DSH_DESKTOP_WINDOWS_TOKEN_PIN,
         keyContainer: env.DSH_DESKTOP_WINDOWS_KEY_CONTAINER,
         preserveSignature: async path => {
+          if (identityModified.has(path.toLowerCase())) return false
           for (const [sourceRoot, destinationRoot] of [[join(buildPaths.runtime, 'primary-runtime'), primaryRuntimeDestination], [buildPaths.dsh, dshDestination]]) {
             if (destinationRoot !== undefined && await preserveWindowsRuntimeSignature(path, {
               sourceRoot, destinationRoot, runDirectory: env.DSH_DESKTOP_PACKAGING_RUN_DIR,
@@ -96,18 +103,18 @@ export function createElectronBuilderConfig(
   const packaged = resolveDesktopBuildCommit(env)
   return {
     appId,
-    protocols: [{ name: 'DeepSeek Harness', schemes: ['dsh'] }],
+    protocols: [{ name: 'Misi', schemes: ['misi'] }],
     extraMetadata: {
       dshDesktopAppId: appId,
-      ...(standalone ? { name: WINDOWS_STANDALONE_IDENTITY.packageName, author: { name: 'robby9988' }, dshStandalone: true } : {}),
+      ...(standalone ? { name: WINDOWS_STANDALONE_IDENTITY.packageName, author: { name: 'Ye Zhe' }, dshStandalone: true } : {}),
       ...buildVersion === productVersion ? {} : { version: buildVersion },
       ...packaged === undefined ? {} : { dshBuildCommit: packaged.commit, dshBuildDirty: packaged.dirty },
     },
-    productName: standalone ? WINDOWS_STANDALONE_IDENTITY.productName : 'DeepSeek Harness',
+    productName: standalone ? WINDOWS_STANDALONE_IDENTITY.productName : 'Misi',
     // The default copyright uses author.name; this line names the product instead.
     copyright: `Copyright © ${new Date().getFullYear()} \${productName}`,
     // Unsigned builds carry their own suffix so a shared file can never pass for a release artifact.
-    artifactName: `${standalone ? WINDOWS_STANDALONE_IDENTITY.artifactPrefix : 'deepseek-harness'}-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
+    artifactName: `${standalone ? WINDOWS_STANDALONE_IDENTITY.artifactPrefix : 'misi'}-\${version}-\${os}-\${arch}${output.suffix}.\${ext}`,
     directories: { output: output.directory },
     asar: true,
     electronDist: buildPaths.electron,
@@ -134,6 +141,8 @@ export function createElectronBuilderConfig(
       'lib/preload-platform-account.cjs',
       'lib/preload-dialog.cjs',
       'lib/preload-welcome.cjs',
+      'lib/preload-voice-capsule.cjs',
+      'lib/preload-snap.cjs',
       ...sharedTextureAddonNames(resolvedPlatform).map(name => `lib/native/${resolvedPlatform}-${resolvedArch}/${name}.node`),
       ...(sharedTextureAddonNames(resolvedPlatform).includes('frame-forwarding') ? [`${receiverBase}.json`, `${receiverBase}.LICENSE`] : []),
       'native/shared-texture/win-delay-load.LICENSE',
@@ -158,7 +167,7 @@ export function createElectronBuilderConfig(
       // macOS matches the application locale against this bundle, not Electron Framework resources.
       extendInfo: {
         CFBundleLocalizations: ['en', 'zh_CN', 'ja', 'es', 'fr', 'de', 'ru', 'pt'],
-        NSMicrophoneUsageDescription: 'DeepSeek Harness uses your microphone to transcribe speech into message drafts.',
+        NSMicrophoneUsageDescription: 'Misi uses your microphone to transcribe speech into message drafts.',
       },
       // Ad-hoc signing keeps the modified Electron executable runnable without a Developer ID.
       identity: unsigned ? '-' : macOSSigning?.signingIdentity,
@@ -203,6 +212,10 @@ export function createElectronBuilderConfig(
           record: event => recordPackagingEvent(env.DSH_DESKTOP_PACKAGING_RUN_DIR, event),
         })
         await verifyWindowsAsarUnpack(buildPaths.dsh, context.packager.getResourcesDir(context.appOutDir), windowsCode)
+        if (identityConfig !== undefined) await buildWindowsIdentity(identityConfig, context.appOutDir, {
+          architecture: resolvedArch, environment: scrubWindowsSigningEnvironment(env), sign: windowsSigner,
+          modified: identityModified,
+        })
       }
       if (context.electronPlatformName !== 'darwin' || unsigned) return
       const appPath = join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)

@@ -82,6 +82,17 @@
     - id: session-stats
       name: '@deepseek-ai/dsh-session-stats'
 
+    # Session insights: usage and cost overviews, context inspection, and
+    # fleet lineage over the sessionUsageLedger projection. The derived index
+    # is a disposable SQLite file under the shared storages root; it opens on
+    # the first overview or day query, so startup imports no SQLite and the
+    # ledger projection keeps recording meanwhile.
+    - id: session-insights
+      name: '@deepseek-ai/dsh-session-insights'
+      config:
+        path: !!js dshHomePath('storages', 'session-insights.db')
+        openAt: first-query
+
     # Whole-log turn outline for the chat turn rail (the turnOutline
     # projection key): every turn stays navigable before its events page in.
     - id: session-turn-outline
@@ -135,6 +146,14 @@
 
     - id: settings-controller
       name: '@deepseek-ai/dsh-api-settings-controller'
+
+    # Usage and cost overviews, day listings, context inspection, fleet
+    # lineage, and the pricing catalog over Typert Remote. The namespace stays
+    # registered while session-insights is inactive and then reports
+    # `insights/unavailable`; its pricing overrides are the `session-insights`
+    # entry's volatile fields, edited through the settings namespace above.
+    - id: insights-controller
+      name: '@deepseek-ai/dsh-api-insights-controller'
 
     # One shared MCP server fleet: Settings-configured servers plus servers
     # that installed plugins register, with status and recovery over Remote.
@@ -364,6 +383,11 @@
     - id: ui-plugin-manager
       name: '@deepseek-ai/dsh-client-ui-plugin-manager'
 
+    # Unified Skills tab on the Plugins page: read-only multi-source discovery,
+    # 4-tab local audit inspection, and managed skill lifecycle controls.
+    - id: ui-skill-market
+      name: '@deepseek-ai/dsh-client-ui-skill-market'
+
     # Connector account sections on the Plugins page; CLI app plugins and MCP
     # connectors register their accounts with `ctx.connectorAccounts`.
     - id: ui-connector-account
@@ -394,6 +418,9 @@
     # Tool call tree, generic fallback, and keyed business Tool views.
     - id: ui-tool
       name: '@deepseek-ai/dsh-client-ui-tool'
+
+    - id: ui-device-control
+      name: '@deepseek-ai/dsh-client-ui-device-control'
 
     - id: ui-cordis
       name: '@deepseek-ai/dsh-client-ui-cordis'
@@ -506,8 +533,14 @@
     - id: ui-user-questions
       name: '@deepseek-ai/dsh-client-ui-user-questions'
 
+    - id: ui-a2ui
+      name: '@deepseek-ai/dsh-client-ui-a2ui'
+
     - id: ui-trajectory
       name: '@deepseek-ai/dsh-client-ui-trajectory'
+
+    - id: ui-insights
+      name: '@deepseek-ai/dsh-client-ui-insights'
 
 # ── the agent plane moves behind agent presets ─────────────────────────────
 #
@@ -567,6 +600,9 @@
   disabled: true
 
 - id: tool-skill
+  disabled: true
+
+- id: tool-skill-market
   disabled: true
 
 # The goal service and session driver stay on the host plane, where Gateway

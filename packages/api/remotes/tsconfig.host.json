@@ -60,6 +60,9 @@
       "path": "../../interaction/user-questions"
     },
     {
+      "path": "../../interaction/a2ui"
+    },
+    {
       "path": "../session-controller/tsconfig.host.json"
     },
     {
@@ -82,6 +85,12 @@
     },
     {
       "path": "../../boot/plugin-market"
+    },
+    {
+      "path": "../../skill/skill-manager"
+    },
+    {
+      "path": "../../skill/skill-market"
     },
     {
       "path": "../../host/plugin-inventory"

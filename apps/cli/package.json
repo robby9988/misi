@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh",
-  "description": "dsh CLI: profile launch, plugin management, and configuration inspection",
+  "description": "Misi CLI: profile launch, plugin management, and configuration inspection",
   "version": "0.2.3-alpha.3",
   "publishConfig": {
     "access": "public"
@@ -12,7 +12,7 @@
   },
   "type": "module",
   "bin": {
-    "dsh": "lib/bin.js"
+    "misi": "lib/bin.js"
   },
   "files": [
     "lib/*.js",
@@ -42,6 +42,8 @@
     "@deepseek-ai/dsh-cmdline": "workspace:*",
     "@deepseek-ai/dsh-command-compact": "workspace:*",
     "@deepseek-ai/dsh-command-goal": "workspace:*",
+    "@deepseek-ai/dsh-command-memory": "workspace:*",
+    "@deepseek-ai/dsh-compact-recallable": "workspace:*",
     "@deepseek-ai/dsh-compaction-basic": "workspace:*",
     "@deepseek-ai/dsh-compaction-tool-result-pruner": "workspace:*",
     "@deepseek-ai/dsh-cordis-client-runner": "workspace:*",
@@ -53,6 +55,7 @@
     "@deepseek-ai/dsh-jobs-local": "workspace:*",
     "@deepseek-ai/dsh-launch-environment": "workspace:*",
     "@deepseek-ai/dsh-mcp-client": "workspace:*",
+    "@deepseek-ai/dsh-memory-local": "workspace:*",
     "@deepseek-ai/dsh-official-bundles": "workspace:*",
     "@deepseek-ai/dsh-persona": "workspace:*",
     "@deepseek-ai/dsh-plan-mode": "workspace:*",
@@ -82,8 +85,10 @@
     "@deepseek-ai/dsh-tool-fs-search": "workspace:*",
     "@deepseek-ai/dsh-tool-goal": "workspace:*",
     "@deepseek-ai/dsh-tool-jobs": "workspace:*",
+    "@deepseek-ai/dsh-tool-memory": "workspace:*",
     "@deepseek-ai/dsh-tool-pwsh": "workspace:*",
     "@deepseek-ai/dsh-tool-pwsh-persistent": "workspace:*",
+    "@deepseek-ai/dsh-tool-recall": "workspace:*",
     "@deepseek-ai/dsh-tool-schedule": "workspace:*",
     "@deepseek-ai/dsh-tool-skill": "workspace:*",
     "@deepseek-ai/dsh-tool-str-replace-editor": "workspace:*",
@@ -116,7 +121,14 @@
     "@deepseek-ai/dsh-experimental-forge-bundle": "workspace:*",
     "@deepseek-ai/dsh-deepseek-chat-import": "workspace:*",
     "@deepseek-ai/dsh-client-ui-connectors": "workspace:*",
-    "@deepseek-ai/dsh-office-frame-forwarding-bundle": "workspace:*"
+    "@deepseek-ai/dsh-office-frame-forwarding-bundle": "workspace:*",
+    "@deepseek-ai/dsh-mcp-pwsh": "workspace:*",
+    "@deepseek-ai/dsh-mcp-windows-registry": "workspace:*",
+    "@deepseek-ai/dsh-fs-projfs": "workspace:*",
+    "@deepseek-ai/dsh-windows-desktop": "workspace:*",
+    "@deepseek-ai/dsh-device-control": "workspace:*",
+    "@deepseek-ai/dsh-device-win32": "workspace:*",
+    "@deepseek-ai/dsh-tool-device-control": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-brand": "workspace:*",

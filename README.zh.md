@@ -1,32 +1,24 @@
-# DeepSeek Harness
+<p align="center">
+  <img src="assets/brand/misi-lockup-vertical.svg" alt="迷思 (Misi)" width="180" />
+</p>
+
+# 迷思（Misi）
 
 [English](README.md) | 中文
 
-DeepSeek Harness（`dsh`）是由 [DeepSeek AI](https://deepseek.com) 开发的开源 agent harness（智能体框架）。
+迷思（`misi` / Misi）是由叶喆（Ye Zhe）打造的 Windows 优先、全插件化智能体工作台，以 MIT 许可证开源项目 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 为内核独立打造（详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。
 
-它构建于**一切皆插件**的架构之上，由 [Cordis](https://github.com/cordiverse/cordis) 驱动，其设计参见论文 [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512)。
-
-文档：[https://deepseek-harness.github.io/deepseek-harness/](https://deepseek-harness.github.io/deepseek-harness/)
+它构建于由 [Cordis](https://github.com/cordiverse/cordis) 驱动的**一切皆插件**架构之上（设计参见论文 [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512)），并深度融合 Windows 11 双主题工作台、原生多模态语音与截图标注工作流、声明式 A2UI 交互面及 Windows 原生桌面/PowerShell 工具链。
 
 ## 开发者预览
 
-DeepSeek Harness 处于 _开发者预览_ 阶段，正在快速迭代。**未来将出现破坏兼容性的变更。**
+迷思（Misi）处于 _开发者预览_ 阶段，正在快速迭代。**未来将出现破坏兼容性的变更。**
 
 运行本项目前，请阅读[安全说明](SAFETY.zh.md)。
 
 <a id="run"></a>
 
 ## 运行
-
-### 通过 `npm` 运行
-
-安装 `Node.js`，然后运行：
-
-```sh
-npx @deepseek-ai/dsh web
-```
-
-该命令默认会在 `http://127.0.0.1:3080` 启动 Web UI，本机启动时还会用默认浏览器打开页面。通过 SSH 启动时只打印宿主机 URL，因为本地转发地址由 SSH 客户端或编辑器持有。传入 `--no-open` 可仅运行服务器而不打开浏览器。详见 [Web UI 指南](docs/user/guide/index.zh.md)。
 
 <a id="run-from-source"></a>
 
@@ -35,35 +27,18 @@ npx @deepseek-ai/dsh web
 如需从仓库源码运行：
 
 ```sh
-git clone https://github.com/deepseek-ai/deepseek-harness.git
-cd deepseek-harness
+git clone https://github.com/robby9988/misi.git
+cd misi
 pnpm install
 pnpm run build
-pnpm dsh web
+pnpm misi web
 ```
 
-`pnpm run build` 会准备仓库产物。`pnpm dsh web` 会直接使用这些已构建产物，不会重新构建。
+`pnpm run build` 会准备仓库产物。`pnpm misi web` 默认在 `http://127.0.0.1:3080` 启动 Web UI 并于本机打开默认浏览器（传入 `--no-open` 可仅运行服务器）。用户数据独立存放在 `~/.misi`（可通过 `MISI_HOME` 覆盖）。详见 [Web UI 指南](docs/user/guide/index.zh.md)。
 
-## 社区与支持
+## 品牌资产
 
-- 通过 [GitHub Discussions](https://github.com/deepseek-ai/deepseek-harness/discussions) 提交反馈或 bug 报告。
-- 为你的插件仓库添加 [`dsh-plugin`](https://github.com/topics/dsh-plugin) 话题，便于被发现。
-- 欢迎加入 DeepSeek Harness 企微群！扫描下方二维码填写入群问卷，小助手会定期发送入群邀请。
-
-<table>
-  <thead>
-    <tr>
-      <th align="center">入群问卷</th>
-      <th align="center">微信公众号</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="center"><a href="https://trtgsjkv6r.feishu.cn/share/base/form/shrcnIt5twSVdLGD52KJBckGCgg"><img src="https://cdn.deepseek.com/harness/readme/community-wecom-survey.png" alt="DeepSeek Harness 入群问卷二维码" width="180" height="180"></a></td>
-      <td align="center"><img src="https://cdn.deepseek.com/harness/readme/community-wechat-official-account.png" alt="DeepSeek Harness 团队微信公众号二维码" width="180" height="180"></td>
-    </tr>
-  </tbody>
-</table>
+可复用独立矢量资产位于 [`assets/brand/`](assets/brand/misi-mark.svg)：包含完整脑叶迷宫图形标志（`misi-mark.svg`、`misi-mark-light.svg`、`misi-mark-dark.svg`）、16px–28px 小尺寸精简版（`misi-mark-compact.svg`）、几何字标（`misi-wordmark.svg`）以及竖版/横版组合标识（`misi-lockup-vertical.svg`、`misi-lockup-horizontal.svg`）。
 
 ## 参与贡献
 
@@ -77,20 +52,35 @@ pnpm dsh web
 
 面向 agent：请遵循 [AGENTS.md](AGENTS.md)。
 
-## 引用
+## 致谢
 
-```bibtex
-@misc{deepseek-harness2026,
-  title={DeepSeek Harness: Everything is a Plugin},
-  author={DeepSeek-AI},
-  year={2026},
-  publisher={GitHub},
-  howpublished={\url{https://github.com/deepseek-ai/deepseek-harness}},
-}
-```
+迷思（Misi）是一个独立项目，构建于 DeepSeek Harness 内核之上，并借鉴了下列开源项目与社区成果。各项目仍遵循其自身的许可证。
 
-## 许可证
+### 内核与框架
 
-[MIT](LICENSE)
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（MIT）——迷思所基于的内核，详见 [NOTICE](NOTICE)。
+- [Cordis](https://github.com/cordiverse/cordis)（MIT）——支撑「一切皆插件」架构的插件框架。
+
+### 开源项目与社区启发
+
+- [fast-anything](https://github.com/EL4CTEO/fast-anything)（Apache-2.0）——用于加速原生补丁引擎并测量性能收益。
+- [vercel-labs/skills](https://github.com/vercel-labs/skills) v1.12.2（MIT）——技能审计所遵循的技能目录摘要算法。
+- [skills.sh](https://skills.sh/)——技能市场默认的技能来源。
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）——本地语音识别运行时。
+- [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) 与 [Fun-ASR](https://github.com/FunAudioLLM/Fun-ASR)（Apache-2.0）——用于本地语音识别的 Qwen3-ASR-0.6B 与 Fun-ASR-Nano 模型。
+- [A2UI](https://github.com/a2ui-project/a2ui)（Apache-2.0）——声明式 A2UI 交互面所依据的 A2UI v1.0 协议与组件规范。
+- [Pathfinder](https://github.com/liliMozi/pathfinder)（MIT）——内置 `skill-pack-pathfinder` 分层推理技能包的设计启发。
+- [@poteto（Lauren Tan）](https://x.com/poteto) 与 [pstack](https://github.com/cursor/plugins/tree/main/pstack)（MIT）——智能体提示词工程与工作流原则。
+
+### 上游第三方组件
+
+DeepSeek Harness 本身改编或包含了以下成果，迷思随内核一并继承：
+
+- [OpenAI Codex](https://github.com/openai/codex) 的 `apply-patch`（Apache-2.0）——`packages/fs/fs-patch` 中的补丁解析与文本更新（见其 [LICENSE](packages/fs/fs-patch/LICENSE)）。
+- [kermanx/dsh-progress-check](https://github.com/kermanx/dsh-progress-check)（MIT）——实验性 timeline 中的调度与报告机制（见其[第三方声明](packages/experimental/timeline/docs/THIRD_PARTY_NOTICES.md)）。
 
 第三方依赖及其许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 许可证与致谢
+
+[MIT](LICENSE) — 上游 DeepSeek Harness 版权致谢见 [NOTICE](NOTICE)。

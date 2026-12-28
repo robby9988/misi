@@ -41,13 +41,15 @@ harness 由 `packages/` 下的 npm 包组装而成，按能力系列分组：会
 | [`terminal/`](terminal/README.zh.md) | 持久 PTY 服务：限定所有者范围的会话与本地 shell 后端 |
 | [`ptc-runtime/`](ptc-runtime/README.zh.md) | PTC 执行能力族：Service Definition + 沙箱 Node 提供方 + PTC mode Consumer |
 | [`browser-use/`](browser-use/README.zh.md) | 按名称独占注册浏览器提供方 |
+| [`device-control/`](device-control/README.zh.md) | 设备控制能力缝：与设备无关的网关，含隐私筛查、分级审批与反馈规划 |
 | [`sandbox/`](sandbox/README.zh.md) | 进程限制 seam；bwrap、Landlock、Seatbelt 后端 |
 | [`deliverables/`](deliverables/README.zh.md) | 轮次交付物：显式文件交付与记录的工作区改动 |
 | [`fs/`](fs/README.zh.md) | 文件系统能力系列：seam、本地实现、面向模型的文件工具、发现工具 |
 | [`lsp/`](lsp/README.zh.md) | LSP 能力系列：seam、通用 stdio 提供方和 `lsp` 工具 |
 | [`skill/`](skill/README.zh.md) | skill（技能）能力系列：提供方注册表、本地提供方、面向模型的目录／loader |
 | [`connector/`](connector/README.zh.md) | 通过现有能力接入第三方服务的插件 |
-| [`compaction/`](compaction/README.zh.md) | 压缩（compaction）能力系列：Service Definition + 基础提供方 + 命令 Consumer |
+| [`compaction/`](compaction/README.zh.md) | 压缩（compaction）能力系列：Service Definition + 基础／可回溯提供方 + 回溯工具 + 命令 Consumer |
+| [`memory/`](memory/README.zh.md) | 持久化记忆（memory）能力系列：Service Definition + 本地 Markdown／Muse 账本提供方 + 模型工具 + `/memory` 命令 |
 | [`context/`](context/README.zh.md) | 模型可见请求上下文：workspace 指令、时间上下文、引用 |
 | [`subagent/`](subagent/README.zh.md) | subagent 能力系列：提供方注册表约定和面向模型的委托工具 |
 | [`team/`](team/README.zh.md) | Team 协调：共享任务板与面向模型的任务工具 |

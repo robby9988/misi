@@ -36,6 +36,8 @@ flowchart LR
   cfg --> plugin_dsh_base_session_title_llm
   plugin_dsh_base_user_questions["user-questions<br/>@deepseek-ai/dsh-user-questions"]
   cfg --> plugin_dsh_base_user_questions
+  plugin_dsh_base_a2ui["a2ui<br/>@deepseek-ai/dsh-a2ui"]
+  cfg --> plugin_dsh_base_a2ui
   plugin_dsh_base_agent["agent<br/>@deepseek-ai/dsh-agent"]
   cfg --> plugin_dsh_base_agent
   plugin_dsh_base_agent_default_model["agent-default-model<br/>@deepseek-ai/dsh-agent-default-model"]
@@ -116,6 +118,14 @@ flowchart LR
   cfg --> plugin_dsh_base_skill_filesystem
   plugin_dsh_base_tool_skill["tool-skill<br/>@deepseek-ai/dsh-tool-skill"]
   cfg --> plugin_dsh_base_tool_skill
+  plugin_dsh_base_skill_manager["skill-manager<br/>@deepseek-ai/dsh-skill-manager"]
+  cfg --> plugin_dsh_base_skill_manager
+  plugin_dsh_base_skill_market["skill-market<br/>@deepseek-ai/dsh-skill-market"]
+  cfg --> plugin_dsh_base_skill_market
+  plugin_dsh_base_skill_pack_pathfinder["skill-pack-pathfinder<br/>@deepseek-ai/dsh-skill-pack-pathfinder"]
+  cfg --> plugin_dsh_base_skill_pack_pathfinder
+  plugin_dsh_base_tool_skill_market["tool-skill-market<br/>@deepseek-ai/dsh-skill-market/tools"]
+  cfg --> plugin_dsh_base_tool_skill_market
   plugin_dsh_base_upstream_skills["upstream-skills<br/>@deepseek-ai/dsh-upstream-skills"]
   cfg --> plugin_dsh_base_upstream_skills
   plugin_dsh_base_commands["commands<br/>@deepseek-ai/dsh-commands"]
@@ -124,6 +134,8 @@ flowchart LR
   cfg --> plugin_dsh_base_command_feedback
   plugin_dsh_base_goal["goal<br/>@deepseek-ai/dsh-goal"]
   cfg --> plugin_dsh_base_goal
+  plugin_dsh_base_memory_local["memory-local<br/>@deepseek-ai/dsh-memory-local"]
+  cfg --> plugin_dsh_base_memory_local
   plugin_dsh_base_goal_round_driver["goal-round-driver<br/>@deepseek-ai/dsh-goal-round-driver"]
   cfg --> plugin_dsh_base_goal_round_driver
   plugin_dsh_base_command_goal["command-goal<br/>@deepseek-ai/dsh-command-goal"]
@@ -222,6 +234,7 @@ flowchart LR
 | `session-title` | `@deepseek-ai/dsh-session-title` |
 | `session-title-llm` | `@deepseek-ai/dsh-session-title-first-prompt-llm` |
 | `user-questions` | `@deepseek-ai/dsh-user-questions` |
+| `a2ui` | `@deepseek-ai/dsh-a2ui` |
 | `agent` | `@deepseek-ai/dsh-agent` |
 | `agent-default-model` | `@deepseek-ai/dsh-agent-default-model` |
 | `jobs` | `@deepseek-ai/dsh-jobs-local` |
@@ -262,10 +275,15 @@ flowchart LR
 | `skill` | `@deepseek-ai/dsh-skill` |
 | `skill-filesystem` | `@deepseek-ai/dsh-skill-filesystem` |
 | `tool-skill` | `@deepseek-ai/dsh-tool-skill` |
+| `skill-manager` | `@deepseek-ai/dsh-skill-manager` |
+| `skill-market` | `@deepseek-ai/dsh-skill-market` |
+| `skill-pack-pathfinder` | `@deepseek-ai/dsh-skill-pack-pathfinder` |
+| `tool-skill-market` | `@deepseek-ai/dsh-skill-market/tools` |
 | `upstream-skills` | `@deepseek-ai/dsh-upstream-skills` |
 | `commands` | `@deepseek-ai/dsh-commands` |
 | `command-feedback` | `@deepseek-ai/dsh-command-feedback` |
 | `goal` | `@deepseek-ai/dsh-goal` |
+| `memory-local` | `@deepseek-ai/dsh-memory-local` |
 | `goal-round-driver` | `@deepseek-ai/dsh-goal-round-driver` |
 | `command-goal` | `@deepseek-ai/dsh-command-goal` |
 | `plan-mode` | `@deepseek-ai/dsh-plan-mode` |

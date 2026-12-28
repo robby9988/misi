@@ -78,6 +78,9 @@
       "path": "../../interaction/user-questions"
     },
     {
+      "path": "../../interaction/a2ui"
+    },
+    {
       "path": "../job-controller/tsconfig.client.json"
     },
     {
@@ -88,6 +91,9 @@
     },
     {
       "path": "../settings-controller"
+    },
+    {
+      "path": "../insights-controller"
     },
     {
       "path": "../workspace-controller/tsconfig.client.json"
@@ -109,6 +115,12 @@
     },
     {
       "path": "../../boot/plugin-market"
+    },
+    {
+      "path": "../../skill/skill-manager"
+    },
+    {
+      "path": "../../skill/skill-market"
     },
     {
       "path": "../../document/office-kit"

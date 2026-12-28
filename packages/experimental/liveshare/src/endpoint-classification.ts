@@ -131,6 +131,11 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'settings/openSettingsDocument': 'owner-only', // owner settings
   'settings/replace': 'owner-only', // owner settings
   'settings/update': 'owner-only', // owner settings
+  'insights/getOverview': 'owner-only', // owner usage and cost over every Session
+  'insights/getDaySessions': 'owner-only', // owner usage and cost over every Session
+  'insights/inspectContext': 'owner-only', // owner context inspection of one Session
+  'insights/getFleet': 'owner-only', // owner fleet lineage
+  'insights/listPricingCatalog': 'owner-only', // owner pricing catalog and overrides
   'terminal/attach': 'owner-only', // owner terminals
   'terminal/close': 'owner-only', // owner terminals
   'terminal/create': 'owner-only', // owner terminals
@@ -178,6 +183,23 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'pluginMarket/readEntryDetail': 'owner-only', // owner plugin market
   'pluginMarket/search': 'owner-only', // owner plugin market
   'pluginMarket/setIndexes': 'owner-only', // owner plugin market
+  'skillManager/auditExternal': 'owner-only', // owner skill management
+  'skillManager/auditInstalled': 'owner-only', // owner skill management
+  'skillManager/getGovernance': 'owner-only', // owner skill management
+  'skillManager/installSkill': 'owner-only', // owner skill management
+  'skillManager/list': 'owner-only', // owner skill management
+  'skillManager/listInventory': 'owner-only', // owner skill management
+  'skillManager/previewDiff': 'owner-only', // owner skill management
+  'skillManager/previewFile': 'owner-only', // owner skill management
+  'skillManager/rollback': 'owner-only', // owner skill management
+  'skillManager/setExternalPolicy': 'owner-only', // owner skill management
+  'skillManager/setPolicy': 'owner-only', // owner skill management
+  'skillManager/uninstall': 'owner-only', // owner skill management
+  'skillMarket/inspect': 'owner-only', // owner skill market
+  'skillMarket/installSkill': 'owner-only', // owner skill market
+  'skillMarket/listSources': 'owner-only', // owner skill market
+  'skillMarket/search': 'owner-only', // owner skill market
+  'skillMarket/setSources': 'owner-only', // owner skill market
   'pluginRegistryProbe/fastest': 'owner-only', // owner plugin registry probe
   'connectorAccounts/cancel': 'owner-only', // owner connector accounts on the Plugins page
   'connectorAccounts/start': 'owner-only', // owner connector accounts on the Plugins page
@@ -236,6 +258,8 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'subagents/interruptByUser': 'owner-only', // owner subagents
   'subagents/prompt': 'owner-only', // owner subagents
   'subagents/selectModelByUser': 'owner-only', // owner selects a subagent model
+  'a2ui/dispatchAction': 'owner-only', // interactive surface actions mutate Session state and trigger agent turns; only the owner may dispatch them
+  'a2ui/listCatalogs': 'owner-only', // owner inspects available A2UI catalogs
 
   // Owner share management stays on the owner's own page; a `share-viewer` Peer is refused first.
   'liveshareShares/audit': 'owner-only',

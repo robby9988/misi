@@ -6,11 +6,11 @@
   en: 0be8ffbf23193557
   zh: ce2c69aa86875171
 /tool-schema-catalog:
-  en: 066f9812e4654a0e
-  zh: 856d14e1884d4efe
+  en: c6dfb94b39022fb1
+  zh: 25a829b0ecaa78d7
 /tool-schema-catalog/tool-package-map:
-  en: 96423cbb6364fc3b
-  zh: 125137d0b1315723
+  en: 99c90f6a5fec4794
+  zh: df4a5d221a041f89
 /tool-schema-catalog/deepseek-ai-dsh-im:
   en: 707c35f0d3451baa
   zh: 707c35f0d3451baa
@@ -54,8 +54,23 @@
   en: 1ec7b4cbc3d98e28
   zh: 1ec7b4cbc3d98e28
 /tool-schema-catalog/deepseek-ai-dsh-plugin-market/plugin-market:
-  en: ecb8ee73c7bc68b8
-  zh: 59af75c81d7d529d
+  en: 24f841f807573849
+  zh: 210f314d26e1b1d9
+/tool-schema-catalog/deepseek-ai-dsh-skill-market:
+  en: 5eb39886e5180f64
+  zh: 5eb39886e5180f64
+/tool-schema-catalog/deepseek-ai-dsh-skill-market/skill-market:
+  en: 3b27e00440634fce
+  zh: 16831b00e3fa3e66
+/tool-schema-catalog/deepseek-ai-dsh-mcp-client:
+  en: 38ab72469e03a28e
+  zh: 38ab72469e03a28e
+/tool-schema-catalog/deepseek-ai-dsh-mcp-client/mcp-example-load-tools:
+  en: 6cdc9d4d7b74e880
+  zh: ad82858e3d5a8919
+/tool-schema-catalog/deepseek-ai-dsh-mcp-client/mcp-example-search-tools:
+  en: 5a45dbeb2617846b
+  zh: ad357a31c5d1600c
 /tool-schema-catalog/deepseek-ai-dsh-mcp-resources:
   en: dd78bd55ec83a539
   zh: dd78bd55ec83a539
@@ -66,8 +81,17 @@
   en: bf4236607199d61e
   zh: 82f4f749dcabc89f
 /tool-schema-catalog/deepseek-ai-dsh-mcp-resources/read-mcp-resource:
-  en: a595ba3e86a3ac58
-  zh: 7b1db188e8ea9c99
+  en: 20e42d3b9d0500c3
+  zh: 6e0f39e86ed41875
+/tool-schema-catalog/deepseek-ai-dsh-tool-a2ui:
+  en: 5ae483e6d6909654
+  zh: 5ae483e6d6909654
+/tool-schema-catalog/deepseek-ai-dsh-tool-a2ui/render-ui:
+  en: 1fa41b64a69840f1
+  zh: 58b05468e32c415b
+/tool-schema-catalog/deepseek-ai-dsh-tool-a2ui/update-ui:
+  en: 02701d7a539407b5
+  zh: 533ef04921dd3df2
 /tool-schema-catalog/deepseek-ai-dsh-tool-ask-user:
   en: e713a4a11a15d13c
   zh: e713a4a11a15d13c
@@ -132,8 +156,11 @@
   en: 40a053607298a4c5
   zh: 40a053607298a4c5
 /tool-schema-catalog/deepseek-ai-dsh-tool-pwsh-persistent/pwsh:
-  en: 214866b3419c8e12
-  zh: c23368fc61772d52
+  en: a0d2e4d01737bd05
+  zh: a1115a24c7d05b94
+/tool-schema-catalog/deepseek-ai-dsh-tool-pwsh-persistent/pwsh-sudo:
+  en: 8049885b5f3dba97
+  zh: 773d19e875293230
 /tool-schema-catalog/deepseek-ai-dsh-tool-str-replace-editor:
   en: 591f6e54dbbc38fe
   zh: 591f6e54dbbc38fe
@@ -149,6 +176,12 @@
 /tool-schema-catalog/deepseek-ai-dsh-tool-fs/edit:
   en: 5b6a252adde51af6
   zh: 7aa172a5d8b9cbd2
+/tool-schema-catalog/deepseek-ai-dsh-tool-fs/file-history:
+  en: 0592a2fa50a88b07
+  zh: 74f8341866d679ad
+/tool-schema-catalog/deepseek-ai-dsh-tool-fs/file-metadata:
+  en: 60e6640966c585dc
+  zh: d2886a5dd23af698
 /tool-schema-catalog/deepseek-ai-dsh-tool-fs/read:
   en: 94bfc5b03c63baef
   zh: 339338a0e74696c3
@@ -156,8 +189,8 @@
   en: f6f7a1140066ce04
   zh: d528e01a0939795a
 /tool-schema-catalog/deepseek-ai-dsh-tool-fs/write:
-  en: 7f2a1de1e6796543
-  zh: c17622849cf3f47b
+  en: d489cf3de39b69fa
+  zh: 1ff80b64197617d0
 /tool-schema-catalog/deepseek-ai-dsh-tool-fs-search:
   en: 703fea005ce84c50
   zh: 703fea005ce84c50
@@ -228,14 +261,38 @@
   en: 32982123b1f0e5bc
   zh: 32982123b1f0e5bc
 /tool-schema-catalog/deepseek-ai-dsh-tool-lsp/lsp:
-  en: 877f1dc0f69e2038
-  zh: 5dda8001fb614315
+  en: 3ebe3f9de04e8833
+  zh: db373af01f2050f2
+/tool-schema-catalog/deepseek-ai-dsh-tool-memory:
+  en: b94bf14065439df0
+  zh: b94bf14065439df0
+/tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-delete:
+  en: f3955789a0e5b283
+  zh: e7e1b5f22be86522
+/tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-read:
+  en: 88ff1dde8259eb36
+  zh: deec0f0ad3f7bfeb
+/tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-search:
+  en: 5df69ee78453e87e
+  zh: 1199c8ebdec8185e
+/tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-write:
+  en: 63d6327d27902e25
+  zh: 3c6716c5f8bed1bb
 /tool-schema-catalog/deepseek-ai-dsh-tool-ralph:
   en: 45bd083870e2c92d
   zh: 45bd083870e2c92d
 /tool-schema-catalog/deepseek-ai-dsh-tool-ralph/ralph:
-  en: e97552156225cf10
-  zh: 9ea32b8485e950ec
+  en: c43040aea58f4a36
+  zh: 80e4de7408ea75e4
+/tool-schema-catalog/deepseek-ai-dsh-tool-recall:
+  en: adc84ff711e11437
+  zh: adc84ff711e11437
+/tool-schema-catalog/deepseek-ai-dsh-tool-recall/history-read:
+  en: 20539c4b0a082a68
+  zh: d97d732247996298
+/tool-schema-catalog/deepseek-ai-dsh-tool-recall/history-search:
+  en: 32c010f2fd24ec5b
+  zh: 7b28b4bde2b5b3dd
 /tool-schema-catalog/deepseek-ai-dsh-tool-skill:
   en: 927a5ac0974b7642
   zh: 927a5ac0974b7642
@@ -360,5 +417,44 @@
   en: 8673f203aea9bdf2
   zh: 4e17783ffdf34c83
 /tool-schema-catalog/deepseek-ai-dsh-tool-web/web-search:
-  en: cc1ad38bf0006710
-  zh: 324eacb827a09e93
+  en: b6080e7867da8c67
+  zh: 72e5dc054749c239
+/tool-schema-catalog/deepseek-ai-dsh-tool-device-control:
+  en: 6b9c73ec9773e3f1
+  zh: 6b9c73ec9773e3f1
+/tool-schema-catalog/deepseek-ai-dsh-tool-device-control/device-act:
+  en: 3c61236ec6c97ad6
+  zh: c732e9852bb19c2b
+/tool-schema-catalog/deepseek-ai-dsh-tool-device-control/device-capture:
+  en: 536f17184ac626ed
+  zh: 118b32a2af92baf4
+/tool-schema-catalog/deepseek-ai-dsh-tool-device-control/device-inspect:
+  en: 16ce6835d739ad8d
+  zh: 284507466f5db528
+/tool-schema-catalog/deepseek-ai-dsh-tool-device-control/device-list:
+  en: a09fd363279c5a17
+  zh: 9c8d60754e0edd8f
+/tool-schema-catalog/deepseek-ai-dsh-windows-desktop:
+  en: 28af108caacd6314
+  zh: 28af108caacd6314
+/tool-schema-catalog/deepseek-ai-dsh-windows-desktop/windows-clipboard-write:
+  en: ecc701ccdac1ce42
+  zh: 947a61c52f0a5a3d
+/tool-schema-catalog/deepseek-ai-dsh-windows-desktop/windows-desktop-query:
+  en: fc277be00aa10fad
+  zh: 2972e90759eb1a07
+/tool-schema-catalog/deepseek-ai-dsh-windows-desktop/windows-excel-read:
+  en: f1e6dc6b8111cf95
+  zh: aebee2e7fee37e80
+/tool-schema-catalog/deepseek-ai-dsh-windows-desktop/windows-excel-write:
+  en: 316e721879d036db
+  zh: 71721bb600bee1bb
+/tool-schema-catalog/deepseek-ai-dsh-windows-desktop/windows-office-list:
+  en: 5d56140e5b911030
+  zh: ba473c563348c21e
+/tool-schema-catalog/deepseek-ai-dsh-windows-desktop/windows-outlook-draft:
+  en: d10dce5c80ef7ec5
+  zh: 7d18b1066b446dbe
+/tool-schema-catalog/deepseek-ai-dsh-windows-desktop/windows-word-outline:
+  en: 4432591a51595eae
+  zh: 791eddf888737a9f

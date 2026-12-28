@@ -94,10 +94,29 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
         class="footerActions"
       >
         <div
-          data-plugin=""
           data-slot="sidebar.footer.action"
           style="display: contents;"
-        />
+        >
+          <div
+            data-plugin=""
+            data-slot-item=""
+            style="display: contents;"
+          >
+            <button
+              aria-label="Switch theme"
+              class="iconButton"
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                data-content="57e83577"
+                data-icon="dsw-icon-dark-outline-medium"
+                height="18"
+                width="18"
+              />
+            </button>
+          </div>
+        </div>
       </div>
       <div
         class="settingsArea"
@@ -150,10 +169,10 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
               >
                 <svg
                   aria-hidden="true"
-                  data-content="965fe321"
+                  data-content="17d48a59"
                   fill="none"
-                  height="17.6580310880829"
-                  viewBox="0 0 23.16 17.04"
+                  height="24"
+                  viewBox="0 0 100 100"
                   width="24"
                 />
               </span>
@@ -174,7 +193,7 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
                 <span
                   class="localBuildTitle"
                 >
-                  DSH Local Build
+                  Misi Local Build
                 </span>
                 <span
                   class="buildVersion"
@@ -267,10 +286,55 @@ exports[`sidebar shell snapshots > renders Windows caption controls in expanded 
         class="footerActions"
       >
         <div
-          data-plugin=""
           data-slot="sidebar.footer.action"
           style="display: contents;"
-        />
+        >
+          <div
+            data-plugin=""
+            data-slot-item=""
+            style="display: contents;"
+          >
+            <div
+              aria-label="Switch theme"
+              class="group"
+              role="group"
+              style="--dsh-quick-toggle-index: 0;"
+            >
+              <span
+                aria-hidden="true"
+                class="indicator"
+              />
+              <button
+                aria-pressed="true"
+                class="option selected"
+                type="button"
+              >
+                <svg
+                  aria-hidden="true"
+                  data-content="b9d5453f"
+                  data-icon="dsw-icon-light-outline-medium"
+                  height="13"
+                  width="13"
+                />
+                Ivory
+              </button>
+              <button
+                aria-pressed="false"
+                class="option"
+                type="button"
+              >
+                <svg
+                  aria-hidden="true"
+                  data-content="57e83577"
+                  data-icon="dsw-icon-dark-outline-medium"
+                  height="13"
+                  width="13"
+                />
+                Graphite
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
       <div
         class="settingsArea"
@@ -317,10 +381,10 @@ exports[`sidebar shell snapshots > renders the collapsed rail after the crossfad
           >
             <svg
               aria-hidden="true"
-              data-content="965fe321"
+              data-content="17d48a59"
               fill="none"
-              height="17.6580310880829"
-              viewBox="0 0 23.16 17.04"
+              height="24"
+              viewBox="0 0 100 100"
               width="24"
             />
           </div>
@@ -399,10 +463,29 @@ exports[`sidebar shell snapshots > renders the collapsed rail after the crossfad
         class="footerActions"
       >
         <div
-          data-plugin=""
           data-slot="sidebar.footer.action"
           style="display: contents;"
-        />
+        >
+          <div
+            data-plugin=""
+            data-slot-item=""
+            style="display: contents;"
+          >
+            <button
+              aria-label="Switch theme"
+              class="iconButton"
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                data-content="57e83577"
+                data-icon="dsw-icon-dark-outline-medium"
+                height="18"
+                width="18"
+              />
+            </button>
+          </div>
+        </div>
       </div>
       <div
         class="settingsArea"
@@ -455,10 +538,10 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
               >
                 <svg
                   aria-hidden="true"
-                  data-content="965fe321"
+                  data-content="17d48a59"
                   fill="none"
-                  height="17.6580310880829"
-                  viewBox="0 0 23.16 17.04"
+                  height="24"
+                  viewBox="0 0 100 100"
                   width="24"
                 />
               </span>
@@ -479,7 +562,7 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
                 <span
                   class="localBuildTitle"
                 >
-                  DSH Local Build
+                  Misi Local Build
                 </span>
                 <span
                   class="buildVersion"
@@ -572,10 +655,55 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
         class="footerActions"
       >
         <div
-          data-plugin=""
           data-slot="sidebar.footer.action"
           style="display: contents;"
-        />
+        >
+          <div
+            data-plugin=""
+            data-slot-item=""
+            style="display: contents;"
+          >
+            <div
+              aria-label="Switch theme"
+              class="group"
+              role="group"
+              style="--dsh-quick-toggle-index: 0;"
+            >
+              <span
+                aria-hidden="true"
+                class="indicator"
+              />
+              <button
+                aria-pressed="true"
+                class="option selected"
+                type="button"
+              >
+                <svg
+                  aria-hidden="true"
+                  data-content="b9d5453f"
+                  data-icon="dsw-icon-light-outline-medium"
+                  height="13"
+                  width="13"
+                />
+                Ivory
+              </button>
+              <button
+                aria-pressed="false"
+                class="option"
+                type="button"
+              >
+                <svg
+                  aria-hidden="true"
+                  data-content="57e83577"
+                  data-icon="dsw-icon-dark-outline-medium"
+                  height="13"
+                  width="13"
+                />
+                Graphite
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
       <div
         class="settingsArea"
@@ -628,10 +756,10 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
               >
                 <svg
                   aria-hidden="true"
-                  data-content="965fe321"
+                  data-content="17d48a59"
                   fill="none"
-                  height="17.6580310880829"
-                  viewBox="0 0 23.16 17.04"
+                  height="24"
+                  viewBox="0 0 100 100"
                   width="24"
                 />
               </span>
@@ -652,7 +780,7 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
                 <span
                   class="localBuildTitle"
                 >
-                  DSH 本地构建
+                  迷思本地构建
                 </span>
                 <span
                   class="buildVersion"
@@ -745,10 +873,55 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
         class="footerActions"
       >
         <div
-          data-plugin=""
           data-slot="sidebar.footer.action"
           style="display: contents;"
-        />
+        >
+          <div
+            data-plugin=""
+            data-slot-item=""
+            style="display: contents;"
+          >
+            <div
+              aria-label="切换主题"
+              class="group"
+              role="group"
+              style="--dsh-quick-toggle-index: 0;"
+            >
+              <span
+                aria-hidden="true"
+                class="indicator"
+              />
+              <button
+                aria-pressed="true"
+                class="option selected"
+                type="button"
+              >
+                <svg
+                  aria-hidden="true"
+                  data-content="b9d5453f"
+                  data-icon="dsw-icon-light-outline-medium"
+                  height="13"
+                  width="13"
+                />
+                象牙白
+              </button>
+              <button
+                aria-pressed="false"
+                class="option"
+                type="button"
+              >
+                <svg
+                  aria-hidden="true"
+                  data-content="57e83577"
+                  data-icon="dsw-icon-dark-outline-medium"
+                  height="13"
+                  width="13"
+                />
+                石墨黑
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
       <div
         class="settingsArea"

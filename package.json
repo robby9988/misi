@@ -220,6 +220,7 @@
     "release:pack": "tsx scripts/release/pack.ts",
     "release:verify-packed-install": "tsx scripts/release/verify-packed-install.ts",
     "release:publish": "tsx scripts/release/publish.ts",
+    "misi": "node --heapsnapshot-near-heap-limit=1 --report-on-fatalerror --import tsx/esm apps/cli/src/bin.ts",
     "dsh": "node --heapsnapshot-near-heap-limit=1 --report-on-fatalerror --import tsx/esm apps/cli/src/bin.ts",
     "demo:ptc": "node scripts/demo-ptc.mjs",
     "demo:inspector": "node --import tsx/esm apps/cli/src/bin.ts web --patch ./packages/experimental/inspector/cordis.source.patch.yml",
@@ -258,6 +259,7 @@
     "@deepseek-ai/dsh-tencent-meeting": "workspace:*",
     "@deepseek-ai/dsh-mcp-client": "workspace:*",
     "@deepseek-ai/dsh-mcp-manager": "workspace:*",
+    "@deepseek-ai/dsh-mcp-pwsh": "workspace:*",
     "@deepseek-ai/dsh-linear": "workspace:*",
     "@deepseek-ai/dsh-notion": "workspace:*",
     "@deepseek-ai/dsh-tencent-docs": "workspace:*",
@@ -327,6 +329,9 @@
     "@deepseek-ai/dsh-tool-session-list": "workspace:*",
     "ws": "^8.18.3",
     "@types/ws": "^8.18.1",
-    "protobufjs": "^8.0.0"
+    "protobufjs": "^8.0.0",
+    "@deepseek-ai/dsh-mcp-windows-registry": "workspace:*",
+    "@deepseek-ai/dsh-fs-projfs": "workspace:*",
+    "@deepseek-ai/dsh-windows-desktop": "workspace:*"
   }
 }

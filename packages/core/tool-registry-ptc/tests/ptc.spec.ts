@@ -974,6 +974,36 @@ describe('the per-program tool-call limit', () => {
       .toMatchObject([{ name: 'active', subCallId: 'call-1:ptc:1', isError: true }])
   })
 
+  it('aborts in-flight nested calls immediately when the binding signal aborts before runtime.run settles', async () => {
+    const { ctx, runtime } = await setup()
+    onTestFinished(() => ctx.fiber.dispose())
+    const entered = Promise.withResolvers<undefined>()
+    const aborted = Promise.withResolvers<undefined>()
+    ctx.tools.register(defineContentToolFixture({
+      name: 'slow', description: 'Wait for abort.', parameters: {},
+      async execute(_args, exec) {
+        exec.signal.addEventListener('abort', () => { aborted.resolve(undefined) }, { once: true })
+        entered.resolve(undefined)
+        await aborted.promise
+        return []
+      },
+    }))
+    runtime.behavior = async (request) => {
+      const evalController = new AbortController()
+      const slowCall = request.bindings[0]!.functions.slow!({}, evalController.signal)
+      const slowExpectation = expect(slowCall).rejects.toThrow('run is over')
+      await entered.promise
+      evalController.abort('execution timed out during execution (100ms)')
+      expect(request.signal?.aborted).toBe(true)
+      await aborted.promise
+      await slowExpectation
+      return { output: [], error: { kind: 'timeout', message: 'execution timed out during execution (100ms); retained variables were preserved' } }
+    }
+    const result = await runCode(ctx, 'program')
+    expect(result.error).toMatchObject({ info: { code: 'CODE_RUN_FAILED' } })
+    expect(result.error?.message).toContain('code run failed (timeout): execution timed out during execution (100ms); retained variables were preserved')
+  })
+
   it.each([
     { failure: { kind: 'abort', message: 'execution canceled; retained variables were cleared' }, cancelCaller: false },
     { failure: { kind: 'worker-exit', message: 'managed process cleanup failed: fixture failure' }, cancelCaller: false },
@@ -3497,6 +3527,28 @@ it.each([
   } finally {
     release.resolve(undefined)
     await Promise.allSettled([pending])
+    await ctx.fiber.dispose()
+  }
+})
+
+it('aborts the run immediately when a PTC binding receives an already-aborted signal without dispatching', async () => {
+  const { ctx, runtime } = await setup({ mode: 'ptc' })
+  try {
+    const calls = registerEcho(ctx)
+    const reason = new Error('already aborted binding')
+    runtime.behavior = async (request) => {
+      const controller = new AbortController()
+      controller.abort(reason)
+      await expect(request.bindings[0]!.functions.echo!({ value: 'never' }, controller.signal))
+        .rejects.toThrow('already aborted binding')
+      expect(request.signal?.aborted).toBe(true)
+      expect(request.signal?.reason).toBe(reason)
+      return { output: [] }
+    }
+    const result = await runCode(ctx, 'await tools.echo({ value: "never" })')
+    expect(result.isError).toBe(false)
+    expect(calls).toEqual([])
+  } finally {
     await ctx.fiber.dispose()
   }
 })

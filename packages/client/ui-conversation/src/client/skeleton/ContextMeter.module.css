@@ -172,6 +172,30 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.cacheHit {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.cacheHit span:last-child {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+}
+
+.actions {
+  margin-top: 8px;
+}
+
+.actions:empty {
+  display: none;
+}
+
 .row dd {
   margin: 0;
   font-variant-numeric: tabular-nums;
