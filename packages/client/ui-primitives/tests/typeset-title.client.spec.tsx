@@ -25,7 +25,7 @@ describe('segmentTitle', () => {
 describe('extractTailAnchor', () => {
   it.each(['', '优化侧栏', 'Plain English', '🪶', 'DESIGN.md', ' (#42) ', 'ui-workspace', 'x.ts.bak', 'aui-chat', '#123abc'])(
     'keeps %j intact without a separate intent and reference',
-    title => { expect(extractTailAnchor(title)).toEqual({ intent: title }) },
+    (title) => { expect(extractTailAnchor(title)).toEqual({ intent: title }) },
   )
 
   it.each([

@@ -17,7 +17,7 @@ export function WorkspaceDialogs({ request, workspaces, renameWorkspace, deleteW
     if (request.action !== 'rename') return
     const observer = observeComposition(document)
     composition.current = observer
-    return observer.dispose
+    return () => { observer.dispose() }
   }, [request.action])
   const renameTarget = request.action === 'rename' ? request : null
   const [renameDraft, setRenameDraft] = useState(request.displayTitle)

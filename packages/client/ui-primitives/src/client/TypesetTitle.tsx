@@ -37,7 +37,11 @@ export function segmentTitle(title: string): TitleToken[] {
 }
 
 // Bound the basename at both ends so a suffix inside a package or filename never wins.
-const reference = /(?<![\w.-])(?:[\w-][\w.-]*\.(?:[cm]?[jt]sx?|s?css|html|mdx?|json|ya?ml|toml|vue|rs|py|go|cpp|h)|ui-\w+(?:-\w+)*)(?![\w-]|\.\w)|#\d+(?!\w)/giu
+const reference = new RegExp(
+  String.raw`(?<![\w.-])(?:[\w-][\w.-]*\.(?:[cm]?[jt]sx?|s?css|html|mdx?|json|ya?ml|toml|vue|rs|py|go|cpp|h)|ui-\w+(?:-\w+)*)(?![\w-]|\.\w)`
+  + String.raw`|#\d+(?!\w)`,
+  'giu',
+)
 
 /**
  * Move the last recognized filename, ui-* package or issue number to the end for display.

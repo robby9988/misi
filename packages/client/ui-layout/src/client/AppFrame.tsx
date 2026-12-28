@@ -374,7 +374,8 @@ export function AppFrame({
       )}
       {layoutInfo.rightbarShown && !layoutInfo.rightbarFullscreen && normal.rightbar > 0 && (
         <DragHandle side="rightbar" left={viewport - normal.rightbar} controls={rightbarId} label={rightbarLabel}
-          width={normal.rightbar} minimum={RIGHTBAR_MIN} maximum={Math.min(viewport * RIGHTBAR_MAX_RATIO, viewport - normal.sidebar - CENTER_MIN)}
+          width={normal.rightbar} minimum={RIGHTBAR_MIN}
+          maximum={Math.min(viewport * RIGHTBAR_MAX_RATIO, viewport - normal.sidebar - CENTER_MIN)}
           onStart={onDragStart} onResize={actions.setRightbar} onEnd={onDragEnd} />
       )}
     </div>

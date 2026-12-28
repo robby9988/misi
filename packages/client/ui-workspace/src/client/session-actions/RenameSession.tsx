@@ -43,7 +43,7 @@ function RenameForm({ request, renameSession, onSettle, t }: {
   useEffect(() => {
     const observer = observeComposition(document)
     composition.current = observer
-    return observer.dispose
+    return () => { observer.dispose() }
   }, [])
   const trimmed = draft.trim()
   const blocked = renaming || trimmed === ''

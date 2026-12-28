@@ -309,7 +309,7 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
     if (!open) return
     const observer = observeComposition(document)
     composition.current = observer
-    return observer.dispose
+    return () => { observer.dispose() }
   }, [open])
   // HMR/unmount invalidation: a completion from a disposed flow must not
   // update state or issue follow-up requests from a dead component.

@@ -333,7 +333,7 @@ describe('MisiLogo & FishLogo', () => {
     }
   })
 
-  it.each(['mark', 'full'] as const)('uses currentColor throughout the monochrome %s artwork', variant => {
+  it.each(['mark', 'full'] as const)('uses currentColor throughout the monochrome %s artwork', (variant) => {
     const view = render(<primitives.MisiLogo size={24} variant={variant} tone="monochrome" />)
     expect(pathData(view.container)).toEqual(variant === 'mark' ? markPaths : mazePaths)
     expect(view.container.querySelectorAll('[stroke="currentColor"]')).toHaveLength(2)

@@ -128,7 +128,7 @@ export class ThemePresenter {
     this.themeColorMeta.content = getComputedStyle(document.body).backgroundColor
     if (this.themeColorMeta.isConnected) return
     document.head.append(this.themeColorMeta)
-    document.head.querySelectorAll('meta[name="theme-color"][data-dsh-startup]').forEach(node => { node.remove() })
+    document.head.querySelectorAll('meta[name="theme-color"][data-dsh-startup]').forEach((node) => { node.remove() })
   }
 
   /**

@@ -409,19 +409,21 @@ describe('DesktopMultimodalController', () => {
 
   it('starts Win32 PTT only for an active voice consumer and stops on false, navigation reset, or suspend', async () => {
     const dir = await makeTempDir()
+    const adapterStart = vi.fn()
+    const adapterStop = vi.fn()
     const adapter: Win32PttAdapter = {
       isSupported: vi.fn(() => true),
-      start: vi.fn(),
+      start: adapterStart,
       poll: vi.fn(() => []),
-      stop: vi.fn(),
+      stop: adapterStop,
     }
     const f = setupController({ userData: dir, platform: 'win32', pttAdapter: adapter })
     await f.controller.initialize()
     const owned = { sender: f.mainWindow.webContents, senderFrame: f.mainWindow.webContents.mainFrame } as never
-    const stopCount = (): number => vi.mocked(adapter.stop).mock.calls.length
+    const stopCount = (): number => adapterStop.mock.calls.length
 
     expect(f.controller.getStatus()).toMatchObject({ win32Ptt: 'inactive', voiceConsumerActive: false })
-    expect(adapter.start).not.toHaveBeenCalled()
+    expect(adapterStart).not.toHaveBeenCalled()
     expect(f.loadPttAdapter).not.toHaveBeenCalled()
 
     // Invalid payloads and non-owned senders leave the consumer inactive.
@@ -434,12 +436,12 @@ describe('DesktopMultimodalController', () => {
     await Promise.resolve()
     expect(f.controller.getStatus()).toMatchObject({ win32Ptt: 'inactive', voiceConsumerActive: false })
     expect(f.loadPttAdapter).not.toHaveBeenCalled()
-    expect(adapter.start).not.toHaveBeenCalled()
+    expect(adapterStart).not.toHaveBeenCalled()
 
     emitOn(DESKTOP_IPC.multimodalSetVoiceConsumer, owned, true)
     await vi.waitFor(() => { expect(f.controller.getStatus().win32Ptt).toBe('active') })
     expect(f.controller.getStatus().voiceConsumerActive).toBe(true)
-    expect(adapter.start).toHaveBeenCalledTimes(1)
+    expect(adapterStart).toHaveBeenCalledTimes(1)
 
     const stopsBeforeFalse = stopCount()
     emitOn(DESKTOP_IPC.multimodalSetVoiceConsumer, owned, false)
@@ -470,9 +472,10 @@ describe('DesktopMultimodalController', () => {
   it('does not load or start Win32 PTT when the preference is disabled even with a voice consumer', async () => {
     const dir = await makeTempDir()
     await writeMultimodalPreferences(dir, { ...defaultMultimodalPreferences('win32'), win32PttEnabled: false })
+    const adapterStart = vi.fn()
     const adapter: Win32PttAdapter = {
       isSupported: vi.fn(() => true),
-      start: vi.fn(),
+      start: adapterStart,
       poll: vi.fn(() => []),
       stop: vi.fn(),
     }
@@ -484,7 +487,7 @@ describe('DesktopMultimodalController', () => {
     await vi.waitFor(() => { expect(f.controller.getStatus().voiceConsumerActive).toBe(true) })
     expect(f.controller.getStatus().win32Ptt).toBe('disabled')
     expect(f.loadPttAdapter).not.toHaveBeenCalled()
-    expect(adapter.start).not.toHaveBeenCalled()
+    expect(adapterStart).not.toHaveBeenCalled()
 
     f.controller.dispose()
   })

@@ -85,7 +85,7 @@ describe('ToolCallTree', () => {
     expect(spy).toHaveBeenCalledWith('tool.call.preview', { block }, { entryKey: 'render_ui', fallback: null })
     spy.mockClear()
     view.rerender(<ToolCallTree {...props({ ...block, phase: 'start', argsRaw: '{}' })} renderSlot={renderSlot} />)
-    expect(spy.mock.calls.map(call => call[0])).toEqual(['tool.call.toolview'])
+    expect(spy.mock.calls.map((call: readonly unknown[]) => call[0])).toEqual(['tool.call.toolview'])
   })
   it('binds root and nested fallback files without a Markdown provider', () => {
     const block = { ...root('parent', { name: 'read', argsRaw: '{"file_path":"parent.ts"}' }),

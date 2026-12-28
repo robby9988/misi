@@ -859,19 +859,23 @@ function SearchResults({
     <HoverCardGroup className={clsx(css.treeBody, css.wide)}>
       <div className={css.list}>
         <div className={css.searchTree} role="tree" aria-label={t('search.results.aria')}>
-          {results.items.map(result => (
-            <SearchResultItem
-              key={result.id}
-              result={result}
-              updatedAt={list.byId[result.id]!.updatedAt}
-              now={now}
-              currentId={currentId}
-              onOpen={open}
-              onUnarchive={onUnarchive}
-              useSessionAccess={useSessionAccess}
-              t={t}
-            />
-          ))}
+          {results.items.map((result) => {
+            const summary = list.byId[result.id]
+            if (summary === undefined) return null
+            return (
+              <SearchResultItem
+                key={result.id}
+                result={result}
+                updatedAt={summary.updatedAt}
+                now={now}
+                currentId={currentId}
+                onOpen={open}
+                onUnarchive={onUnarchive}
+                useSessionAccess={useSessionAccess}
+                t={t}
+              />
+            )
+          })}
         </div>
         {pending && (
           /* Two skeleton rows on an empty list, one when local matches already

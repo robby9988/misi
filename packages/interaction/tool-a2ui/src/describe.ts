@@ -54,7 +54,9 @@ export const describeUiTool = defineTool({
     if (selected.length !== new Set(components).size) {
       throw new ToolArgsError(['Choose components from: ' + BUILTIN_A2UI_COMPONENTS.join(', ')])
     }
-    return Promise.resolve(selected.map(type =>
-      builtinComponentSignature(type) + ' ' + JSON.stringify({ type, ...examples[type] })))
+    return Promise.resolve(selected.map((type) => {
+      const signature = builtinComponentSignature(type) ?? type
+      return `${signature} ${JSON.stringify({ type, ...examples[type] })}`
+    }))
   },
 })
