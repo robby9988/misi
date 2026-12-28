@@ -1,0 +1,162 @@
+/**
+ * Private stdio NDJSON bridge between the Windows 11 native WinUI 3 shell and Desktop Host.
+ * Receives the 43-char base64url secret over private stdin (never argv/env/disk), forks
+ * the workspace or installed Desktop Host with Node IPC, and forwards lifecycle events.
+ */
+import { fork } from 'node:child_process'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { createInterface } from 'node:readline'
+
+function emit(message) {
+  process.stdout.write(`${JSON.stringify(message)}\n`)
+}
+
+function ensureProfileDir(profileDir) {
+  mkdirSync(profileDir, { recursive: true })
+  const manifestPath = join(profileDir, 'package.json')
+  if (!existsSync(manifestPath)) {
+    writeFileSync(
+      manifestPath,
+      `${JSON.stringify({
+        name: '@deepseek-ai/dsh-desktop-runtime',
+        private: true,
+        version: '0.0.0',
+        dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } },
+      }, null, 2)}\n`,
+      'utf8',
+    )
+  }
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  if (!existsSync(patchPath)) {
+    writeFileSync(patchPath, '[]\n', 'utf8')
+  }
+}
+
+let child = null
+let stopping = false
+let started = false
+
+function shutdownChild() {
+  if (stopping) return
+  stopping = true
+  if (!child) {
+    emit({ type: 'shutdown-complete' })
+    process.exit(0)
+  }
+  const forceTimer = setTimeout(() => {
+    child.kill()
+  }, 5000)
+  child.once('exit', (code) => {
+    clearTimeout(forceTimer)
+    emit({ type: 'shutdown-complete' })
+    process.exit(code ?? 1)
+  })
+  try {
+    child.send({ type: 'shutdown' })
+  } catch {
+    try { child.kill() } catch {}
+  }
+}
+
+const rl = createInterface({ input: process.stdin, crlfDelay: Infinity })
+
+rl.on('line', (line) => {
+  const trimmed = line.trim()
+  if (!trimmed) return
+  let command
+  try {
+    command = JSON.parse(trimmed)
+  } catch (error) {
+    emit({ type: 'fatal', message: `Bridge received invalid JSON: ${String(error)}` })
+    return
+  }
+
+  if (command.type === 'shutdown') {
+    shutdownChild()
+    return
+  }
+
+  if (command.type === 'start') {
+    if (started) {
+      emit({ type: 'fatal', message: 'Bridge start already received' })
+      return
+    }
+    started = true
+    const secret = command.secret
+    if (typeof secret !== 'string' || !/^[A-Za-z0-9_-]{43}$/u.test(secret)) {
+      emit({ type: 'fatal', message: 'Invalid desktop secret format' })
+      process.exit(1)
+    }
+
+    const repoRoot = resolve(command.repoRoot || process.cwd())
+    const runtimeDir = resolve(command.runtimeDir || join(repoRoot, 'apps', 'desktop-host'))
+    const profileDir = resolve(command.profileDir || join(repoRoot, '.dsh-build', 'winui-profile'))
+    const primaryRuntime = typeof command.primaryRuntime === 'string' ? command.primaryRuntime : ''
+    const hostDir = primaryRuntime
+      ? join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-desktop-host')
+      : join(repoRoot, 'apps', 'desktop-host')
+    const hostEntry = resolve(command.hostEntry || join(hostDir, 'lib', 'index.js'))
+
+    if (!existsSync(hostEntry)) {
+      emit({ type: 'fatal', message: `Desktop Host entry not found: ${hostEntry}. Run pnpm run build:artifacts first.` })
+      process.exit(1)
+    }
+
+    ensureProfileDir(profileDir)
+
+    const env = { ...process.env }
+    if (typeof command.compileCacheDir === 'string' && command.compileCacheDir.length > 0) {
+      mkdirSync(command.compileCacheDir, { recursive: true })
+      env.NODE_COMPILE_CACHE = command.compileCacheDir
+    }
+    if (typeof command.homeDir === 'string' && command.homeDir.length > 0) {
+      mkdirSync(command.homeDir, { recursive: true })
+      env.MISI_HOME = command.homeDir
+      env.DSH_HOME = command.homeDir
+    }
+    // Never inherit ambient proxy overrides onto loopback desktop IPC.
+    for (const key of ['ALL_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY', 'all_proxy', 'http_proxy', 'https_proxy', 'NODE_USE_ENV_PROXY']) {
+      delete env[key]
+    }
+
+    const args = [runtimeDir, profileDir, primaryRuntime]
+    if (primaryRuntime) {
+      args.push(join(primaryRuntime, 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'),
+        join(primaryRuntime, 'dependencies', 'node', 'bin'))
+    }
+    child = fork(hostEntry, args, {
+      cwd: profileDir,
+      env,
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    })
+
+    let stderrTail = ''
+    child.stderr?.on('data', (chunk) => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4000)
+    })
+
+    child.on('message', (msg) => {
+      if (!msg || typeof msg !== 'object') return
+      if (msg.type === 'starting') {
+        emit({ type: 'starting', runId: msg.runId ?? '' })
+        child?.send({ type: 'desktop-auth', secret })
+      } else if (msg.type === 'ready') {
+        emit({ type: 'ready', url: msg.url })
+      } else if (msg.type === 'fatal') {
+        emit({ type: 'fatal', message: msg.message ?? 'Host fatal error', diagnostic: msg.diagnostic ?? stderrTail })
+      }
+    })
+
+    child.on('exit', (code, signal) => {
+      if (!stopping) {
+        emit({ type: 'exited', code: code ?? -1, signal: signal ?? '', stderr: stderrTail })
+        process.exit(code ?? 1)
+      }
+    })
+  }
+})
+
+rl.on('close', () => {
+  shutdownChild()
+})

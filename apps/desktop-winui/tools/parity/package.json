@@ -1,0 +1,10 @@
+{
+  "name": "@deepseek-ai/dsh-desktop-winui-parity",
+  "private": true,
+  "type": "module",
+  "description": "Compare WinUI calls with built Typert Remote descriptors.",
+  "scripts": {
+    "generate": "node generate.mjs",
+    "check": "node generate.mjs --check && node check.mjs"
+  }
+}
