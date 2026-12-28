@@ -6,8 +6,8 @@
   en: dfc6ff2ddb96411a
   zh: bde66ef3d78d5f9f
 /misi:
-  en: ceb13e4803a94a22
-  zh: 77d6adc5449212f4
+  en: 65331eba03e23059
+  zh: 2f0718b3cc3485c6
 /misi/developer-preview:
   en: ddaed5857dcef255
   zh: 85efb9b5bb78cb55
@@ -26,6 +26,18 @@
 /misi/development:
   en: 803ca2b11b497bed
   zh: 8b4071eb0e7783ef
+/misi/acknowledgements:
+  en: f0b7a0f9f2d2ff8d
+  zh: 310a27524ed21ff8
+/misi/acknowledgements/kernel-and-framework:
+  en: 83705f01e21b9a09
+  zh: b19f5331ed1b7795
+/misi/acknowledgements/open-source-projects-and-community-inspirations:
+  en: 3c776fa1f4d85633
+  zh: bac88948947fecc3
+/misi/acknowledgements/upstream-third-party-components:
+  en: cff25620d946da0e
+  zh: a622a84395172b80
 /misi/license-attribution:
-  en: 60386c1ecbdcfba0
-  zh: a062912f76b8d58b
+  en: 726449cf5055dc48
+  zh: 4c432653bc8af3de
