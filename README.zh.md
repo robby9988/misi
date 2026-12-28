@@ -6,7 +6,7 @@
 
 [English](README.md) | 中文
 
-迷思（`misi` / Misi）是由叶喆（Ye Zhe）打造的 Windows 优先、全插件化智能体工作台，基于 MIT 许可证开源项目 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 独立演进而来（详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。
+迷思（`misi` / Misi）是由叶喆（Ye Zhe）打造的 Windows 优先、全插件化智能体工作台，以 MIT 许可证开源项目 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 为内核独立打造（详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。
 
 它构建于由 [Cordis](https://github.com/cordiverse/cordis) 驱动的**一切皆插件**架构之上（设计参见论文 [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512)），并深度融合 Windows 11 双主题工作台、原生多模态语音与截图标注工作流、声明式 A2UI 交互面及 Windows 原生桌面/PowerShell 工具链。
 
@@ -27,8 +27,8 @@
 如需从仓库源码运行：
 
 ```sh
-git clone https://github.com/robby9988/deepseek-harness.git
-cd deepseek-harness
+git clone https://github.com/robby9988/misi.git
+cd misi
 pnpm install
 pnpm run build
 pnpm misi web
@@ -52,8 +52,35 @@ pnpm misi web
 
 面向 agent：请遵循 [AGENTS.md](AGENTS.md)。
 
+## 致谢
+
+迷思（Misi）是一个独立项目，构建于 DeepSeek Harness 内核之上，并借鉴了下列开源项目与社区成果。各项目仍遵循其自身的许可证。
+
+### 内核与框架
+
+- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（MIT）——迷思所基于的内核，详见 [NOTICE](NOTICE)。
+- [Cordis](https://github.com/cordiverse/cordis)（MIT）——支撑「一切皆插件」架构的插件框架。
+
+### 开源项目与社区启发
+
+- [fast-anything](https://github.com/EL4CTEO/fast-anything)（Apache-2.0）——用于加速原生补丁引擎并测量性能收益。
+- [vercel-labs/skills](https://github.com/vercel-labs/skills) v1.12.2（MIT）——技能审计所遵循的技能目录摘要算法。
+- [skills.sh](https://skills.sh/)——技能市场默认的技能来源。
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（Apache-2.0）——本地语音识别运行时。
+- [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) 与 [Fun-ASR](https://github.com/FunAudioLLM/Fun-ASR)（Apache-2.0）——用于本地语音识别的 Qwen3-ASR-0.6B 与 Fun-ASR-Nano 模型。
+- [A2UI](https://github.com/a2ui-project/a2ui)（Apache-2.0）——声明式 A2UI 交互面所依据的 A2UI v1.0 协议与组件规范。
+- [Pathfinder](https://github.com/liliMozi/pathfinder)（MIT）——内置 `skill-pack-pathfinder` 分层推理技能包的设计启发。
+- [@poteto（Lauren Tan）](https://x.com/poteto) 与 [pstack](https://github.com/cursor/plugins/tree/main/pstack)（MIT）——智能体提示词工程与工作流原则。
+
+### 上游第三方组件
+
+DeepSeek Harness 本身改编或包含了以下成果，迷思随内核一并继承：
+
+- [OpenAI Codex](https://github.com/openai/codex) 的 `apply-patch`（Apache-2.0）——`packages/fs/fs-patch` 中的补丁解析与文本更新（见其 [LICENSE](packages/fs/fs-patch/LICENSE)）。
+- [kermanx/dsh-progress-check](https://github.com/kermanx/dsh-progress-check)（MIT）——实验性 timeline 中的调度与报告机制（见其[第三方声明](packages/experimental/timeline/docs/THIRD_PARTY_NOTICES.md)）。
+
+第三方依赖及其许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
 ## 许可证与致谢
 
 [MIT](LICENSE) — 上游 DeepSeek Harness 版权致谢见 [NOTICE](NOTICE)。
-
-第三方依赖及其许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
