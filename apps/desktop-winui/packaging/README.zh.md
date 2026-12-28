@@ -2,11 +2,13 @@
 
 [English](README.md) | 中文
 
-构建环境需要 x64 PowerShell 7、已完成依赖还原的 WinUI 项目、x64 Visual C++ 可再发行组件 CRT 目录、NSIS 3 以及 Windows 内置 `tar` 可执行文件。构建时需提供已就绪的 Windows x64 Desktop 构建目标，其中包含匹配的 `dsh` 与 `runtime` 目录；默认目标路径为 `apps/desktop/.desktop-build/targets/win-x64`。该目标提供已安装的包、Node、pnpm 与 Python。私有归档会用 `apps/desktop-host`、`apps/cli`、`packages/boot/app-boot` 和 `packages/boot/hmr` 下构建出的对应版本替换 Host、CLI、app-boot 和 HMR（热模块替换）JavaScript 打包产物。构建流程会连同 .NET 和 Windows App SDK 运行时一起发布 WinUI，并将未签名安装程序、包版本列表与 SHA-256 记录写入全新的输出目录。
+构建环境需要 x64 PowerShell 7、已完成依赖还原的 WinUI 项目、x64 Visual C++ 可再发行组件 CRT 目录、NSIS 3 以及 Windows 内置 `tar` 可执行文件。构建时需提供已就绪的 Windows x64 Desktop 构建目标，其中包含匹配的 `dsh` 与 `runtime` 目录；默认目标路径为 `apps/desktop-winui/.winui-build/targets/win-x64`。该目标提供已安装的包、Node、pnpm 与 Python。私有归档会用 `apps/desktop-host`、`apps/cli`、`packages/boot/app-boot` 和 `packages/boot/hmr` 下构建出的对应版本替换 Host、CLI、app-boot 和 HMR（热模块替换）JavaScript 打包产物。构建流程会连同 .NET 和 Windows App SDK 运行时一起发布 WinUI，并将未签名安装程序、包版本列表与 SHA-256 记录写入全新的输出目录。
 
 在仓库根目录中，将 `$crt` 设为 x64 CRT 目录，将 `$nsis` 设为 `makensis.exe` 的完整路径。
 
 ```powershell
+pnpm run build:artifacts
+pnpm --dir apps/desktop-winui run prepare:target
 & .dsh-report/phase3/measure.ps1 {
     & apps/desktop-winui/packaging/build.ps1 -OutputDirectory .dsh-report/phase9/winui-installer/build -CrtDirectory $crt -MakeNsis $nsis
 }
@@ -15,7 +17,7 @@
 }
 ```
 
-如需构建签名版，请按 [Desktop 硬件令牌配置与恢复流程](../../desktop/windows-signing/README.zh.md) 操作，并为 `build.ps1` 传入 `-Sign`、全新输出目录以及完整的已就绪构建目标。受控构建会执行一次前置检查，先对已发布应用签名再归档，随后对安装程序签名；两步均要求有效时间戳和匹配证书。卸载程序不单独签名。仅在构建成功后使用顶层安装程序，暂存目录仅包含中间文件。若签名失败，重试前需由操作者检查签名记录。
+如需构建签名版，请按 [Desktop 硬件令牌配置与恢复流程](../windows-signing/README.zh.md) 操作，并为 `build.ps1` 传入 `-Sign`、全新输出目录以及完整的已就绪构建目标。受控构建会执行一次前置检查，先对已发布应用签名再归档，随后对安装程序签名；两步均要求有效时间戳和匹配证书。卸载程序不单独签名。仅在构建成功后使用顶层安装程序，暂存目录仅包含中间文件。若签名失败，重试前需由操作者检查签名记录。
 
 在 Windows 11 x64 上运行 `Misi-Native-x64-Setup.exe` 并选择新目录。静默安装可传入 `/S /D=C:\path with spaces\MisiNative`，其中目标路径必须放在最后且不加引号。安装后运行目标目录中的 `Misi.Native.App.exe`。安装版默认加载同目录的桥接器与运行时，显式传入 `--repo-root` 时则切换为开发布局。默认情况下，已安装的 Host 将配置与主目录保存在 `%LOCALAPPDATA%\MisiNative`。关闭应用后运行安装目录中的 `Uninstall.exe` 即可移除已安装文件，用户状态与无关文件会保留。
 

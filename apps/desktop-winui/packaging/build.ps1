@@ -6,7 +6,7 @@ param(
     [string]$BaseArchive,
     [switch]$Sign,
     [ValidateSet('Full','Publish','Pack')][string]$Stage = 'Full',
-    [string]$Target = "$PSScriptRoot\..\..\desktop\.desktop-build\targets\win-x64"
+    [string]$Target = "$PSScriptRoot\..\.winui-build\targets\win-x64"
 )
 $ErrorActionPreference = 'Stop'
 $targetRoot = (Resolve-Path -LiteralPath $Target).Path

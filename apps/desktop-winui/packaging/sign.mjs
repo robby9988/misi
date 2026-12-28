@@ -3,14 +3,14 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { loadDesktopPackageEnvironment } from '../../desktop/scripts/desktop-package-environment.mjs'
-import { createPackagingRun, recordPackagingEvent } from '../../desktop/scripts/packaging-run.mjs'
-import { createWindowsTokenSigner, scrubWindowsSigningEnvironment } from '../../desktop/scripts/windows-sign.mjs'
-import { withWindowsSigningStage } from '../../desktop/scripts/windows-signing-stage.mjs'
-import { inspectWindowsRuntimeSignature } from '../../desktop/scripts/windows-runtime-signature.mjs'
+import { readDesktopPackageSettings } from './scripts/desktop-file-settings.mjs'
+import { createPackagingRun, recordPackagingEvent } from './scripts/packaging-run.mjs'
+import { createWindowsTokenSigner, scrubWindowsSigningEnvironment } from './scripts/windows-sign.mjs'
+import { withWindowsSigningStage } from './scripts/windows-signing-stage.mjs'
+import { inspectWindowsRuntimeSignature } from './scripts/windows-runtime-signature.mjs'
 
 const [output, crt, nsis, target] = process.argv.slice(2)
-const desktop = resolve(import.meta.dirname, '../../desktop')
+const desktop = resolve(import.meta.dirname, '..')
 const staging = join(output, 'staging')
 const run = createPackagingRun(join(output, 'signing'), { target: 'winui-x64' })
 const record = event => recordPackagingEvent(run.directory, event)
@@ -24,7 +24,8 @@ let success = false
 let stage = 'configuration'
 try {
   await mkdir(staging)
-  const env = loadDesktopPackageEnvironment('win32', process.env, desktop)
+  const env = readDesktopPackageSettings(join(desktop, '.env.windows'), name =>
+    /^DSH_DESKTOP_WINDOWS_(CER_FILE|SIGNTOOL|KEY_CONTAINER|TOKEN_PIN)$/u.test(name))
   const identity = {
     certificateFile: env.DSH_DESKTOP_WINDOWS_CER_FILE,
     signTool: env.DSH_DESKTOP_WINDOWS_SIGNTOOL,
@@ -35,7 +36,7 @@ try {
   const signer = createWindowsTokenSigner({ ...identity, runDirectory: run.directory })
   stage = 'preflight'
   await withWindowsSigningStage({ stage, record }, () => run.run('preflight:windows-signing', process.execPath,
-    ['--import', 'tsx/esm', join(desktop, 'scripts/windows-signing-preflight.ts')],
+    ['--import', 'tsx/esm', join(desktop, 'packaging/scripts/windows-signing-preflight.ts')],
     { ...options, timeoutMs: 60_000, env: {
       ...options.env,
       DSH_DESKTOP_WINDOWS_CER_FILE: identity.certificateFile,
