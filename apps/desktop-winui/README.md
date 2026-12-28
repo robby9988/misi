@@ -12,13 +12,11 @@ Interactive tables let you pick a numeric column and plot a bar or line chart fr
 
 "Workspaces and files" browses, searches, and watches the active task's workspace directory with name or size sorting. Click a folder to expand its subtree, or open a directory from the menu. Click "Refresh" after directory changes to reload the listing. At 680 DIP or wider, the browser displays the directory tree and preview side by side. Text previews show up to 200 lines per page and must be reopened if the file version changes while paging. Image and DOCX, XLSX, and PPTX previews are capped at 32 MiB; Office previews extract body text, cached cell values, or slide text. "Add to task" in the file menu attaches the local path to that task's draft, where it can be removed before sending.
 
-Open or pin "Task goals", "Skill market", and "Remote devices" from "More". Narrow windows switch among the same group from the top dropdown menu.
+Open or pin "Task goals" and "Skill market" from "More". Narrow windows switch among the same group from the top dropdown menu.
 
 "Task goals" manages the active task's objective, turn limit, and pause, resume, complete, and clear actions. The progress bar shows started turns as a share of the budget. For resumable subagents, you can queue instructions, guide the next step, or switch models. Refresh the view to fetch the latest status.
 
 "Skill market" searches skills by source and previews files, diffs, and review findings before installation. When choosing workspace scope, enter a registered path. Installed skills support updating invocation policies and confirming rollbacks when historical snapshots exist.
-
-"Remote devices" displays Host endpoint reachability and pending pairings. Refresh and verify the pairing code before approving or rejecting. Reachable, trusted endpoints support creating one-time invites; revoking an invite affects only unused links.
 
 "Scheduled tasks" configures execution time, task prompt, and delivery target. Selecting "Weekday evenings" preselects Monday through Friday at 17:30, and individual days can be toggled. Verify the time zone and delivery target before saving.
 

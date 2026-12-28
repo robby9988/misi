@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-构建环境需要 x64 PowerShell 7、已完成依赖还原的 WinUI 项目、x64 Visual C++ 可再发行组件 CRT 目录、NSIS 3 以及 Windows 内置 `tar` 可执行文件。构建时需提供已就绪的 Windows x64 Desktop 构建目标，其中包含匹配的 `dsh` 与 `runtime` 目录；默认目标路径为 `apps/desktop-winui/.winui-build/targets/win-x64`。该目标提供已安装的包、Node、pnpm 与 Python。私有归档会用 `apps/desktop-host`、`apps/cli`、`packages/boot/app-boot` 和 `packages/boot/hmr` 下构建出的对应版本替换 Host、CLI、app-boot 和 HMR（热模块替换）JavaScript 打包产物。构建流程会连同 .NET 和 Windows App SDK 运行时一起发布 WinUI，并将未签名安装程序、包版本列表与 SHA-256 记录写入全新的输出目录。
+构建环境需要 x64 PowerShell 7、已完成依赖还原的 WinUI 项目、x64 Visual C++ 可再发行组件 CRT 目录、NSIS 3 以及 Windows 内置 `tar` 可执行文件。构建时需提供已就绪的 Windows x64 Desktop 构建目标，其中包含匹配的 `dsh` 与 `runtime` 目录；默认目标路径为 `apps/desktop-winui/.winui-build/targets/win-x64`。该目标提供已安装的包、Node、pnpm 与 Python。私有归档会用 `apps/desktop-host`、`apps/cli`、`packages/boot/app-boot` 和 `packages/bundle/desktop-app` 下构建出的对应版本替换 Host、CLI、app-boot 和 Desktop bundleJavaScript 打包产物。构建流程会连同 .NET 和 Windows App SDK 运行时一起发布 WinUI，并将未签名安装程序、包版本列表与 SHA-256 记录写入全新的输出目录。
 
 在仓库根目录中，将 `$crt` 设为 x64 CRT 目录，将 `$nsis` 设为 `makensis.exe` 的完整路径。
 
@@ -23,4 +23,4 @@ pnpm --dir apps/desktop-winui run prepare:target
 
 在干净的 Windows 11 x64 虚拟机中验证时，将 `verify-clean.ps1`、`rpc-smoke.mjs`、顶层安装程序与 `sha256.json` 复制到同一目录，并在该目录使用系统内置 Windows PowerShell 运行 `powershell.exe -NoProfile -File .\verify-clean.ps1 -OutputDirectory .`。仅对本地未签名候选包添加 `-AllowUnsigned`。该检查会校验安装程序与应用、使用随附运行时完成握手和认证会话查询，并验证卸载清理。销毁虚拟机前请保存输出临时目录中的 `result.json`。
 
-由于验证脚本会修改进程环境，请在独立的 PowerShell 进程中运行。它会安装到新的临时路径、将 `PATH` 限定为 Windows 系统目录、校验安装后哈希、执行原生外壳冒烟测试以及独立的认证 `session/list` 探测，并等待卸载程序完成。RPC 探测还会在回环地址托管测试扩展，检查其在隔离配置中的安装与启用状态，并核对加载的 Host、CLI、app-boot 与 HMR 文件是否与构建清单一致。每次探测均以挂起状态启动在独立的 Windows Job 中，亲和性掩码为 3，总提交上限为 4 GiB。验收记录会报告每个 Job 的峰值提交，并要求退出后无残留活动进程。验证过程会记录并清理私有目录中的 NSIS 临时可执行文件，临时配置、包缓存与诊断报告则保留在打印出的验证目录中。
+由于验证脚本会修改进程环境，请在独立的 PowerShell 进程中运行。它会安装到新的临时路径、将 `PATH` 限定为 Windows 系统目录、校验安装后哈希、执行原生外壳冒烟测试以及独立的认证 `session/list` 探测，并等待卸载程序完成。RPC 探测还会在回环地址托管测试扩展，检查其在隔离配置中的安装与启用状态，并核对加载的 Host、CLI、app-boot 与 Desktop bundle 文件是否与构建清单一致。每次探测均以挂起状态启动在独立的 Windows Job 中，亲和性掩码为 3，总提交上限为 4 GiB。验收记录会报告每个 Job 的峰值提交，并要求退出后无残留活动进程。验证过程会记录并清理私有目录中的 NSIS 临时可执行文件，临时配置、包缓存与诊断报告则保留在打印出的验证目录中。

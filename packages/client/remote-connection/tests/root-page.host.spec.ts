@@ -1,6 +1,6 @@
 /** Remote's public root page and independent credentials over real HTTP admission. */
 import { Context } from '@deepseek-ai/cordis'
-import * as Connection from '@deepseek-ai/dsh-client-connection'
+import * as Connection from '@deepseek-ai/dsh-host-connection'
 import * as FrontendStatic from '@deepseek-ai/dsh-host-frontend-static'
 import * as Token from '@deepseek-ai/dsh-host-authentication-token'
 import WebServer, { type WebEntryUrl } from '@deepseek-ai/dsh-host-webserver'

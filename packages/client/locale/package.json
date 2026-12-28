@@ -40,7 +40,8 @@
   },
   "license": "MIT",
   "peerDependencies": {
-    "@deepseek-ai/cordis": "workspace:~"
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-locale-settings": "workspace:*"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:~",
@@ -54,9 +55,8 @@
     "@deepseek-ai/dsh-package-manifest": "workspace:*",
     "react": "^19.3.1",
     "@deepseek-ai/dsh-client-connection": "workspace:*",
-    "@deepseek-ai/dsh-settings": "workspace:*"
-  },
-  "dependencies": {
+    "@deepseek-ai/dsh-settings": "workspace:*",
+    "@deepseek-ai/dsh-locale-settings": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~"
   },
   "files": [

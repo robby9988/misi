@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
-import * as Connection from '@deepseek-ai/dsh-client-connection'
+import * as Connection from '@deepseek-ai/dsh-host-connection'
 import * as Token from '@deepseek-ai/dsh-host-authentication-token'
 import { BrowserAuth } from '@deepseek-ai/dsh-host-authentication-token/src/browser-auth.ts'
 import LocalCredentials from '@deepseek-ai/dsh-credentials-local'
@@ -76,7 +76,7 @@ async function loadComposition(): Promise<Context> {
     '  config:',
     "    host: '127.0.0.1'",
     '    port: 0',
-    "- name: '@deepseek-ai/dsh-client-connection'",
+    "- name: '@deepseek-ai/dsh-host-connection'",
     "- name: '@deepseek-ai/dsh-host-authentication-token'",
     '- id: frontend',
     "  name: '@deepseek-ai/dsh-host-frontend-static'",
@@ -92,7 +92,7 @@ async function loadComposition(): Promise<Context> {
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-credentials-local', LocalCredentials],
     ['@deepseek-ai/dsh-host-webserver', HttpServer],
-    ['@deepseek-ai/dsh-client-connection', Connection],
+    ['@deepseek-ai/dsh-host-connection', Connection],
     ['@deepseek-ai/dsh-host-authentication-token', Token],
     ['@deepseek-ai/dsh-host-frontend-static', FrontendStatic],
   ])

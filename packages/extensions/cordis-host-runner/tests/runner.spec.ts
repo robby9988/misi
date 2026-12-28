@@ -3,7 +3,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
-import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { Peer } from '@deepseek-ai/dsh-host-connection'
 import type {
   ApprovalRequestId as ApprovalRequestIdType, CordisDynamicPluginId,
 } from '../src/types.ts'

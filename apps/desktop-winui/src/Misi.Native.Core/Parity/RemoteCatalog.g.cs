@@ -409,7 +409,7 @@ public static class RemoteCatalog
             }),
         ["connectorAccounts/cancel"] = new ParityMethod(
             "connectorAccounts/cancel",
-            "@deepseek-ai/dsh-client-ui-connector-account",
+            "@deepseek-ai/dsh-connector-accounts",
             ParityMethodMode.Unary,
             "direct",
             "",
@@ -432,7 +432,7 @@ public static class RemoteCatalog
             }),
         ["connectorAccounts/start"] = new ParityMethod(
             "connectorAccounts/start",
-            "@deepseek-ai/dsh-client-ui-connector-account",
+            "@deepseek-ai/dsh-connector-accounts",
             ParityMethodMode.Unary,
             "direct",
             "",
@@ -455,7 +455,7 @@ public static class RemoteCatalog
             }),
         ["connectorAccounts/watch"] = new ParityMethod(
             "connectorAccounts/watch",
-            "@deepseek-ai/dsh-client-ui-connector-account",
+            "@deepseek-ai/dsh-connector-accounts",
             ParityMethodMode.Stream,
             "direct",
             "",
@@ -1037,7 +1037,7 @@ public static class RemoteCatalog
             }),
         ["fileUploads/upload"] = new ParityMethod(
             "fileUploads/upload",
-            "@deepseek-ai/dsh-client-file-upload",
+            "@deepseek-ai/dsh-host-file-upload",
             ParityMethodMode.Unary,
             "direct",
             "agent:agentId",

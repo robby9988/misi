@@ -61,7 +61,7 @@ $loaded = Get-Content $env:MISI_VERIFY_TRACE | ForEach-Object { $_ | ConvertFrom
 foreach ($module in $loaded) {
     if ($hashes[$module.path.Replace('/','\')] -ne $module.hash) { throw "Unexpected module: $($module.path)" }
 }
-foreach ($path in 'dsh-desktop-host/lib/index.js','dsh/lib/profile-boot-*.js','dsh-app-boot/lib/index.js','dsh-hmr/lib/index.js') {
+foreach ($path in 'dsh-desktop-host/lib/index.js','dsh/lib/profile-boot-*.js','dsh-app-boot/lib/index.js','dsh-desktop-app/lib/index.js') {
     if (!($loaded.path -like "dsh/node_modules/@deepseek-ai/$path")) { throw "Missing startup module: $path" }
 }
 Copy-Item $env:MISI_VERIFY_TRACE "$output\loaded.jsonl"

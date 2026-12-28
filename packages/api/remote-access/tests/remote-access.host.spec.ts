@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
-import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { Peer } from '@deepseek-ai/dsh-host-connection'
 import type { IndexInjection } from '@deepseek-ai/dsh-host-webserver'
 import {
   Remote,

@@ -4,7 +4,7 @@
  * the workspace or installed Desktop Host with Node IPC, and forwards lifecycle events.
  */
 import { fork } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -15,14 +15,29 @@ function emit(message) {
 function ensureProfileDir(profileDir) {
   mkdirSync(profileDir, { recursive: true })
   const manifestPath = join(profileDir, 'package.json')
-  if (!existsSync(manifestPath)) {
+  const bundles = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-app']
+  if (existsSync(manifestPath)) {
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    const current = manifest.dsh?.profile?.bundles
+    if (Array.isArray(current) && current.length === 2 && current[0] === bundles[0]
+      && current[1] === '@deepseek-ai/dsh-web-app') {
+      manifest.dsh.profile.bundles = bundles
+      const temporary = join(profileDir, 'package.json.' + process.pid + '.tmp')
+      try {
+        writeFileSync(temporary, JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' })
+        renameSync(temporary, manifestPath)
+      } finally {
+        rmSync(temporary, { force: true })
+      }
+    }
+  } else {
     writeFileSync(
       manifestPath,
       `${JSON.stringify({
         name: '@deepseek-ai/dsh-desktop-runtime',
         private: true,
         version: '0.0.0',
-        dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] } },
+        dsh: { profile: { bundles } },
       }, null, 2)}\n`,
       'utf8',
     )

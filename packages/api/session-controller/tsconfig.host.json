@@ -62,10 +62,10 @@
       "path": "../../attachment/attachment"
     },
     {
-      "path": "../../client/file-upload/tsconfig.host.json"
+      "path": "../../host/file-upload"
     },
     {
-      "path": "../../client/connection/tsconfig.host.json"
+      "path": "../../host/connection"
     },
     {
       "path": "../../interaction/permission-presets"

@@ -10,7 +10,7 @@ import { Context, Service, symbols } from '@deepseek-ai/cordis'
 import type {
   ConnectionRpcAttachment,
   ConnectionRpcHandler,
-} from '@deepseek-ai/dsh-client-connection'
+} from '@deepseek-ai/dsh-host-connection'
 import type { RemoteAccessDecision } from '@deepseek-ai/dsh-api-remote-access'
 import { callResources, eventResources } from './access.ts'
 import { Deque } from '@deepseek-ai/dsh-util-values'

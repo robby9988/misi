@@ -18,6 +18,7 @@ export interface ProductPackagePolicy {
 export const PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackagePolicy>> = {
   'packages/connector/windows-desktop': { category: 'optional', reason: 'Explicit local Windows desktop access; Office and clipboard writes require per-call host approval.' },
   'packages/session-query/tool-session-list': { category: 'optional', reason: 'Explicitly grants model callers read access to runtime Workspace and Session metadata.' },
+  'packages/bundle/desktop-app': { category: 'optional', reason: 'Selected by the private WinUI launcher in its own desktop profile.' },
   'packages/host/authentication-desktop': { category: 'optional', reason: 'Mounted by the private Desktop Host with its parent-process credential, outside default Web profiles.' },
   'packages/browser-use/browser-use': { category: 'optional', reason: 'Service definition used by explicitly selected browser providers.' },
   'packages/device-control/device-control': { category: 'optional', reason: 'Service definition used by explicitly selected device providers; mutations are disabled until enabled and high-risk actions require per-call approval.' },

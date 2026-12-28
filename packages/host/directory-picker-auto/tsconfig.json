@@ -18,7 +18,7 @@
       "path": "../../../vendor/loader"
     },
     {
-      "path": "../../client/connection/tsconfig.host.json"
+      "path": "../../host/connection"
     },
     {
       "path": "../webserver"

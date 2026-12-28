@@ -229,7 +229,12 @@
     "@deepseek-ai/dsh-client-remote-connection": "workspace:*",
     "@deepseek-ai/dsh-client-ui-slots": "workspace:*",
     "@deepseek-ai/dsh-client-ui-primitives": "workspace:*",
-    "@deepseek-ai/dsh-client-ui-dockkit": "workspace:*"
+    "@deepseek-ai/dsh-client-ui-dockkit": "workspace:*",
+    "@deepseek-ai/dsh-host-connection": "workspace:*",
+    "@deepseek-ai/dsh-host-file-upload": "workspace:*",
+    "@deepseek-ai/dsh-connector-accounts": "workspace:*",
+    "@deepseek-ai/dsh-theme-settings": "workspace:*",
+    "@deepseek-ai/dsh-locale-settings": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~",

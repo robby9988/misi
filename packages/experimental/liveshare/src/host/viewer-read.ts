@@ -10,7 +10,7 @@
  */
 
 import type { TypertGatewayWireStream } from '@deepseek-ai/dsh-api-gateway/types'
-import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
+import type { HostConnectionHandle } from '@deepseek-ai/dsh-host-connection'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { ViewerAnswer, ViewerRequest } from '../viewer-channel.ts'
 import type { ForkRegistry } from './fork-registry.ts'

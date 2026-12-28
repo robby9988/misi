@@ -24,7 +24,7 @@ public sealed partial class MainWindow
         ["模型与权限"] = "\uE72E",
         ["工作区与文件"] = "\uE8B7",
         ["插件与 MCP"] = "\uE74C", ["用量与记忆"] = "\uE9D2", ["终端与分享"] = "\uE756",
-        ["任务目标"] = "\uE7C1", ["技能市场"] = "\uE8F1", ["远程设备"] = "\uE8CC",
+        ["任务目标"] = "\uE7C1", ["技能市场"] = "\uE8F1",
     };
     private List<string> _pins = ["首页", "定时任务", "待我确认", "扩展"];
     private string _pageSelection = "";
@@ -278,7 +278,7 @@ public sealed partial class MainWindow
                 else _approvalBar.StartBringIntoView();
                 break;
             case "扩展": _ = OpenExtensionsAsync(); break;
-            case "任务目标" or "技能市场" or "远程设备" or "模型与权限": _ = OpenSurfaceAsync(name); break;
+            case "任务目标" or "技能市场" or "模型与权限": _ = OpenSurfaceAsync(name); break;
             case "工作区与文件": _ = OpenSurfaceAsync(name); break;
             case "文档工作区": CloseWorkspacePage(); _ = OpenDocumentAsync(); break;
             case "电脑协助" or "插件与 MCP" or "用量与记忆" or "终端与分享": _ = OpenSurfaceAsync(name); break;

@@ -11,6 +11,7 @@ const CLIENT_FACE_EXCLUDE: readonly string[] = [
 
 /** Host-only packages whose peer relays are deliberately flattened. */
 const HOST_DEPENDENCY_PACKAGES: readonly string[] = [
+  '@deepseek-ai/dsh-host-connection',
   '@deepseek-ai/dsh-llm',
   '@deepseek-ai/dsh-session',
 ]
@@ -78,6 +79,12 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
 
 /** Runtime exports that require every consumer to resolve the provider's shared peer instance. */
 const PEER_REQUIRED_HOST_EXPORTS = {
+  // Browser entry points delegate to the installation's Host service and settings providers.
+  '@deepseek-ai/dsh-host-connection': ['name', 'inject', 'Config', 'apply', 'Peer', 'RpcId', 'transportError', 'CONNECT_PATH', 'API_PATH', 'ConnectionAuthentication', 'HostConnectionService', 'clientRequestSchema', 'rpcErrorSchema', 'rpcIdSchema', 'rpcMessageSchema', 'rpcResultSchema', 'serverResponseSchema'],
+  '@deepseek-ai/dsh-host-file-upload': ['FileUploads', 'default'],
+  '@deepseek-ai/dsh-connector-accounts': ['default'],
+  '@deepseek-ai/dsh-theme-settings': ['Config', 'DEFAULT_FONT_SIZE', 'DEFAULT_PREFERENCE', 'FONT_SIZE_FIELD', 'FONT_SIZE_MAX', 'FONT_SIZE_MIN', 'THEME_PREFERENCE_FIELD', 'THEME_PREFERENCES', 'THEME_SETTINGS_NAMESPACE', 'apply'],
+  '@deepseek-ai/dsh-locale-settings': ['Config', 'apply', 'LOCALE_IDS', 'LOCALE_PREFERENCE_FIELD', 'LOCALE_SETTINGS_NAMESPACE'],
   // The tool registry and every subclass rely on `instanceof` against one HarnessError class.
   '@deepseek-ai/dsh-error': ['HarnessError'],
   // The Remote plugin uses the injected credential service; its key helper follows that peer.

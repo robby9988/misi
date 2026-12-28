@@ -75,10 +75,8 @@ internal sealed partial class ManagementPage : PreferenceSurface
                 Tab("上下文与压缩", "\uE8A5", Context);
                 Tab("工作区记忆", "\uE8F1", Memory);
                 break;
-            case "远程设备":
             case "终端与分享":
                 Tab("任务终端", "\uE756", Terminals);
-                Tab("远程设备", "\uE8CC", Devices);
                 Tab("SSH 目标", "\uE968", SshTargets);
                 Tab("分享管理", "\uE72D", Shares);
                 break;

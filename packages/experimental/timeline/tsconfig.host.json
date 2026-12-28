@@ -22,7 +22,7 @@
       "path": "../../api/session-controller/tsconfig.host.json"
     },
     {
-      "path": "../../client/connection/tsconfig.host.json"
+      "path": "../../host/connection"
     },
     {
       "path": "../../interaction/commands"

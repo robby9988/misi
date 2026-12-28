@@ -76,10 +76,10 @@
 # Share native desktop tools and model context without starting a Web server.
 - insert:
     - id: connection
-      name: '@deepseek-ai/dsh-client-connection'
+      name: '@deepseek-ai/dsh-host-connection'
 
     - id: file-upload
-      name: '@deepseek-ai/dsh-client-file-upload'
+      name: '@deepseek-ai/dsh-host-file-upload'
 
     - id: workspace
       name: '@deepseek-ai/dsh-workspace'

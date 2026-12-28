@@ -49,6 +49,9 @@
     },
     {
       "path": "../../util/brand"
+    },
+    {
+      "path": "../../host/connection"
     }
   ]
 }

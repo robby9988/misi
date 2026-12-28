@@ -27,7 +27,7 @@
       "path": "../../client/modules"
     },
     {
-      "path": "../../client/connection/tsconfig.host.json"
+      "path": "../../host/connection"
     },
     {
       "path": "../../client/file-upload/tsconfig.host.json"

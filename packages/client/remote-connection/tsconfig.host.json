@@ -23,7 +23,7 @@
       "path": "../../typert/protocol"
     },
     {
-      "path": "../connection/tsconfig.host.json"
+      "path": "../../host/connection"
     },
     {
       "path": "../../host/webserver"

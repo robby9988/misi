@@ -1,6 +1,6 @@
 /** A source limit installed on a live Agent cannot authorize a later Agent generation. */
 import { Context } from '@deepseek-ai/cordis'
-import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { Peer } from '@deepseek-ai/dsh-host-connection'
 import { randomUUID } from 'node:crypto'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import { Session, type SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'

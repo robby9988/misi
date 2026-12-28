@@ -3,12 +3,42 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { readFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
-const [root, data, fixture] = process.argv.slice(2)
+const [installed, directory, fixture] = process.argv.slice(2)
+const repoRoot = resolve(import.meta.dirname, '../../..')
+const root = installed ?? resolve(import.meta.dirname, '..')
+const data = directory ?? await mkdtemp(join(tmpdir(), 'winui-rpc-'))
+
+async function checkStream(url, cookie) {
+  const host = installed
+    ? join(root, 'dsh/node_modules/@deepseek-ai/dsh-desktop-host')
+    : join(repoRoot, 'apps/desktop-host')
+  const WebSocket = createRequire(join(host, 'package.json'))('ws')
+  const endpoint = new URL('/api/remote.mux', url)
+  endpoint.protocol = 'ws:'
+  const socket = new WebSocket(endpoint, { headers: { Cookie: cookie } })
+  const signal = AbortSignal.timeout(15000)
+  try {
+    await once(socket, 'open', { signal })
+    const streamId = randomUUID().replaceAll('-', '')
+    const frame = once(socket, 'message', { signal })
+    socket.send(JSON.stringify({ type: 'open', endpoint: '$events', streamId, payload: { args: {} } }))
+    const [bytes] = await frame
+    const item = JSON.parse(bytes.toString())
+    assert.equal(item.streamId, streamId)
+    assert.equal(item.type, 'item')
+    assert.equal(item.value.type, 'ready')
+    socket.send(JSON.stringify({ type: 'cancel', streamId }))
+  } finally {
+    socket.terminate()
+  }
+}
 
 async function checkInstallation(request) {
   const bytes = await readFile(fixture)
@@ -41,8 +71,8 @@ const bridge = spawn(process.execPath, [join(root, 'host-bridge', 'launcher.mjs'
 const exited = once(bridge, 'exit')
 const messages = createInterface({ input: bridge.stdout })
 bridge.stdin.write(JSON.stringify({
-  type: 'start', secret, repoRoot: root, runtimeDir: join(root, 'dsh'),
-  primaryRuntime: join(root, 'runtime', 'primary-runtime'),
+  type: 'start', secret, repoRoot: installed ?? repoRoot,
+  ...(installed && { runtimeDir: join(root, 'dsh'), primaryRuntime: join(root, 'runtime', 'primary-runtime') }),
   profileDir: join(data, 'profile'), homeDir: join(data, 'home'),
 }) + '\n')
 
@@ -51,7 +81,7 @@ try {
   for await (const line of messages) {
     const event = JSON.parse(line)
     if (event.type === 'starting') continue
-    assert.equal(event.type, 'ready')
+    assert.equal(event.type, 'ready', event.message ?? event.type)
     const url = new URL(event.url)
     assert.equal(url.hostname, '127.0.0.1')
     const request = async (method, args) => {
@@ -64,12 +94,17 @@ try {
         }),
         redirect: 'error',
       })
-      assert.equal(response.status, 200)
+      assert.equal(response.status, 200, method)
       const { result } = await response.json()
       assert.equal(result.ok, true, method)
       return result.value
     }
     assert.ok(await request('session/list', { _request: {} }) != null)
+    const settings = await request('settings/describe', {})
+    for (const ns of ['ui-theme', 'locale']) {
+      assert.ok(settings.namespaces.some(entry => entry.ns === ns && entry.value), ns)
+    }
+    await checkStream(url, 'dsh-desktop-session=' + secret)
     const bundles = await request('pluginManager/listBundles', {})
     assert.ok(Array.isArray(bundles) && bundles.length > 0)
     const { sessionId } = await request('session/create', { request: { cwd: data } })
@@ -83,6 +118,7 @@ try {
 } finally {
   bridge.stdin.end('{"type":"shutdown"}\n')
   const [code] = await exited
+  if (!directory) await rm(data, { recursive: true, force: true })
   assert.equal(code, 0)
 }
 assert.ok(ready)

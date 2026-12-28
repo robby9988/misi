@@ -21,6 +21,9 @@
     },
     {
       "path": "../../util/package-manifest"
+    },
+    {
+      "path": "../../mcp/connector-accounts"
     }
   ]
 }

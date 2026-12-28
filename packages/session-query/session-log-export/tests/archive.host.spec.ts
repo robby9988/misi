@@ -17,7 +17,7 @@ import type { SessionEvent, SessionHeader, SessionId, ToolResultMessage, UserMes
 import type { SessionLineageNode } from '@deepseek-ai/dsh-session-query'
 import { SessionPersistenceNotFoundError } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionAccess, SessionHandle } from '@deepseek-ai/dsh-session-persistence'
-import { ConnectionAuthentication, HostConnectionService } from '@deepseek-ai/dsh-client-connection'
+import { ConnectionAuthentication, HostConnectionService } from '@deepseek-ai/dsh-host-connection'
 import * as SessionLogExport from '../src/index.ts'
 
 declare module '@deepseek-ai/dsh-llm' {

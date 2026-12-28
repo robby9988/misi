@@ -2,8 +2,8 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-client-connection'
-import type { ConnectionTrustRequest } from '@deepseek-ai/dsh-client-connection'
+import type {} from '@deepseek-ai/dsh-host-connection'
+import type { ConnectionTrustRequest } from '@deepseek-ai/dsh-host-connection'
 import { normalizeBindAddress } from '@deepseek-ai/dsh-host-webserver'
 import { z } from 'zod'
 import type { PairingRequestId } from './pairing-types.ts'

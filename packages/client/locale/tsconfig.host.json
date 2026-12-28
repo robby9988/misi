@@ -18,6 +18,9 @@
     },
     {
       "path": "../../settings/settings"
+    },
+    {
+      "path": "../../settings/locale-settings"
     }
   ]
 }

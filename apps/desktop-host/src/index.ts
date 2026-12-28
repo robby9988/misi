@@ -1,4 +1,4 @@
-/** Launch the Desktop profile through the Web application and report its URL to Electron. */
+/** Launch the Desktop profile and report its authenticated loopback endpoint to the shell. */
 
 import { delimiter, isAbsolute, join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -7,7 +7,7 @@ import type { PluginOperationRunId } from '@deepseek-ai/dsh-plugin-manager/diagn
 import { formatFatalDiagnostic } from './fatal-diagnostic.ts'
 import { loadLayeredEnv, loadProfileDirectory, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
-import type {} from '@deepseek-ai/dsh-client-connection'
+import type {} from '@deepseek-ai/dsh-host-connection'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-deepseek-account'
 import { localDragResource } from './file-drag.ts'
@@ -69,7 +69,7 @@ async function main(): Promise<void> {
         command: process.execPath,
         args: ['--expose-internals', pnpm],
         env: {
-          ELECTRON_RUN_AS_NODE: '1',
+          ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
           DSH_DESKTOP_NODE_EXECUTABLE: process.execPath,
           PATH: `${nodeBin ?? ''}${delimiter}${process.env.PATH ?? ''}`,
         },

@@ -5,11 +5,11 @@ import type { AddressInfo } from 'node:net'
 import { describe, expect, it } from 'vitest'
 import { Context, Service, symbols } from '@deepseek-ai/cordis'
 import { z } from 'zod'
-import { apply as applyConnection, inject as connectionInject } from '@deepseek-ai/dsh-client-connection'
+import { apply as applyConnection, inject as connectionInject } from '@deepseek-ai/dsh-host-connection'
 import type {
   ConnectionRpcHandler,
   PeerScope,
-} from '@deepseek-ai/dsh-client-connection'
+} from '@deepseek-ai/dsh-host-connection'
 import type { WebServer, WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import {
   bindTypertRemote,

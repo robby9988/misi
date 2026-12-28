@@ -78,7 +78,7 @@
       "path": "../../util/timeout"
     },
     {
-      "path": "../../client/connection/tsconfig.host.json"
+      "path": "../../host/connection"
     }
   ]
 }
