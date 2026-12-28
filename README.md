@@ -6,9 +6,35 @@
 
 English | [中文](README.zh.md)
 
-Misi (`misi`, 迷思) is an independent Windows-first, plugin-native agent workbench created by Ye Zhe (叶喆), built on the kernel of the open-source [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) project under the MIT License (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
+Misi (`misi`, 迷思) is an independent Windows-first, plugin-native agent workbench, built on the kernel of the open-source [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) project under the MIT License (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 
 It is built on an **everything-is-a-plugin** architecture powered by [Cordis](https://github.com/cordiverse/cordis), whose design is described in [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512), and features a Windows 11 dual-theme workbench, native multimodal voice and screen-snap workflows, declarative A2UI surfaces, and first-class Windows desktop/PowerShell tooling.
+
+## Features
+
+### Everything is a plugin
+
+Misi is composed entirely of [Cordis](https://github.com/cordiverse/cordis) plugins: model access, tools, sessions, and the UI are plugins mounted from configuration. Profiles are assembled from preset bundles (`base`, `web-app`, `headless`, and SDK profiles), and agent presets declare each agent's child plugins in ordinary Cordis YAML so a session can pick the preset it needs. The plugin manager enables, installs, or removes plugins and bundles from the Web sidebar or through the agent, the plugin market reads configured plugin indexes, UI slots let plugins contribute interface components, and hot reload picks up plugin code and profile configuration changes.
+
+### Windows-first desktop and dual-theme workbench
+
+The Electron desktop shell runs the full workspace as a native application, with a Windows installer and packaging. The workbench offers light and dark themes, or follows the system appearance; the desktop shell mirrors the selected theme into the native window chrome. On Windows, closing the main window hides it to the system tray while running tasks continue, and the tray icon or a second launch brings the window back.
+
+### Multimodal voice and screen snap
+
+On Windows, the desktop app supports push-to-talk dictation with the right Alt or right Ctrl key, and shows a floating, non-focus-stealing voice capsule while the main window is unfocused. Speech recognition comes from the optional Voice Input plugin, which uses the DeepSeek cloud provider or a local SenseVoice model and inserts reviewable transcripts into the draft; shipped profiles leave it disabled until you enable it. The global screen-snap shortcut (default `Alt+Shift+A`) opens a frozen-screen overlay on the display under the cursor, where you can annotate with a pen, rectangle, or arrow and add a note, optionally dictated by voice; the annotated PNG and note are delivered to the conversation draft.
+
+### Declarative A2UI surfaces
+
+Agents can render structured, interactive interfaces inline in the conversation through the `render_ui` and `update_ui` tools, following the A2UI v1.0 protocol and component specification. Surfaces are stored as session events, can be updated or closed later, and can wait for the user to act; user edits and actions are sent back into the running turn.
+
+### Native Windows and PowerShell tooling
+
+PowerShell execution is available locally, in a sandbox, and as a persistent shell. An optional Windows automation overlay adds desktop control through UI Automation (listing, inspecting, capturing, and acting on windows), Office inspection for running Excel, Word, and Outlook drafts, clipboard writes, PowerShell discovery for MCP tools, and filesystem checkpoints. Misi connects to external MCP servers through its MCP client and runtime MCP manager, and connector plugins cover services such as Notion, Linear, DingTalk, Feishu, WeCom, Tencent Docs, and Tencent Meeting.
+
+### Built on the DeepSeek Harness kernel
+
+From the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) kernel (MIT), Misi inherits durable sessions with persistence and resume, automatic context compaction, subagent delegation across several backends, the skill registry with skill management and a skill market, and multi-provider model access through the DeepSeek adapters and the pi-ai-backed adapter for other providers and custom gateways.
 
 ## Developer preview
 

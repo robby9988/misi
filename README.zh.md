@@ -6,9 +6,35 @@
 
 [English](README.md) | 中文
 
-迷思（`misi` / Misi）是由叶喆（Ye Zhe）打造的 Windows 优先、全插件化智能体工作台，以 MIT 许可证开源项目 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 为内核独立打造（详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。
+迷思（`misi` / Misi）是一款 Windows 优先、全插件化的智能体工作台，以 MIT 许可证开源项目 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 为内核独立打造（详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。
 
 它构建于由 [Cordis](https://github.com/cordiverse/cordis) 驱动的**一切皆插件**架构之上（设计参见论文 [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512)），并深度融合 Windows 11 双主题工作台、原生多模态语音与截图标注工作流、声明式 A2UI 交互面及 Windows 原生桌面/PowerShell 工具链。
+
+## 项目特色
+
+### 一切皆插件
+
+迷思完全由 [Cordis](https://github.com/cordiverse/cordis) 插件组成：模型访问、工具、会话和界面都是通过配置挂载的插件。Profile 由预设 bundle（`base`、`web-app`、`headless` 以及 SDK profile）组装而成；agent preset 用普通的 Cordis YAML 声明每个 agent 的子插件，会话可以按需选择 preset。插件管理器可以在 Web 侧边栏或通过 agent 启用、安装或移除插件与 bundle，插件市场读取已配置的插件索引，UI slot 允许插件贡献界面组件，热重载会跟进插件代码与 profile 配置的变更。
+
+### Windows 优先的桌面端与双主题工作台
+
+Electron 桌面外壳把完整的工作区作为原生应用运行，并提供 Windows 安装程序与打包。工作台提供浅色和深色主题，也可以跟随系统外观；桌面外壳会把所选主题同步到原生窗口边框。在 Windows 上，关闭主窗口会将其隐藏到系统托盘，正在运行的任务继续执行，点击托盘图标或再次启动即可恢复窗口。
+
+### 多模态语音与截图标注
+
+在 Windows 上，桌面应用支持用右 Alt 或右 Ctrl 键按住说话进行听写；主窗口未聚焦时，会显示一个不抢占焦点的悬浮语音胶囊。语音识别由可选的 Voice Input 插件提供，它使用 DeepSeek 云端识别或本地 SenseVoice 模型，并把可审阅的转写文本插入草稿；随附的 profile 默认不启用该插件，需要手动开启。全局截图快捷键（默认 `Alt+Shift+A`）会在光标所在显示器上打开冻结画面的标注层，可以用画笔、矩形或箭头标注并添加备注，备注也可以通过语音听写；标注后的 PNG 和备注会送入对话草稿。
+
+### 声明式 A2UI 交互面
+
+agent 可以通过 `render_ui` 和 `update_ui` 工具，按照 A2UI v1.0 协议与组件规范，在对话中直接渲染结构化的交互界面。交互面以会话事件的形式保存，之后可以更新或关闭，也可以等待用户操作；用户的编辑和操作会回传给正在运行的回合。
+
+### Windows 原生与 PowerShell 工具链
+
+PowerShell 可以在本地、沙箱中执行，也可以作为持久 shell 使用。可选的 Windows 自动化 overlay 增加了基于 UI Automation 的桌面控制（列出、检查、截取窗口并对其执行操作）、对正在运行的 Excel、Word 及 Outlook 草稿的 Office 检查、剪贴板写入、面向 MCP 工具的 PowerShell 发现，以及文件系统检查点。迷思通过 MCP 客户端和运行时 MCP 管理器连接外部 MCP 服务器，连接器插件覆盖 Notion、Linear、钉钉、飞书、企业微信、腾讯文档和腾讯会议等服务。
+
+### 基于 DeepSeek Harness 内核
+
+迷思从 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 内核（MIT）继承了可持久化、可恢复的持久会话、自动上下文压缩、支持多种后端的子代理委派、带技能管理与技能市场的技能注册表，以及多提供商模型访问：通过 DeepSeek 适配器，以及基于 pi-ai 的适配器接入其他提供商和自定义网关。
 
 ## 开发者预览
 
