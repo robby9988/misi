@@ -52,7 +52,7 @@ interface WebResourceRoute {
 
 匹配顺序为精确、最长前缀、唯一 owner 的回退；upgrade 精确匹配。匹配后，`auth` 直接或通过同步请求选择器解析为 `anonymous`、`required`（默认）或 `deny`。`deny` 不触发准入事件，直接返回403。其余策略触发同步 `webserver/authorize` 并采用首个决策；无人决策时匿名放行，认证返回503。Connection 对两者均检查来源，仅对认证路由调用 ConnectionAuthentication。因此匿名资源免凭据，但不能免除活动 Connection 的来源策略。
 
-handler 通过末尾参数取得准入 Peer，resource 使用已有 `resource(request, peer?)` 参数。认证路由必须取得存活 Peer，匿名路由可省略。准入后 resource 只接受 GET/HEAD。可信 `readResource(request, peer)` 遵循同样的匹配顺序且仅访问 resource，跳过来源与凭据检查，但解析出的 `deny` 仍返回403。[前端回退](../../packages/host/frontend-static/README.zh.md)选择 index 认证访问与静态资源匿名访问，再为传入 Peer 渲染 index 启动数据。
+handler 通过末尾参数取得准入 Peer，resource 使用已有 `resource(request, peer?)` 参数。认证路由必须取得存活 Peer，匿名路由可省略。准入后 resource 只接受 GET/HEAD。可信 `readResource(request, peer)` 遵循同样的匹配顺序且仅访问 resource，跳过来源与凭据检查，但解析出的 `deny` 仍返回403。前端回退选择 index 认证访问与静态资源匿名访问，再为传入 Peer 渲染 index 启动数据。
 
 `webserver/request(request, response, next)` 保持为路由选择与准入前的 HTTP waterfall；监听器拥有响应或等待 `next()`。[Token 插件](../../packages/host/authentication-token/README.zh.md)通过它处理根 Token 交换，并以匿名 auth 注册 `/connect`，在 Connection 来源检查后验证启动 Token。页面 resource 使用准入 Peer，不重复认证。
 
@@ -115,9 +115,9 @@ interface TlsConfig {
 
 ## 服务
 
-嵌套服务 `connection.authentication` 通过注册的 Provider 选择 Peer；Connection 执行来源策略，WebServer 将选定 Peer 传给各次调用。[Token 插件](../../packages/host/authentication-token/README.zh.md)贡献签名登录 URL；WebApp 拥有启动打印和浏览器打开行为。[Desktop](../../apps/desktop/README.zh.md#application-overview)使用父进程与 Host 之间私有 IPC 通道交付的凭据，注册独立 Provider；其 ready 消息携带普通 Host 地址和启动注入。
+嵌套服务 `connection.authentication` 通过注册的 Provider 选择 Peer；Connection 执行来源策略，WebServer 将选定 Peer 传给各次调用。[Token 插件](../../packages/host/authentication-token/README.zh.md)贡献签名登录 URL；WebApp 拥有启动打印和浏览器打开行为。[Desktop](../../apps/desktop-winui/README.zh.md)使用父进程与 Host 之间私有 IPC 通道交付的凭据，注册独立 Provider；其 ready 消息携带普通 Host 地址和启动注入。
 
-`WebServer`（`ctx.webServer`）在激活时立即监听；监听失败（EADDRINUSE 等）会使初始化被拒绝，启动进程会报告失败的 fiber。`tls` 证书对在监听器绑定前读取一次；文件不可读、为空或二者不匹配时同样会使初始化被拒绝，而不是回退到 HTTP。`register(route)` 添加一条具名路由并返回其 disposer；重复的 `(kind, path)` 抛出异常，因为路由模式是组合层约定，冲突即配置错误。Gzip 在服务器内部包装符合条件且基于 socket 的响应，因此 handler 继续直接持有 `ServerResponse`，resource 则把 `Response` 交给服务写回。已有内容编码、`Cache-Control: no-transform`、范围响应、SSE、ZIP 与打包后的 `.gz` Worker 镜像均保持 identity 响应。`collectIndexInjections(peer)` 经一次传入页面所代表 Peer 的 `webserver/index-inject` emit 收集结构化 `IndexInjection` 行，`renderIndex(html, peer)` 把它们渲染进成功的根路径和配置 index 响应，随后再按注册顺序应用原始的 `tapIndex(transform)` 逃生口转换；[dsh-client-modules](../../packages/client/modules) 以启动 manifest（元数据清单）行回应该事件。`port` 读取监听端口，包括 `config.port` 为 0 时操作系统分配的端口，`protocol` 则报告监听器提供的协议（`http:` 或 `https:`）。
+`WebServer`（`ctx.webServer`）在激活时立即监听；监听失败（EADDRINUSE 等）会使初始化被拒绝，启动进程会报告失败的 fiber。`tls` 证书对在监听器绑定前读取一次；文件不可读、为空或二者不匹配时同样会使初始化被拒绝，而不是回退到 HTTP。`register(route)` 添加一条具名路由并返回其 disposer；重复的 `(kind, path)` 抛出异常，因为路由模式是组合层约定，冲突即配置错误。Gzip 在服务器内部包装符合条件且基于 socket 的响应，因此 handler 继续直接持有 `ServerResponse`，resource 则把 `Response` 交给服务写回。已有内容编码、`Cache-Control: no-transform`、范围响应、SSE、ZIP 与打包后的 `.gz` Worker 镜像均保持 identity 响应。`collectIndexInjections(peer)` 经一次传入页面所代表 Peer 的 `webserver/index-inject` emit 收集结构化 `IndexInjection` 行，`renderIndex(html, peer)` 把它们渲染进成功的根路径和配置 index 响应，随后再按注册顺序应用原始的 `tapIndex(transform)` 逃生口转换；dsh-client-modules 以启动 manifest（元数据清单）行回应该事件。`port` 读取监听端口，包括 `config.port` 为 0 时操作系统分配的端口，`protocol` 则报告监听器提供的协议（`http:` 或 `https:`）。
 
 处理过程中抛出异常的请求（畸形的 % 转义撞上 `decodeURIComponent`、客户端在请求体中途断开）会记录为警告并应答 400（响应头已发出时则销毁 socket），绝不导致进程退出。dispose（资源释放）把 `close()` 与 `closeAllConnections()` 配对使用，因为处理器可能像 SSE（Server-Sent Events）那样保持响应打开，而这类连接永远不会自行结束；没有强制关闭，拆卸就会挂起。TLS socket 只有完成握手后才计入连接，因此服务器会把原始 TLS socket 与升级后的 socket 一并跟踪，并在 dispose 时销毁两者。WebApp 拥有入口 URL 的打印和浏览器打开行为，本服务器负责 HTTP 交付。逐包运维细节（含开发模式的 bundle 监视流水线）留在 [README](../../packages/host/webserver/README.zh.md) 中。
 
@@ -160,7 +160,7 @@ createPeer(options: { readonly principal: Principal; readonly interactions?: 'an
 
 Types: [Principal](typert.zh.md)
 
-Source: [`packages/client/connection/src/rpc.ts`](../../packages/client/connection/src/rpc.ts)
+Source: [`packages/host/connection/src/rpc.ts`](../../packages/host/connection/src/rpc.ts)
 
 <a id="ctxconnectionauthentication--connectionauthentication"></a>
 
@@ -184,77 +184,9 @@ register(provider: AuthenticationProvider): () => Promise<void>
 authenticate(request: ConnectionTrustRequest): PeerAdmission
 ```
 
-Types: [AuthenticationProvider](../../packages/client/connection/README.zh.md#browser-authentication-and-request-trust)
+Types: [AuthenticationProvider](../../packages/host/connection/README.zh.md#use-this-package)
 
-Source: [`packages/client/connection/src/authentication.ts`](../../packages/client/connection/src/authentication.ts)
-
-<a id="ctxremoteconnection--remoteconnection"></a>
-
-### `ctx.remoteConnection` — `RemoteConnection`
-
-Owner-authorized browser login through QR codes, private links, or pairing requests.
-
-```ts cordis-catalog
-/**
- * Read prerequisites and the state of one invitation without disclosing its credential.
- * @param id - invitation to inspect, or null to inspect only deployment prerequisites.
- * @returns deployment availability and invitation state, with the polling interval.
- */
-@Remote status(id: RemoteLoginId | null): RemoteConnectionStatus
-
-/**
- * Authorize a new browser by generating a one-use login invitation; replaces any older invitation.
- * @returns the invitation credential and its fixed expiry.
- */
-@Remote create(): RemoteLoginTicket
-
-/**
- * Read the advertised URL carrying the process launch token; QR invitations are unchanged.
- * @returns owner-only login URL, reusable until the Host process restarts; never persist or log it.
- */
-@Remote loginUrl(): string
-
-/**
- * Cancel an unused invitation; this never revokes a browser session already issued.
- * @param id - invitation being cancelled; an older ID cannot cancel a replacement.
- * @returns the invitation's final state, including used when a redemption won the race.
- */
-@Remote cancel(id: RemoteLoginId): RemoteLoginState
-
-/**
- * Read pending requests without the credentials used to collect their sessions.
- * @param signal - current Remote call's cancellation.
- * @returns pending codes and the deployment's refresh interval.
- */
-@Remote pairingRequests(signal: AbortSignal): PairingRequestsValue
-
-/**
- * Approve or deny one displayed code; the first decision is retained across retries.
- * @param id - request selected after comparing its code with the applicant's screen.
- * @param decision - allow or deny full owner access for the requesting browser.
- * @param signal - current Remote call's cancellation before the decision commits.
- * @returns committed decision, or unavailable after cancellation, expiry, or collection.
- */
-@Remote decidePairing(id: PairingRequestId, decision: PairingDecision, signal: AbortSignal): PairingDecisionResult
-```
-
-Source: [`packages/client/remote-connection/src/index.ts`](../../packages/client/remote-connection/src/index.ts)
-
-<a id="ctxwebapp--webapp"></a>
-
-### `ctx.webApp` — `WebApp`
-
-The Web GUI this process serves, provided by the `web-runtime` row.
-
-```ts cordis-catalog
-/**
- * The URL this GUI advertises, also used for `DSH_WEB_URL` and the startup URL line.
- * @returns the configured `publicUrl`, otherwise the listener origin.
- */
-getAdvertisedUrl(): string
-```
-
-Source: [`packages/bundle/web-app/src/index.ts`](../../packages/bundle/web-app/src/index.ts)
+Source: [`packages/host/connection/src/authentication.ts`](../../packages/host/connection/src/authentication.ts)
 
 <a id="ctxwebserver--webserver"></a>
 
@@ -377,7 +309,7 @@ Admit or wrap an authenticated shared API request, including body transfer. Exis
 'connection/request'(request: IncomingMessage, response: ServerResponse, next: () => Promise<void>): Promise<void>
 ```
 
-Source: [`packages/client/connection/src/index.ts`](../../packages/client/connection/src/index.ts)
+Source: [`packages/host/connection/src/index.ts`](../../packages/host/connection/src/index.ts)
 
 <a id="webserver-events"></a>
 
@@ -397,24 +329,6 @@ Admit a matched request synchronously; the first decision wins.
  * @mode bail
  */
 'webserver/authorize'(request: WebAuthRequest, policy: WebAuthPolicy): WebAdmission | undefined
-```
-
-Source: [`packages/host/webserver/src/index.ts`](../../packages/host/webserver/src/index.ts)
-
-<a id="webserverentry-url--emit"></a>
-
-#### `webserver/entry-url` — emit
-
-Collect complete entry URLs for an advertised server address.
-
-```ts cordis-catalog
-/**
- * Collect complete entry URLs for an advertised server address.
- * @param baseUrl - advertised server base URL without provider credentials.
- * @param entries - entries appended synchronously in listener order.
- * @mode emit
- */
-'webserver/entry-url'(baseUrl: string, entries: WebEntryUrl[]): void
 ```
 
 Source: [`packages/host/webserver/src/index.ts`](../../packages/host/webserver/src/index.ts)

@@ -33,7 +33,7 @@ it('omits development artifacts while preserving executable modules, assets and 
     '@deepseek-ai/libreoffice-kit-darwin-arm64/bin/dsoffice',
     '.modules.yaml', '.pnpm-workspace-state-v1.json', '.bin/tool', '.pnpm/cache',
     '@deepseek-ai/dsh/README.zh.md', '@deepseek-ai/dsh/README.i18n.yaml',
-    '@deepseek-ai/dsh-session/src/index.ts', '@deepseek-ai/dsh-client-ui-chat/src/client/Page.tsx',
+    '@deepseek-ai/dsh-session/src/index.ts', '@deepseek-ai/dsh-session/src/internal/Page.tsx',
   ]
   const retained = [
     'example/index.js', 'example/index.cjs', 'example/index.mjs', 'example/worker.js',
@@ -97,7 +97,7 @@ it('applies package-specific rules inside scoped and nested dependency container
   expect(desktopRuntimeFileExclusion('outer/node_modules/unrelated/test/data.html', windows, 'win32-x64')).toBeUndefined()
   expect(desktopRuntimeFileExclusion('outer/fs-ext/build/Release/fs_ext.lib', windows, 'win32-x64')).toBeUndefined()
   expect(desktopRuntimeFileExclusion('outer/node_modules/@deepseek-ai/dsh-session/src/index.ts', windows, 'win32-x64')).toBe('package TypeScript source')
-  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh-client-ui-chat/src/client/Page.tsx', windows, 'win32-x64')).toBe('package TypeScript source')
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh-session/src/internal/Page.tsx', windows, 'win32-x64')).toBe('package TypeScript source')
   expect(desktopRuntimeFileExclusion('outer/node_modules/@deepseek-ai/dsh/README.zh.md', windows, 'win32-x64')).toBe('localized package README')
   expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh/README.i18n.yaml', windows, 'win32-x64')).toBe('translation pairing record')
   expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh/README.md', windows, 'win32-x64')).toBeUndefined()

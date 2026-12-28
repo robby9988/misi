@@ -171,7 +171,7 @@ register<View extends AnyConnectorAccountView>(registration: ConnectorAccountReg
 @Remote cancel(key: string, id: ConnectorOperationId): Promise<void>
 ```
 
-Source: [`packages/client/ui-connector-account/src/index.ts`](../../packages/client/ui-connector-account/src/index.ts)
+Source: [`packages/mcp/connector-accounts/src/index.ts`](../../packages/mcp/connector-accounts/src/index.ts)
 
 <a id="ctxconnectors--connectors"></a>
 
@@ -234,7 +234,7 @@ Streams and changes the MCP server rows of the profile's composition for the Con
 @Remote setServerEnabled(id: string, enabled: boolean, revision: string): Promise<void>
 ```
 
-Source: [`packages/experimental/client-ui-connectors/src/index.ts`](../../packages/experimental/client-ui-connectors/src/index.ts)
+Source: [`packages/experimental/connectors/src/index.ts`](../../packages/experimental/connectors/src/index.ts)
 
 <a id="ctxheadlessstartup--headlessstartupvalues"></a>
 
@@ -505,24 +505,6 @@ async entry(url: string, name: string): Promise<MarketListingEntry | undefined>
 ```
 
 Source: [`packages/boot/plugin-market/src/index.ts`](../../packages/boot/plugin-market/src/index.ts)
-
-<a id="ctxpluginregistryprobe--pluginregistryprobe"></a>
-
-### `ctx.pluginRegistryProbe` — `PluginRegistryProbe`
-
-Compares public registry responses on the Host; the Client owns the initial selection.
-
-```ts cordis-catalog
-/**
- * Race npm and npmmirror HTTPS ping responses through the Host's fetch proxy.
- * Concurrent readers share a probe; a winner cancels and awaits the other request.
- * @returns the first registry with a successful response, or null when disabled or neither responds successfully; results are cached.
- * @throws rejects when the service has been unloaded.
- */
-@Remote async fastest(): Promise<string | null>
-```
-
-Source: [`packages/client/ui-plugin-manager/src/index.ts`](../../packages/client/ui-plugin-manager/src/index.ts)
 
 <a id="ctxprofilecontext--profilecontext"></a>
 

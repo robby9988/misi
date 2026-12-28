@@ -1,11 +1,64 @@
 {
-  "files": [],
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types",
+    "tsBuildInfoFile": "lib/tsconfig.host.tsbuildinfo"
+  },
+  "include": [
+    "src/*.ts"
+  ],
   "references": [
     {
-      "path": "./tsconfig.host.json"
+      "path": "../../../vendor/cordis"
     },
     {
-      "path": "./tsconfig.client.json"
+      "path": "../../../vendor/loader"
+    },
+    {
+      "path": "../../core/agent"
+    },
+    {
+      "path": "../../api/session-controller"
+    },
+    {
+      "path": "../../host/connection"
+    },
+    {
+      "path": "../../interaction/commands"
+    },
+    {
+      "path": "../../fs/fs"
+    },
+    {
+      "path": "../../util/error"
+    },
+    {
+      "path": "../../llm/llm"
+    },
+    {
+      "path": "../../core/scope"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../settings/settings"
+    },
+    {
+      "path": "../../core/system-prompt"
+    },
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../util/crypto"
     }
   ]
 }

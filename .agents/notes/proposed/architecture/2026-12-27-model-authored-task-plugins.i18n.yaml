@@ -15,11 +15,11 @@
   en: ae61d2b63a17f60f
   zh: fb01771e4408f3bc
 /agent-note-one-misi-agent-with-model-authored-task-plugins/current-code-and-design-constraints/how-the-four-presets-combine:
-  en: 94f75cb9a1df12dc
-  zh: 2bd82436b461d08f
+  en: 33465db783c67ab7
+  zh: 3e607a4b92362e9f
 /agent-note-one-misi-agent-with-model-authored-task-plugins/current-code-and-design-constraints/available-mechanisms-and-gaps:
-  en: 1e36762b595c7729
-  zh: 09622cc4b0d8697b
+  en: 45c1def5cc30e04c
+  zh: 89230f941715e49c
 /agent-note-one-misi-agent-with-model-authored-task-plugins/components-and-call-paths:
   en: 13a88a62710a0d58
   zh: 876c8f5219285725
@@ -27,8 +27,8 @@
   en: ccc395663e2b9a53
   zh: 9bac478e6ba4bb0d
 /agent-note-one-misi-agent-with-model-authored-task-plugins/components-and-call-paths/implementation-ownership:
-  en: caa80d6be15840b1
-  zh: 9342893219b990fd
+  en: 1db66ac16b2f2b4f
+  zh: b0111610e5e35add
 /agent-note-one-misi-agent-with-model-authored-task-plugins/components-and-call-paths/authoring-knowledge-for-the-model:
   en: 083931f4ecfdd374
   zh: 3ca74f3e1d3e586c
@@ -75,8 +75,8 @@
   en: de31574db057465a
   zh: 3363fa891d3f2393
 /agent-note-one-misi-agent-with-model-authored-task-plugins/product-entry-points-and-migration/phasing-out-third-party-plugin-support:
-  en: 3635893aae23e207
-  zh: 4e48bde8a750dce7
+  en: a1599b4bc7315765
+  zh: 8f14c81db14939ff
 /agent-note-one-misi-agent-with-model-authored-task-plugins/product-entry-points-and-migration/historical-sessions:
   en: 3acbf7939e79cda1
   zh: a70f7be267d28c6e

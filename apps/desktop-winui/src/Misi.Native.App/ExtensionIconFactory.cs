@@ -14,7 +14,6 @@ internal static class ExtensionIconFactory
     {
         var brand = bundle.Official ? bundle.Name switch
         {
-            "@deepseek-ai/dsh-office-frame-forwarding-bundle" => "ext-01-word-assistant-96.png",
             "@deepseek-ai/dsh-experimental-voice-input-bundle" => "ext-06-meeting-notes-96.png",
             "@deepseek-ai/dsh-experimental-session-search" => "ext-07-web-research-96.png",
             _ => null,

@@ -12,7 +12,7 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../remote-access/tsconfig.host.json"
+      "path": "../remote-access"
     },
     {
       "path": "../../core/session"

@@ -29,11 +29,6 @@ afterEach(() => {
 })
 
 describe('verifyRuntimeClosure', () => {
-  it('supplies required workspace peers of the Electron production dependency tree', async () => {
-    const root = resolve(import.meta.dirname, '..')
-    expect((await verifyRuntimeClosure(root, 'apps/desktop/package.json')).failures).toEqual([])
-  })
-
   it('checks required peers in a private worker closure', async () => {
     const manifestPath = 'packages/ssh/ssh-helper-runtime/package.json'
     const root = fixture({ [manifestPath]: { name: 'helper', dependencies: { '@scope/worker': 'workspace:^' } } })

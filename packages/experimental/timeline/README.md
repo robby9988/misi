@@ -78,7 +78,7 @@ Edit **Task writing guidance** for task titles and details, **Instructions for a
 
 Timeline writes task and report changes to the Session log. The Session projection restores the plan, reports, and discussions when you reopen it. The agent that owns the plan records updates from delegated workers. The report scheduler adapts ideas from [dsh-progress-check](https://github.com/kermanx/dsh-progress-check), under the MIT license.
 
-The [Connection service](../../client/connection/README.md#browser-authentication-and-request-trust) mounts the Timeline RPC channel when the Web server is available. Timeline accepts edits and browser language updates from an authenticated owner.
+The [Connection service](../../host/connection/README.md) mounts the Timeline RPC channel when the Web server is available. Timeline accepts edits and browser language updates from an authenticated owner.
 
 </details>
 
@@ -87,7 +87,7 @@ The [Connection service](../../client/connection/README.md#browser-authenticatio
 <a id="further-exploration"></a>
 ## Further Exploration
 
-[Manage optional plugins](../../client/ui-plugin-manager/README.md#use-this-package)
+Manage optional plugins
 
 [Timeline changelog](docs/CHANGELOG.md)
 

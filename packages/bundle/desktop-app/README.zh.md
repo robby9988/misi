@@ -1,5 +1,5 @@
 ---
-kind: package-reference
+kind: package-bundle
 description: "为 WinUI 组合本地 Host 服务与智能体预设。"
 ---
 
@@ -40,17 +40,17 @@ description: "为 WinUI 组合本地 Host 服务与智能体预设。"
 <a id="model-experience"></a>
 ## 模型体验
 
-预设决定模型可用的工具。
+通过每条插入行及所选预设所属的包间接产生影响，由各包负责其模型可见行为。
 
 #### KV Cache 影响
 
-工具集合变化会改变请求前缀。
+组合包本身不添加请求前缀；各所选预设与工具包负责各自的缓存影响。
 
 ## 已知限制与后续工作
 
 <a id="known-limitations-and-deferred-work"></a>
 
-WinUI 缺少交互式提问应答方，预设省略该工具。
+- WinUI 缺少交互式提问应答方，预设省略该工具。
 
 <a id="dev-note"></a>
 ### 开发备注

@@ -40,7 +40,7 @@ $tree.xml
 
 仅在应用具有 Windows 包身份并安装识别语言后设置 `device-win32.ocr.enabled: true`。本地 `Windows.Media.Ocr` 在 CPU 上运行且不上传捕获图像。缺少身份或语言会明确报告能力不可用；可关闭该选项，保留 UIA 或启用 `device_capture`。启用 `device-win32.ocr.fallbackForEmptyTree: true` 后，`device_inspect` 会在 UIA 成功返回空树时补充本地 OCR 节点；失败的桌面动作不会通过 OCR 重放。
 
-[可选 Windows 身份打包指南](../../../apps/desktop/windows-identity/README.zh.md)提供稀疏包构建器和显式通知授权应用。普通安装不会自动开启系统功能或授予通知访问。安装该包并授权后，可设置 `notifications.enabled: true`。没有权限时监听器保持停用。
+可选 Windows 身份打包指南提供稀疏包构建器和显式通知授权应用。普通安装不会自动开启系统功能或授予通知访问。安装该包并授权后，可设置 `notifications.enabled: true`。没有权限时监听器保持停用。
 
 通知发出类型化的 `windows-desktop/notification` 事件。需要唤醒 agent 时，同时设置 `notifications.forwardToSession` 为已存活的 Session ID，并在 `notifications.appIds` 配置允许的精确 AppUserModelID。`maxForwardsPerMinute` 限制自动输入频率。转发文字标记为不可信内容，进入正常 follow-up 流程，工具审批仍生效。连接器不会自动发消息或创建任意新会话。关闭转发后，可仅由部署自有工作流消费事件。
 

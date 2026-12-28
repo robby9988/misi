@@ -1,15 +1,15 @@
 ---
-description: "Package map for the web GUI host half: the HTTP and SPA servers, authentication providers, workspace-directory picking implementations, and the plugin inventory projection."
+description: "Package map for the Desktop GUI host half: the HTTP server, connection and file-upload services, authentication providers, and the plugin inventory projection."
 kind: "package-group"
 ---
 
-# host/ — web-GUI host half
+# host/ — Desktop GUI host half
 
 English | [中文](README.zh.md)
 
 ## Summary
 
-The `host/` group provides the web GUI's HTTP(S) server, the SPA dist server that serves the built Web shell, the workspace-directory picking seam with its native, browse, and adaptive composition packages, the default token and Desktop private-channel authentication providers, and the read-only plugin inventory projection. These packages are product packages; the browser transport lives in [`client/`](../client/README.md), and the composed application is [`apps/cli`](../../apps/cli/README.md) booting the [`dsh-base` bundle](../bundle/base/cordis.patch.yml) that serves the web app under `apps/web/`. The picker backends replace one another behind the shared seam.
+The `host/` group provides the Desktop Host's HTTP(S) server, authenticated RPC and streaming connection routing, per-agent attachment upload staging, default token and Desktop private-channel authentication providers, and the read-only plugin inventory projection. These packages are product packages composed into `apps/desktop-host` and [`dsh-desktop-app`](../bundle/desktop-app/README.md) for the WinUI 3 client.
 
 ## Table of Contents
 
@@ -26,14 +26,11 @@ The packages play the host roles; each package README owns its contract and conf
 
 | Package | Role | ctx key |
 |---|---|---|
-| [`webserver/`](webserver/README.md) | Browser HTTP server: named routes, upgrades, index taps, and the fallback seat | `ctx.webServer` |
-| [`frontend-static/`](frontend-static/README.md) | SPA dist server on the webserver fallback seat | consumes `ctx.webServer` |
-| [`authentication-token/`](authentication-token/README.md) | Default launch-token authentication and Cookie exchange, including signed Web entry URLs and `/connect` API clients | injects `ctx.connection`, `ctx.connection.authentication`, `ctx.credentials` |
+| [`webserver/`](webserver/README.md) | HTTP server: named routes, upgrades, index taps, and the fallback seat | `ctx.webServer` |
+| [`connection/`](connection/README.md) | Authenticated RPC and streaming HTTP routing under `/api` | `ctx.connection` |
+| [`file-upload/`](file-upload/README.md) | Per-agent staged attachment upload receipts | `ctx.fileUploads` |
+| [`authentication-token/`](authentication-token/README.md) | Launch-token authentication and Cookie exchange for `/connect` API clients | injects `ctx.connection`, `ctx.connection.authentication`, `ctx.credentials` |
 | [`authentication-desktop/`](authentication-desktop/README.md) | Desktop private-channel credential verifier registered as a Connection authentication provider | injects `ctx.connection`, `ctx.connection.authentication` |
-| [`directory-picker/`](directory-picker/README.md) | Workspace-directory picking seam: capability contract and error vocabulary | `ctx.directoryPicker` |
-| [`directory-picker-native/`](directory-picker-native/README.md) | Native-OS-chooser backend for operators at the host display | registers `ctx.directoryPicker` |
-| [`directory-picker-browse/`](directory-picker-browse/README.md) | In-app directory-browser backend, including for remote clients | registers `ctx.directoryPicker` |
-| [`directory-picker-auto/`](directory-picker-auto/README.md) | Host-adaptive chooser that mounts the matching backend at boot | mounts a backend |
 | [`plugin-inventory/`](plugin-inventory/README.md) | Read-only projection of current Loader entries | Remote `pluginInventory/list` |
 
 -----

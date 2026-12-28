@@ -96,9 +96,8 @@ Every package lives in exactly one group; new packages join existing groups, and
 | [`sdk/`](sdk/README.md) | Out-of-process SDK: JSON-RPC protocol and TypeScript client/server |
 | [`interaction/`](interaction/README.md) | Human-collaboration plane: approval/interaction seams, permission preset, commands, ask-user tool |
 | [`boot/`](boot/README.md) | Shared app-bin boot glue |
-| [`shared-texture/`](shared-texture/README.md) | Abstract Host shared-texture service, Client bridge plugin, and renderer bridge types |
-| [`host/`](host/README.md) | Web GUI host services, directory picking, application launch, plugin inventory |
-| [`client/`](client/README.md) | Web-GUI browser half: shell, wire, object services, slots, `ui-*` plugins |
+| [`shared-texture/`](shared-texture/README.md) | Abstract Host shared-texture service and renderer bridge types |
+| [`host/`](host/README.md) | Desktop GUI host services, authenticated connections, file uploads, and plugin inventory |
 | [`test-support/`](test-support/README.md) | Test infrastructure (testkits, replay, Loader smokes) |
 | [`util/`](util/README.md) | Low-level utilities and data-only package lists shared across groups (`Branded<B>`, home/path helpers, timeout, retention, official bundle lists) |
 

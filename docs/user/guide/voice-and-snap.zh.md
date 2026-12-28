@@ -39,4 +39,4 @@ Windows 托盘菜单另有**语音输入**项，执行与快捷键相同的语�
 
 - [语音输入子系统参考](../../subsystems/voice-input.zh.md) — 提供方选择、失败码与实验性包。
 - [语音输入组合包 README](../../../packages/experimental/voice-input-bundle/README.zh.md) — 提供方顺序、准备流程与设置。
-- [语音输入客户端 README](../../../packages/experimental/client-ui-voice-input/README.zh.md) — 麦克风控制、准备提示与桌面桥接。
+- 语音输入客户端 README — 麦克风控制、准备提示与桌面桥接。

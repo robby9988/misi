@@ -20,7 +20,7 @@ Required id 为 `agent-loop`、`webserver`、`modules`、`connection`、`headles
 
 该策略适用于 [Web host 启动](../../../../packages/boot/app-boot/README.zh.md)，包括其 [client 插件名册](2026-07-23-client-plugin-loading-model.zh.md)。[按会话的 preset](2026-09-18-declarative-agent-presets.zh.md)持有独立的严格子树审计。
 
-浏览器启动审计以同一策略审计客户端插件树，使用 [`boot-client.ts`](../../../../packages/client/web/src/boot-client.ts) 中独立的全局名单：模块系统、Session 控制、渲染器、应用框架、Session 视图、状态及侧栏。浏览器 entry 以包名命名，因此名单写包名；启动图中不存在的名字不产生影响，两份名单互不推导。名单是最小致命集合：已列出 entry 所等待的 entry 同样会阻止启动。图中存在的必需 entry 全部激活后渲染器便挂载，无关 entry 继续激活；不含必需名称的自定义名册仍等待完整名册就绪。已确定的必需项导入或激活失败会立即拒绝就绪等待。最终审计仍位于初始条目操作内部，先于排队的图变化或热替换，并检查仍等待服务或已不再激活的必需 entry。功能插件（包括凭据遮挡）保持可选。可选失败会输出一条控制台警告，并在初始名册稳定后显示于「设置 → 插件 → 插件列表」，无需再等待一次图同步。重命名名单中的包需要同步更新名单及其测试。
+浏览器启动审计以同一策略审计客户端插件树，使用 `boot-client.ts` 中独立的全局名单：模块系统、Session 控制、渲染器、应用框架、Session 视图、状态及侧栏。浏览器 entry 以包名命名，因此名单写包名；启动图中不存在的名字不产生影响，两份名单互不推导。名单是最小致命集合：已列出 entry 所等待的 entry 同样会阻止启动。图中存在的必需 entry 全部激活后渲染器便挂载，无关 entry 继续激活；不含必需名称的自定义名册仍等待完整名册就绪。已确定的必需项导入或激活失败会立即拒绝就绪等待。最终审计仍位于初始条目操作内部，先于排队的图变化或热替换，并检查仍等待服务或已不再激活的必需 entry。功能插件（包括凭据遮挡）保持可选。可选失败会输出一条控制台警告，并在初始名册稳定后显示于「设置 → 插件 → 插件列表」，无需再等待一次图同步。重命名名单中的包需要同步更新名单及其测试。
 
 ## 考虑过的替代方案
 
@@ -40,6 +40,6 @@ App-boot 单元测试覆盖缺失和禁用的 required id、optional import fail
 
 浏览器审计单元测试（`boot-client.client.spec.ts`、`boot.client.spec.ts`）覆盖必需与可选 entry 的导入、创建、激活与 pending 失败、carrier 呈现，以及启动图中不存在的必需名称。测试载体比产品更严格：除非用例传入 `allowInactiveEntries`，`TestClient` 要求每个 roster entry 都激活；浏览器 e2e 把 `web boot: warning` 视为失败，且不提供放宽。
 
-[Web 进程矩阵](../../../../apps/cli/tests/profiles/web/tests/web-failure-matrix.expected.e2e.ts)分别验证启动时和原生补丁文件修改后的 optional 与 required 失败。经过认证的 HTTP 请求和插件生命周期文件区分可用应用与仅存活的进程。这些无需密钥的进程检查与[受控事件投递单元测试](../../../../packages/boot/app-boot/tests/user-patches.spec.ts)互补：单元测试隔离配置协调失败，进程测试还要求随附启动器、原生监听器和有界关闭流程协同工作。
+Web 进程矩阵分别验证启动时和原生补丁文件修改后的 optional 与 required 失败。经过认证的 HTTP 请求和插件生命周期文件区分可用应用与仅存活的进程。这些无需密钥的进程检查与[受控事件投递单元测试](../../../../packages/boot/app-boot/tests/user-patches.spec.ts)互补：单元测试隔离配置协调失败，进程测试还要求随附启动器、原生监听器和有界关闭流程协同工作。
 
 矩阵启用 Chokidar 的 `awaitWriteFinish`，在每次重载前确认文件内容已稳定；否则它的短暂 change 事件抑制窗口可能丢弃下一次测试编辑。测试仍然依赖原生事件，并等待观察到激活或失败，而不是固定时长的休眠。这是显式测试配置，不能证明默认监听器的时序行为。

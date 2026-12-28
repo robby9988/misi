@@ -66,7 +66,7 @@ Only the host reader samples the operating system. The resolver accepts the same
 <a id="further-exploration"></a>
 ## Further Exploration
 
-- [Desktop](../../../apps/desktop/README.md) describes renderer and Host startup.
+- [Desktop](../../../apps/desktop-winui/README.md) describes renderer and Host startup.
 - [Node PTC runtime](../../ptc-runtime/ptc-runtime-node/README.md) describes worker execution.
 
 -----

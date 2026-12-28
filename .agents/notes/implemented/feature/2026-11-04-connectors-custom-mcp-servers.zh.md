@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决策
 
-[“连接器”标签](../../../../packages/experimental/client-ui-connectors/README.zh.md)列出 profile 组合中的 MCP 服务器行，并通过它的 Host 服务提供的 `connectors` Remote 修改它们。在标签中添加的服务器是 profile 补丁中的一行，和手工编辑写出的声明相同，所以标签没有自己的存储。该服务把每次保存、删除和开关作为一次操作执行，遇到第一个被拒绝的步骤即停止。它用[配置编辑器](../../../../packages/boot/config-editor/README.zh.md)的 `insert()`、`editRow()` 和 `remove()` 写入行，用[插件管理器](../../../../packages/boot/plugin-manager/README.zh.md)的 `setPluginEnabled` 开关行，profile 锁、更高组合层的优先级和对运行中组合的协调因此原样生效。
+[“连接器”标签](../../../../packages/experimental/connectors/README.zh.md)列出 profile 组合中的 MCP 服务器行，并通过它的 Host 服务提供的 `connectors` Remote 修改它们。在标签中添加的服务器是 profile 补丁中的一行，和手工编辑写出的声明相同，所以标签没有自己的存储。该服务把每次保存、删除和开关作为一次操作执行，遇到第一个被拒绝的步骤即停止。它用[配置编辑器](../../../../packages/boot/config-editor/README.zh.md)的 `insert()`、`editRow()` 和 `remove()` 写入行，用[插件管理器](../../../../packages/boot/plugin-manager/README.zh.md)的 `setPluginEnabled` 开关行，profile 锁、更高组合层的优先级和对运行中组合的协调因此原样生效。
 
 保存已开启的服务器之后，它的行必须在运行。行用保存的配置无法启动时，编辑器恢复 profile 补丁，保存报告这一行的失败原因，所以管理器在注册时拒绝的内容都会反映到表单上。关闭的服务器用行插件的 `Config` 校验，写入但不启动；只有管理器才会拒绝的内容，要到开启服务器时才显示。
 
@@ -20,7 +20,7 @@ Bearer 令牌以及标为密钥的请求头或环境变量行保存在凭据服�
 
 标签允许添加 stdio 服务器。本地命令启动之前，会先显示风险确认：写明命令，并说明它会以用户权限在这台电脑上运行、不经过沙箱。确认出现在保存本地命令时（服务器处于关闭状态的除外），以及打开本地命令的开关时。自定义服务器不属于连接器：它们是 profile 的行，“连接器”bundle 关闭时仍会运行。
 
-Host 服务把每个已开启的 OAuth 服务器行以键 `mcp:<名称>` 登记到 [`dsh-mcp-account`](../../../../packages/mcp/mcp-account/README.zh.md)，不带 bundle 包，文案中写出服务器名，因此它的账号显示和操作都像连接器一样来自 Host。它在列表行中的状态，以及它页面上的账号区块，都通过 [`ui-connector-account`](../../../../packages/client/ui-connector-account/README.zh.md) 的 `connector.account` 组件工厂渲染。
+Host 服务把每个已开启的 OAuth 服务器行以键 `mcp:<名称>` 登记到 [`dsh-mcp-account`](../../../../packages/mcp/mcp-account/README.zh.md)，不带 bundle 包，文案中写出服务器名，因此它的账号显示和操作都像连接器一样来自 Host。它在列表行中的状态，以及它页面上的账号区块，都通过 [`ui-connector-account`](../../../../packages/mcp/connector-accounts/README.zh.md) 的 `connector.account` 组件工厂渲染。
 
 ## 考虑过的替代方案
 

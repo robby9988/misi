@@ -40,7 +40,7 @@ description: "为单个智能体暂存上传的附件。"
 <a id="model-experience"></a>
 ## 模型体验
 
-无。该服务不添加模型输入。
+无，因为该服务仅在提示消费前暂存上传的附件字节，不添加模型输入。
 
 #### KV Cache 影响
 
@@ -50,7 +50,7 @@ description: "为单个智能体暂存上传的附件。"
 
 <a id="known-limitations-and-deferred-work"></a>
 
-上传回执属于接收附件的智能体。
+- 上传回执属于接收附件的智能体。
 
 <a id="dev-note"></a>
 ### 开发备注

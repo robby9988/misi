@@ -9,7 +9,7 @@ kind: "package-library"
 
 ## 概述
 
-Web 客户端中的所有内存搜索列表，以及为其提供数据的 Host 列表（例如 `@` 会话候选项），都使用同一个搜索索引。它实现[客户端搜索规则](../../client/AGENTS.md#search-and-filter)：结果按当前语言显示，匹配覆盖所有已声明的语言以及用户可用来识别条目的每个字段，并且匹配是模糊匹配。名称匹配使用 [fuzzysort](https://github.com/farzher/fuzzysort)，并固定到精确版本。
+Web 客户端中的所有内存搜索列表，以及为其提供数据的 Host 列表（例如 `@` 会话候选项），都使用同一个搜索索引。它实现客户端搜索规则：结果按当前语言显示，匹配覆盖所有已声明的语言以及用户可用来识别条目的每个字段，并且匹配是模糊匹配。名称匹配使用 [fuzzysort](https://github.com/farzher/fuzzysort)，并固定到精确版本。
 
 ## 目录
 

@@ -10,7 +10,6 @@ import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { parseBenchPhase } from './bench-phase.ts'
-import { CLIENT_BUILD_PROFILE_SELECTOR } from './client-build-environment.ts'
 import { COVERAGE_EXEMPT_ENV, coverageExemptHeavySuites } from './coverage-exempt.ts'
 import { COVERAGE_PARTITIONS_ENV, COVERAGE_SHARD_ENV, parseCoveragePartitionCount, parseCoverageShard } from './coverage-partitions.ts'
 import { createGateReport, gateReportStatus, type GateReportFormat } from './gate-report.ts'
@@ -33,7 +32,6 @@ export type Mode =
   | 'ci-consumers'
   | 'ci-build'
   | 'ci-consumers-prebuilt'
-  | 'ci-web-snapshot-prebuilt'
   | 'ci-windows-blocking'
   | 'ci-windows-complete'
   | 'ci-windows-observational-ready'
@@ -268,7 +266,6 @@ function parseMode(raw: string | undefined): Mode {
     case 'ci-consumers':
     case 'ci-build':
     case 'ci-consumers-prebuilt':
-    case 'ci-web-snapshot-prebuilt':
     case 'ci-windows-blocking':
     case 'ci-windows-complete':
     case 'ci-windows-observational-ready':
@@ -281,7 +278,7 @@ function parseMode(raw: string | undefined): Mode {
       return raw
     default:
       throw new Error(
-        `run-gates: expected mode ci-primary | ci-linux-primary | ci-static | ci-lint-contracts-ready | ci-coverage | ci-coverage-shard | ci-unit | ci-bench | ci-bench-prebuilt | ci-snapshot | ci-artifacts | ci-consumers | ci-build | ci-consumers-prebuilt | ci-web-snapshot-prebuilt | ci-windows-blocking | ci-windows-complete | ci-windows-observational-ready | node-compat | check-all | hygiene | doc-sync | doc-quick | i18n, got ${JSON.stringify(raw)}.`,
+        `run-gates: expected mode ci-primary | ci-linux-primary | ci-static | ci-lint-contracts-ready | ci-coverage | ci-coverage-shard | ci-unit | ci-bench | ci-bench-prebuilt | ci-snapshot | ci-artifacts | ci-consumers | ci-build | ci-consumers-prebuilt | ci-windows-blocking | ci-windows-complete | ci-windows-observational-ready | node-compat | check-all | hygiene | doc-sync | doc-quick | i18n, got ${JSON.stringify(raw)}.`,
       )
   }
 }
@@ -345,7 +342,6 @@ export function ciWorkerEnvironment(
   setDefault('DSH_PUBLINT_CONCURRENCY', shared)
   setDefault('DSH_SNAPSHOT_MAX_WORKERS', 1)
   setDefault('DSH_SNAPSHOT_MAX_CONCURRENCY', shared)
-  setDefault('DSH_WEB_SNAPSHOT_WORKERS', env.DSH_GATE_CONCURRENCY === '1' ? 1 : budget)
   setDefault('DSH_COVERAGE_MAX_WORKERS', testBudget)
   const coverageBudget = env.DSH_COVERAGE_MAX_WORKERS || String(testBudget)
   const total = Number(coverageBudget)
@@ -380,12 +376,8 @@ function pnpmScript(id: string, script: string, options: Partial<Gate> = {}): Ga
   }
 }
 
-/** Build official client artifacts inside a CI aggregate without changing sibling gate environments. */
 function ciBuildGate(id = 'build', options: Partial<Gate> = {}): Gate {
-  return pnpmScript(id, 'build', {
-    ...options,
-    env: { ...options.env, [CLIENT_BUILD_PROFILE_SELECTOR]: 'official' },
-  })
+  return pnpmScript(id, 'build', options)
 }
 
 /**
@@ -393,10 +385,7 @@ function ciBuildGate(id = 'build', options: Partial<Gate> = {}): Gate {
  * test and script type checks that the master lanes own.
  */
 function ciArtifactBuildGate(id = 'build', options: Partial<Gate> = {}): Gate {
-  return pnpmScript(id, 'build:artifacts', {
-    ...options,
-    env: { ...options.env, [CLIENT_BUILD_PROFILE_SELECTOR]: 'official' },
-  })
+  return pnpmScript(id, 'build:artifacts', options)
 }
 
 function pnpmExec(id: string, args: string[], options: Partial<Gate> = {}): Gate {
@@ -417,9 +406,8 @@ function pnpmExec(id: string, args: string[], options: Partial<Gate> = {}): Gate
 export function gatesForMode(selected: Mode): Gate[] {
   switch (selected) {
     case 'ci-primary':
-      return ciPrimaryGates()
     case 'ci-linux-primary':
-      return [...ciPrimaryGates(), webSnapshotGate(['build'])]
+      return ciPrimaryGates()
     case 'ci-static':
       return ciStaticGates({ ownsBuild: false })
     case 'ci-lint-contracts-ready':
@@ -447,8 +435,6 @@ export function gatesForMode(selected: Mode): Gate[] {
       return ciBuildOnceGates()
     case 'ci-consumers-prebuilt':
       return ciPrebuiltConsumerGates()
-    case 'ci-web-snapshot-prebuilt':
-      return ciPrebuiltWebSnapshotGates()
     case 'ci-windows-blocking':
       return ciWindowsBlockingGates()
     case 'ci-windows-complete':
@@ -468,7 +454,6 @@ export function gatesForMode(selected: Mode): Gate[] {
       return [
         pnpmScript('runtime-closure', 'verify-runtime-closure', { label: 'runtime closure' }),
         pnpmScript('cordis-config', 'verify-cordis-config', { label: 'Cordis config' }),
-        pnpmScript('client-domain-graph', 'verify-client-domain-graph', { label: 'client domain graph' }),
         pnpmScript('test', 'test'),
         pnpmScript('approval-policy', 'test:approval-policy', { label: 'Weighted approval policy' }),
         pnpmScript('issue-management', 'test:issue-management', { label: 'Issue management policy' }),
@@ -477,7 +462,6 @@ export function gatesForMode(selected: Mode): Gate[] {
         snapshotGate(),
         expectedOutputGate(),
         pnpmScript('build', 'build'),
-        pnpmScript('build:web', 'build:web'),
         ...hygieneLeafGates({ artifactNeeds: ['build'] }),
         ...docSyncLeafGates({
           docTypecheckNeeds: ['build'],
@@ -523,9 +507,8 @@ function ciSharedStaticGates(): Gate[] {
 
 function i18nGates(includeDictionaries: boolean): Gate[] {
   return [
-    pnpmScript('installer-locales', 'verify-installer-locales', { label: 'Windows installer locales' }),
     pnpmScript('locale-metadata', 'verify-locale-metadata', { label: 'plugin locale metadata' }),
-    ...includeDictionaries ? [pnpmExec('locale-dictionaries', ['vitest', 'run', 'scripts/locale-dictionary-parity.spec.ts', 'scripts/shipped-locales.spec.ts', 'packages/client/locale/tests/apply.client.spec.ts'], { label: 'locale dictionaries' })] : [],
+    ...includeDictionaries ? [pnpmExec('locale-dictionaries', ['vitest', 'run', 'scripts/locale-dictionary-parity.spec.ts', 'scripts/shipped-locales.spec.ts'], { label: 'locale dictionaries' })] : [],
   ]
 }
 
@@ -534,16 +517,11 @@ function sharedHygieneGates(): Gate[] {
     pnpmScript('optional-dependency-imports', 'verify-optional-dependency-imports', {
       label: 'optional dependency imports',
     }),
-    pnpmScript('client-packages', 'verify-client-packages', { label: 'client packages' }),
     ...i18nGates(false),
-    pnpmScript('client-ui-i18n', 'verify-client-ui-i18n', { label: 'client UI i18n' }),
-    pnpmScript('client-route-resolution', 'verify-client-route-resolution', { label: 'client route resolution' }),
     pnpmScript('no-bare-dispatcher', 'verify-no-bare-dispatcher', { label: 'proxy-aware dispatchers' }),
     pnpmScript('plugin-record-callers', 'verify-plugin-record-callers', { label: 'plugin record callers' }),
     pnpmScript('no-unknown-casts', 'verify-no-unknown-casts', { label: 'no new unknown casts' }),
     pnpmScript('empty-catch', 'verify-empty-catch', { label: 'no new silent catches' }),
-    pnpmScript('css-selectors', 'verify-css-selectors', { label: 'bucketed CSS selectors' }),
-    pnpmScript('theme-attributes', 'verify-theme-attributes', { label: 'no theme attributes in feature plugins' }),
     pnpmScript('cordis-root', 'verify-cordis-root', { label: 'no new Cordis root reads' }),
     pnpmScript('no-top-level-await', 'verify-no-top-level-await', { label: 'no module-scope await' }),
     pnpmScript('plugin-entry-exports', 'verify-plugin-entry-exports', { label: 'plugin entry exports' }),
@@ -554,7 +532,7 @@ function ciPrimaryGates(): Gate[] {
   return [
     ...ciSharedStaticGates(),
     typertContractsGate(),
-    pnpmScript('typecheck', 'typecheck:contracts-ready', { needs: ['typert-contracts'] }),
+    pnpmScript('typecheck', 'typecheck', { needs: ['typert-contracts'] }),
     lintGate({ needs: ['typert-contracts'] }),
     pnpmScript('duplication', 'duplication'),
     ...coverageGates(),
@@ -593,11 +571,11 @@ function nodeCompatGates(): Gate[] {
     pnpmScript('build', 'build:artifacts', {
       ...typecheck.length === 0 ? {} : { needs: ['typecheck'] },
     }),
-    ...nodeCompatSmokeGates({ cliSmoke: true }),
+    ...nodeCompatSmokeGates(),
   ]
 }
 
-function nodeCompatSmokeGates(options: { cliSmoke?: boolean } = {}): Gate[] {
+function nodeCompatSmokeGates(): Gate[] {
   const gates: Gate[] = [
     // Serial files keep CLI and PTC children from overlapping. Vitest's
     // environment worker override takes precedence over its CLI flags.
@@ -616,19 +594,6 @@ function nodeCompatSmokeGates(options: { cliSmoke?: boolean } = {}): Gate[] {
       '--maxWorkers=1',
     ], { label: 'source compatibility smokes', env: { VITEST_MAX_WORKERS: '1' } }),
   ]
-  if (options.cliSmoke) {
-    gates.push(
-      pnpmExec('cli-lazy-search-startup-smoke', [
-        'vitest',
-        'run',
-        'apps/cli/tests/lazy-search-startup.compat.spec.ts',
-      ], {
-        label: 'CLI lazy-search startup smoke',
-        env: { DSH_REQUIRE_BUILT_CLI_SMOKE: '1' },
-        needs: ['build'],
-      }),
-    )
-  }
   return gates
 }
 
@@ -665,32 +630,14 @@ function ciArtifactGates(): Gate[] {
 
 function ciConsumerGates(): Gate[] {
   const builtTree = ['build']
-  const playwrightInstall = ciPlaywrightInstallGate()
-  const browserTree = playwrightInstall === undefined ? builtTree : [...builtTree, playwrightInstall.id]
-  // The HMR web test starts `dev:web`, which rewrites the shared `lib/` and
-  // `apps/web/dist/` trees, and a browser pool beside the readers starves their
-  // timing-sensitive child processes of CPU. Let every build-artifact reader
-  // settle first; `after` preserves the web diagnostic even if a reader fails.
-  const buildArtifactReaders = [
-    'publint',
-    'snapshot',
-    'expected-output',
-    'doc-typecheck',
-    'node-next-types',
-    'built-bin-smoke',
-  ]
   return [
     ciArtifactBuildGate(),
     pnpmScript('node-compat', 'check:node-compat', {
       label: 'Node compatibility',
-      env: { [CLIENT_BUILD_PROFILE_SELECTOR]: 'official' },
     }),
     pnpmScript('publint', 'publint', { needs: builtTree }),
-    // test:snapshot includes the built-client apps/web/tests/*.snapshot.ts files, which launch Chromium.
-    snapshotGate(browserTree),
+    snapshotGate(builtTree),
     expectedOutputGate(builtTree),
-    ...playwrightInstall === undefined ? [] : [playwrightInstall],
-    webSnapshotGate(browserTree, buildArtifactReaders),
     pnpmScript('doc-typecheck', 'doc-typecheck:contracts-ready', {
       needs: builtTree,
       env: { DSH_DOC_TYPECHECK_USE_BUILD_OUTPUT: '1' },
@@ -704,29 +651,7 @@ function ciConsumerGates(): Gate[] {
 }
 
 /**
- * Install the web snapshot browsers beside the build instead of before the aggregate.
- * `DSH_CI_PLAYWRIGHT_INSTALL` selects `with-deps` (ephemeral runners, which also install
- * system packages through apt) or `browsers` (persistent hosts whose image owns those packages);
- * unset leaves browser installation to the caller.
- */
-function ciPlaywrightInstallGate(): Gate | undefined {
-  const raw = process.env.DSH_CI_PLAYWRIGHT_INSTALL
-  if (raw === undefined || raw === '') return undefined
-  if (raw !== 'with-deps' && raw !== 'browsers') {
-    throw new Error(`run-gates: DSH_CI_PLAYWRIGHT_INSTALL must be with-deps or browsers, got ${JSON.stringify(raw)}.`)
-  }
-  const args = ['--filter', '@deepseek-ai/dsh-web-frontend', 'exec', 'playwright', 'install',
-    ...raw === 'with-deps' ? ['--with-deps'] : [], 'chromium', 'webkit']
-  return {
-    id: 'playwright-install',
-    label: 'Playwright browsers',
-    displayCommand: `pnpm ${args.join(' ')}`,
-    ...pnpmInvocation(args),
-  }
-}
-
-/**
- * Build-once CI lane: emit official client artifacts once and run the cheap
+ * Build-once CI lane: emit Host artifacts once and run the cheap
  * readers beside the packing job; downstream jobs restore this output.
  */
 function ciBuildOnceGates(): Gate[] {
@@ -749,24 +674,14 @@ function ciPrebuiltConsumerGates(): Gate[] {
   return [
     pnpmScript('node-compat', 'check:node-compat', {
       label: 'Node compatibility',
-      env: { [CLIENT_BUILD_PROFILE_SELECTOR]: 'official' },
     }),
-    // The web snapshot shards run the apps/web/tests/*.snapshot.ts adapters.
-    snapshotGate([], { skipWebAdapters: true }),
+    snapshotGate([]),
     expectedOutputGate([]),
     pnpmScript('doc-typecheck', 'doc-typecheck:contracts-ready', {
       env: { DSH_DOC_TYPECHECK_USE_BUILD_OUTPUT: '1' },
     }),
     builtBinSmokeGate([]),
   ]
-}
-
-/**
- * One web snapshot shard on a checkout with restored build output. The CI job
- * installs the browsers itself, overlapped with the artifact download.
- */
-function ciPrebuiltWebSnapshotGates(): Gate[] {
-  return [webSnapshotGate([])]
 }
 
 /**
@@ -780,30 +695,6 @@ function ciBenchPrebuiltGates(): Gate[] {
   })]
 }
 
-function webSnapshotGate(needs: string[], after?: string[]): Gate {
-  const order = after === undefined ? { needs } : { needs, after }
-  const workerRaw = process.env.DSH_WEB_SNAPSHOT_WORKERS
-  if (workerRaw !== undefined && workerRaw !== '') {
-    const workers = Number.parseInt(workerRaw, 10)
-    if (!Number.isSafeInteger(workers) || workers < 1 || String(workers) !== workerRaw) {
-      throw new Error(`run-gates: DSH_WEB_SNAPSHOT_WORKERS must be a positive integer, got ${JSON.stringify(workerRaw)}.`)
-    }
-    return pnpmScript('web-snapshot', 'test:web:ci', {
-      label: 'web browser snapshot',
-      displayCommand: `DSH_SNAPSHOT=replay DSH_WEB_SNAPSHOT_WORKERS=${workers} pnpm run test:web:ci`,
-      env: { DSH_SNAPSHOT: 'replay' },
-      ...order,
-      streamOutput: true,
-    })
-  }
-  return pnpmScript('web-snapshot', 'test:web:built', {
-    label: 'web browser snapshot',
-    displayCommand: 'DSH_SNAPSHOT=replay pnpm run test:web:built',
-    env: { DSH_SNAPSHOT: 'replay' },
-    ...order,
-  })
-}
-
 function ciWindowsBlockingGates(): Gate[] {
   return [
     ciBuildGate('windows-build', { label: 'build' }),
@@ -812,15 +703,13 @@ function ciWindowsBlockingGates(): Gate[] {
 }
 
 function ciWindowsCompleteGates(): Gate[] {
-  const coverage = coverageGates('win32').map(gate => gate.id === 'electron-install' ? gate : {
+  const coverage = coverageGates().map(gate => ({
     ...gate,
     needs: [...new Set(['build', ...(gate.needs ?? [])])],
-  })
+  }))
   const coverageAfter = coverage.map(gate => gate.id)
   const observational = ciWindowsObservationalGates()
-    // Coverage owns Electron preparation. The required production site replaces
-    // the MPA build, which writes to the same output directory.
-    .filter(gate => gate.id !== 'build' && gate.id !== 'docs-site-build' && gate.id !== 'electron-install')
+    .filter(gate => gate.id !== 'build' && gate.id !== 'docs-site-build')
     .map(gate => ({
       ...gate,
       allowFailure: true,
@@ -837,31 +726,9 @@ function ciWindowsCompleteGates(): Gate[] {
   ]
 }
 
-// Native Electron fixtures need the locked binary before Vitest removes ambient proxies.
-//
-// The installer fetches the 100 MB Electron release archive through the runner
-// proxy, and one gateway timeout there fails the required Windows coverage lane
-// before any test runs. On 2026-11-09 four jobs on three branches stopped at
-// `504 (Gateway Time-out)` for that URL after ~12 s, while other jobs fetched
-// the same archive minutes later (2.5 s from a warm cache, 14.7 s cold), so the
-// fetch gets three attempts instead of one. The wait outlasts the observed
-// gateway timeout, after which a fresh connection can reach the archive.
-function electronInstallGate(): Gate {
-  return {
-    id: 'electron-install',
-    label: 'Electron binary',
-    displayCommand: 'pnpm --filter @deepseek-ai/dsh-desktop exec install-electron',
-    ...pnpmInvocation(['--filter', '@deepseek-ai/dsh-desktop', 'exec', 'install-electron']),
-    env: { ELECTRON_GET_USE_PROXY: '1' },
-    retries: 2,
-    retryDelayMs: 15000,
-  }
-}
-
 function ciWindowsObservationalGates(): Gate[] {
   const predecessors = [
     ...ciStaticGates({ ownsBuild: true }),
-    electronInstallGate(),
     // Linux owns required lint and snapshots; Windows omits those duplicates.
     pnpmScript('duplication', 'duplication'),
     pnpmScript('publint', 'publint', { needs: ['build'] }),
@@ -873,7 +740,7 @@ function ciWindowsObservationalGates(): Gate[] {
   return [
     ...predecessors,
     {
-      ...builtBinSmokeGate(['build', 'electron-install']),
+      ...builtBinSmokeGate(['build']),
       // This smoke starts real application children with bounded startup
       // deadlines. Let other Windows processes settle before measuring startup.
       after: predecessors.map(gate => gate.id),
@@ -928,8 +795,7 @@ function coverageWorkerArgs(): { instrumented: string[]; exempt: string[] } {
   }
 }
 
-function coverageGates(platform: NodeJS.Platform = process.platform): Gate[] {
-  const electron = platform === 'win32' ? [electronInstallGate()] : []
+function coverageGates(): Gate[] {
   const workers = coverageWorkerArgs()
   const partitions = parseCoveragePartitionCount(process.env[COVERAGE_PARTITIONS_ENV])
   const instrumented = partitions === undefined
@@ -946,8 +812,7 @@ function coverageGates(platform: NodeJS.Platform = process.platform): Gate[] {
   return [
     pnpmScript('native-system', 'build:native-system'),
     pnpmScript('native-windows', 'build:native-windows'),
-    ...electron,
-    { ...instrumented, needs: ['native-system', 'native-windows', ...electron.map(gate => gate.id)] },
+    { ...instrumented, needs: ['native-system', 'native-windows'] },
     coverageExemptHeavyGate(workers.exempt),
   ]
 }
@@ -1018,9 +883,9 @@ function ciUnitGates(): Gate[] {
 // either on `build` or on a validation gate that transitively owns that build.
 // `skipWebAdapters` leaves the browser-backed apps/web/tests adapters to a lane
 // that already runs them (vitest.snapshot.config.ts).
-function snapshotGate(needs: string[] = ['build'], options: { skipWebAdapters?: boolean } = {}): Gate {
+function snapshotGate(needs: string[] = ['build']): Gate {
   return pnpmScript('snapshot', 'test:snapshot', {
-    env: { DSH_EXAMPLE_MODE: 'lib', ...options.skipWebAdapters === true ? { DSH_SNAPSHOT_SKIP_WEB_ADAPTERS: '1' } : {} },
+    env: { DSH_EXAMPLE_MODE: 'lib' },
     needs,
   })
 }
@@ -1068,10 +933,6 @@ function hygieneLeafGates(options: { artifactNeeds?: string[] } = {}): Gate[] {
       label: 'node-next types',
       ...artifactOptions,
     }),
-    pnpmScript('client-package-consumer-types', 'verify-client-package-consumer-types', {
-      label: 'Client package consumer types',
-      ...artifactOptions,
-    }),
     ...sharedHygieneGates(),
   ]
 }
@@ -1101,12 +962,10 @@ function docSyncLeafGates(options: {
     pnpmScript('markdown-links', 'verify-md-links', { label: 'markdown links', quick: true }),
     pnpmScript('type-equivalence', 'verify-type-equiv', { label: 'type equivalence', quick: true }),
     pnpmScript('cordis-catalog', 'verify-cordis-catalog', { label: 'cordis catalog' }),
-    pnpmScript('cordis-inspect-catalog', 'verify-cordis-inspect-catalog', { label: 'Cordis inspect catalog' }),
     pnpmScript('workflow-guest', 'verify-workflow-guest', { label: 'workflow guest source' }),
     pnpmScript('mermaid', 'verify-mermaid'),
     pnpmScript('translation-pairing', 'verify-translation-pairing', { label: 'translation pairing', quick: true }),
     pnpmScript('markdown-wrap', 'verify-md-wrap', { label: 'markdown wrap', quick: true }),
-    pnpmScript('client-catalog', 'verify-client-catalog', { label: 'client catalog' }),
     pnpmScript('export-jsdoc', 'verify-export-jsdoc', { label: 'export jsdoc' }),
     pnpmScript('tool-catalog', 'verify-tool-catalog', { label: 'tool catalog' }),
     pnpmScript('contributions', 'verify-contribution-architecture', { label: 'contribution architecture' }),
@@ -1172,15 +1031,11 @@ function builtBinSmokeGate(needs: string[] = ['build']): Gate {
     'apps/cli/tests/profiles/headless/tests/keyless-smoke.e2e.ts',
     'apps/cli/tests/profiles/headless/tests/source-tool.built.e2e.ts',
     'apps/cli/tests/built-bin.e2e.ts',
-    'apps/desktop/tests/acl-skill.built.e2e.ts',
-    'apps/desktop/tests/installed-docs-asar.built.e2e.ts',
-    'packages/host/directory-picker-native/tests/built-worker.e2e.ts',
     'packages/sdk/server/tests/built-scope-carrier.e2e.ts',
     'packages/deliverables/tool-present/tests/built-errors.e2e.ts',
     'packages/subprocess/subprocess-local/tests/spawn-runner-built.e2e.ts',
     'packages/subagent/subagent-codex/tests/loader-composition.e2e.ts',
     'packages/subagent/subagent-claude-code/tests/loader-composition.e2e.ts',
-    'packages/api/remotes/tests/built-lib.e2e.ts',
     'packages/team/agent-team/tests/built-lib.e2e.ts',
     // Built execution consumers: the only automated proof that package-name
     // imports reach their lib/ entrypoints under plain Node. The e2e lane runs

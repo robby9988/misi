@@ -21,7 +21,7 @@ Status: implemented
 - 该条目通过适配器条目提供的 [`ctx.piAiProviders`](../../../../packages/llm/llm-pi-ai/src/registry.ts) 注册自己的路由。适配器把已注册的路由与字典的路由一并提供。
 - 多处声明同一条路由时，组合后条目列表中位置最靠后的那处生效。字典按适配器条目所在的位置计，因此 home patch 或 overlay 添加的条目会替换字典中同一路由的条目，该条目离开后字典条目重新提供服务。这与 patch 既有的优先级一致：由靠后的层决定。
 - 可配置提供方目录对条目所服务的路由以该条目寻址（`settingsNs` 为条目 id，`settingsPath` 为空），其余路由以字典条目寻址。
-- Settings 和配置编辑器没有变化。[Models 页](../../../../packages/client/ui-settings-models/src/client/store.ts)凭 settings 已经发送的内容识别提供方条目：条目的表单声明的字段与字典条目表单的字段相同，因为两者由同一组字段 schema 构建。页面保留对字典的读写，把条目所服务的路由与字典的路由并列列出且不提供删除，并在条目 namespace 的根部以 pi-ai 卡片打开它。输入的密钥保存在条目指名的凭据引用下；修改后的字段交给配置编辑器，它拒绝由 home patch 或 overlay 添加的条目。
+- Settings 和配置编辑器没有变化。Models 页凭 settings 已经发送的内容识别提供方条目：条目的表单声明的字段与字典条目表单的字段相同，因为两者由同一组字段 schema 构建。页面保留对字典的读写，把条目所服务的路由与字典的路由并列列出且不提供删除，并在条目 namespace 的根部以 pi-ai 卡片打开它。输入的密钥保存在条目指名的凭据引用下；修改后的字段交给配置编辑器，它拒绝由 home patch 或 overlay 添加的条目。
 
 字典、已保存的 profile patch 以及页面对字典的写入都没有变化，因此不需要转换任何已保存的配置，也没有接口被移除。
 

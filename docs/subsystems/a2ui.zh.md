@@ -2,7 +2,7 @@
 
 [English](a2ui.md) | 中文
 
-A2UI 是声明式交互界面子系统。[界面 seam](../../packages/interaction/a2ui)（`ctx.a2ui`）注册组件目录、记录持久界面，并通过 `a2uiSurfaces` 会话投影暴露这些界面；[面向模型的工具](../../packages/interaction/tool-a2ui)（`render_ui` 与 `update_ui`）创建和修改界面；[协议库](../../packages/util/a2ui-protocol)编译界面并求值表达式；[浏览器客户端](../../packages/client/ui-a2ui)渲染内联对话卡片、右侧 Workbench tab 与 Markdown `a2ui` 围栏预览。内置目录 `dsh.a2ui.v1` 渲染所有呈现共用的 29 种组件类型。
+A2UI 是声明式交互界面子系统。[界面 seam](../../packages/interaction/a2ui)（`ctx.a2ui`）注册组件目录、记录持久界面，并通过 `a2uiSurfaces` 会话投影暴露这些界面；[面向模型的工具](../../packages/interaction/tool-a2ui)（`render_ui` 与 `update_ui`）创建和修改界面；[协议库](../../packages/util/a2ui-protocol)编译界面并求值表达式；浏览器客户端渲染内联对话卡片、右侧 Workbench tab 与 Markdown `a2ui` 围栏预览。内置目录 `dsh.a2ui.v1` 渲染所有呈现共用的 29 种组件类型。
 
 源码：[`packages/interaction/a2ui/src/types.ts`](../../packages/interaction/a2ui/src/types.ts)
 
@@ -170,7 +170,7 @@ interface A2UISurfaceDeleteEvent {
 
 ## 浏览器呈现
 
-[dsh-client-ui-a2ui](../../packages/client/ui-a2ui) 注册 `a2ui` 语言词典、`a2ui-surface` Conversation Node 及其键控 `conversation.chat.node` 渲染器、右侧 Workbench tab 类型、Markdown 围栏层与 General 设置行。某个会话内同一界面的所有呈现共用同一份按会话与界面 id 键控的声明 store 条目，因此未提交的数据模型编辑、停靠位置、Simple 覆盖、选中的组件 tab 以及表格排序与筛选，在对话卡片、Workbench tab、浮动面板与围栏预览之间保持一致。
+dsh-client-ui-a2ui 注册 `a2ui` 语言词典、`a2ui-surface` Conversation Node 及其键控 `conversation.chat.node` 渲染器、右侧 Workbench tab 类型、Markdown 围栏层与 General 设置行。某个会话内同一界面的所有呈现共用同一份按会话与界面 id 键控的声明 store 条目，因此未提交的数据模型编辑、停靠位置、Simple 覆盖、选中的组件 tab 以及表格排序与筛选，在对话卡片、Workbench tab、浮动面板与围栏预览之间保持一致。
 
 对话卡片在 agent 创建界面的位置内联绘制该界面。其标题栏把界面弹出到右侧 Workbench（`destination: 'sidebar'`）或浮动面板（`destination: 'float'`），调用 `ctx.sidebarRight.openContent('a2ui', { surfaceId, title }, { key: String(surfaceId), destination })`，卡片随后以紧凑条带占位并可返回对话。停靠的 tab 绘制同一界面，并从自己的标题栏或 tab 关闭时返回对话。该 tab 类型通过 `ctx.sidebarRightTabs` 注册，id 为 `@deepseek-ai/dsh-client-ui-a2ui`，kind 为 `a2ui`，`multiple: true`，`priority: 'builtin'`；其导航参数为 `{ surfaceId, title? }`，正文与标签标题填入键控的 `sidebar.right.pane.tab` 与 `sidebar.right.pane.tab.title` 席位。
 

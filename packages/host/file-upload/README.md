@@ -40,7 +40,7 @@ Mount with connection, attachments, agents and commands. The fileUploads service
 <a id="model-experience"></a>
 ## Model Experience
 
-None. This service adds no model input.
+None, as this service only stages uploaded attachment bytes until a prompt consumes them.
 
 #### KV Cache effect
 
@@ -50,7 +50,7 @@ None.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-Receipts belong to the receiving agent.
+- Receipts belong to the receiving agent.
 
 <a id="dev-note"></a>
 ### Dev Note

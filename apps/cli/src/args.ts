@@ -8,7 +8,7 @@
  * `@deepseek-ai/dsh-cmdline`). Launcher flags therefore come first: the first
  * token this parser does not recognize starts the inner arguments, so
  * `dsh --profile tui --resume abc` boots the tui profile with `--resume abc`,
- * and `dsh --profile web -h` prints the web app's help, not this one's.
+ * and `dsh --profile sdk -h` prints the SDK app's help, not this one's.
  *
  * `dsh <name>` abbreviates `dsh --profile <name>`; `plugin` manages a profile's
  * plugin dependencies by forwarding to pnpm.
@@ -90,22 +90,21 @@ function selectProfile(value: string, previous?: string): string {
   return value
 }
 
-function rejectElectronProfile(program: Command, profile: string): void {
+function rejectDesktopProfile(program: Command, profile: string): void {
   if (profile.toLowerCase() === 'desktop') {
-    program.error('error: profile "desktop" is managed exclusively by the Electron application')
+    program.error('error: profile "desktop" is managed exclusively by the Misi desktop application')
   }
 }
 
 /** The launcher's own help text; each app prints its own. */
 const HELP_EXAMPLES = `
 Examples:
-  misi web                                  boot the web profile (same as: misi --profile web)
-  misi rescue --from-default-profile web
-                                            recreate rescue from the shipped web template, then boot it
   misi headless "run the tests"             answer one task, print the result, and exit
+  misi rescue --from-default-profile headless
+                                            recreate rescue from the shipped headless template, then boot it
+  misi sdk --help                           the SDK server's own flags and help
   misi tui --patch ./extra.yml              boot a custom profile with one extra overlay
   misi tui --resume <session>               arguments after the launcher flags reach the app
-  misi web --help                           the web app's own flags and help
   misi plugin --profile tui add <package>   install a plugin into the tui profile
 `
 
@@ -190,7 +189,7 @@ export function parseDshArgs(argv: readonly string[], version: string, manageDes
       }
       const profile = options.profile
       if (profile === '') program.error('error: --profile needs a name')
-      rejectElectronProfile(program, profile)
+      rejectDesktopProfile(program, profile)
       resolved = resolveBoot(program, profile, options, args)
     })
 
@@ -206,7 +205,7 @@ export function parseDshArgs(argv: readonly string[], version: string, manageDes
       .argument('[args...]', 'pnpm arguments, forwarded verbatim (add <pkg>, remove <pkg>, why <pkg>, ...)')
       .action((args: string[], options: { profile: string }) => {
         if (options.profile === '') program.error('error: --profile needs a name')
-        if (!manageDesktopProfile) rejectElectronProfile(plugin, options.profile)
+        if (!manageDesktopProfile) rejectDesktopProfile(plugin, options.profile)
         if (args.length === 0) program.error('error: plugin needs pnpm arguments to forward (e.g. add <package>)')
         resolved = { mode: 'plugin', profile: options.profile.toLowerCase() === 'desktop' ? 'desktop' : options.profile, args }
       })

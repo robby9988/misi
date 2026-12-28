@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import { AttachmentId, ImageVariantId } from '../packages/attachment/attachment/src/brand.ts'
 import { BrowserUseProviderName } from '../packages/browser-use/browser-use/src/brand.ts'
-import { RpcId } from '../packages/client/connection/src/rpc.ts'
+import { RpcId } from '../packages/host/connection/src/rpc.ts'
 import { CompactionId } from '../packages/compaction/compaction/src/brand.ts'
 import { SessionId } from '../packages/core/session/src/types.ts'
 import { OfficeKitGeneration, OfficeKitKey, OfficeSourceKey } from '../packages/document/office-kit/src/identity.ts'
@@ -47,7 +47,7 @@ describe('External compatibility API: retained string constructors', () => {
     ['attachment.AttachmentId', AttachmentId],
     ['attachment.ImageVariantId', ImageVariantId],
     ['browser-use.BrowserUseProviderName', BrowserUseProviderName],
-    ['client-connection.RpcId', RpcId],
+    ['host-connection.RpcId', RpcId],
     ['compaction.CompactionId', CompactionId],
     ['session.SessionId', SessionId],
     ['office-kit.OfficeKitGeneration', OfficeKitGeneration],

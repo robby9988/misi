@@ -422,7 +422,7 @@ function classifyFace(
 export function scanRepository(
   repositoryRoot: string = root,
   existing: ExistingEntryExports = EXISTING_PLUGIN_ENTRY_EXPORTS,
-  faces: readonly CompilerFace[] = ['host', 'client'],
+  faces: readonly CompilerFace[] = ['host'],
 ): ScanResult {
   const entries = discoverEntries(repositoryRoot)
   const facts = new Map<string, EntryFacts>()
@@ -452,7 +452,7 @@ export function scanFailures(result: ScanResult): string[] {
     ...PLUGIN_FORMS.filter(form => result.checkedEntries[form] === 0)
       .map(form => `no ${form} plugin entry matches ${ENTRY_GLOB}; entry discovery or classification is broken`),
     ...result.unloadedEntries.map(file =>
-      `${file} is compiled by neither tsconfig.host.json nor tsconfig.client.json, so its exports go unchecked`),
+      `${file} is not compiled by tsconfig.host.json, so its exports go unchecked`),
     ...result.violations.map(value => `${value.file}:${String(value.line)} ${value.packageName} exports `
       + `${value.exportName}${value.unresolved ? ', whose target does not resolve' : ''}`),
     ...result.listProblems.map(problem => `${EXISTING_EXPORTS_FILE}: ${problem}`),

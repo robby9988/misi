@@ -444,7 +444,7 @@ jobs:
           # -m stamps restored files with the extraction time: newer than this
           # checkout and never in the future.
           zstd -dc -T0 "$archive" | tar -xmf -
-          test -f apps/cli/lib/bin.js && test -f apps/web/dist/index.html && test -f .dsh-build/client-build-environment.json && test -f .dsh-build/typert-artifacts.json
+          test -f apps/cli/lib/bin.js && test -f .dsh-build/typert-artifacts.json
 
       # node-24-build can run on another pool (vm-backup under self-hosted
       # failover) while the benchmarks stay on hosted Linux, so the restored
@@ -459,18 +459,6 @@ jobs:
             pnpm run build:native-system
             node -e 'process.dlopen({ exports: {} }, process.argv[1])' "$addon"
           fi
-
-      # Only the serial files of phase `last` drive a browser, so the CPU phase
-      # runner skips the browser install entirely. The install on this phase
-      # spent up to 13 minutes on hosted runners; the workspace install above
-      # already provides the `playwright` package itself.
-      - name: Use HTTPS for Ubuntu archives
-        if: matrix.phase == 'last'
-        run: bash scripts/prepare-ci-apt-https.sh
-
-      - name: Install benchmark browser and hosted dependencies
-        if: matrix.phase == 'last'
-        run: pnpm --filter @deepseek-ai/dsh-benchmarks exec playwright install --with-deps chromium
 
       - name: Run performance benchmarks
         env:
@@ -627,7 +615,7 @@ jobs:
           du -sch $(cat "$out/paths.txt") | tail -1
           tar -cf - -T "$out/paths.txt" | zstd -q -T0 -"$ZSTD_LEVEL" -o "$out/build-output.tar.zst"
           zstd -dc "$out/build-output.tar.zst" | tar -tf - > "$out/contents.txt"
-          for required in apps/cli/lib/bin.js apps/web/dist/index.html .dsh-build/client-build-environment.json .dsh-build/typert-artifacts.json; do
+          for required in apps/cli/lib/bin.js .dsh-build/typert-artifacts.json; do
             grep -qx "$required" "$out/contents.txt" || { echo "::error::build output is missing $required"; exit 1; }
           done
           echo "archive entries: $(wc -l < "$out/contents.txt")"
@@ -754,7 +742,7 @@ jobs:
           # checkout and never in the future. Build-time mtimes ahead of the
           # clock make HMR treat freshly loaded lib/ modules as changed.
           zstd -dc -T0 "$archive" | tar -xmf -
-          test -f apps/cli/lib/bin.js && test -f apps/web/dist/index.html && test -f .dsh-build/client-build-environment.json && test -f .dsh-build/typert-artifacts.json
+          test -f apps/cli/lib/bin.js && test -f .dsh-build/typert-artifacts.json
 
       # No gate reads the Office runtime output, so it builds beside the gates.
       # GitHub runners keep a background process started in one step alive for
@@ -783,170 +771,6 @@ jobs:
             echo "::error::Linux Office runtime build failed with status $status"
             exit 1
           fi
-
-  node-24-web-snapshot:
-    needs: node-24-build
-    if: github.event_name == 'pull_request'
-    runs-on: >-
-      ${{ vars.DSH_CI_FAILOVER_LINUX == 'blacksmith' && 'blacksmith-16vcpu-ubuntu-2404'
-          || vars.DSH_CI_FAILOVER_LINUX == 'selfhosted'
-          && github.event.pull_request.user.login != 'dependabot[bot]'
-          && fromJSON('["self-hosted", "linux", "x64", "vm-backup"]')
-          || 'dsh-ubuntu-24-04-16core' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
-    name: node 24 / web snapshots ${{ matrix.shard }}/2
-    env:
-      # Shared hosts expose host CPUs, not an isolated allocation.
-      DSH_GATE_CONCURRENCY: ${{ vars.DSH_CI_FAILOVER_LINUX == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && '10' || '' }}
-      DSH_WEB_SNAPSHOT_WORKERS: ${{ vars.DSH_CI_FAILOVER_LINUX == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && '6' || '' }}
-      DSH_WEB_SNAPSHOT_SHARD: ${{ matrix.shard }}/2
-      # Every shard reads these shares. Each shard runs alone on its
-      # machine; the last shard also runs the ~40s of serial files first.
-      DSH_WEB_SNAPSHOT_SHARD_SHARES: '0.54,0.46'
-      # A failing gate aborts its running siblings.
-      DSH_GATE_FAIL_FAST: '1'
-    steps:
-      # Runner cleanup owns tool caches and fixtures, including cancelled runs.
-      - name: Use runner-owned temporary storage
-        run: |
-          echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"
-          echo "PLAYWRIGHT_BROWSERS_PATH=${RUNNER_TEMP%/*}/ms-playwright" >> "$GITHUB_ENV"
-
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      # Redirect the Node compile cache (enabled by pnpm and TypeScript) off
-      # the root partition's /tmp before the first pnpm call in this lane.
-      - name: Redirect Node compile cache to runner temp
-        run: echo "NODE_COMPILE_CACHE=${{ runner.temp }}/node-compile-cache" >> "$GITHUB_ENV"
-
-      - uses: pnpm/action-setup@v5.0.0
-        with:
-          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
-
-      - uses: actions/setup-node@v7.0.0
-        with:
-          node-version: ${{ env.PRIMARY_NODE_VERSION }}
-
-      - name: Configure pnpm store path
-        id: pnpm-store
-        run: |
-          store_root="$HOME/.local/share/pnpm/store"
-          echo "PNPM_CONFIG_STORE_DIR=$store_root" >> "$GITHUB_ENV"
-          store_path=$(PNPM_CONFIG_STORE_DIR="$store_root" pnpm store path --silent)
-          echo "path=$store_path" >> "$GITHUB_OUTPUT"
-
-      # Pull requests restore the pnpm store without paying compression and
-      # upload on the required path. Self-hosted runners reuse the shared
-      # persistent store instead of restoring the remote archive.
-      - uses: actions/cache/restore@v6.1.0
-        if: vars.DSH_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]'
-        with:
-          path: ${{ steps.pnpm-store.outputs.path }}
-          key: ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-node-${{ env.PRIMARY_NODE_VERSION }}-pnpm-
-
-      # Self-hosted runners retain their own browser cache between jobs.
-      - uses: actions/cache/restore@v6.1.0
-        if: vars.DSH_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]'
-        with:
-          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
-          key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-playwright-
-
-      # The persistent self-hosted pool keeps ~/.cache between jobs on its own
-      # layout, so the archive cache follows the hosted-only pnpm store guard.
-      - name: Restore verified bubblewrap archive
-        id: bubblewrap-cache
-        if: vars.DSH_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]'
-        uses: actions/cache/restore@v6.1.0
-        with:
-          path: ~/.cache/dsh-ci/bubblewrap
-          key: bubblewrap-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/prepare-ci-bubblewrap.sh') }}
-
-      - name: Install dependencies and prepare bubblewrap
-        run: |
-          pnpm install --frozen-lockfile &
-          install_pid=$!
-          bash scripts/prepare-ci-bubblewrap.sh &
-          sandbox_pid=$!
-          install_status=0
-          wait "$install_pid" || install_status=$?
-          sandbox_status=0
-          wait "$sandbox_pid" || sandbox_status=$?
-          if (( install_status != 0 )); then exit "$install_status"; fi
-          exit "$sandbox_status"
-
-      - name: Save verified bubblewrap archive
-        if: (vars.DSH_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]') && steps.bubblewrap-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6.1.0
-        with:
-          path: ~/.cache/dsh-ci/bubblewrap
-          key: bubblewrap-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/prepare-ci-bubblewrap.sh') }}
-
-      # Ubuntu HTTP archive mirrors can stall for tens of seconds per package
-      # (Blacksmith lists http://azure.archive.ubuntu.com first), so every
-      # ephemeral runner fetches the archive over HTTPS before Playwright's apt.
-      - name: Use HTTPS for Ubuntu archives
-        if: vars.DSH_CI_FAILOVER_LINUX != 'selfhosted' || github.event.pull_request.user.login == 'dependabot[bot]'
-        run: bash scripts/prepare-ci-apt-https.sh
-
-      # The browser install overlaps the artifact download and unpack. GitHub
-      # runners keep a background process started in one step alive for the
-      # later steps of the same job, and the wait step below collects its exit
-      # status. The persistent VM image owns Playwright's Linux system packages,
-      # so the failover pool skips apt instead of mutating the shared host.
-      - name: Start Playwright browser install
-        env:
-          PLAYWRIGHT_INSTALL_MODE: ${{ vars.DSH_CI_FAILOVER_LINUX == 'selfhosted' && github.event.pull_request.user.login != 'dependabot[bot]' && 'browsers' || 'with-deps' }}
-        run: |
-          deps=()
-          if [[ "$PLAYWRIGHT_INSTALL_MODE" == with-deps ]]; then deps=(--with-deps); fi
-          (
-            status=0
-            pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install "${deps[@]}" chromium webkit || status=$?
-            echo "$status" > "$RUNNER_TEMP/playwright-install.status"
-          ) > "$RUNNER_TEMP/playwright-install.log" 2>&1 &
-          echo "$!" > "$RUNNER_TEMP/playwright-install.pid"
-
-      # Restore the build job's output after the install, so no install or
-      # postinstall step can replace restored files. The fixed artifact name
-      # resolves within this run, including a re-run of this job alone.
-      - name: Download build output
-        uses: actions/download-artifact@v8.0.1
-        with:
-          name: build-output
-          path: ${{ runner.temp }}/build-output
-
-      - name: Unpack build output
-        run: |
-          set -o pipefail
-          archive="$RUNNER_TEMP/build-output/build-output.tar.zst"
-          # -m stamps restored files with the extraction time: newer than this
-          # checkout and never in the future. Build-time mtimes ahead of the
-          # clock make HMR treat freshly loaded lib/ modules as changed.
-          zstd -dc -T0 "$archive" | tar -xmf -
-          test -f apps/cli/lib/bin.js && test -f apps/web/dist/index.html && test -f .dsh-build/client-build-environment.json && test -f .dsh-build/typert-artifacts.json
-
-      - name: Wait for Playwright browsers
-        run: |
-          pid=$(cat "$RUNNER_TEMP/playwright-install.pid")
-          while kill -0 "$pid" 2>/dev/null; do sleep 1; done
-          cat "$RUNNER_TEMP/playwright-install.log"
-          status=$(cat "$RUNNER_TEMP/playwright-install.status" 2>/dev/null || echo missing)
-          if [[ "$status" != 0 ]]; then
-            echo "::error::Playwright browser install failed with status $status"
-            exit 1
-          fi
-
-      - name: Run web browser snapshot shard
-        run: pnpm run check:ci:web-snapshot-prebuilt
 
   node-compat:
     if: github.event_name == 'pull_request'
@@ -1046,8 +870,6 @@ jobs:
           key: bubblewrap-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/prepare-ci-bubblewrap.sh') }}
 
       - name: Run compatibility smokes
-        env:
-          DSH_BUILD_CLIENT_PROFILE: official
         run: pnpm run check:node-compat
 
       # Kept out of the gate aggregate: the shape a Node release carries only
@@ -1083,7 +905,7 @@ jobs:
           && github.event.pull_request.user.login != 'dependabot[bot]'
           && fromJSON('["self-hosted", "linux", "x64", "vm-backup"]')
           || 'ubuntu-latest' }}
-    needs: [node-24, node-24-coverage-report, node-24-lint, node-24-bench, node-24-build, node-24-consumers, node-24-web-snapshot, node-compat]
+    needs: [node-24, node-24-coverage-report, node-24-lint, node-24-bench, node-24-build, node-24-consumers, node-compat]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     steps:
       - name: Fail if any needed job did not succeed

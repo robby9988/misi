@@ -121,7 +121,7 @@ Fork 请求绑定主体、分享、源会话、操作身份和已完成前缀。
 | 登录、凭据存储及网关生命周期 | [share-host.ts](src/host/share-host.ts) |
 | 分享管理操作及其 `liveshareShares` Remote | [share-operations.ts](src/host/share-operations.ts), [share-remote.ts](src/host/share-remote.ts) |
 | Fork 记录与运行时限制 | [fork-registry.ts](src/host/fork-registry.ts)、[fork-enforcement.ts](src/host/fork-enforcement.ts)、[shared-tools.ts](src/host/shared-tools.ts) |
-| 页面载体、查看页界面和页面资源读取 | [viewer-carrier.ts](../liveshare-protocol/src/viewer-carrier.ts)、[client/index.ts](src/client/index.ts)、[viewer-session-plugin.ts](src/client/viewer-session-plugin.ts)、[viewer-assets.ts](src/host/viewer-assets.ts) |
+| 页面载体、查看页界面和页面资源读取 | [viewer-carrier.ts](../liveshare-protocol/src/viewer-carrier.ts)、client/index.ts、viewer-session-plugin.ts、[viewer-assets.ts](src/host/viewer-assets.ts) |
 | 共享身份和帧定义 | [协议包](../liveshare-protocol/README.zh.md) |
 | 注册与 socket 范围请求关联 | [registration-url.ts](src/owner-gateway/registration-url.ts)、[pending-rpc.ts](src/owner-gateway/pending-rpc.ts) |
 
@@ -161,7 +161,7 @@ node --test --test-concurrency=1 packages/experimental/liveshare/tests/go-gatewa
 - [LiveShare 子系统](../../../docs/subsystems/liveshare.zh.md)
 - [Owner 决策记录](../../../.agents/notes/implemented/feature/2026-09-13-liveshare-protocol-and-owner-surfaces.zh.md)
 - [单一宿主认领房主状态](../../../.agents/notes/implemented/feature/2026-11-11-liveshare-owner-state-host-claim.zh.md)
-- [Web 组合包](../../bundle/web-app/README.zh.md)
+- [Web 组合包](../../bundle/desktop-app/README.zh.md)
 
 -----
 

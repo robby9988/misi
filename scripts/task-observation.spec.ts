@@ -118,7 +118,7 @@ describe('task observation', () => {
     expect(trace.responsibilities.filter(row => row.subject === run.ref).map(row => row.role)).toEqual(['parent', 'cleanup'])
     expect(filterResponsibilities(trace, undefined, 'executor').nodes[0]?.kind).toBe('member')
     expect(() => filterResponsibilities(trace, undefined, 'recipient')).toThrow('No matching')
-    const delegated = readTaskObservation(recording('web/official-subagent-bundle/session'))
+    const delegated = readTaskObservation(recording('sdk/subagent-continuable/session'))
     expect(delegated.responsibilities).toEqual(expect.arrayContaining([
       expect.objectContaining({ role: 'recipient', actor: `session:${delegated.session}`, basis: 'recorded' }),
       expect.objectContaining({ role: 'control', rule: 'live-ancestor', basis: 'policy' }),
@@ -163,7 +163,7 @@ describe('task observation', () => {
   })
 
   it('uses the decoded inherited cut and keeps evidence at original offsets', () => {
-    const graph = readTaskObservation(recording('web/subagent-fork-schedule/session.1'))
+    const graph = readTaskObservation(recording('sdk/subagent-fork-in-process/session.1'))
     expect(graph.inheritedEventCount).toBeGreaterThan(0)
     expect(graph.nodes.length).toBeGreaterThan(0)
     expect(graph.nodes.flatMap(node => node.evidence).every(item => item.seq >= graph.inheritedEventCount)).toBe(true)
@@ -200,7 +200,7 @@ describe('task observation', () => {
   })
 
   it('records child notices without promoting a member outcome or inferring a missing reason', () => {
-    const log = parseSessionLog(recording('web/official-subagent-bundle/session'))
+    const log = parseSessionLog(recording('sdk/subagent-continuable/session'))
     const notice = log.find(event => event.type === 'user/message' && event.data.source.kind === 'subagent-settled')
     if (notice?.type !== 'user/message' || notice.data.source.kind !== 'subagent-settled') throw new Error('Missing notice')
     const { kind, form, senderSessionId, summary } = notice.data.source
@@ -215,7 +215,7 @@ describe('task observation', () => {
   })
 
   it('retains the distinction between revisions, rounds and assignments', () => {
-    const goal = readTaskObservation(recording('web/goal-multi-turn-actions/session'))
+    const goal = readTaskObservation(recording('sdk/goal-rounds/session'))
     expect(goal.nodes.filter(node => node.kind === 'goal')).toHaveLength(1)
     expect(goal.nodes.find(node => node.kind === 'goal')?.lifecycle.history.map(item => item.objective))
       .toEqual(['unknown', 'complete'])
@@ -233,7 +233,18 @@ describe('task observation', () => {
   })
 
   it('traces each presented file back to the call that delivered it', () => {
-    const graph = readTaskObservation(recording('web/present/session'))
+    const call = events.find(event => event.type === 'tool/call')!
+    const presented = {
+      type: 'deliverables/presented',
+      seq: events.at(-1)!.seq + 1,
+      time: events.at(-1)!.time + 1,
+      data: {
+        turn: call.data.turn,
+        callId: call.data.callId,
+        files: [{ path: 'report.txt', description: 'delivered report' }],
+      },
+    } as Parameters<typeof observeTasks>[1][number]
+    const graph = observeTasks(id, [...events, presented], 0)
     const artifact = graph.nodes.find(node => node.kind === 'artifact')!
     expect(artifact.lifecycle).toMatchObject({ delivery: 'presented', objective: 'unknown', outcome: 'unknown' })
     const trace = traceTasks(graph, artifact.ref, 'to')
@@ -268,11 +279,11 @@ describe('task observation', () => {
 
   it('reports incompatible retired recordings separately and covers the v4 research baseline', () => {
     const audit = auditTaskCorpus()
-    expect(audit.scanned).toBeGreaterThanOrEqual(361)
+    expect(audit.scanned).toBeGreaterThanOrEqual(319)
     expect(audit.rejected.filter(row => !row.retired)).toEqual([])
-    expect(audit.totals['settled']).toBeGreaterThanOrEqual(92)
-    expect(audit.totals['roots']).toBeGreaterThanOrEqual(84)
+    expect(audit.totals['settled']).toBeGreaterThanOrEqual(76)
+    expect(audit.totals['roots']).toBeGreaterThanOrEqual(68)
     expect(audit.totals['multiJobRoots']).toBeGreaterThanOrEqual(8)
-    expect(audit.totals['nestedJobs']).toBeGreaterThanOrEqual(35)
+    expect(audit.totals['nestedJobs']).toBeGreaterThanOrEqual(32)
   }, 30000)
 })

@@ -10,7 +10,7 @@ Status: implemented
 
 ## Decision
 
-[`dsh-client-ui-session-panel`](../../../../packages/client/ui-session-panel/README.zh.md) 新增一个会话标题栏开关（`conversation.session.header.utilities`，order −10）和一块悬浮面板，面板占用 `conversation.chat.aside`：这是 [`ui-chat`](../../../../packages/client/ui-chat/README.zh.md#scroll-ownership) 在 Chat 视图中、轮次轨道旁渲染的 slot。侧边层是 Chat 外框顶部的零高度图层，与轮次轨道一样在共享滚动容器内 sticky 定位：面板不随正文滚动，继承滚动容器的输入框区域与视口高度，也不需要 Conversation 外壳提供落位。Chat 以外的视图不显示面板。
+`dsh-client-ui-session-panel` 新增一个会话标题栏开关（`conversation.session.header.utilities`，order −10）和一块悬浮面板，面板占用 `conversation.chat.aside`：这是 `ui-chat` 在 Chat 视图中、轮次轨道旁渲染的 slot。侧边层是 Chat 外框顶部的零高度图层，与轮次轨道一样在共享滚动容器内 sticky 定位：面板不随正文滚动，继承滚动容器的输入框区域与视口高度，也不需要 Conversation 外壳提供落位。Chat 以外的视图不显示面板。
 
 ### 停靠取决于正文留白
 

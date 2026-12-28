@@ -36,5 +36,5 @@ The Skill tab and the plugin indexes in the **Discover** tab use the same Plugin
 ## Further Exploration
 
 - [Skills subsystem reference](../../subsystems/skills.md) — skill registry, providers, frontmatter, and Skill Pack layout.
-- [Skill market client README](../../../packages/client/ui-skill-market/README.md) — the Skills tab, inspection tabs, and store.
+- Skill market client README — the Skills tab, inspection tabs, and store.
 - [Skill audit README](../../../packages/skill/skill-audit/README.md) — static checks, tree hashing, and the `skills-lock.json` codec.

@@ -1,5 +1,5 @@
 ---
-kind: package-reference
+kind: package-bundle
 description: "Compose local Host services and agent presets for WinUI."
 ---
 
@@ -40,17 +40,17 @@ Stack this bundle after @deepseek-ai/dsh-base in the desktop profile. The launch
 <a id="model-experience"></a>
 ## Model Experience
 
-Presets select the tools available to the model.
+Indirectly, through each inserted row and preset package, which owns its model-facing behavior.
 
 #### KV Cache effect
 
-Changing the tool set changes the request prefix.
+The bundle itself adds no request prefix; each selected preset and tool package owns its cache effect.
 
 ## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
 
-WinUI has no interactive question responder. The presets omit that tool.
+- WinUI has no interactive question responder. The presets omit that tool.
 
 <a id="dev-note"></a>
 ### Dev Note

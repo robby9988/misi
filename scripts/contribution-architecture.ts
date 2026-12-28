@@ -116,7 +116,7 @@ const mountOwners = new Map([
   ['tool-memory:composite:memory', 'tool-memory'],
   ['tool-document:composite:office', 'tool-document'],
   ['tool-fs:composite:workspace-reading', 'tool-fs'],
-  ['web-app:composite:delegation', 'tool-subagent'],
+  ['desktop-app:composite:delegation', 'tool-subagent'],
 ])
 
 /**
@@ -258,7 +258,7 @@ export function checkCompositions(graph: Graph, entries: ReadonlyMap<string, ts.
     if (item.kind === 'exposure' && !outgoing.some(edge => edge.relation === 'exposes')) {
       errors.push(`${item.id}: missing exposed tool`)
     }
-    if (item.kind === 'exposure' && item.owner === 'web-app' && !outgoing.some(edge => edge.relation === 'selects')) {
+    if (item.kind === 'exposure' && item.owner === 'desktop-app' && !outgoing.some(edge => edge.relation === 'selects')) {
       errors.push(`${item.id}: missing delegation provider`)
     }
     if (item.kind !== 'composite') continue

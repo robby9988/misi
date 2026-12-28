@@ -39,4 +39,4 @@ The Windows tray menu also has a **Voice Input** entry that toggles the same voi
 
 - [Voice input subsystem reference](../../subsystems/voice-input.md) — provider selection, failure codes, and the experimental packages.
 - [Voice input bundle README](../../../packages/experimental/voice-input-bundle/README.md) — provider order, preparation, and settings.
-- [Voice input client README](../../../packages/experimental/client-ui-voice-input/README.md) — microphone control, preparation prompts, and the Desktop bridge.
+- Voice input client README — microphone control, preparation prompts, and the Desktop bridge.

@@ -40,7 +40,7 @@ description: "向 Host 设置提供界面语言偏好。"
 <a id="model-experience"></a>
 ## 模型体验
 
-无。该服务不添加模型输入。
+无，因为该服务仅存储并提供界面语言偏好，不添加模型输入。
 
 #### KV Cache 影响
 
@@ -50,7 +50,7 @@ description: "向 Host 设置提供界面语言偏好。"
 
 <a id="known-limitations-and-deferred-work"></a>
 
-未设置偏好时由客户端选择语言。
+- 未设置偏好时由客户端选择语言。
 
 <a id="dev-note"></a>
 ### 开发备注

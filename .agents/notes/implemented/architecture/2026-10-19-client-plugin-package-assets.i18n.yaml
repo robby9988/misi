@@ -6,14 +6,14 @@
   en: 5505b948511a2d52
   zh: dae985d67e5c5935
 /agent-note-client-plugin-package-assets-served-by-url/problem:
-  en: 159de908b09780eb
-  zh: 8d15ca2f15b8846a
+  en: 98622d7f2b63c6ab
+  zh: 4d2e7f2632a1bcd9
 /agent-note-client-plugin-package-assets-served-by-url/decision:
   en: 8ffcd355ec5e8271
   zh: 2932530bf783e3f7
 /agent-note-client-plugin-package-assets-served-by-url/decision/references-and-file-names:
-  en: a97bfcd05c710f0f
-  zh: 3679312c92bf39ee
+  en: 62727071038b711c
+  zh: b4d3c3ca9ae30525
 /agent-note-client-plugin-package-assets-served-by-url/decision/build:
   en: e1f52e41d5207cae
   zh: a378ce36e9e4c17c
@@ -27,8 +27,8 @@
   en: eedff52d04763c50
   zh: 203bfcf81242b8fe
 /agent-note-client-plugin-package-assets-served-by-url/decision/gates-and-migration:
-  en: c3a4201627d742bb
-  zh: 03fa25c637a2a803
+  en: 99091c07a8716a44
+  zh: e6f6059cd9a67355
 /agent-note-client-plugin-package-assets-served-by-url/alternatives-considered:
   en: 98960e10634ee536
   zh: f0fdb0b0cdf9511c
@@ -36,5 +36,5 @@
   en: 898262f39c0243ae
   zh: e30f2161f5b669fe
 /agent-note-client-plugin-package-assets-served-by-url/testing:
-  en: 8b6ce91df7c4c3a5
-  zh: b149b71cef5be761
+  en: 88d2d4259d598ec7
+  zh: 7ca493415538c423

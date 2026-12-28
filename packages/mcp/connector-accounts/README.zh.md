@@ -40,7 +40,7 @@ description: "注册不含凭据的连接器账户视图。"
 <a id="model-experience"></a>
 ## 模型体验
 
-无。该服务不添加模型输入。
+无，因为该服务仅注册并推送不含凭据的连接器账户视图，不添加模型输入。
 
 #### KV Cache 影响
 
@@ -50,7 +50,7 @@ description: "注册不含凭据的连接器账户视图。"
 
 <a id="known-limitations-and-deferred-work"></a>
 
-账户操作由已注册的提供方提供。
+- 账户操作由已注册的提供方提供。
 
 <a id="dev-note"></a>
 ### 开发备注

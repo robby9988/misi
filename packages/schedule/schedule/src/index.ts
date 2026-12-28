@@ -29,7 +29,7 @@ import type {
   ScheduleListResult, SchedulePatch, ScheduleRecord, ScheduleRunRequest, ScheduleRunResult, ScheduleSessionCreateSpec,
   ScheduleTarget, ScheduleTargetRequest, ScheduleViewRequest, ScheduleViewResult,
 } from './types.ts'
-export type * from './client.ts'
+export type * from './types.ts'
 export { SourceError } from './source-error.ts'
 export type * from './source-types.ts'
 export { scheduleDomain } from './storage.ts'

@@ -26,7 +26,8 @@ The client owns each configured connection, the manager runs a settings-driven f
 
 | Package | What it provides |
 |---|---|
-| [`mcp-account/`](mcp-account/README.md) | Show each MCP connector's OAuth server account on the Plugins page through the connector account registry |
+| [`connector-accounts/`](connector-accounts/README.md) | Credential-free registry of connector account views and operation routing |
+| [`mcp-account/`](mcp-account/README.md) | Show each MCP connector's OAuth server account through the connector account registry |
 | [`mcp-client/`](mcp-client/README.md) | Connect one MCP server, expose its tools and instructions, and provide its resource operations |
 | [`mcp-manager/`](mcp-manager/README.md) | Manage a settings-driven fleet of mcp-client instances: live add/edit/enable/disable/delete, status, restart, probe; a composition can also declare a server as its own row |
 | [`mcp-pwsh/`](mcp-pwsh/README.md) | Optional Windows PowerShell directory with scoped discovery and approved nested tool/resource calls |

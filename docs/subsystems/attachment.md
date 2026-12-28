@@ -382,5 +382,5 @@ retirePrompt(agent: Agent, requestId: string): void
 
 Types: [Agent](core.md) · [SessionId](core.md)
 
-Source: [`packages/client/file-upload/src/index.ts`](../../packages/client/file-upload/src/index.ts)
+Source: [`packages/host/file-upload/src/index.ts`](../../packages/host/file-upload/src/index.ts)
 <!-- END GENERATED cordis-surface -->

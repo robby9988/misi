@@ -142,7 +142,7 @@ Misi 将 npm 版本安装为 `name@version`，存在 `registry` 时先询问它�
 ## 延伸阅读
 
 - [技能市场与治理](./skills-market.zh.md)说明插件页内置的「技能」标签页、静态安全审计与目录预算控制。
-- [「发现」标签页参考](../../../packages/client/ui-plugin-market/README.zh.md)说明该标签页的控件和状态。
+- 「发现」标签页参考说明该标签页的控件和状态。
 - [插件索引服务](../../../packages/boot/plugin-market/README.zh.md)说明获取限制、缓存和 `plugin_market` 工具。
 - [索引校验器](../../../packages/util/plugin-market-index/README.zh.md)是生成器可以用来在发布前检查索引的库。
 

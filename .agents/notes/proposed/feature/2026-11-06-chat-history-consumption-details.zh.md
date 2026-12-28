@@ -16,12 +16,12 @@ Status: proposed
 
 | 所有者 | 数据与操作 |
 |---|---|
-| [Session](../../../../packages/api/session-controller/src/client/sessions/session.ts) | `loadOlder({ deferConsumption?: boolean })` 准备并按选项消费一页；`consumeOlder()` 同步发布有效暂存页；`historyLoadStatus` 表达 idle/loading/pendingConsumption/error，`loadingOlder` 从 loading 派生并包含 Turn 跳转 |
+| Session | `loadOlder({ deferConsumption?: boolean })` 准备并按选项消费一页；`consumeOlder()` 同步发布有效暂存页；`historyLoadStatus` 表达 idle/loading/pendingConsumption/error，`loadingOlder` 从 loading 派生并包含 Turn 跳转 |
 | Session 请求记录 | 保存 generation、请求前游标、页内容、hasMore、Promise 与消费/失效标记；缓存页不提前改变可见窗口游标 |
-| [ChatNavigation](../../../../packages/client/ui-chat/src/client/chat/use-chat-navigation.ts) | 保存 none/auto/manual 消费意图和请求互斥；自动按阻塞原因等待或退回按钮，手动采集锚点后消费，不注册阻塞结束等待 |
-| [ChatViewport](../../../../packages/client/ui-chat/src/client/chat/use-chat-viewport.ts) | 读取内部输入/动画状态与 scrollTop，报告阻塞原因或 native/preserve/prepend；执行距离测量和已有锚点算法 |
-| [useChatScroll](../../../../packages/client/ui-chat/src/client/chat/use-chat-scroll.ts) | 把既有阅读、滚动、内容及尺寸通知接到消费检查；在提交阶段结算待执行的一次补偿 |
-| [ChatView](../../../../packages/client/ui-chat/src/client/chat/ChatView.tsx) | 通过注入回调请求/消费，通过 useSession 读取状态；固定高度显示历史控件，不保存 Session 历史数据或累计 historyWasPartial |
+| ChatNavigation | 保存 none/auto/manual 消费意图和请求互斥；自动按阻塞原因等待或退回按钮，手动采集锚点后消费，不注册阻塞结束等待 |
+| ChatViewport | 读取内部输入/动画状态与 scrollTop，报告阻塞原因或 native/preserve/prepend；执行距离测量和已有锚点算法 |
+| useChatScroll | 把既有阅读、滚动、内容及尺寸通知接到消费检查；在提交阶段结算待执行的一次补偿 |
+| ChatView | 通过注入回调请求/消费，通过 useSession 读取状态；固定高度显示历史控件，不保存 Session 历史数据或累计 historyWasPartial |
 
 ```text
 ChatNavigation.checkHistory
@@ -99,6 +99,6 @@ Session.consumeOlder
 
 屏幕位置恢复使用原生锚定后测得的剩余位移，而不是叠加滚动位置增量。它不保留采集到应用之间任意输入造成的移动，也不保证惯性轨迹连续。外层近零位置、内层原生锚定以及前插附近到达的输入，都需要当前构建的浏览器验证。
 
-显式导航与多个视图共享 Session，不能把 Chat 的自动等待条件放进全局事件源。手动消费在消费时建立持续保位；已经进行的触摸随后可能进入 paging 滚动分支而非读者采样，移动受限直到新输入释放锚点。这项[手动分页限制](../../../../packages/client/ui-chat/README.zh.md#known-limitations-and-deferred-work)仍未解决。手动消费在无法采集锚点时仍继续，因此该结构不保证位置稳定。取消、重连和所选锚点被移除属于不同生命周期情况；锚点缺失时无法提供位置保留。一次补偿的布局测量、内层浏览器锚定及异步内容增长需要当前构建的浏览器证据。
+显式导航与多个视图共享 Session，不能把 Chat 的自动等待条件放进全局事件源。手动消费在消费时建立持续保位；已经进行的触摸随后可能进入 paging 滚动分支而非读者采样，移动受限直到新输入释放锚点。这项手动分页限制仍未解决。手动消费在无法采集锚点时仍继续，因此该结构不保证位置稳定。取消、重连和所选锚点被移除属于不同生命周期情况；锚点缺失时无法提供位置保留。一次补偿的布局测量、内层浏览器锚定及异步内容增长需要当前构建的浏览器证据。
 
 验收报告应列明源码/产物版本、真实或合成输入、未覆盖条件以及清理结果。V8 函数或区间命中不等于 TypeScript 行/分支百分比；早期迭代的录像、Chrome/Safari 手工体验和单个构建通过不能证明本提案的完整矩阵已通过。

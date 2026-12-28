@@ -27,7 +27,7 @@
       "path": "../../core/agent"
     },
     {
-      "path": "../../api/gateway/tsconfig.host.json"
+      "path": "../../api/gateway"
     },
     {
       "path": "../../core/scope"

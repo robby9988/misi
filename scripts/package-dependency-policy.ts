@@ -4,10 +4,7 @@
 const CLIENT_FACE_INCLUDE: readonly string[] = []
 
 /** Packages exempted from automatic Client/Host treatment despite declaring `dsh.client`. */
-const CLIENT_FACE_EXCLUDE: readonly string[] = [
-  '@deepseek-ai/dsh-api-session-controller',
-  '@deepseek-ai/dsh-api-workspace-controller',
-]
+const CLIENT_FACE_EXCLUDE: readonly string[] = []
 
 /** Host-only packages whose peer relays are deliberately flattened. */
 const HOST_DEPENDENCY_PACKAGES: readonly string[] = [
@@ -17,23 +14,10 @@ const HOST_DEPENDENCY_PACKAGES: readonly string[] = [
 ]
 
 /** Required Cordis services whose Host imports are type-only. */
-const REQUIRED_SERVICE_PEERS = {
-  '@deepseek-ai/dsh-api-terminal-controller': ['@deepseek-ai/dsh-subprocess'],
-} as const satisfies Readonly<Record<string, readonly string[]>>
+const REQUIRED_SERVICE_PEERS = {} as const satisfies Readonly<Record<string, readonly string[]>>
 
 /** Development-only package relationships not represented by source imports. */
-const CONFIGURATION_ONLY_DEV_DEPENDENCIES = {
-  '@deepseek-ai/dsh-client-locale': ['@deepseek-ai/dsh-api-remotes'],
-  '@deepseek-ai/dsh-client-ui-conversation': [
-    '@deepseek-ai/dsh-api-remotes',
-    '@deepseek-ai/dsh-client-ui-workspace',
-  ],
-  '@deepseek-ai/dsh-client-ui-model-selection': ['@deepseek-ai/dsh-client-ui-input-trigger'],
-  '@deepseek-ai/dsh-client-ui-sidebar': ['@deepseek-ai/dsh-client-ui-workspace'],
-  '@deepseek-ai/dsh-client-ui-subagent': ['@deepseek-ai/dsh-client-ui-input-trigger'],
-  '@deepseek-ai/dsh-client-ui-theme': ['@deepseek-ai/dsh-api-remotes'],
-  '@deepseek-ai/dsh-client-ui-tool': ['@deepseek-ai/dsh-api-remotes'],
-} as const satisfies Readonly<Record<string, readonly string[]>>
+const CONFIGURATION_ONLY_DEV_DEPENDENCIES = {} as const satisfies Readonly<Record<string, readonly string[]>>
 
 /** Workspace packages whose complete runtime surface is safe across duplicate installations. */
 const DUPLICATE_SAFE_PACKAGES: readonly string[] = [
@@ -55,65 +39,17 @@ const DUPLICATE_SAFE_PACKAGES: readonly string[] = [
  * prominent heading in the pull request description.
  */
 const SAFE_HOST_DEPENDENCY_EXPORTS = {
-  '@deepseek-ai/dsh-atomic-write': ['withFileLock', 'writeFileAtomic'],
-  // Builds a dispatcher from the resolved proxy policy; the caller owns and closes it.
-  '@deepseek-ai/dsh-http-proxy': ['createRouteDispatcher'],
-  // The Liveshare wire codec and identity helpers are stateless functions over caller-owned values.
-  '@deepseek-ai/dsh-experimental-liveshare-protocol': [
-    'LIVESHARE_CAPABILITIES', 'LIVESHARE_PROTOCOL_VERSION', 'parseRelayFrame', 'parseShareAccessState',
-    'parseTunnelWorkerCommand', 'parseTunnelWorkerEvent', 'rawText', 'sendFrame', 'unsupportedFrameRefusal',
-    'viewerRequestFields', 'identityFromKey', 'identityKeyOf',
-  ],
-  // The shipped profile templates are plain data; a consumer reads their bundle names only.
-  '@deepseek-ai/dsh-official-bundles': ['PROFILE_TEMPLATES'],
-  // Messages and assembled blocks are plain data. Each caller owns its assembler.
-  '@deepseek-ai/dsh-llm': ['BlockAssembler', 'createUserMessage'],
   '@deepseek-ai/dsh-llm/call-config-equals': ['callConfigEquals'],
-  '@deepseek-ai/dsh-session-format': ['sessionFormatLogFilename'],
-  '@deepseek-ai/dsh-storage-domain': ['defineDomain'],
   '@deepseek-ai/dsh-timeout': ['MAX_TIMER_DELAY_MS'],
-  // Both operate only on the caller's subprocess service and handle; the module memoizes only the binary path.
-  '@deepseek-ai/dsh-util-ripgrep': ['readRipgrepLines', 'spawnRipgrep'],
   '@deepseek-ai/schemastery': ['default'],
 } as const satisfies HostDependencyExports
 
 /** Runtime exports that require every consumer to resolve the provider's shared peer instance. */
 const PEER_REQUIRED_HOST_EXPORTS = {
-  // Browser entry points delegate to the installation's Host service and settings providers.
-  '@deepseek-ai/dsh-host-connection': ['name', 'inject', 'Config', 'apply', 'Peer', 'RpcId', 'transportError', 'CONNECT_PATH', 'API_PATH', 'ConnectionAuthentication', 'HostConnectionService', 'clientRequestSchema', 'rpcErrorSchema', 'rpcIdSchema', 'rpcMessageSchema', 'rpcResultSchema', 'serverResponseSchema'],
-  '@deepseek-ai/dsh-host-file-upload': ['FileUploads', 'default'],
-  '@deepseek-ai/dsh-connector-accounts': ['default'],
-  '@deepseek-ai/dsh-theme-settings': ['Config', 'DEFAULT_FONT_SIZE', 'DEFAULT_PREFERENCE', 'FONT_SIZE_FIELD', 'FONT_SIZE_MAX', 'FONT_SIZE_MIN', 'THEME_PREFERENCE_FIELD', 'THEME_PREFERENCES', 'THEME_SETTINGS_NAMESPACE', 'apply'],
-  '@deepseek-ai/dsh-locale-settings': ['Config', 'apply', 'LOCALE_IDS', 'LOCALE_PREFERENCE_FIELD', 'LOCALE_SETTINGS_NAMESPACE'],
   // The tool registry and every subclass rely on `instanceof` against one HarnessError class.
   '@deepseek-ai/dsh-error': ['HarnessError'],
-  // The Remote plugin uses the injected credential service; its key helper follows that peer.
-  '@deepseek-ai/dsh-credentials': ['credentialKey'],
-  // Stateless; a safe classification would turn the forge panel's forge and worktree peers into dependencies.
-  '@deepseek-ai/dsh-experimental-forge': ['changeRequestKey'],
-  '@deepseek-ai/dsh-experimental-worktree': ['generatedWorktreeName', 'CREATED_RECORD', 'createdWorktreeSchema'],
-  // Stateless; the injected WebServer remains a peer.
-  '@deepseek-ai/dsh-host-webserver': ['normalizeBindAddress'],
-  // A server saved from the Connectors form must match the installed MCP manager's server row schema.
-  '@deepseek-ai/dsh-mcp-manager/server': ['Config'],
-  // The forge panel matches ctx.fs failures with `instanceof FsError`.
-  '@deepseek-ai/dsh-fs': ['FsError'],
   // Registration IDs and scope tags share a host-local identity table.
-  '@deepseek-ai/dsh-scope': ['beginRegistration', 'carrierKeyOf', 'createScope', 'scopeChainOf', 'scopeOf', 'scopeTarget'],
-  // appendPluginRecord writes through the Session class's private log; pluginRecordOf is stateless.
-  // The DeepSeek chat importer validates its seed with the installed Session log validation before storing it.
-  '@deepseek-ai/dsh-session': ['SESSION_FORMAT_VERSION', 'appendPluginRecord', 'pluginRecordOf', 'validateSessionLog'],
-  // Session archives use the installed writer's format version.
-  '@deepseek-ai/dsh-session/types': ['SESSION_FORMAT_VERSION'],
-  '@deepseek-ai/dsh-session-persistence': ['SessionPersistenceNotFoundError'],
-  // Imported titles follow the installed title service's normalization.
-  '@deepseek-ai/dsh-session-title': ['normalizeSessionTitle'],
-  // The installed tool registry owns these definitions and error classes.
-  '@deepseek-ai/dsh-tools': ['defineTool', 'ToolArgsError'],
-  // Readers recognize a deadline's TimeoutReason only by `instanceof` against their own copy.
-  '@deepseek-ai/dsh-timeout': ['deadline', 'timeoutOf'],
-  // Imported web tool results must render exactly like the installed web tools' results and cards.
-  '@deepseek-ai/dsh-tool-web': ['fetchMetaFromValue', 'formatFetchOutput', 'formatSearchOutput', 'searchMetaFromValue'],
+  '@deepseek-ai/dsh-scope': ['beginRegistration', 'createScope', 'scopeOf', 'scopeTarget'],
 } as const satisfies HostDependencyExports
 
 /** Exact import specifier to reviewed runtime exports. */

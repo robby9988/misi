@@ -52,8 +52,8 @@ The [plugin entry](src/index.ts) exports the ordinary `name`, `inject`, and `app
 <a id="further-exploration"></a>
 ## Further Exploration
 
-- [Desktop application](../../../apps/desktop/README.md) — parent process and Host startup.
-- [Connection](../../client/connection/README.md) — ConnectionAuthentication registration and Peer lifecycle.
+- [Desktop application](../../../apps/desktop-winui/README.md) — parent process and Host startup.
+- [Connection](../../host/connection/README.md) — ConnectionAuthentication registration and Peer lifecycle.
 - [Token authentication](../authentication-token/README.md) — browser launch-token authentication.
 
 <a id="model-experience"></a>

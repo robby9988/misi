@@ -40,7 +40,7 @@ description: "为 Host 注册经过身份认证的 RPC 与流式 HTTP 请求。"
 <a id="model-experience"></a>
 ## 模型体验
 
-无。该服务不添加模型输入。
+无，因为该服务仅负责 HTTP 与 RPC 请求的身份认证与路由，不贡献模型输入。
 
 #### KV Cache 影响
 
@@ -50,7 +50,7 @@ description: "为 Host 注册经过身份认证的 RPC 与流式 HTTP 请求。"
 
 <a id="known-limitations-and-deferred-work"></a>
 
-每个监听器都需要认证提供方。
+- 每个监听器都需要认证提供方。
 
 <a id="dev-note"></a>
 ### 开发备注

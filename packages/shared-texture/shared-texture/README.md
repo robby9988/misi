@@ -55,7 +55,7 @@ The plugin accepts no configuration.
 |---|---|
 | [`src/index.ts`](src/index.ts) | Host `SharedTexture` abstract service class, `SharedTextureClaim`, `SharedTextureService`, `SharedTextureCapabilities`, `SharedTextureNativeSink`, and the empty Host Loader entry |
 | [`src/types.ts`](src/types.ts) | Cordis-free `SharedTextureClientExport`, `SharedTextureLease`, and `SharedTextureHostExport` types shared across Host, preload, and Client |
-| [`src/client/index.ts`](src/client/index.ts) | Client plugin that provides `dshDesktop.textures` as `ctx.sharedTexture`, and the Client `Context.sharedTexture` declaration |
+| `src/client/index.ts` | Client plugin that provides `dshDesktop.textures` as `ctx.sharedTexture`, and the Client `Context.sharedTexture` declaration |
 
 </details>
 
@@ -65,7 +65,7 @@ The plugin accepts no configuration.
 ## Further Exploration
 
 - [Shared textures subsystem](../../../docs/subsystems/shared-texture.md) — generated Host Cordis API reference and lifecycle rules.
-- [Desktop application](../../../apps/desktop/README.md) — Electron main/preload transport and native hop/ingress addons.
+- [Desktop application](../../../apps/desktop-winui/README.md) — Electron main/preload transport and native hop/ingress addons.
 
 -----
 

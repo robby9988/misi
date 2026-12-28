@@ -41,13 +41,11 @@ function fixture(): { root: string; leaf: string } {
     include: ['src'],
   }))
   writeFileSync(join(root, 'aggregate.ts'), 'import { value } from "./leaf package/src/index.js"\nexport const aggregate: number = value\n')
-  for (const face of ['host', 'client']) {
-    writeFileSync(join(root, `tsconfig.${face}.json`), JSON.stringify({
-      compilerOptions: { ...compilerOptions, noEmit: true },
-      include: ['aggregate.ts'],
-      references: [{ path: './leaf package' }],
-    }))
-  }
+  writeFileSync(join(root, 'tsconfig.host.json'), JSON.stringify({
+    compilerOptions: { ...compilerOptions, noEmit: true },
+    include: ['aggregate.ts'],
+    references: [{ path: './leaf package' }],
+  }))
   writeWorkspaceArtifacts(root, [])
   return { root, leaf }
 }
@@ -68,7 +66,7 @@ function recordedCommands(root: string, failHostBundle = false): () => { args: s
     'const { appendFileSync } = require("node:fs")',
     'const args = process.argv.slice(2)',
     `appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, title: process.env.DSH_CLIENT_TITLE }) + "\\n")`,
-    ...failHostBundle ? ['if (args.includes("host")) process.exit(7)'] : [],
+    ...failHostBundle ? ['if (args.includes("tsdown")) process.exit(7)'] : [],
   ].join('\n') + '\n')
   vi.stubEnv('npm_execpath', entrypoint)
   vi.stubEnv('DSH_CLIENT_TITLE', 'Inherited Build Title')
@@ -104,11 +102,7 @@ describe('internal artifact build order', () => {
     buildLibraryArtifacts(root, hostOnly)
 
     const expected = [
-      ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'host'],
-      ...hostOnly ? [] : [
-        ['--filter', '@deepseek-ai/dsh-desktop', 'run', 'bundle'],
-        ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'client'],
-      ],
+      ['exec', 'tsdown', '--config-loader', 'native'],
     ]
     expect(commands()).toEqual(expected.map(args => ({ args, title: 'Inherited Build Title' })))
   })
@@ -134,11 +128,11 @@ describe('internal artifact build order', () => {
 
     expect(readFileSync(join(consumer, 'lib/types/index.js'), 'utf8')).toContain('TYPERT')
     expect(commands().map(command => command.args)).toEqual([
-      ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'host'],
+      ['exec', 'tsdown', '--config-loader', 'native'],
     ])
   })
 
-  it('stops after a failed Host bundler before Desktop and Client builds', () => {
+  it('stops after a failed Host bundler', () => {
     const { root } = fixture()
     const commands = recordedCommands(root, true)
 
@@ -155,16 +149,13 @@ describe('internal artifact build order', () => {
 
     expect(commands()).toEqual([
       ['run', 'build:native-system'],
-      ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'host'],
-      ['--filter', '@deepseek-ai/dsh-desktop', 'run', 'bundle'],
-      ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'client'],
+      ['exec', 'tsdown', '--config-loader', 'native'],
       ['exec', 'tsdown', '--config-loader', 'native', '--config', 'benchmarks/tsdown.config.ts'],
-      ['run', 'build:web'],
       ['run', 'test:bench:built'],
     ].map(args => ({ args, title: 'Inherited Build Title' })))
 
     expect(() => { buildLibraryArtifacts(root, false) }).toThrow('host compiler exited with')
-    expect(commands()).toHaveLength(7)
+    expect(commands()).toHaveLength(4)
   })
 })
 
@@ -239,7 +230,7 @@ describe('package project compilation', () => {
     expect(artifacts(leaf)).toEqual({ 'types/index.js': bytes.toString('base64') })
   })
 
-  it.each(['host', 'client'] as const)('preserves every %s package artifact byte', (face) => {
+  it.each(['host'] as const)('preserves every %s package artifact byte', (face) => {
     const { root, leaf } = fixture()
     const complete = spawnSync(process.execPath, [compiler, '-b', `tsconfig.${face}.json`], {
       cwd: root,
@@ -257,7 +248,7 @@ describe('package project compilation', () => {
     expect(artifacts(leaf)).toEqual(expected)
   })
 
-  it.each(['host', 'client'] as const)('preserves %s runtime output during benchmark emission', (face) => {
+  it.each(['host'] as const)('preserves %s runtime output during benchmark emission', (face) => {
     const { root, leaf } = fixture()
     writeFileSync(join(leaf, 'src/support.ts'), [
       'export interface Payload { label: string }',
@@ -293,7 +284,7 @@ describe('package project compilation', () => {
     expect(result.stdout.trim()).toBe('answer: 42')
   })
 
-  it.each(['host', 'client'] as const)('rechecks %s semantic errors after benchmark emission without forcing a rebuild', (face) => {
+  it.each(['host'] as const)('rechecks %s semantic errors after benchmark emission without forcing a rebuild', (face) => {
     const { root, leaf } = fixture()
     writeFileSync(join(leaf, 'src/index.ts'), 'export const value: number = "invalid"\n')
 
@@ -352,7 +343,7 @@ describe('package project compilation', () => {
   it('reports missing package declarations without compiling references', () => {
     const { root, leaf } = fixture()
 
-    const result = spawnSync(process.execPath, aggregateCheckArgs('client'), { cwd: root, encoding: 'utf8' })
+    const result = spawnSync(process.execPath, aggregateCheckArgs('host'), { cwd: root, encoding: 'utf8' })
 
     expect(result.status).not.toBe(0)
     expect(result.stdout).toContain('error TS6305')
@@ -424,6 +415,6 @@ describe('package project compilation', () => {
     ], { cwd: repository, encoding: 'utf8' })
 
     expect(result.status).not.toBe(0)
-    expect(result.stderr).toContain('expected exactly one mode: host, client, host-contracts, or host-libraries')
+    expect(result.stderr).toContain('expected exactly one mode: host, host-contracts, or host-libraries')
   })
 })

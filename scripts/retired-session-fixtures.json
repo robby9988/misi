@@ -350,13 +350,5 @@
   {
     "path": "snapshots/session/cua-run-code/session.v4.jsonl",
     "sha256": "2acbab19bea7a59c8d911dff81b5168870b958b87fdc08c7b0b4803fb69ca8dd"
-  },
-  {
-    "path": "snapshots/web/creation-recommendations/session.v4.jsonl",
-    "sha256": "5d8a2af42fa0332381627fbeb68496d041792d67f5bdbc0da5755a2da5a0be57"
-  },
-  {
-    "path": "snapshots/web/plugin-recommendations/session.v4.jsonl",
-    "sha256": "4019a6a755490b0d02a4206609be726bb7f0138ab0f9f0d7eaaf1a8d8a63916e"
   }
 ]

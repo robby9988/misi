@@ -2,7 +2,7 @@
 
 English | [中文](slots.zh.md)
 
-Slots are the Web Client's typed React composition system. [`dsh-client-ui-slots`](../../packages/client/ui-slots/README.md) defines the React-free registry and type algebra; [`dsh-client-ui-renderer`](../../packages/client/ui-renderer/README.md) binds observable sources to hooks, renders the tree, and owns React contexts internally. A feature plugin contributes UI through `ctx.slots.register()` and never imports another feature plugin's component.
+Slots are the Web Client's typed React composition system. `dsh-client-ui-slots` defines the React-free registry and type algebra; `dsh-client-ui-renderer` binds observable sources to hooks, renders the tree, and owns React contexts internally. A feature plugin contributes UI through `ctx.slots.register()` and never imports another feature plugin's component.
 
 This page documents slot ownership, component inputs, extension APIs, and the shipped hierarchy. The surrounding boot, Remote, Client model, and Conversation paths are in [Web Client architecture](web-client.md).
 
@@ -10,15 +10,15 @@ This page documents slot ownership, component inputs, extension APIs, and the sh
 
 The plugin catalog declares `plugins.add.actions`, a root-scoped list for `MenuItemButton` rows after installation in the Add plugin menu. Its owner supplies `onDismiss()` to close the menu before starting an action. The slot follows the owning Plugins page declaration lifetime.
 
-The root-scoped lists `sidebar.panellist.actions`, `conversation.session.header.views.actions`, and `sidebar.right.tab.guide.actions` supply the rows of the More menus after the panel rows, the View tabs, and the right-sidebar guide cards. A region draws its More button and menu only while its list has registrations, and passes the customizable entries with their pin state, `onOpen`, `onPinnedChange`, and `onDismiss`. Panel and View entries also carry optional `active` state for the current selection, independently of pin state. The `sidebar.panel.icon` root-scoped factory owns the `sidebar.panellist` list and renders its registered icon by `id`, `size`, and `active` for both sidebar rows and More entries. Each region keeps its own unpinned entry ids in memory; [`ui-entry-customization`](../../packages/client/ui-entry-customization/README.md) registers the shipped rows.
+The root-scoped lists `sidebar.panellist.actions`, `conversation.session.header.views.actions`, and `sidebar.right.tab.guide.actions` supply the rows of the More menus after the panel rows, the View tabs, and the right-sidebar guide cards. A region draws its More button and menu only while its list has registrations, and passes the customizable entries with their pin state, `onOpen`, `onPinnedChange`, and `onDismiss`. Panel and View entries also carry optional `active` state for the current selection, independently of pin state. The `sidebar.panel.icon` root-scoped factory owns the `sidebar.panellist` list and renders its registered icon by `id`, `size`, and `active` for both sidebar rows and More entries. Each region keeps its own unpinned entry ids in memory; `ui-entry-customization` registers the shipped rows.
 
-[ui-workspace](../../packages/client/ui-workspace/README.md#understand-the-implementation) documents Session-row extension positions, visibility, and keyboard behavior.
+ui-workspace documents Session-row extension positions, visibility, and keyboard behavior.
 
-[ui-settings](../../packages/client/ui-settings/README.md#filling-the-settings-slots) documents the settings page and navigation-icon extension points.
+ui-settings documents the settings page and navigation-icon extension points.
 
-[ui-session-panel](../../packages/client/ui-session-panel/README.md#contribute-a-section) documents the Session panel's section, title-control, row, and toggle-indicator extension positions.
+ui-session-panel documents the Session panel's section, title-control, row, and toggle-indicator extension positions.
 
-General Settings declares the root-scoped list `settings.general.group`; each group entry owns its child item-list declaration. The settings base declares the six built-in grouped item keys and exports their union as `SettingsGeneralGroupItemSlot`; custom groups declaration-merge their exact `settings.general.group.<id>.item` key into `SlotMap`. The default Preferences group owns the compatible `settings.general.item` key. [ui-settings-general](../../packages/client/ui-settings-general/README.md#the-general-section) documents group labels, ordering, shared cards, and registration examples.
+General Settings declares the root-scoped list `settings.general.group`; each group entry owns its child item-list declaration. The settings base declares the six built-in grouped item keys and exports their union as `SettingsGeneralGroupItemSlot`; custom groups declaration-merge their exact `settings.general.group.<id>.item` key into `SlotMap`. The default Preferences group owns the compatible `settings.general.item` key. ui-settings-general documents group labels, ordering, shared cards, and registration examples.
 
 ## Declaration and lifecycle
 
@@ -76,7 +76,7 @@ The slot declaration fixes two independent axes.
 
 ### Which package supplies the rendered content?
 
-`data-slot` identifies a position; `data-plugin` identifies the package supplying its content, regardless of that package's CSS settings. For [scoped styles](../../packages/client/ui-renderer/README.md#package-style-isolation), a different package name ends the enclosing package's scope; a nested root with the original name starts it again. An unknown supplier or framework error has `data-plugin=""`. A shared outlet with no `data-plugin` leaves the enclosing scope unchanged.
+`data-slot` identifies a position; `data-plugin` identifies the package supplying its content, regardless of that package's CSS settings. For scoped styles, a different package name ends the enclosing package's scope; a nested root with the original name starts it again. An unknown supplier or framework error has `data-plugin=""`. A shared outlet with no `data-plugin` leaves the enclosing scope unchanged.
 
 | Position | Existing element | Whose package name goes in `data-plugin`? |
 |---|---|---|
@@ -125,7 +125,7 @@ Both buttons have `inner.frame` as their nearest `[data-slot]`, and `[data-slot-
 - Errors: a crashed layer reports its error and falls back to the same `children`, including its outlet, for the rest of that occurrence's mount even when its owner props change. The layer stays registered, so other occurrences, including those dispatching the same key, keep it, and a remounted occurrence renders it again. An error thrown by the wrapped content passes every layer and is reported against none; a layer that wraps its `children` in its own error boundary catches it as an internal wrapper error rather than the original.
 - Layout: both outlet elements are `div`s (`span`s for `inline: true`) with `display: contents`. They create no layout boxes, but child and sibling selectors still see them. Identify the outlets by their attributes, not by depth. A layer that wraps `children` must not create a box of its own unless its slot documents otherwise.
 
-The [context-menu plugin](../../packages/client/ui-context-menu/README.md) contributes `useContextMenu` through `provideRoot`; every scope receives the same plugin-owned trigger factory. Its prop and retained handlers retire when the provider unloads. Its root-scoped keyed `contextMenu.icon` Slot renders business-owned icons from action metadata.
+The context-menu plugin contributes `useContextMenu` through `provideRoot`; every scope receives the same plugin-owned trigger factory. Its prop and retained handlers retire when the provider unloads. Its root-scoped keyed `contextMenu.icon` Slot renders business-owned icons from action metadata.
 
 <a id="component-inputs"></a>
 
@@ -160,10 +160,10 @@ The shipped adapters add these standard props. They are available according to t
 | every scope | `useWorkspaces`, `useWorkspaceAccess` | `ui-workspace` |
 | every scope | `useRemoteAccess` (the `global` resource) | `api-remote-access` |
 | every scope | `usePanelInfo` | `ui-layout` |
-| every mounted scope | `useDocumentPortal`, `useDocumentViewport` | [ui-renderer](../../packages/client/ui-renderer/README.md#use-this-package) |
+| every mounted scope | `useDocumentPortal`, `useDocumentViewport` | ui-renderer |
 | every scope | `useMediaQuery` | `ui-responsive` |
 | every scope | `useMobile` | `ui-responsive` |
-| every scope | `useTheme` | [ui-theme](../../packages/client/ui-theme/README.md#use-this-package) |
+| every scope | `useTheme` | [ui-theme](../../packages/settings/theme-settings/README.md#use-this-package) |
 | `session` | `sessionId`, `useSession`, `useProjection`, `useAccess` (the bound Session's answer) | `ui-session` |
 | `session-maybe` | optional `sessionId`, `useSession`, `useProjection`, `useAccess` results | `ui-session` |
 | `session` | `useConversation`, `useInput`, `inputActions` | `ui-conversation` |
@@ -282,7 +282,7 @@ Factory: conversation.chat.reasoning.content [ReasoningContent / MarkdownText]
 
 All four image Slots default to `MessageImages`, which calls `conversation.images.content` with the caller's image references and authorized loader. User and output image replacements are independent. The `conversation.user.text` Factory is shared by user content, Queue, and Goal; its `inline: true` keyed Slot renders span anchors and inline error placeholders rather than block wrappers.
 
-The generated [Client inspect catalog](../../packages/extensions/cordis-client-runner/src/client/slot-catalog.ts) covers all shell branches and is the exhaustive contract for each key: cardinality, scope, owner props, standard props, current occupants, declaration owner, and replacement risk. A running dynamic package can query the live tree and an exact key with `cordis_inspect what:"client"`; the source catalog is generated from `SlotMap` declarations and `slots.register()` call sites by `pnpm run gen-client-catalog`.
+The generated Client inspect catalog covers all shell branches and is the exhaustive contract for each key: cardinality, scope, owner props, standard props, current occupants, declaration owner, and replacement risk. A running dynamic package can query the live tree and an exact key with `cordis_inspect what:"client"`; the source catalog is generated from `SlotMap` declarations and `slots.register()` call sites by `pnpm run gen-client-catalog`.
 
 <a id="extension-rules"></a>
 

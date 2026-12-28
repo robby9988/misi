@@ -1,3 +1,0 @@
-- component: NodeJS 诊断
-  description: 按 Ctrl/Cmd+Shift+. 在底部面板打开 Chrome DevTools 进行开发调试
-- NodeJS bottom: NodeJS 诊断

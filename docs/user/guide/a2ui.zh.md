@@ -30,4 +30,4 @@ A2UI 是 Misi 的声明式交互界面子系统：模型用组件目录组合出
 
 - [A2UI 子系统参考](../../subsystems/a2ui.zh.md) — 事件、投影、组件目录与工具契约。
 - [模型侧工具 README](../../../packages/interaction/tool-a2ui/README.zh.md) — `render_ui` 与 `update_ui` 的配置与等待。
-- [A2UI 浏览器客户端 README](../../../packages/client/ui-a2ui/README.zh.md) — 渲染器、简单模式与共享界面存储。
+- A2UI 浏览器客户端 README — 渲染器、简单模式与共享界面存储。

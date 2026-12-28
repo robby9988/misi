@@ -5,7 +5,6 @@ import tsconfigPaths from 'vite-tsconfig-paths'
 import { resolvePwshPath } from './packages/shell/shell/src/pwsh.ts'
 import { defineConfig } from 'vitest/config'
 import { standardDecoratorPlugin, vitestExecArgv } from './vitest.shared.ts'
-import { sourceRemotePlugin } from './scripts/vitest-source-remote.ts'
 import { COVERAGE_EXEMPT_ENV, coverageExemptHeavySuites } from './scripts/coverage-exempt.ts'
 import { COVERAGE_PARTITION_MODE_ENV, COVERAGE_TEST_TIMEOUT_ENV, coverageTestTimeoutOptions } from './scripts/coverage-partitions.ts'
 import { LOCAL_TEST_PARALLELISM_CAP, defaultParallelism } from './scripts/parallelism.ts'
@@ -53,30 +52,10 @@ const windowsUnsupportedTests = process.platform === 'win32'
       'packages/subprocess/subprocess-local/tests/process-inspector.spec.ts',
       'packages/subprocess/subprocess-local/tests/spawn.spec.ts',
       'packages/subprocess/subprocess-local/tests/terminal.spec.ts',
-      // Oracle-diff suites: they compare the worker's POSIX path/url faces
-      // against the host Node's own answers, which are win32 semantics on
-      // Windows. The worker always speaks POSIX; the Linux lanes hold the diff.
-      'packages/experimental/webworker-runtime/tests/node/path-diff.spec.ts',
-      'packages/experimental/webworker-runtime/tests/node/shim-diff.spec.ts',
-      // The subprocess ladder over the worker's child_process face: its kill
-      // rung reaches the in-worker process table through `process.kill`,
-      // which the ladder's win32 branch replaces with taskkill-by-real-pid —
-      // undeliverable to a table pid. The worker host always reports 'linux',
-      // so the Linux lanes hold the ladder.
-      'packages/experimental/webworker-runtime/tests/node/child-process.spec.ts',
     ]
   : []
 
-// These suites compare against or assemble the Worker's fixed Linux platform.
-// Host-native Windows and macOS behavior is not their oracle.
-const nonLinuxWebWorkerTests = process.platform === 'linux'
-  ? []
-  : [
-      'packages/experimental/webworker-runtime/tests/node/fs-watch-stream.spec.ts',
-      'packages/experimental/webworker-runtime/tests/node/sandbox-stack.spec.ts',
-    ]
-
-const platformUnsupportedTests = [...windowsUnsupportedTests, ...nonLinuxWebWorkerTests]
+const platformUnsupportedTests = [...windowsUnsupportedTests]
 
 const windowsUnsupportedCoveragePackages = process.platform === 'win32'
   ? [...windowsUnsupportedPackages, 'packages/subprocess/!(subprocess-local)']
@@ -119,10 +98,6 @@ const windowsRunnerCoverageExclusions = process.platform === 'win32'
       'packages/experimental/forge-github/src/gh.ts',
       // The GitLab CLI runner's suite does the same with a POSIX `glab` stand-in.
       'packages/experimental/forge-gitlab/src/glab.ts',
-      // The panel's Git failure and environment cases stand in for `git` with
-      // POSIX shell scripts and skip on Windows: the Linux and macOS lanes hold
-      // its per-file 100%, while its real-Git cases run everywhere.
-      'packages/experimental/client-ui-forge/src/git.ts',
     ]
   : []
 
@@ -192,32 +167,22 @@ const processBoundTests = [
   'packages/ptc-runtime/ptc-runtime-node/tests/imports.spec.ts',
 ]
 
-// These client entries statically import their generated `./remote` contribution, which exists
-// only in built `lib/` output. On a clean checkout Vite resolves that import while transforming the
-// entry, before `vi.mock` can answer it, so the jsdom assembly suites need a resolvable stand-in.
+// These entries statically import their generated `./remote` contribution, which exists
+// only in built `lib/` output.
 const liveshareRemoteBuild = fileURLToPath(new URL('./packages/experimental/liveshare/lib/typert.remote-client.js', import.meta.url))
 const chatImportRemoteBuild = fileURLToPath(new URL('./packages/experimental/deepseek-chat-import/lib/typert.remote-client.js', import.meta.url))
-const hmrRemoteBuild = fileURLToPath(new URL('./packages/client/hmr/lib/typert.remote-client.js', import.meta.url))
-const connectorsRemoteBuild = fileURLToPath(new URL('./packages/experimental/client-ui-connectors/lib/typert.remote-client.js', import.meta.url))
 const generatedRemoteAliases = {
-  ...existsSync(hmrRemoteBuild) ? {} : {
-    '@deepseek-ai/dsh-client-hmr/remote': fileURLToPath(new URL('./packages/client/hmr/tests/generated-remote-stub.ts', import.meta.url)),
-  },
   ...existsSync(liveshareRemoteBuild) ? {} : {
     '@deepseek-ai/dsh-experimental-liveshare/remote': fileURLToPath(new URL('./packages/experimental/liveshare/tests/generated-remote-stub.ts', import.meta.url)),
   },
   ...existsSync(chatImportRemoteBuild) ? {} : {
     '@deepseek-ai/dsh-deepseek-chat-import/remote': fileURLToPath(new URL('./packages/experimental/deepseek-chat-import/tests/generated-remote-stub.ts', import.meta.url)),
   },
-  ...existsSync(connectorsRemoteBuild) ? {} : {
-    '@deepseek-ai/dsh-client-ui-connectors/remote': fileURLToPath(new URL('./packages/experimental/client-ui-connectors/tests/generated-remote-stub.ts', import.meta.url)),
-  },
 }
 const testingAliases = generatedRemoteAliases
 const testPlugins = () => [
   pathsPlugin(),
   standardDecoratorPlugin(),
-  sourceRemotePlugin(import.meta.dirname, '@deepseek-ai/dsh-client-remote-connection'),
 ]
 
 export default defineConfig({
@@ -291,147 +256,16 @@ export default defineConfig({
         // The built Node entry invokes the independently covered process bootstrap through fd 7.
         'packages/ptc-runtime/ptc-runtime-node/src/process-entry.ts',
         'packages/ptc-runtime/ptc-runtime-node/src/persistent-process-entry.ts',
-        // Dynamic Host/Client composition is covered by its focused lifecycle
-        // tests and assembled application checks rather than per-file coverage.
-        'packages/self-modification/*/src/**/*.{ts,tsx}',
         // A killed executable lint-contract test can leave a non-product source probe behind.
         'packages/*/*/src/oxlint-contract-*.ts',
-        // Client/web UI files whose remaining branches need a browser-grade
-        // harness the jsdom lane doesn't cover yet. TODO(gui): cover and
-        // remove as the client test lane matures.
-        'packages/client/ui-trajectory/src/*',
-        // Electron guest integration retains its unit specs; per-file coverage
-        // is deferred until a native Electron harness covers guest behavior.
-        'packages/client/ui-sidebar-browser/src/client/electron/**',
-        // Trajectory's compact Markdown projection retains deferred branch coverage.
-        'packages/client/ui-primitives/src/client/markdown/plain-text.ts',
-        'packages/client/ui-user-questions/src/client/QuestionComposer.tsx',
-        'packages/client/ui-primitives/src/client/Menu.tsx',
-        'packages/client/ui-primitives/src/client/RiskConfirmation.tsx',
-        'packages/client/ui-workspace/src/client/WorkspaceBrowser.tsx',
-        'packages/client/ui-workspace/src/client/WorkspacePicker.tsx',
-        'packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx',
-        'packages/client/ui-renderer/src/client/*',
-        // Session object internals retain the runtime GUI debt exemption; the
-        // assistant-stream reconciler, Controller entry, transport, Agent scope,
-        // and adapters stay gated.
-        'packages/api/session-controller/src/client/sessions/!(assistant-stream).ts',
-        'packages/api/session-controller/src/client/ordered-baseline.ts',
-        'packages/api/session-controller/src/client/time-zone.ts',
-        // Keep the browser conversation tree under its existing GUI debt
-        // exemption while gating the newly stateful Host half and vocabulary.
-        'packages/client/ui-conversation/src/client/*',
-        // Chat presentation and assembly retain the same GUI debt exemption;
-        // package wiring and the new approval-detail adapter remain gated.
-        'packages/client/ui-chat/src/client/chat/!(ApprovalCommand).{ts,tsx}',
-        'packages/client/ui-chat/src/client/conversation-nodes/*',
-        'packages/client/ui-chat/src/client/details/*',
-        'packages/client/ui-chat/src/client/model/*',
-        'packages/client/ui-chat/src/client/contract/snapshot.ts',
-        'packages/client/ui-chat/src/client/historical-images.ts',
-        'packages/client/ui-primitives/src/client/DisclosureRow.tsx',
-        'packages/client/ui-tool/src/*',
-        'packages/client/ui-slots/src/client/*',
-        'packages/client/ui-layout/src/*',
-        'packages/client/web/src/*',
         'packages/host/webserver/src/*',
-        // The browser-worker runtime and its image packer: the executing
-        // composition is a real dedicated Worker driven by the web browser lane
-        // (apps/web/tests/preview-boot.e2e.ts), which unit-process V8 coverage
-        // cannot observe. Unit specs cover the algorithmic cores; the assembled
-        // evidence is that boot. TODO(webworker): revisit when a browser-grade
-        // coverage lane exists.
-        'packages/experimental/webworker-runtime/src/**',
-        'packages/experimental/webworker-packer/src/*',
-        // Inspector execution adapters run in a Node Worker, the Host native
-        // inspector session, or a browser realm, outside attributable parent
-        // Vitest coverage.
-        'packages/experimental/inspector/src/client/**',
-        'packages/experimental/inspector/src/host/bridge/**',
-        'packages/experimental/inspector/src/host/cdp/**',
-        'packages/experimental/inspector/src/worker/bridge/**',
-        'packages/experimental/inspector/src/worker/cdp/**',
-        'packages/experimental/inspector/src/worker/realms/**',
-        'packages/experimental/inspector/src/worker/{entry,server}.ts',
-        // Keep already-complete Inspector modules under the per-file gate and
-        // enumerate the remaining direct-test debt instead of exempting src/**.
-        // TODO(inspector): close these branch gaps and remove the entries.
-        'packages/experimental/inspector/src/shared/bridge/{control-codec,rpc}.ts',
-        'packages/experimental/inspector/src/shared/bridge/messages/observation.ts',
-        'packages/experimental/inspector/src/shared/bridge/messages/query/codec.ts',
-        'packages/experimental/inspector/src/shared/bridge/messages/runtime/{command-codec,console-frames,frames,value-codec}.ts',
-        'packages/experimental/inspector/src/shared/bridge/messages/sources/{codec,frames}.ts',
-        'packages/experimental/inspector/src/worker/inspection/{cordis-store,query-router,realm-store}.ts',
-        // Web config-tree boot round: the new host-side web-transport halves
-        // whose remaining branches need real-composition/process harnesses.
-        // TODO(gui): cover and remove with the client test lane above.
-        'packages/client/modules/src/index.ts',
-        'packages/client/modules/src/client/index.ts',
-        'packages/client/modules/src/client/manifest.ts',
-        'packages/client/hmr/src/index.ts',
-        'packages/client/connection/src/index.ts',
-        'packages/client/connection/src/http-bridge.ts',
-        // This assembly imports generated Host-for-Client code that exists
-        // only in lib; the post-build built-bin smoke executes both entries.
+        // This assembly imports generated Host code that exists only in lib.
         'packages/api/remotes/src/index.ts',
-        'packages/api/remotes/src/client/index.ts',
-        // The Team browser entry binds its source-covered mount lifecycle to
-        // the generated Team Remote contribution, which likewise exists only in lib.
-        'packages/client/ui-agent-team/src/client/index.ts',
-        // The speech entry also imports generated Remote definitions; voice-input.e2e.ts
-        // exercises the built entry, while source tests cover mountVoiceInput.
-        'packages/experimental/client-ui-voice-input/src/client/index.ts',
-        // The read-aloud entry imports generated Remote definitions as well; read-aloud.e2e.ts
-        // exercises the built entry, while source tests cover mountReadAloud.
-        'packages/experimental/client-ui-read-aloud/src/client/index.ts',
-        // The access entry imports its generated Remote contribution, which exists only in lib;
-        // the Web snapshot exercises the built entry, while source tests cover mountAccess.
-        'packages/api/remote-access/src/client/index.ts',
-        // The forge panel entry imports its generated Remote contribution, which exists only in lib;
-        // forge-panel.e2e.ts exercises the built entry, while source tests cover mountForgePanel.
-        'packages/experimental/client-ui-forge/src/client/index.ts',
-        // The Office preview entry imports its generated Remote contribution, which exists only in lib;
-        // the built Desktop Client loads it, while source tests cover mountOfficePreview.
-        'packages/experimental/client-ui-office-frame-forwarding/src/client/index.ts',
-        // The frame-forwarding entry imports its generated Remote contribution the same way; source tests cover mountFrameForwarding.
-        'packages/experimental/frame-forwarding/src/client/index.ts',
-        // Slash/command/input round: per-file gaps deferred with the same
-        // client-lane debt. TODO(gui): cover and remove with the lane above.
-        'packages/client/ui-commands/src/index.ts',
-        'packages/client/ui-skill/src/index.ts',
-        'packages/client/ui-input-trigger/src/index.ts',
-        'packages/client/ui-subagent/src/index.ts',
-        'packages/client/ui-commands/src/client/popup.ts',
-        'packages/client/ui-commands/src/client/directory.ts',
-        'packages/client/ui-commands/src/client/service.ts',
-        'packages/client/ui-commands/src/client/PopupSelectView.tsx',
-        'packages/client/ui-model-selection/src/index.ts',
-        'packages/client/ui-permission-presets/src/index.ts',
-        'packages/client/ui-model-selection/src/client/ModelSelect.tsx',
-        'packages/client/ui-model-selection/src/client/directory.ts',
-        'packages/client/ui-model-selection/src/client/index.ts',
-        'packages/client/ui-model-selection/src/client/service.ts',
-        'packages/client/ui-input-trigger/src/client/controller.ts',
-        'packages/client/ui-input-trigger/src/client/service.ts',
-        'packages/client/ui-input-trigger/src/core/menu.ts',
-        'packages/client/ui-input-trigger/src/core/detect.ts',
-        'packages/client/ui-sidebar/src/client/index.ts',
-        'packages/client/ui-skill/src/client/index.ts',
-        'packages/client/ui-workspace/src/client/index.ts',
-        'packages/test-support/client-runtime/src/translate.ts',
-        'packages/client/ui-primitives/src/client/JsonTree.tsx',
-        'packages/client/ui-settings-models/src/client/DeepSeekOnboardingDialog.tsx',
-        'packages/client/ui-settings-models/src/client/welcome-store.ts',
-        'packages/extensions/{cordis-client-runner,cordis-host-runner,tool-cordis,ui-cordis}/src/**/*.{ts,tsx}',
+        'packages/extensions/{cordis-host-runner,tool-cordis}/src/**/*.{ts,tsx}',
         // Typert correctness is checked by its uninstrumented suites,
         // including compiler fixtures and byte-for-byte catalog reproduction.
         'packages/typert/*/src/**/*.{ts,tsx}',
-        // Experimental webworker-runtime is outside the coverage requirement
-        // by decision: its correctness signal is its uninstrumented suite and
-        // the packer's end-to-end image spec.
-        'packages/experimental/webworker-runtime/src/**/*.ts',
-        // Command executor lifecycle branches need the same maturing lanes.
-        // TODO(gui): cover and remove with the client test lane above.
+        // Command executor lifecycle branches need the maturing integration lane.
         'packages/interaction/commands/src/index.ts',
         ...windowsUnsupportedCoveragePackages.map(path => `${path}/src/**/*.ts`),
         ...windowsOnlyCoverageExclusions,

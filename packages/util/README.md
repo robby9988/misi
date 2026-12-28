@@ -43,7 +43,6 @@ Each package provides one primitive or one data set; open a package page for how
 | [`native-command/`](native-command/README.md) | Runs host-native commands directly, never through a shell string |
 | [`ripgrep/`](ripgrep/README.md) | Resolves the packaged ripgrep binary, spawns it through the caller's subprocess service, and streams its output records |
 | [`workspace-path/`](workspace-path/README.md) | Provides browser-safe Workspace path and display helpers |
-| [`file-drag/`](file-drag/README.md) | Shared safe export filenames, MIME suffix completion, and native file-drag transfer requests for Web and Desktop |
 | [`text-search/`](text-search/README.md) | Filters and ranks in-memory search lists: names fuzzily, longer text as substrings, in every language a value carries |
 | [`code-language/`](code-language/README.md) | Maps a filename suffix to the syntax-highlighting language that the Code preview, diff review, and the read card render |
 | [`a2ui-protocol/`](a2ui-protocol/README.md) | Compiles and validates declarative surfaces, resolves their expressions, and reduces JSON Pointer patches against their data model |

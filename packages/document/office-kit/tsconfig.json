@@ -21,7 +21,7 @@
       "path": "../../typert/protocol"
     },
     {
-      "path": "../../api/workspace-files/tsconfig.host.json"
+      "path": "../../api/workspace-files"
     },
     {
       "path": "../../fs/fs"

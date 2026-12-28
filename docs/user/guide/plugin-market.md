@@ -142,7 +142,7 @@ Misi installs an npm version as `name@version`, asking `registry` first when pre
 ## Further Exploration
 
 - [Skill market and governance](./skills-market.md) explains the built-in Skills tab, static security auditing, and catalog budget controls on the Plugins page.
-- [Discover tab reference](../../../packages/client/ui-plugin-market/README.md) describes the tab's controls and states.
+- Discover tab reference describes the tab's controls and states.
 - [Plugin index service](../../../packages/boot/plugin-market/README.md) covers fetch limits, caching, and the `plugin_market` tool.
 - [Index validator](../../../packages/util/plugin-market-index/README.md) is the library generators can use to check an index before publishing it.
 

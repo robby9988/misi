@@ -9,7 +9,7 @@ English | [中文](guide.zh.md)
 
 ## Change
 
-In 0.2.3-alpha.2, a Slot component could read the theme only through a source its own plugin injected, such as `hooks: { theme: { getSnapshot: () => ctx.theme.getTheme(), subscribe: … } }`. After upgrading, [ui-theme](../../../../packages/client/ui-theme/README.md#use-this-package) publishes `useTheme(selector, isEqual?)` to every Slot scope as a member of `GlobalStandardProps`, before it provides the `theme` service. The [Framework-provided hooks](../../../subsystems/slots.md#framework-provided-hooks) table lists it.
+In 0.2.3-alpha.2, a Slot component could read the theme only through a source its own plugin injected, such as `hooks: { theme: { getSnapshot: () => ctx.theme.getTheme(), subscribe: … } }`. After upgrading, [ui-theme](../../../../packages/settings/theme-settings/README.md#use-this-package) publishes `useTheme(selector, isEqual?)` to every Slot scope as a member of `GlobalStandardProps`, before it provides the `theme` service. The [Framework-provided hooks](../../../subsystems/slots.md#framework-provided-hooks) table lists it.
 
 TypeScript code that builds a complete `GlobalStandardProps` object by hand, such as component tests, fails to compile until it supplies `useTheme`. `SlotTestRuntime` publishes a light built-in theme by default.
 

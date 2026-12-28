@@ -107,7 +107,7 @@ The unit turns logged `/plan` command runs into a candidate target, commits the 
 | [`src/index.ts`](src/index.ts) | Plugin entry: `Config` schema, the `ctx.planMode` service, `plan:policy` section, `/plan` command, `exit_plan_mode` tool |
 | [`src/types.ts`](src/types.ts) | The `plan` projection-key declaration and `PlanProjection` wire value |
 | [`src/error.ts`](src/error.ts) | `PlanModeError` and its closed code union |
-| [`src/client.ts`](src/client.ts) | Client-namespace re-export of the types outlet |
+| `src/client.ts` | Client-namespace re-export of the types outlet |
 
 The review intent carries the originating tool-call id, so the Web client can reopen the same submitted plan after the review closes. The complete Markdown remains in the existing native call or PTC dispatch log.
 

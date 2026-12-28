@@ -42,7 +42,7 @@ export function apply(ctx: Context, config: Config): void {
 
 `createPeer` 将 Peer 归入调用插件的作用域，`register` 将注册归入相同调用方作用域。共享身份的 Provider 像示例一样持有一个 Peer；按会话区分的 Provider 则持有自己的凭据到 Peer 记录，并返回对应的已有 Peer。Host 在创建时固定 `principal` 和可选 `interactions`，两者都不是客户端自行声明的授权信息。
 
-`register` 返回异步 disposer，调用时同步撤销记录。认证读取注册顺序快照，跳过验证过程中撤销的记录，并在采用结果前复核 Peer 与请求。新注册参与后续请求。`authenticate` 返回首个存活 Peer、普通拒绝的401，或存在验证故障且无人成功时的503。来源拒绝仍是 Connection 单独作出的403决策。[实现](../../../../packages/client/connection/src/authentication.ts)包含这些生命周期检查。
+`register` 返回异步 disposer，调用时同步撤销记录。认证读取注册顺序快照，跳过验证过程中撤销的记录，并在采用结果前复核 Peer 与请求。新注册参与后续请求。`authenticate` 返回首个存活 Peer、普通拒绝的401，或存在验证故障且无人成功时的503。来源拒绝仍是 Connection 单独作出的403决策。[实现](../../../../packages/host/connection/src/authentication.ts)包含这些生命周期检查。
 
 ### 声明路由准入并使用选定的 Peer
 
@@ -115,12 +115,12 @@ Desktop 父进程为每个 Host 进程持有新私有凭据，并在 ready 前�
 
 | 受影响行为 | 原行为 | 最终行为与覆盖 |
 |---|---|---|
-| Provider 注册 | 只有内置 BrowserAuth 提供网络身份 | 有序独立验证器选择一个存活 Peer；[认证测试](../../../../packages/client/connection/tests/authentication.host.spec.ts)覆盖作用域卸载、验证故障和取消 |
+| Provider 注册 | 只有内置 BrowserAuth 提供网络身份 | 有序独立验证器选择一个存活 Peer；认证测试覆盖作用域卸载、验证故障和取消 |
 | HTTP 与 upgrade 接入 | 消费者调用 Connection 准入 | 路由 auth 一次提供 Peer；真实 [Provider 传输测试](../../../../packages/api/gateway/tests/authentication-provider.host.spec.ts)覆盖两种载体 |
-| 服务器隔离 | 路由表按实例持有，index 注入覆盖 root | 五个事件均使用 WebServer subject；[服务器](../../../../packages/host/webserver/tests/event-isolation.host.spec.ts)和[应用](../../../../packages/bundle/web-app/tests/event-isolation.host.spec.ts)测试覆盖普通／global 监听器及保留的外部 Host |
-| 浏览器 OAuth 返回 | 回调校验 state 与 PKCE | 有作用域的前置回调保留校验，并接受真实跨站导航；[账号测试](../../../../packages/account/deepseek-account/tests/account.spec.ts)保留错误 Host 和 SSH 转发覆盖，[Chromium](../../../../apps/web/tests/account-login.e2e.ts)断言实际 Fetch Metadata header |
-| 启动输出 | WebApp 打印／打开一个 Connection 生成的登录 URL | [启动测试](../../../../packages/bundle/web-app/tests/startup.host.spec.ts)覆盖按序入口、首个可打开项、空列表、就绪和 SSH 抑制 |
-| Desktop runtime 消费者 | 以带 Token 的 ready URL 交换 Cookie | [Runtime smoke 测试](../../../../apps/desktop/tests/smoke-runtime.spec.ts)在 HTTP 探针中使用私有 Cookie；[产物 Remote 测试](../../../../packages/api/remotes/tests/built-lib.e2e.ts)收集当前 Provider 入口，并传递准入 Peer |
+| 服务器隔离 | 路由表按实例持有，index 注入覆盖 root | 五个事件均使用 WebServer subject；[服务器](../../../../packages/host/webserver/tests/event-isolation.host.spec.ts)和应用测试覆盖普通／global 监听器及保留的外部 Host |
+| 浏览器 OAuth 返回 | 回调校验 state 与 PKCE | 有作用域的前置回调保留校验，并接受真实跨站导航；[账号测试](../../../../packages/account/deepseek-account/tests/account.spec.ts)保留错误 Host 和 SSH 转发覆盖，Chromium断言实际 Fetch Metadata header |
+| 启动输出 | WebApp 打印／打开一个 Connection 生成的登录 URL | 启动测试覆盖按序入口、首个可打开项、空列表、就绪和 SSH 抑制 |
+| Desktop runtime 消费者 | 以带 Token 的 ready URL 交换 Cookie | Runtime smoke 测试在 HTTP 探针中使用私有 Cookie；产物 Remote 测试收集当前 Provider 入口，并传递准入 Peer |
 
 ## Alternatives considered
 

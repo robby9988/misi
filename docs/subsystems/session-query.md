@@ -366,7 +366,7 @@ type SessionQueryErrorCode =
 
 ## Session Insights
 
-The [session-insights package](../../packages/session-query/session-insights) provides `ctx.sessionInsights` for deployment usage and cost overviews, UTC-day session listings, single-session context inspection, agent fleet lineage, and the effective pricing catalog; [insights-controller](../../packages/api/insights-controller) exposes those reads to browser callers with wire validation and per-session access checks, and [ui-insights](../../packages/client/ui-insights) renders them. The service injects `sessions`, `sessionProjections`, and `sessionQuery`, and the `ctx.sessionInsights` key appears only once all three are available.
+The [session-insights package](../../packages/session-query/session-insights) provides `ctx.sessionInsights` for deployment usage and cost overviews, UTC-day session listings, single-session context inspection, agent fleet lineage, and the effective pricing catalog; [insights-controller](../../packages/api/insights-controller) exposes those reads to browser callers with wire validation and per-session access checks, and ui-insights renders them. The service injects `sessions`, `sessionProjections`, and `sessionQuery`, and the `ctx.sessionInsights` key appears only once all three are available.
 
 ### The sessionUsageLedger projection
 

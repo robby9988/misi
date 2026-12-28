@@ -24,7 +24,7 @@ Bring the chats exported from the DeepSeek website (chat.deepseek.com) into DSH 
 <a id="use-this-package"></a>
 ## Use this package
 
-In the GUI, open the Plugins page, click "More" to open "Experimental plugins", and switch on "DeepSeek chat import". The installation ships the bundle switched off; the [plugin manager page](../../client/ui-plugin-manager/README.md#use-this-package) owns how More bundles are listed and enabled. Switching it off removes the button and the upload route; imported Sessions stay.
+In the GUI, open the Plugins page, click "More" to open "Experimental plugins", and switch on "DeepSeek chat import". The installation ships the bundle switched off; the plugin manager page owns how More bundles are listed and enabled. Switching it off removes the button and the upload route; imported Sessions stay.
 
 The bundle inserts one Host row, which an explicit composition can also mount:
 
@@ -101,7 +101,7 @@ A conversation file that is oversized, damaged, cannot be parsed or converted, o
 | [`src/conversation.ts`](src/conversation.ts) | Pure `selectBranch()` and `convertConversation()`: message tree to seed events |
 | [`src/importer.ts`](src/importer.ts) | `importDeepseekChatExport()`: index selection, the image pass, the conversation pass, writes, and Workspace attachment |
 | [`src/index.ts`](src/index.ts) | `DeepseekChatImportService`, its `Config`, the single import slot, the route registration, and `@Remote limits()` |
-| [`src/client/`](src/client/index.ts) | Button, dialog, browser upload over the page carrier or XHR, and locale dictionaries |
+| `src/client/` | Button, dialog, browser upload over the page carrier or XHR, and locale dictionaries |
 | [`cordis.patch.yml`](cordis.patch.yml) | The optional bundle row |
 
 ### Upload

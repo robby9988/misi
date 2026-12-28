@@ -17,7 +17,7 @@ import { readWorkspaceManifests } from './workspace-manifests.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const prefix = '@deepseek-ai/dsh-'
-const adaptive = 'packages/bundle/web-app/presets/adaptive.patch.yml'
+const adaptive = 'packages/bundle/desktop-app/presets/adaptive.patch.yml'
 
 // A model consumer describes a use of inference. It cannot promise a specific adapter or deployment.
 const modelUses = [
@@ -339,13 +339,13 @@ export async function collectContributions() {
       gate: `route.${item.owner}`, condition: 'Requires a matching active provider route and model in the current service',
     })
   }
-  const web = composeEntries(['packages/bundle/base/cordis.patch.yml', 'packages/bundle/web-app/cordis.patch.yml', adaptive]
+  const desktop = composeEntries(['packages/bundle/base/cordis.patch.yml', 'packages/bundle/desktop-app/cordis.patch.yml', adaptive]
     .map(file => loadOverlayPatches('contributions', resolve(root, file))))
-  const presets = presetDefinitions(web)
+  const presets = presetDefinitions(desktop)
   const delegation = delegationRows(presets.find(p => p.id === 'adaptive')?.plugins ?? [])
   if (!delegation.length) throw new Error(`No delegation entries in ${adaptive}`)
   const backends = new Map<string, ContributionId>()
-  for (const entry of web) {
+  for (const entry of desktop) {
     const config: unknown = entry.config
     if (entry.disabled === true || !entry.name.startsWith(prefix) || !config || typeof config !== 'object'
       || !('providerName' in config) || typeof config.providerName !== 'string') continue
@@ -354,14 +354,14 @@ export async function collectContributions() {
     if (backends.has(config.providerName)) throw new Error(`Duplicate delegation provider: ${config.providerName}`)
     backends.set(config.providerName, `${owner}:provider:subagents`)
   }
-  const delegate = define('web-app', 'composite', 'delegation', 'Adaptive delegation entries', adaptive)
+  const delegate = define('desktop-app', 'composite', 'delegation', 'Adaptive delegation entries', adaptive)
   for (const dependency of ['tools', 'subagents', 'systemPrompt']) {
     links.push({ from: delegate, relation: 'requires', to: service(dependency), phase: 'mount' })
   }
   for (const row of delegation) {
     const backend = backends.get(row.provider)
     if (!backend) throw new Error(`Unknown delegation provider: ${row.provider}`)
-    const from = define('web-app', 'exposure', `adaptive/${row.id}`, row.name, adaptive)
+    const from = define('desktop-app', 'exposure', `adaptive/${row.id}`, row.name, adaptive)
     links.push(
       { from: delegate, relation: 'contains', to: from,
         member: { role: row.name, mode: 'required', operation: row.name, result: 'delegated-run' } },

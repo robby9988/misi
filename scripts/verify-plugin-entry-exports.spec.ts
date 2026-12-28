@@ -81,9 +81,8 @@ const FIXTURE: Record<string, string> = {
   'tsconfig.host.json': JSON.stringify({
     compilerOptions,
     include: ['vendor/**/*.ts', 'packages/**/*.ts'],
-    exclude: ['packages/f/client-only/**', 'packages/f/orphan/**'],
+    exclude: ['packages/f/orphan/**'],
   }),
-  'tsconfig.client.json': JSON.stringify({ compilerOptions, include: ['packages/f/client-only/**/*.ts'] }),
   'vendor/cordis/src/index.ts': 'export abstract class Service<T = never> { declare readonly value?: T }\n',
 
   'packages/f/plugin/package.json': manifest('@f/plugin'),
@@ -179,9 +178,7 @@ const FIXTURE: Record<string, string> = {
   'packages/f/default-function/package.json': manifest('@f/default-function'),
   'packages/f/default-function/src/index.ts': 'export default function plugin(): void {}\nexport const fnHelper = 1\n',
 
-  // Only the Client face compiles this entry; no face compiles the orphan.
-  'packages/f/client-only/package.json': manifest('@f/client-only'),
-  'packages/f/client-only/src/index.ts': 'export function apply(): void {}\nexport const clientValue = 1\n',
+  // No face compiles the orphan.
   'packages/f/orphan/package.json': manifest('@f/orphan'),
   'packages/f/orphan/src/index.ts': 'export function apply(): void {}\n',
 
@@ -236,7 +233,6 @@ afterAll(() => {
 describe('function plugin entry exports', () => {
   it('reports every value beyond the Loader fields, types, and Service or Error classes', () => {
     expect(result.violations.map(value => `${value.packageName} ${value.exportName}`)).toEqual([
-      '@f/client-only clientValue',
       '@f/const-apply extra',
       '@f/default-service default',
       '@f/fake-base FakeError',
@@ -278,7 +274,7 @@ describe('function plugin entry exports', () => {
   })
 
   it('checks entries that export a value apply or default-export a class the Loader constructs', () => {
-    expect(result.checkedEntries).toEqual({ function: 10, service: 2 })
+    expect(result.checkedEntries).toEqual({ function: 9, service: 2 })
     const unchecked = new Set(['@f/library', '@f/seam', '@f/default-function', '@f/type-apply'])
     expect(result.violations.some(value => unchecked.has(value.packageName))).toBe(false)
   })
@@ -302,10 +298,10 @@ describe('function plugin entry exports', () => {
       + ' @f/plugin exports *, whose target does not resolve')
   })
 
-  it('reads the Client face and fails an entry that no face compiles', () => {
+  it('fails an entry that tsconfig.host.json does not compile', () => {
     expect(result.unloadedEntries).toEqual(['packages/f/orphan/src/index.ts'])
-    expect(scanFailures(result)).toContain('packages/f/orphan/src/index.ts is compiled by neither'
-      + ' tsconfig.host.json nor tsconfig.client.json, so its exports go unchecked')
+    expect(scanFailures(result)).toContain('packages/f/orphan/src/index.ts is not compiled by'
+      + ' tsconfig.host.json, so its exports go unchecked')
   })
 })
 

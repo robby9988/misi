@@ -174,9 +174,6 @@
     - id: ui-connector-account
       name: '@deepseek-ai/dsh-connector-accounts'
 
-    - id: message-quotes
-      name: '@deepseek-ai/dsh-message-quotes'
-
     - id: deliverable-file-references
       name: '@deepseek-ai/dsh-deliverable-file-references'
 

@@ -40,7 +40,7 @@ Use the locale row id. The settings controller exposes the optional preference f
 <a id="model-experience"></a>
 ## Model Experience
 
-None. This service adds no model input.
+None, as this service only stores and exposes the interface language preference.
 
 #### KV Cache effect
 
@@ -50,7 +50,7 @@ None.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-The shell selects the language when the preference is absent.
+- The shell selects the language when the preference is absent.
 
 <a id="dev-note"></a>
 ### Dev Note

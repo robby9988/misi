@@ -36,11 +36,6 @@ describe('CI workflow', () => {
       matrix: { include: [{ node: '24.22.3' }, { node: 26 }] },
     })
     expect(workflowJob(ci, 'all-checks-passed').needs).toContain('node-compat')
-    // The web snapshot shards are the only other matrix: one job, one runner per shard.
-    const webSnapshot = workflowJob(ci, 'node-24-web-snapshot')
-    expect(webSnapshot.strategy).toEqual({ 'fail-fast': false, matrix: { shard: [1, 2] } })
-    const webSnapshotShards = isRecord(webSnapshot.strategy) && isRecord(webSnapshot.strategy.matrix)
-      && Array.isArray(webSnapshot.strategy.matrix.shard) ? webSnapshot.strategy.matrix.shard.length : 0
     // Coverage runs two instrumented file shards as one matrix; its report job
     // starts only after both finish.
     const coverage = workflowJob(ci, 'node-24-coverage')
@@ -64,7 +59,7 @@ describe('CI workflow', () => {
       && Array.isArray(bench.strategy.matrix.include) ? bench.strategy.matrix.include.length : 0
     expect(workflowJob(ci, 'node-24-bench-report').needs).toBe('node-24-bench')
     const ordinaryJobs = Object.entries(ci.jobs)
-      .filter(([name]) => !['node-compat', 'all-checks-passed', 'node-24-web-snapshot', 'node-24-coverage', 'node-24-coverage-report', 'node-24-bench', 'node-24-bench-report'].includes(name))
+      .filter(([name]) => !['node-compat', 'all-checks-passed', 'node-24-coverage', 'node-24-coverage-report', 'node-24-bench', 'node-24-bench-report'].includes(name))
     for (const [name, job] of ordinaryJobs) {
       if (!isRecord(job)) throw new TypeError(`${name} must define a job`)
       expect(job).not.toHaveProperty('strategy')
@@ -85,7 +80,7 @@ describe('CI workflow', () => {
     // static count overstates the peak by one. Coverage counts its two
     // shards and the benchmarks their two phases; the coverage and benchmark
     // report jobs start after them and are not counted.
-    const linuxActive = ordinaryJobs.length + webSnapshotShards + coverageLanes + benchPhases
+    const linuxActive = ordinaryJobs.length + coverageLanes + benchPhases
     expect(linuxActive + compatibilityLimit + windowsActive).toBeLessThanOrEqual(16)
 
   })
@@ -133,7 +128,6 @@ describe('CI workflow', () => {
       'node-24-consumers',
       'node-24-coverage-report',
       'node-24-lint',
-      'node-24-web-snapshot',
       'node-compat',
       'windows-build',
       'windows-native-tests',
@@ -178,7 +172,6 @@ describe('CI workflow', () => {
     for (const [file, name, command] of [
       ['ci.yml', 'node-24-build', 'pnpm run check:ci:build'],
       ['ci.yml', 'node-24-consumers', 'pnpm run check:ci:consumers-prebuilt'],
-      ['ci.yml', 'node-24-web-snapshot', 'pnpm run check:ci:web-snapshot-prebuilt'],
       ['ci-windows.yml', 'windows-build', 'pnpm run check:ci:windows-blocking'],
     ] as const) {
       const job = workflowJob(loadWorkflow('.github/workflows/' + file), name)
@@ -196,32 +189,8 @@ describe('CI workflow', () => {
     const guard = 'node --import tsx/esm scripts/with-typert-artifacts.ts -- '
     expect(hostSteps[0]).toBe('node --import tsx/esm scripts/compile-referenced-projects.ts host-libraries')
     expect(hostSteps).toContain(guard + 'node --max-old-space-size=8192 ./node_modules/typescript/bin/tsc -p tsconfig.host.json')
-    expect(hostSteps.at(-1)).toBe(guard + 'node ./node_modules/pnpm/bin/pnpm.cjs --filter @deepseek-ai/dsh-desktop run bundle')
-    expect(scripts.scripts['build:lib:client']).toContain('tsc -b tsconfig.client.json')
+    expect(scripts.scripts['build:lib:client']).toBeUndefined()
     expect(scripts.scripts.typecheck).toBe('node --import tsx scripts/build.ts --scope typecheck')
-  })
-
-  it('node-24-web-snapshot installs browsers over HTTPS archives while the build output downloads', () => {
-    const jobName = 'node-24-web-snapshot'
-    const job = workflowJob(loadWorkflow('.github/workflows/ci.yml'), jobName)
-    if (!Array.isArray(job.steps)) throw new TypeError(`${jobName} must define steps`)
-    const names = job.steps.map(step => isRecord(step) ? step.name : undefined)
-    const order = ['Install dependencies and prepare bubblewrap', 'Use HTTPS for Ubuntu archives',
-      'Start Playwright browser install', 'Download build output', 'Unpack build output',
-      'Wait for Playwright browsers', 'Run web browser snapshot shard'].map(name => names.indexOf(name))
-    expect(order).not.toContain(-1)
-    expect([...order].sort((a, b) => a - b)).toEqual(order)
-    expect(isRecord(job.env) && 'DSH_CI_PLAYWRIGHT_INSTALL' in job.env).toBe(false)
-    const start: unknown = job.steps.find(step => isRecord(step) && step.name === 'Start Playwright browser install')
-    if (!isRecord(start) || !isRecord(start.env)) throw new TypeError('the Playwright install step must define env')
-    expect(String(start.env.PLAYWRIGHT_INSTALL_MODE)).toContain("&& 'browsers' || 'with-deps'")
-    expect(String(start.run)).toContain('exec playwright install "${deps[@]}" chromium webkit')
-  })
-
-  it('writes the web snapshot shard shares once for every shard', () => {
-    const job = workflowJob(loadWorkflow('.github/workflows/ci.yml'), 'node-24-web-snapshot')
-    expect(job.name).toBe('node 24 / web snapshots ${{ matrix.shard }}/2')
-    expect(job.env).toMatchObject({ DSH_WEB_SNAPSHOT_SHARD: '${{ matrix.shard }}/2', DSH_WEB_SNAPSHOT_SHARD_SHARES: '0.54,0.46' })
   })
 
   it('builds the Linux Office runtime beside the consumer gates and fails on its status', () => {
@@ -388,7 +357,7 @@ describe('CI workflow', () => {
     }
   })
 
-  it.each(['node-24', 'node-24-coverage', 'node-24-coverage-report', 'node-24-build', 'node-24-consumers', 'node-24-web-snapshot'])(
+  it.each(['node-24', 'node-24-coverage', 'node-24-coverage-report', 'node-24-build', 'node-24-consumers'])(
     '%s keeps tool and fixture temporary files under runner cleanup',
     (jobName) => {
       const job = workflowJob(loadWorkflow('.github/workflows/ci.yml'), jobName)
@@ -397,17 +366,9 @@ describe('CI workflow', () => {
         name: 'Use runner-owned temporary storage',
         run: [
           'echo "TMPDIR=${{ runner.temp }}" >> "$GITHUB_ENV"',
-          ...(jobName === 'node-24-web-snapshot'
-            ? ['echo "PLAYWRIGHT_BROWSERS_PATH=${RUNNER_TEMP%/*}/ms-playwright" >> "$GITHUB_ENV"']
-            : []),
           '',
         ].join('\n'),
       })
-      if (jobName === 'node-24-web-snapshot') {
-        const browserCache: unknown = job.steps.find(step => isRecord(step) && isRecord(step.with)
-          && step.with.path === '${{ env.PLAYWRIGHT_BROWSERS_PATH }}')
-        expect(browserCache).toMatchObject({ uses: 'actions/cache/restore@v6.1.0' })
-      }
       const store: unknown = job.steps.find(step => isRecord(step) && step.name === 'Configure pnpm store path')
       expect(store).toMatchObject({
         run: [
@@ -614,18 +575,6 @@ describe('CI workflow', () => {
     expect(aggregate.needs).toContain('node-24-bench')
     expect(node24Bench.name).toBe('node 24 / benchmarks ${{ matrix.shard }}/2')
     expect(node24Bench.env).toEqual({ DSH_BENCH_PHASE: '${{ matrix.phase }}' })
-    // Browser cases are serial files of phase `last`, so the CPU phase runner
-    // skips the install; the browser phase rewrites APT to HTTPS first.
-    expect(node24Bench.steps).toContainEqual({
-      name: 'Use HTTPS for Ubuntu archives',
-      if: "matrix.phase == 'last'",
-      run: 'bash scripts/prepare-ci-apt-https.sh',
-    })
-    expect(node24Bench.steps).toContainEqual({
-      name: 'Install benchmark browser and hosted dependencies',
-      if: "matrix.phase == 'last'",
-      run: 'pnpm --filter @deepseek-ai/dsh-benchmarks exec playwright install --with-deps chromium',
-    })
     expect(JSON.stringify(node24Bench.steps)).not.toContain('DSH_CI_FAILOVER_LINUX')
     expect(node24Bench.steps).toContainEqual({
       name: 'Run performance benchmarks',
@@ -993,7 +942,6 @@ describe('CI workflow', () => {
       [prWorkflow, 'node-24-coverage-report'],
       [prWorkflow, 'node-24-build'],
       [prWorkflow, 'node-24-consumers'],
-      [prWorkflow, 'node-24-web-snapshot'],
       [masterWorkflow, 'serial-linux-selfhosted'],
     ] as const
     for (const [workflow, jobKey] of redirectLanes) {

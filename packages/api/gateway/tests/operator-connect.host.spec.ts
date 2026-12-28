@@ -15,7 +15,6 @@ import * as Token from '@deepseek-ai/dsh-host-authentication-token'
 import { BrowserAuth } from '@deepseek-ai/dsh-host-authentication-token/src/browser-auth.ts'
 import LocalCredentials from '@deepseek-ai/dsh-credentials-local'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
-import * as FrontendStatic from '@deepseek-ai/dsh-host-frontend-static'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
@@ -435,15 +434,12 @@ describe('operator connect through Loader composition', () => {
 async function boot(): Promise<Host> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-operator-connect-'))
   roots.push(root)
-  const distIndex = join(root, 'index.html')
-  await writeFile(distIndex, '<head></head><body>operator fixture</body>')
   const configPath = join(root, 'cordis.yml')
   const rows = [
     { name: '@deepseek-ai/dsh-credentials-local', config: { path: join(root, '.credentials.yaml'), watch: false } },
     { name: '@deepseek-ai/dsh-host-webserver', config: { host: '127.0.0.1', port: 0 } },
-    { name: '@deepseek-ai/dsh-client-connection' },
+    { name: '@deepseek-ai/dsh-host-connection' },
     { name: '@deepseek-ai/dsh-host-authentication-token' },
-    { name: '@deepseek-ai/dsh-host-frontend-static', config: { distIndex } },
     { name: '@deepseek-ai/dsh-typert-registry' },
     { name: '@deepseek-ai/dsh-api-remote-access' },
     { name: '@deepseek-ai/dsh-api-gateway' },
@@ -458,9 +454,8 @@ async function boot(): Promise<Host> {
       include: Include,
       '@deepseek-ai/dsh-credentials-local': LocalCredentials,
       '@deepseek-ai/dsh-host-webserver': WebServer,
-      '@deepseek-ai/dsh-client-connection': Connection,
+      '@deepseek-ai/dsh-host-connection': Connection,
       '@deepseek-ai/dsh-host-authentication-token': Token,
-      '@deepseek-ai/dsh-host-frontend-static': FrontendStatic,
       '@deepseek-ai/dsh-typert-registry': TypertRegistry,
       '@deepseek-ai/dsh-api-remote-access': RemoteAccess,
       '@deepseek-ai/dsh-api-gateway': TypertGateway,

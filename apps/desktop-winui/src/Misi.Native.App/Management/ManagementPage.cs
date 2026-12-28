@@ -132,7 +132,7 @@ internal sealed partial class ManagementPage : PreferenceSurface
             if (_load == Shares)
                 await OfferBundle("@deepseek-ai/dsh-experimental-liveshare", "分享管理", "开启后可创建和管理任务链接。分享前会再次请求确认。", "\uE72D");
             else if (_load == Connectors)
-                await OfferBundle("@deepseek-ai/dsh-client-ui-connectors", "连接器", "启用本机 MCP 配置管理，可添加、启停和移除服务。", "\uE71B");
+                await OfferBundle("@deepseek-ai/dsh-connectors", "连接器", "启用本机 MCP 配置管理，可添加、启停和移除服务。", "\uE71B");
             else Notice("当前服务未开放此功能", true);
         }
     }

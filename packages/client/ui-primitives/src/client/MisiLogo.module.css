@@ -1,9 +1,0 @@
-@media (forced-colors: active) {
-  .logo path {
-    stroke: CanvasText;
-  }
-
-  .logo circle {
-    fill: CanvasText;
-  }
-}

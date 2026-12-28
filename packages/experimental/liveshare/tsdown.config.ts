@@ -1,10 +1,15 @@
-import { clientBundle } from '../../client/tsdown.client.ts'
+import { defineConfig } from 'tsdown'
 
-export default clientBundle(
-  import.meta.dirname,
-  [
+export default defineConfig({
+  entry: [
     'lib/types/index.js',
     'lib/types/owner-gateway/cli.js',
   ],
-  { hostPhase: true },
-)
+  outDir: 'lib',
+  format: ['esm'],
+  platform: 'node',
+  target: 'es2024',
+  fixedExtension: false,
+  dts: false,
+  clean: false,
+})

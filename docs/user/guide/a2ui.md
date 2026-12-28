@@ -30,4 +30,4 @@ An `event` action dispatches into the owning Session together with the user's un
 
 - [A2UI subsystem reference](../../subsystems/a2ui.md) — events, projection, component catalog, and tool contracts.
 - [Model-facing tools README](../../../packages/interaction/tool-a2ui/README.md) — `render_ui` and `update_ui` configuration and waits.
-- [A2UI browser client README](../../../packages/client/ui-a2ui/README.md) — renderers, simple mode, and the shared surface store.
+- A2UI browser client README — renderers, simple mode, and the shared surface store.

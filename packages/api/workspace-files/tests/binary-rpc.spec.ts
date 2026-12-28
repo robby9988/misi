@@ -7,12 +7,57 @@ import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
 import { ConnectionAuthentication, HostConnectionService } from '@deepseek-ai/dsh-host-connection'
-import { createWebConnectionRpc } from '@deepseek-ai/dsh-client-connection/src/client/rpc.ts'
 import WorkspaceFiles, { type WorkspaceByteReadOptions } from '../src/index.ts'
 import { openWorkspace, type Harness } from './harness.ts'
 
+interface BinaryRpcClient {
+  call(channel: string, method: string, payload: unknown, signal?: AbortSignal): Promise<unknown>
+}
+
+function createFetchRpc(send: (path: string, init: RequestInit) => Promise<Response>): BinaryRpcClient {
+  let seq = 0
+  return {
+    async call(channel, method, payload, signal) {
+      const response = await send(`${channel}/${method}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ type: 'client-request', rpcId: `rpc-${String(++seq)}`, method, payload }),
+        ...(signal === undefined ? {} : { signal }),
+      })
+      if (signal?.aborted) {
+        const reason: unknown = signal.reason
+        throw reason instanceof Error ? reason : new Error(String(reason))
+      }
+      const contentType = response.headers.get('content-type') ?? ''
+      if (!contentType.includes('multipart/form-data')) {
+        const body = await response.json() as { result: unknown }
+        return body.result
+      }
+      const form = await response.formData()
+      const rawMetadata = form.get('metadata')
+      if (typeof rawMetadata !== 'string') throw new Error('missing metadata part')
+      const metadata = JSON.parse(rawMetadata) as {
+        result: { ok: true; value: Record<string, unknown> }
+        attachments: Array<{ path: string[]; part: string }>
+      }
+      for (const attachment of metadata.attachments) {
+        const blob = form.get(attachment.part)
+        if (!(blob instanceof Blob)) throw new Error(`missing attachment ${attachment.part}`)
+        const bytes = new Uint8Array(await blob.arrayBuffer())
+        let cursor: Record<string, unknown> = metadata.result.value
+        for (const key of attachment.path.slice(0, -1)) {
+          cursor = cursor[key] as Record<string, unknown>
+        }
+        const leaf = attachment.path.at(-1)
+        if (leaf !== undefined) cursor[leaf] = bytes
+      }
+      return metadata.result
+    },
+  }
+}
+
 let harness: Harness
-let rpc: ReturnType<typeof createWebConnectionRpc>
+let rpc: BinaryRpcClient
 
 beforeEach(async () => {
   harness = await openWorkspace('dsh-workspace-binary-rpc-')
@@ -32,7 +77,7 @@ beforeEach(async () => {
   ctx.sessions.create(harness.scope.sessionId, { meta: { cwd: harness.workspace, origin: 'subagent' } })
   const connection = ctx.get('connection') as HostConnectionService
   const handler = connection.createSharedFetchHandler('/api')
-  rpc = createWebConnectionRpc(async (path, init) => handler.fetch(new Request(new URL(path, 'http://host'), init), connection.browserPeer))
+  rpc = createFetchRpc(async (path, init) => handler.fetch(new Request(new URL(path, 'http://host'), init), connection.browserPeer))
 })
 
 afterEach(async () => {

@@ -43,7 +43,6 @@ kind: "package-group"
 | [`native-command/`](native-command/README.zh.md) | 直接运行宿主原生命令，绝不拼 shell 字符串 |
 | [`ripgrep/`](ripgrep/README.zh.md) | 解析打包的 ripgrep 二进制，通过调用方的子进程服务启动它，并流式读取输出记录 |
 | [`workspace-path/`](workspace-path/README.zh.md) | 提供浏览器安全的 Workspace 路径与显示辅助函数 |
-| [`file-drag/`](file-drag/README.zh.md) | 为 Web 与 Desktop 共享安全导出文件名、MIME 后缀补全与原生文件拖放传输请求 |
 | [`text-search/`](text-search/README.zh.md) | 过滤内存搜索列表并排序：名称按模糊匹配，较长文本按子串匹配，覆盖值所带的每种语言 |
 | [`code-language/`](code-language/README.zh.md) | 把文件名后缀映射为 Code 预览、diff 审阅与 read 卡片所渲染的语法高亮语言 |
 | [`a2ui-protocol/`](a2ui-protocol/README.zh.md) | 编译并校验声明式界面、解析其表达式，并针对其数据模型归约 JSON Pointer 补丁 |

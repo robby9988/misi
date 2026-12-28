@@ -40,7 +40,7 @@ description: "向 Host 设置提供配色与字体偏好。"
 <a id="model-experience"></a>
 ## 模型体验
 
-无。该服务不添加模型输入。
+无，因为该服务仅存储并提供配色与字体偏好，不添加模型输入。
 
 #### KV Cache 影响
 
@@ -50,7 +50,7 @@ description: "向 Host 设置提供配色与字体偏好。"
 
 <a id="known-limitations-and-deferred-work"></a>
 
-各客户端自行将配色应用到控件。
+- 各客户端自行将配色应用到控件。
 
 <a id="dev-note"></a>
 ### 开发备注

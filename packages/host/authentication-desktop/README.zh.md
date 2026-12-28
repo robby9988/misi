@@ -52,8 +52,8 @@ Desktop 父进程生成并私下交付凭据。Host 应用的 IPC 接收器校�
 <a id="further-exploration"></a>
 ## 进一步探索
 
-- [Desktop 应用](../../../apps/desktop/README.zh.md)——父进程与 Host 启动。
-- [Connection](../../client/connection/README.zh.md)——ConnectionAuthentication 注册与 Peer 生命周期。
+- [Desktop 应用](../../../apps/desktop-winui/README.zh.md)——父进程与 Host 启动。
+- [Connection](../../host/connection/README.zh.md)——ConnectionAuthentication 注册与 Peer 生命周期。
 - [Token 认证](../authentication-token/README.zh.md)——浏览器启动 Token 认证。
 
 <a id="model-experience"></a>

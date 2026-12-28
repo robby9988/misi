@@ -26,7 +26,8 @@ kind: "package-group"
 
 | 包 | 提供的能力 |
 |---|---|
-| [`mcp-account/`](mcp-account/README.zh.md) | 通过连接器账号注册表，在插件页显示每个 MCP 连接器的 OAuth 服务器账号 |
+| [`connector-accounts/`](connector-accounts/README.zh.md) | 不含凭据的连接器账户视图与操作路由注册表 |
+| [`mcp-account/`](mcp-account/README.zh.md) | 通过连接器账号注册表提供每个 MCP 连接器的 OAuth 服务器账号 |
 | [`mcp-client/`](mcp-client/README.zh.md) | 连接一台 MCP 服务器，暴露其工具与指令，并提供其资源操作 |
 | [`mcp-manager/`](mcp-manager/README.zh.md) | 管理设置驱动的 mcp-client 实例编队：运行时增改启停删、状态、重启、探测；组合也可以把服务器声明为独立的一行 |
 | [`mcp-pwsh/`](mcp-pwsh/README.zh.md) | 可选的 Windows PowerShell 目录，提供按作用域发现以及经审批的嵌套工具／资源调用 |

@@ -30,5 +30,5 @@ Misi 记录用量与 Session 遥测，便于查看上下文压力、轮次与步
 ## 延伸阅读
 
 - [会话查询子系统参考](../../subsystems/session-query.zh.md) — 各视图背后的持久会话读取 API。
-- [会话洞察客户端 README](../../../packages/client/ui-insights/README.zh.md) — 注册、访问门控与数据来源。
+- 会话洞察客户端 README — 注册、访问门控与数据来源。
 - [会话用量台账参考](../../subsystems/session-query.zh.md) — `sessionUsageLedger` 投影、派生 SQLite 索引与三层定价来源。

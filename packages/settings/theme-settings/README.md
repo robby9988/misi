@@ -40,7 +40,7 @@ Use the ui-theme row id. The settings controller exposes the current preference,
 <a id="model-experience"></a>
 ## Model Experience
 
-None. This service adds no model input.
+None, as this service only stores and exposes palette and typography preferences.
 
 #### KV Cache effect
 
@@ -50,7 +50,7 @@ None.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-Each shell applies the palette to its own controls.
+- Each shell applies the palette to its own controls.
 
 <a id="dev-note"></a>
 ### Dev Note

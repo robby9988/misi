@@ -66,7 +66,7 @@ const profile = resolveMemoryProfile(readHostMemoryInput())
 <a id="further-exploration"></a>
 ## 进一步探索
 
-- [Desktop](../../../apps/desktop/README.zh.md) 介绍渲染进程与 Host 的启动方式。
+- [Desktop](../../../apps/desktop-winui/README.zh.md) 介绍渲染进程与 Host 的启动方式。
 - [Node PTC 运行时](../../ptc-runtime/ptc-runtime-node/README.zh.md) 介绍工作进程的执行方式。
 
 -----

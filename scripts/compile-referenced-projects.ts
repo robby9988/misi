@@ -13,7 +13,7 @@ import { pnpmCommand } from './release/process.ts'
 type CompilationMode = 'checked' | 'benchmark-emit'
 
 /** Identifier of one package-library build step. */
-export type LibraryStepId = 'host-src' | 'host-bundle' | 'host-typert' | 'desktop-bundle' | 'client-src' | 'client-bundle'
+export type LibraryStepId = 'host-src' | 'host-bundle' | 'host-typert'
 
 /** One package-library build step as a shell-free child-process invocation. */
 export interface LibraryStep {
@@ -53,7 +53,7 @@ export function runPnpmCommand(root: string, args: readonly string[]): void {
  */
 export function referencedProjectsCompilerArgs(
   root: string,
-  face: 'host' | 'client',
+  face: 'host' = 'host',
   mode: CompilationMode = 'checked',
 ): string[] {
   const configPath = resolve(root, `tsconfig.${face}.json`)
@@ -93,7 +93,7 @@ export function referencedProjectsCompilerArgs(
  * @param face - Compiler face whose aggregate program is checked.
  * @returns Arguments for `process.execPath`, run from the repository root.
  */
-export function aggregateCheckArgs(face: 'host' | 'client'): string[] {
+export function aggregateCheckArgs(face: 'host' = 'host'): string[] {
   return ['--max-old-space-size=8192', fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '-p', `tsconfig.${face}.json`]
 }
 
@@ -104,25 +104,25 @@ export function aggregateCheckArgs(face: 'host' | 'client'): string[] {
  * @param face - Compiler face whose aggregate program is checked.
  * @returns Arguments for `process.execPath`, run from the repository root.
  */
-export function aggregateBuildArgs(face: 'host' | 'client'): string[] {
+export function aggregateBuildArgs(face: 'host' = 'host'): string[] {
   return ['--max-old-space-size=8192', fileURLToPath(import.meta.resolve('typescript/bin/tsc')), '-b', `tsconfig.${face}.json`]
 }
 
-function hostHeapArgs(face: 'host' | 'client'): string[] {
-  return face === 'host' ? ['--max-old-space-size=8192'] : []
+function hostHeapArgs(_face: 'host'): string[] {
+  return ['--max-old-space-size=8192']
 }
 
 /**
  * Compile one aggregate's project references with the serial TypeScript builder.
  * Require a completed Typert generation before starting and verify that it remains unchanged afterward.
  * @param root - Repository root containing the aggregate tsconfig.
- * @param face - Independent compiler face whose package projects are emitted.
+ * @param face - Compiler face whose package projects are emitted.
  * @param mode - Check package types by default; benchmark emission defers diagnostics to required full builds.
  * @throws If the aggregate emits files, its configuration is invalid, or package compilation fails.
  */
 export function compileReferencedProjects(
   root: string,
-  face: 'host' | 'client',
+  face: 'host' = 'host',
   mode: CompilationMode = 'checked',
 ): void {
   runStep(root, compilerStep(root, face, mode, []))
@@ -147,12 +147,12 @@ export function withTypertArtifactsCommand(command: string, args: readonly strin
 
 function compilerStep(
   root: string,
-  face: 'host' | 'client',
+  face: 'host',
   mode: CompilationMode,
   needs: readonly LibraryStepId[],
 ): LibraryStep {
   return {
-    id: face === 'host' ? 'host-src' : 'client-src',
+    id: 'host-src',
     label: `${face} compiler`,
     displayCommand: `tsc -b${mode === 'benchmark-emit' ? ' --noCheck' : ''} <tsconfig.${face}.json references>`,
     ...withTypertArtifactsCommand(process.execPath, referencedProjectsCompilerArgs(root, face, mode)),
@@ -191,34 +191,25 @@ function pnpmStep(id: LibraryStepId, label: string, args: readonly string[], nee
  * @returns Steps with explicit compiler and bundle dependencies.
  * @throws If an aggregate configuration is invalid.
  */
-export function libraryBuildSteps(root: string, faces: 'host' | 'all', mode: CompilationMode = 'checked'): LibraryStep[] {
-  const host: LibraryStep[] = [
+export function libraryBuildSteps(root: string, _faces: 'host' | 'all' = 'host', mode: CompilationMode = 'checked'): LibraryStep[] {
+  return [
     typertStep(),
     compilerStep(root, 'host', mode, ['host-typert']),
-    pnpmStep('host-bundle', 'Host bundle', ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'host'], ['host-src']),
-  ]
-  if (faces === 'host') return host
-  return [
-    ...host,
-    pnpmStep('desktop-bundle', 'Desktop bundle', ['--filter', '@deepseek-ai/dsh-desktop', 'run', 'bundle'], ['host-bundle']),
-    compilerStep(root, 'client', mode, ['desktop-bundle']),
-    pnpmStep('client-bundle', 'Client bundle', ['exec', 'tsdown', '--config-loader', 'native', '--env.DSH_BUILD_FACE', 'client'], ['client-src']),
+    pnpmStep('host-bundle', 'Host bundle', ['exec', 'tsdown', '--config-loader', 'native'], ['host-src']),
   ]
 }
 
 /**
  * List bundle-free metadata generation and package compilation steps.
- * Source-only Typert generation supplies declarations before Host compilation; Client
- * compilation follows the Host declarations. No step writes runtime bundles.
+ * Source-only Typert generation supplies declarations before Host compilation.
+ * No step writes runtime bundles.
  * @param root - Repository root containing the compiler configurations.
- * @param faces - `host` lists the Typert pass and Host compilation; `all` adds Client compilation.
+ * @param _faces - Retained for caller compatibility; only Host steps exist.
  * @returns The steps in report order.
  * @throws If an aggregate configuration is invalid.
  */
-export function contractSteps(root: string, faces: 'host' | 'all'): LibraryStep[] {
-  const host = [typertStep(), compilerStep(root, 'host', 'checked', ['host-typert'])]
-  if (faces === 'host') return host
-  return [...host, compilerStep(root, 'client', 'checked', ['host-src'])]
+export function contractSteps(root: string, _faces: 'host' | 'all' = 'host'): LibraryStep[] {
+  return [typertStep(), compilerStep(root, 'host', 'checked', ['host-typert'])]
 }
 
 function runStep(root: string, step: LibraryStep): void {
@@ -264,15 +255,14 @@ export async function buildHostContracts(root: string): Promise<void> {
 }
 
 if (import.meta.main) {
-  const usage = 'compile-referenced-projects: expected exactly one mode: host, client, host-contracts, or host-libraries'
+  const usage = 'compile-referenced-projects: expected exactly one mode: host, host-contracts, or host-libraries'
   const { positionals } = parseArgs({ allowPositionals: true })
   const [mode] = positionals
   if (positionals.length !== 1) throw new Error(usage)
   const root = resolve(import.meta.dirname, '..')
   switch (mode) {
     case 'host':
-    case 'client':
-      compileReferencedProjects(root, mode)
+      compileReferencedProjects(root, 'host')
       break
     case 'host-contracts':
       await buildHostContracts(root)

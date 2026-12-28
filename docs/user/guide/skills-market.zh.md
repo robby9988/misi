@@ -36,5 +36,5 @@
 ## 延伸阅读
 
 - [技能子系统参考](../../subsystems/skills.zh.md) — 技能注册表、提供方、frontmatter 与 Skill Pack 布局。
-- [技能市场客户端 README](../../../packages/client/ui-skill-market/README.zh.md) — 技能标签、审查标签与状态存储。
+- 技能市场客户端 README — 技能标签、审查标签与状态存储。
 - [技能审计 README](../../../packages/skill/skill-audit/README.zh.md) — 静态检查、文件树哈希与 `skills-lock.json` 编解码。

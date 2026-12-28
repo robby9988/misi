@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { globSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { matchingArchitecture } from '../apps/desktop/scripts/native-package-builds.mjs'
+import { matchingArchitecture } from '../apps/desktop-winui/packaging/scripts/native-package-builds.mjs'
 
 /** Each accelerator has one Cargo cdylib and a fixed set of required Node-API functions. */
 export const rustAddons = [

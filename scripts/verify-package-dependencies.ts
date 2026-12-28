@@ -11,7 +11,6 @@ import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import ts from 'typescript'
 import { WorkspaceTypertGenerator } from '../packages/typert/generator/src/workspace.ts'
-import { PACKAGE_ASSET_EXPORT } from '../packages/client/modules/src/assets.ts'
 import { writeModuleGraph } from './gen-module-graph.ts'
 import {
   hasClientDeclaration,
@@ -392,7 +391,7 @@ function hostSourceEntries(root: string, pkg: WorkspacePackageManifest): string[
   const exports = pkg.manifest.exports
   if (exports === null || typeof exports !== 'object') return [...entries]
   for (const [subpath, declaration] of Object.entries(exports as Record<string, unknown>)) {
-    if (subpath === '.' || subpath === './package.json' || subpath === PACKAGE_ASSET_EXPORT
+    if (subpath === '.' || subpath === './package.json'
       || /^\.\/(?:client|src)(?:\/|$)/.test(subpath)) continue
     const types = declaration !== null && typeof declaration === 'object' && 'types' in declaration
       ? declaration.types
@@ -420,8 +419,8 @@ function hostSourceEntries(root: string, pkg: WorkspacePackageManifest): string[
   return [...entries].sort()
 }
 
-/** tsdown build faces the repository build runs; each package config contributes its configs under both. */
-const BUILD_FACES = ['host', 'client'] as const
+/** tsdown build faces the repository build runs. */
+const BUILD_FACES = ['host'] as const
 
 /** One tsdown configuration as far as Host entry discovery reads it. */
 interface BuildEntryConfig {

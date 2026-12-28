@@ -366,7 +366,7 @@ type SessionQueryErrorCode =
 
 ## Session Insights
 
-[session-insights 包](../../packages/session-query/session-insights)提供 `ctx.sessionInsights`，用于部署级用量与成本概览、UTC 日会话列表、单会话上下文检查、agent 集群谱系与有效定价目录；[insights-controller](../../packages/api/insights-controller)把这些读取暴露给浏览器调用方，并执行线上输入校验与逐会话访问检查，[ui-insights](../../packages/client/ui-insights)负责渲染。该服务注入 `sessions`、`sessionProjections` 与 `sessionQuery`，只有三者都可用时 `ctx.sessionInsights` 键才会出现。
+[session-insights 包](../../packages/session-query/session-insights)提供 `ctx.sessionInsights`，用于部署级用量与成本概览、UTC 日会话列表、单会话上下文检查、agent 集群谱系与有效定价目录；[insights-controller](../../packages/api/insights-controller)把这些读取暴露给浏览器调用方，并执行线上输入校验与逐会话访问检查，ui-insights负责渲染。该服务注入 `sessions`、`sessionProjections` 与 `sessionQuery`，只有三者都可用时 `ctx.sessionInsights` 键才会出现。
 
 ### sessionUsageLedger 投影
 

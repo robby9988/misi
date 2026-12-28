@@ -29,14 +29,14 @@ Status: proposed
 
 ### 四种预设如何合并
 
-[Web 组合包](../../../../packages/bundle/web-app/package.json)声明四种预设，[Web 补丁](../../../../packages/bundle/web-app/cordis.patch.yml)将默认值设为 `standard`。[桌面应用](../../../../apps/desktop/README.zh.md)复用 Web 应用。这里合并的是会话预设。启动 profile 继续决定应用入口和宿主服务，权限选择、计划模式和团队协作各自拥有独立状态。
+[Web 组合包](../../../../packages/bundle/desktop-app/package.json)声明四种预设，[Web 补丁](../../../../packages/bundle/desktop-app/cordis.patch.yml)将默认值设为 `standard`。[桌面应用](../../../../apps/desktop-winui/README.zh.md)复用 Web 应用。这里合并的是会话预设。启动 profile 继续决定应用入口和宿主服务，权限选择、计划模式和团队协作各自拥有独立状态。
 
 | 预设与依据 | 现有实现 | 统一会话中的职责 |
 | --- | --- | --- |
-| [极简 `minimal`](../../../../packages/bundle/web-app/presets/minimal.patch.yml) | 完整短提示词、按平台选择的持久终端、`read_image` 和基础上下文压缩（context compaction） | 控制首步开销。保留项目指令、权限信息和能力发现入口，避免 `complete: true` 覆盖必要指引 |
-| [标准 `standard`](../../../../packages/bundle/web-app/presets/standard.patch.yml) | 文件、搜索、记忆、工作流、委派和交互工具 | 提供按需加载的原子能力及结果处理 |
-| [程序化调用 `ptc`](../../../../packages/bundle/web-app/presets/ptc.patch.yml) | 选择 PTC 根注册表，模型通过 `run_code` 调用绑定 | 将程序执行作为原生工具旁的具名入口，显式绑定本任务需要的子集 |
-| [创造 `cordis`](../../../../packages/bundle/web-app/presets/cordis.patch.yml) | 面向定制 harness 的提示词、运行时检查和插件开发知识 | 通过按需加载的 skill（技能）和受控的任务插件接口提供扩展能力 |
+| [极简 `minimal`](../../../../packages/bundle/desktop-app/presets/minimal.patch.yml) | 完整短提示词、按平台选择的持久终端、`read_image` 和基础上下文压缩（context compaction） | 控制首步开销。保留项目指令、权限信息和能力发现入口，避免 `complete: true` 覆盖必要指引 |
+| [标准 `standard`](../../../../packages/bundle/desktop-app/presets/standard.patch.yml) | 文件、搜索、记忆、工作流、委派和交互工具 | 提供按需加载的原子能力及结果处理 |
+| [程序化调用 `ptc`](../../../../packages/bundle/desktop-app/presets/ptc.patch.yml) | 选择 PTC 根注册表，模型通过 `run_code` 调用绑定 | 将程序执行作为原生工具旁的具名入口，显式绑定本任务需要的子集 |
+| [创造 `cordis`](../../../../packages/bundle/desktop-app/presets/cordis.patch.yml) | 面向定制 harness 的提示词、运行时检查和插件开发知识 | 通过按需加载的 skill（技能）和受控的任务插件接口提供扩展能力 |
 
 ### 已有能力及缺口
 
@@ -50,7 +50,7 @@ Status: proposed
 
 [组合测试](../../../../packages/extensions/cordis-host-runner/tests/composition.spec.ts)验证了依赖迟到、撤回和恢复对工具的影响。[版本测试](../../../../packages/extensions/cordis-host-runner/tests/versioning.spec.ts)验证了一个关键反例。`startFresh` 先撤销旧运行，新版本启动失败后 `currentPackageId` 仍指向旧包，`activeRun` 已为空。显式重跑旧包才恢复服务。两组测试在本工作区通过。
 
-[Web 预设测试](../../../../apps/cli/tests/web-agent-presets.e2e.ts)在 Windows 上暴露了两类基线差异。终端实际为 `pwsh`，部分断言固定期待 `bash`。创造预设的断言还期待 `edit`，实际工具列表提供 `apply_patch`。[Pathfinder](../../../../packages/skill/skill-pack-pathfinder/src/index.ts) 默认仅允许手动调用，[模型目录](../../../../packages/skill/tool-skill/src/input/catalog.ts)按 `isModelInvocable` 过滤。迁移比较需要分别采集平台工具、已注册的 skill 和模型实际可见的目录。
+Web 预设测试在 Windows 上暴露了两类基线差异。终端实际为 `pwsh`，部分断言固定期待 `bash`。创造预设的断言还期待 `edit`，实际工具列表提供 `apply_patch`。[Pathfinder](../../../../packages/skill/skill-pack-pathfinder/src/index.ts) 默认仅允许手动调用，[模型目录](../../../../packages/skill/tool-skill/src/input/catalog.ts)按 `isModelInvocable` 过滤。迁移比较需要分别采集平台工具、已注册的 skill 和模型实际可见的目录。
 
 <a id="components"></a>
 ## 组件与调用路径
@@ -90,11 +90,11 @@ flowchart TB
 
 | 位置 | 负责的工作 |
 | --- | --- |
-| [Web 预设](../../../../packages/bundle/web-app/README.zh.md)和[预设注册表](../../../../packages/preset/agent-preset-registry/src/index.ts) | 组装统一能力集合，处理旧预设身份。不同任务共享预设定义，任务状态按实际 agent 分配 |
+| [Web 预设](../../../../packages/bundle/desktop-app/README.zh.md)和[预设注册表](../../../../packages/preset/agent-preset-registry/src/index.ts) | 组装统一能力集合，处理旧预设身份。不同任务共享预设定义，任务状态按实际 agent 分配 |
 | [扩展包组](../../../../packages/extensions/README.zh.md)内的 `TaskPluginService` | 声明管理接口并实现版本、依赖图、试运行、发布、回退和释放。`task_plugin` 工具和会话控件调用同一服务 |
 | `TaskExecutor` 与[程序执行运行时](../../../../packages/ptc-runtime/ptc-runtime-node/README.zh.md) | 定义受限执行请求、结果和取消语义。复用进程管理、输出预算和绑定传输，由隔离能力满足要求的执行后端承接代码 |
 | [作用域](../../../../packages/core/scope/README.zh.md)与[工具注册表](../../../../packages/core/tools/README.zh.md) | 将本任务工具投影给指定 agent，保留定义身份、策略、审批、取消和结果日志 |
-| [会话投影](../../../../packages/session/session-projection/README.zh.md)与[插件界面](../../../../packages/extensions/ui-cordis/README.zh.md) | 记录并展示任务使用过的版本、效果、故障和清理结果。当前运行健康度由管理服务提供 |
+| [会话投影](../../../../packages/session/session-projection/README.zh.md)与插件界面 | 记录并展示任务使用过的版本、效果、故障和清理结果。当前运行健康度由管理服务提供 |
 
 所有新增行为通过插件、服务及生命周期事件装配。`ctx.effect()` 持有注册及对应清理函数，`ctx.on()` 持有监听器。需要转交的 waterfall（瀑布式事件）监听器调用 `next()`。由服务响应事件，避免轮询 agent 状态或在主循环中添加特殊分支。
 
@@ -293,8 +293,8 @@ sequenceDiagram
 
 | 接触点 | 目标与迁移动作 |
 | --- | --- |
-| [预设设置](../../../../packages/client/ui-agent-preset/README.zh.md)与会话创建 | 新建页移除四选一，设置页移除预设编辑器。读取旧默认值时展示迁移说明。旧记录通过兼容定义恢复 |
-| [插件市场](../../../../packages/client/ui-plugin-market/README.zh.md)与[插件管理页](../../../../packages/client/ui-plugin-manager/README.zh.md) | 关闭外部索引发现、下载、安装和版本豁免入口。内置可选能力由产品随版本交付和配置。迁移页可列出旧依赖、停用原因和导出位置 |
+| 预设设置与会话创建 | 新建页移除四选一，设置页移除预设编辑器。读取旧默认值时展示迁移说明。旧记录通过兼容定义恢复 |
+| 插件市场与插件管理页 | 关闭外部索引发现、下载、安装和版本豁免入口。内置可选能力由产品随版本交付和配置。迁移页可列出旧依赖、停用原因和导出位置 |
 | [命令行入口](../../../../apps/cli/src/plugin.ts)、[管理服务](../../../../packages/boot/plugin-manager/src/index.ts)和[启动解析](../../../../packages/boot/app-boot/src/profile-resolution/resolver.ts) | 从产品配置移除安装工具，统一限制命令行、远程管理、配置补丁和启动加载源。在解析可执行配置与导入模块前核对产品随附清单和真实来源 |
 | [开发指引](../../../../packages/preset/agent-preset/skills/dsh-doc/SKILL.md)、skill 和 MCP | 将任务扩展指引转向 `task-plugins`。保留知识加载和经配置的外部连接。MCP 调用继续执行各自的权限规则 |
 

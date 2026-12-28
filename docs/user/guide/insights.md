@@ -30,5 +30,5 @@ Overrides are written through the `session-insights` settings record (`pricingOv
 ## Further Exploration
 
 - [Session query subsystem reference](../../subsystems/session-query.md) — the durable session-read API behind every view.
-- [Session insights client README](../../../packages/client/ui-insights/README.md) — registration, access gates, and data sources.
+- Session insights client README — registration, access gates, and data sources.
 - [Session usage ledger reference](../../subsystems/session-query.md) — the `sessionUsageLedger` projection, derived SQLite index, and three-tier pricing sources.

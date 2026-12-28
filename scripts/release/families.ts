@@ -11,10 +11,6 @@
 
 import { globSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import {
-  officialClientBuildEnvironment,
-  readClientBuildRecord,
-} from '../client-build-environment.ts'
 import { ON_DEMAND_BUNDLES } from '../../packages/util/official-bundles/src/bundles.ts'
 import { packedManifest, tarballFiles } from './tarball.ts'
 import { rustAddonFor } from '../rust-addons.ts'
@@ -369,10 +365,8 @@ class DshFamily extends ReleaseFamily {
   ] as const
   readonly tagPrefix = 'dsh-v'
 
-  /** Require current artifacts from a complete official client build. */
-  override verifyBuildArtifacts(root: string): void {
-    readClientBuildRecord(root, officialClientBuildEnvironment(root))
-  }
+  /** Built artifacts are checked by build:check and verify-node-next-types. */
+  override verifyBuildArtifacts(_root: string): void {}
 
   /**
    * Require one version across the family, the way a single tag can name it.

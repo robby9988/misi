@@ -55,7 +55,7 @@ web-app 在每个 Web 文档中挂载这个 Client 插件。Desktop 的产品 pr
 |---|---|
 | [`src/index.ts`](src/index.ts) | Host 侧 `SharedTexture` 抽象服务类、`SharedTextureClaim`、`SharedTextureService`、`SharedTextureCapabilities`、`SharedTextureNativeSink`，以及空的 Host Loader 入口 |
 | [`src/types.ts`](src/types.ts) | Host、preload 与 Client 共用的无 Cordis 依赖 `SharedTextureClientExport`、`SharedTextureLease` 与 `SharedTextureHostExport` 类型 |
-| [`src/client/index.ts`](src/client/index.ts) | 把 `dshDesktop.textures` 提供为 `ctx.sharedTexture` 的 Client 插件，以及 Client 侧的 `Context.sharedTexture` 声明 |
+| `src/client/index.ts` | 把 `dshDesktop.textures` 提供为 `ctx.sharedTexture` 的 Client 插件，以及 Client 侧的 `Context.sharedTexture` 声明 |
 
 </details>
 
@@ -65,7 +65,7 @@ web-app 在每个 Web 文档中挂载这个 Client 插件。Desktop 的产品 pr
 ## 深入阅读
 
 - [共享纹理子系统](../../../docs/subsystems/shared-texture.zh.md) — 生成的 Host Cordis API 参考与生命周期规则。
-- [Desktop 应用](../../../apps/desktop/README.zh.md) — Electron 主进程／preload 传输与原生 hop／ingress addon。
+- [Desktop 应用](../../../apps/desktop-winui/README.zh.md) — Electron 主进程／preload 传输与原生 hop／ingress addon。
 
 -----
 

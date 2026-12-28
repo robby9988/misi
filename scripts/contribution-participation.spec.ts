@@ -111,7 +111,7 @@ describe('workspace contributions', () => {
   it('isolates adaptive spawn and fork by both public entry and provider on the same registration', () => {
     const shared = 'tool-subagent:tool:subagent'
     const paths = dependencyImpact(graph, 'subagent:service:subagents').paths
-      .filter(path => path.origin === 'web-app:composite:delegation')
+      .filter(path => path.origin === 'desktop-app:composite:delegation')
     const spawn = 'subagent-spawn-in-process:provider:subagents'
     const fork = 'subagent-fork-in-process:provider:subagents'
     const targets = (operation: string) => paths.filter(path => path.steps[0]?.member?.operation === operation)
@@ -120,7 +120,7 @@ describe('workspace contributions', () => {
     expect(targets('subagent_fork')).toEqual([fork, shared])
     const available = {
       ...facts, 'subagent:service:subagents': true, [spawn]: true, [fork]: true,
-      'web-app:exposure:adaptive/tool-subagent': true, 'web-app:exposure:adaptive/tool-subagent-fork': true,
+      'desktop-app:exposure:adaptive/tool-subagent': true, 'desktop-app:exposure:adaptive/tool-subagent-fork': true,
     }
     const resolve = (providerName: string, forkAvailable = true) => resolveComposition(graph, 'delegation', {
       required: ['subagent'], preferred: ['subagent_fork'],

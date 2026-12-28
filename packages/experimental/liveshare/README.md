@@ -121,7 +121,7 @@ A reader's prompt reaches the Session as a `user-rpc` message whose `source.prin
 | Login, credential storage, and gateway lifetime | [share-host.ts](src/host/share-host.ts) |
 | Share-management operations and their `liveshareShares` Remote | [share-operations.ts](src/host/share-operations.ts), [share-remote.ts](src/host/share-remote.ts) |
 | Fork records and runtime enforcement | [fork-registry.ts](src/host/fork-registry.ts), [fork-enforcement.ts](src/host/fork-enforcement.ts), [shared-tools.ts](src/host/shared-tools.ts) |
-| Page carrier, viewer surfaces, and served-page reads | [viewer-carrier.ts](../liveshare-protocol/src/viewer-carrier.ts), [client/index.ts](src/client/index.ts), [viewer-session-plugin.ts](src/client/viewer-session-plugin.ts), [viewer-assets.ts](src/host/viewer-assets.ts) |
+| Page carrier, viewer surfaces, and served-page reads | [viewer-carrier.ts](../liveshare-protocol/src/viewer-carrier.ts), client/index.ts, viewer-session-plugin.ts, [viewer-assets.ts](src/host/viewer-assets.ts) |
 | Shared identity and frame definitions | [protocol package](../liveshare-protocol/README.md) |
 | Registration and socket-scoped request correlation | [registration-url.ts](src/owner-gateway/registration-url.ts), [pending-rpc.ts](src/owner-gateway/pending-rpc.ts) |
 
@@ -161,7 +161,7 @@ The external Liveshare server's service, stores, OAuth provider, and deployment 
 - [LiveShare subsystem](../../../docs/subsystems/liveshare.md)
 - [Owner decision record](../../../.agents/notes/implemented/feature/2026-09-13-liveshare-protocol-and-owner-surfaces.md)
 - [One host claims the owner state](../../../.agents/notes/implemented/feature/2026-11-11-liveshare-owner-state-host-claim.md)
-- [Web bundle](../../bundle/web-app/README.md)
+- [Web bundle](../../bundle/desktop-app/README.md)
 
 -----
 

@@ -12,7 +12,7 @@ import type { BenchPhase } from './bench-phase.ts'
 import { runBenchPhase } from './run-bench-suite.ts'
 
 /**
- * Build native support, libraries, benchmark workers, and Web assets that benchmark files consume.
+ * Build native support, libraries, and benchmark workers that benchmark files consume.
  * @param root - Repository root containing all build configurations.
  * @throws If any build fails.
  */
@@ -20,7 +20,6 @@ export function buildCiBenchArtifacts(root: string): void {
   runPnpmCommand(root, ['run', 'build:native-system'])
   buildLibraryArtifacts(root, false, 'benchmark-emit')
   buildBenchWorkers(root)
-  runPnpmCommand(root, ['run', 'build:web'])
 }
 
 /**
@@ -33,9 +32,9 @@ export function buildBenchWorkers(root: string): void {
 }
 
 /**
- * Run one suite phase on a checkout whose libraries, native addon, and Web
- * assets were restored from the shared CI build. The phase runs alone on its
- * runner, so it clears and renders its own report results.
+ * Run one suite phase on a checkout whose libraries and native addon were
+ * restored from the shared CI build. The phase runs alone on its runner, so
+ * it clears and renders its own report results.
  * @param root - Repository root containing the restored build output.
  * @param phase - the phase to run.
  * @throws If the worker build or the phase fails.

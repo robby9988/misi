@@ -40,7 +40,7 @@ Mount the plugin before the authentication provider. The connection service chec
 <a id="model-experience"></a>
 ## Model Experience
 
-None. This service adds no model input.
+None, as this service only authenticates and routes HTTP and RPC requests without contributing model input.
 
 #### KV Cache effect
 
@@ -50,7 +50,7 @@ None.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-Each listener requires an authentication provider.
+- Each listener requires an authentication provider.
 
 <a id="dev-note"></a>
 ### Dev Note

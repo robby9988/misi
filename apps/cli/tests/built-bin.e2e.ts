@@ -21,7 +21,6 @@ const SPAWN_TIMEOUT_MS = 60_000
 const cliVersion = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
 const dshBin = join(repoRoot, 'apps/cli/lib/bin.js')
 const invalidProvider = fileURLToPath(new URL('./fixtures/invalid-provider.cordis.yml', import.meta.url))
-const webReadyExitHook = new URL('./fixtures/web-browser-open/register.mjs', import.meta.url).href
 
 async function runBuiltBin(
   args: readonly string[] = [],
@@ -355,10 +354,10 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
     const help = await runBuiltBin(['--help'])
     expect(help.code).toBe(0)
     await expect(help.stdout).toMatchFileSnapshot('./expected/launcher-help.txt')
-    expect(help.stdout).toContain('misi --profile web')
+    expect(help.stdout).toContain('misi headless')
     expect(help.stdout).toContain('misi plugin --profile')
     expect(help.stdout).not.toMatch(/^\s+(?:tui|meta|upgrade)\b/mu)
-    for (const removed of [['--config', 'x.yml'], ['-p', 'task'], ['web', '--profile', 'tui']]) {
+    for (const removed of [['--config', 'x.yml'], ['-p', 'task'], ['headless', '--profile', 'tui']]) {
       const result = await runBuiltBin(removed)
       expect(result.code).toBe(1)
     }
@@ -367,25 +366,6 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
   it('routes help and usage errors without activating startup-dependent rows', async () => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-app-help-'))
     try {
-      const web = await runBuiltBin(['--profile', 'web', '--help'], {
-        DSH_HOME: home,
-
-      })
-      expect(web.code).toBe(0)
-      expect(web.stderr).toBe('')
-      expect(web.stdout).toContain('Usage: misi --profile web')
-      expect(web.stdout).toContain('--port <port>')
-      expect(web.stdout).toContain('--public-url <url>')
-      expect(web.stdout).not.toContain('dsh web: http://')
-
-      const wildcardHost = await runBuiltBin(['web', '--host', '0.0.0.0'], {
-        DSH_HOME: home,
-
-      })
-      expect(wildcardHost.code).toBe(1)
-      expect(wildcardHost.stdout).toBe('')
-      expect(wildcardHost.stderr).not.toContain('dsh web: http://')
-
       const headlessHelp = await runBuiltBin(['headless', '--help'], {
         DSH_HOME: home,
 
@@ -557,8 +537,8 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
     { args: ['--help'], code: 0 },
     { args: ['plugin', '--help'], code: 0 },
     { args: ['--bogus'], code: 1 },
-    { args: ['plugin', '--profile', 'web', 'version-exemptions'], code: 0 },
-    { args: ['plugin', '--profile', 'web', 'version-exemptions', 'extra'], code: 1 },
+    { args: ['plugin', '--profile', 'headless', 'version-exemptions'], code: 0 },
+    { args: ['plugin', '--profile', 'headless', 'version-exemptions', 'extra'], code: 1 },
   ])('drains the event loop through beforeExit for $args', async ({ args, code }) => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-before-exit-'))
     const hook = `data:text/javascript,${encodeURIComponent("process.once('beforeExit', (exitCode) => { process.stderr.write(`[beforeExit:${String(exitCode)}]`) })")}`
@@ -608,16 +588,16 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
     }
   }, SPAWN_TIMEOUT_MS + 30_000)
 
-  it('creates and then replaces a custom profile from the shipped web template before booting it', async () => {
+  it('creates and then replaces a custom profile from the shipped headless template before booting it', async () => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-from-default-profile-'))
     try {
       const created = await runBuiltBin(
-        ['rescue', '--from-default-profile', 'web', '--help'],
+        ['rescue', '--from-default-profile', 'headless', '--help'],
         { DSH_HOME: home },
       )
       expect(created.code).toBe(0)
       expect(created.stderr).toBe('')
-      expect(created.stdout).toContain('Usage: dsh --profile web')
+      expect(created.stdout).toContain('Usage: misi --profile headless')
 
       const dir = join(home, 'profiles', 'rescue')
       const manifest = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as {
@@ -626,14 +606,14 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       }
       expect(manifest.dependencies).toEqual({})
       expect(manifest.dsh.profile).toEqual({
-        bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'],
+        bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless'],
       })
       expect(readFileSync(join(dir, 'cordis.patch.yml'), 'utf8')).toContain('[]')
       expect(readFileSync(join(dir, 'pnpm-workspace.yaml'), 'utf8')).toContain('nodeLinker: hoisted')
 
       writeFileSync(join(dir, 'cordis.patch.yml'), '- id: local-change\n  disabled: true\n')
       const repeated = await runBuiltBin(
-        ['rescue', '--from-default-profile', 'web', '--help'],
+        ['rescue', '--from-default-profile', 'headless', '--help'],
         { DSH_HOME: home },
       )
       expect(repeated.code).toBe(0)
@@ -646,7 +626,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       )
       expect(reopened.code).toBe(0)
       expect(reopened.stderr).toBe('')
-      expect(reopened.stdout).toContain('Usage: dsh --profile web')
+      expect(reopened.stdout).toContain('Usage: misi --profile headless')
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
@@ -656,11 +636,11 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
     const home = mkdtempSync(join(tmpdir(), 'dsh-from-default-profile-failed-boot-'))
     try {
       const failed = await runBuiltBin(
-        ['--profile', 'rescue', '--from-default-profile', 'web', '--port', 'not-a-number'],
+        ['--profile', 'rescue', '--from-default-profile', 'headless'],
         { DSH_HOME: home },
       )
       expect(failed.code).toBe(1)
-      expect(failed.stderr).toContain('--port must be a number')
+      expect(failed.stderr).toContain('a task is required')
       expect(existsSync(join(home, 'profiles', 'rescue', 'package.json'))).toBe(true)
 
       const retried = await runBuiltBin(
@@ -669,7 +649,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       )
       expect(retried.code).toBe(0)
       expect(retried.stderr).toBe('')
-      expect(retried.stdout).toContain('Usage: dsh --profile web')
+      expect(retried.stdout).toContain('Usage: misi --profile headless')
     } finally {
       rmSync(home, { recursive: true, force: true })
     }
@@ -718,15 +698,11 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
   it('keeps serving when an optional patch-overlay plugin fails', async () => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-invalid-patch-'))
     try {
-      const result = await runBuiltBin(['--profile', 'web', '--patch', invalidProvider, '--port', '0', '--no-open'], {
+      const result = await runBuiltBin(['--profile', 'sdk', '--patch', invalidProvider], {
         DSH_HOME: home,
-        DSH_BROWSER_OPEN_TEST_EXIT_ON_READY: '1',
         DEEPSEEK_API_KEY: 'keyless-invalid-config',
-
-        NODE_OPTIONS: `--import=${webReadyExitHook}`,
-      })
+      }, home)
       expect(result.code, result.stderr).toBe(0)
-      expect(result.stdout).toMatch(/^dsh web: http:\/\/127\.0\.0\.1:\d+\/\?token=[A-Za-z0-9_-]+$/u)
       expect(result.stderr).toContain('llm-pi-ai')
     } finally {
       rmSync(home, { recursive: true, force: true })
@@ -1127,25 +1103,25 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
     beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'dsh-dump-bin-')) })
     afterEach(() => { rmSync(home, { recursive: true, force: true }) })
 
-    it('prints the web profile bundle layers without a user layer', async () => {
-      const { stdout, code, stderr } = await runBuiltBin(['web', '--dump-default-config'], { DSH_HOME: home })
+    it('prints the sdk profile bundle layers without a user layer', async () => {
+      const { stdout, code, stderr } = await runBuiltBin(['sdk', '--dump-default-config'], { DSH_HOME: home })
       expect(code).toBe(0)
       expect(stderr).toBe('')
       expect(stdout).toContain("name: '@deepseek-ai/dsh-agent-loop'")
       expect(stdout).toContain('agents: []')
       expect(stdout).toContain('# == @deepseek-ai/dsh-base')
-      expect(stdout).toContain("name: '@deepseek-ai/dsh-host-webserver'")
+      expect(stdout).toContain('# == @deepseek-ai/dsh-sdk-app')
       expect(existsSync(join(home, 'profiles', 'node_modules'))).toBe(false)
     }, SPAWN_TIMEOUT_MS + 30_000)
 
     it('creates a custom profile from a shipped template before printing it', async () => {
       const { stdout, code, stderr } = await runBuiltBin(
-        ['--profile', 'rescue', '--from-default-profile', 'web', '--dump-default-config'],
+        ['--profile', 'rescue', '--from-default-profile', 'sdk', '--dump-default-config'],
         { DSH_HOME: home },
       )
       expect(code).toBe(0)
       expect(stderr).toBe('')
-      expect(stdout).toContain('# == @deepseek-ai/dsh-web-app')
+      expect(stdout).toContain('# == @deepseek-ai/dsh-sdk-app')
       expect(existsSync(join(home, 'profiles', 'rescue', 'package.json'))).toBe(true)
     }, SPAWN_TIMEOUT_MS + 30_000)
 
@@ -1157,11 +1133,11 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       expect(code).toBe(1)
       expect(stdout).toBe('')
       expect(stderr).toContain('unknown default profile "unknown"')
-      expect(stderr).toContain('"web"')
+      expect(stderr).toContain('"headless"')
       expect(existsSync(join(home, 'profiles', 'rescue'))).toBe(false)
     }, SPAWN_TIMEOUT_MS + 30_000)
 
-    it('prints the headless profile without Host or browser layers', async () => {
+    it('prints the headless profile without Host or desktop layers', async () => {
       const { stdout, code, stderr } = await runBuiltBin(
         ['--profile', 'headless', '--dump-default-config'],
         { DSH_HOME: home },
@@ -1170,8 +1146,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       expect(stderr).toBe('')
       expect(stdout).toContain("name: '@deepseek-ai/dsh-headless'")
       expect(stdout).not.toMatch(/name: '@deepseek-ai\/dsh-host-/)
-      expect(stdout).not.toContain("name: '@deepseek-ai/dsh-web-app'")
-      expect(stdout).not.toMatch(/name: '@deepseek-ai\/dsh-client-/)
+      expect(stdout).not.toContain("name: '@deepseek-ai/dsh-desktop-app'")
     }, SPAWN_TIMEOUT_MS + 30_000)
 
     it('prints the exact standalone sdk-minimal tree without dsh-base', async () => {
@@ -1221,14 +1196,14 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
       ])
       expect(stdout).toContain('# == @deepseek-ai/dsh-sdk-minimal')
       expect(stdout).not.toContain('@deepseek-ai/dsh-base')
-      expect(stdout).not.toContain('@deepseek-ai/dsh-web-app')
+      expect(stdout).not.toContain('@deepseek-ai/dsh-desktop-app')
     }, SPAWN_TIMEOUT_MS * 2 + 30_000)
 
     it('composes the profile user layer and a --patch overlay in order', async () => {
-      // Auto-init the web profile first, then write its user layer.
-      const init = await runBuiltBin(['web', '--dump-default-config'], { DSH_HOME: home })
+      // Auto-init the headless profile first, then write its user layer.
+      const init = await runBuiltBin(['headless', '--dump-default-config'], { DSH_HOME: home })
       expect(init.code).toBe(0)
-      const profilePatch = join(home, 'profiles', 'web', 'cordis.patch.yml')
+      const profilePatch = join(home, 'profiles', 'headless', 'cordis.patch.yml')
       writeFileSync(profilePatch, [
         '- id: agent-loop',
         '  config:',
@@ -1252,7 +1227,7 @@ describe.skipIf(!existsSync(dshBin))('dsh BUILT bin (node lib/bin.js, no tsx)', 
         '',
       ].join('\n'))
       const { stdout, code, stderr } = await runBuiltBin(
-        ['--profile', 'web', '--patch', overlay, '--dump-config'],
+        ['--profile', 'headless', '--patch', overlay, '--dump-config'],
         { DSH_HOME: home },
       )
       expect(code).toBe(0)

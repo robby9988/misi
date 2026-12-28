@@ -50,4 +50,4 @@ export type {
   PricingFreshness,
   PricingSourceKind,
   UserPricingOverride,
-} from '@deepseek-ai/dsh-session-insights/client'
+} from '@deepseek-ai/dsh-session-insights/types'

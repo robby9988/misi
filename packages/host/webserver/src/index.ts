@@ -29,28 +29,11 @@ import { renderIndexInjections, type IndexInjection } from './injections.ts'
 export { renderIndexInjections } from './injections.ts'
 export type { IndexInjection, IndexInjectionPlacement } from './injections.ts'
 
-/** One application entry URL contributed for startup printing or browser handoff. */
-export interface WebEntryUrl {
-  /** Output prefix, such as `dsh web`. */
-  readonly label: string
-  /** Complete entry URL, including any credentials required by its provider. */
-  readonly url: string
-  /** Whether this entry is eligible for the application's automatic browser handoff. */
-  readonly open: boolean
-}
-
 declare module '@deepseek-ai/cordis' {
   interface Context {
     webServer: WebServer
   }
   interface Events {
-    /**
-     * Collect complete entry URLs for an advertised server address.
-     * @param baseUrl - advertised server base URL without provider credentials.
-     * @param entries - entries appended synchronously in listener order.
-     * @mode emit
-     */
-    'webserver/entry-url'(baseUrl: string, entries: WebEntryUrl[]): void
     /**
      * Admit a matched request synchronously; the first decision wins.
      * @param request - headers, target, transport, and available cancellation state.

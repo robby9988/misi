@@ -62,7 +62,7 @@ The original launch-token lifetime and Cookie algorithms stay in the internal [B
 <a id="further-exploration"></a>
 ## Further Exploration
 
-- [Connection](../../client/connection/README.md) — ConnectionAuthentication registration and existing Peer lifecycle.
+- [Connection](../../host/connection/README.md) — ConnectionAuthentication registration and existing Peer lifecycle.
 - [WebServer](../webserver/README.md) — HTTP routes and request events.
 - [Credentials](../../credentials/credentials/README.md) — persistent signing-key records.
 

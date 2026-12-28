@@ -241,7 +241,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       ctx.provide('workspaceRegistry', {} as Context['workspaceRegistry'])
       await ctx.plugin(ToolSessionControl)
     },
-    note: 'The dsh-web-app bundle mounts this package on a disabled row; the Web Session controller activates each target.',
+    note: 'The dsh-desktop-app bundle mounts this package on a disabled row; the Session controller activates each target.',
   },
   {
     pkg: '@deepseek-ai/dsh-plugin-manager',

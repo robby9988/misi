@@ -10,11 +10,13 @@ import { writeFixtureFile as write } from './fixture-file.ts'
 
 const roots: string[] = []
 const base = '@deepseek-ai/dsh-base'
+const desktopApp = '@deepseek-ai/dsh-desktop-app'
 const core = '@deepseek-ai/dsh-core'
 const candidate = '@deepseek-ai/dsh-candidate'
 const candidateDir = 'packages/core/candidate'
 const profile = 'packages/util/official-bundles/src/bundles.ts'
 const patch = 'packages/bundle/base/cordis.patch.yml'
+const desktopPatch = 'packages/bundle/desktop-app/cordis.patch.yml'
 
 function pkg(root: string, directory: string, name: string, fields: Record<string, unknown> = {}): void {
   write(root, `${directory}/package.json`, { name, ...fields })
@@ -29,7 +31,7 @@ function pkg(root: string, directory: string, name: string, fields: Record<strin
 
 function profiles(root: string, optional: string[] = [], onDemand: string[] = []): void {
   write(root, profile, `export const PROFILE_TEMPLATES = ${JSON.stringify(Object.fromEntries(
-    ['web', 'headless', 'sdk', 'sdk-minimal'].map(name => [name, { bundles: [base] }]),
+    ['headless', 'sdk', 'sdk-minimal'].map(name => [name, { bundles: [base] }]),
   ))}\nexport const DEFAULT_PROFILE_BUNDLES = ['${base}']\nexport const OPTIONAL_BUNDLES = ${JSON.stringify(optional)}\n`
     + `export const ON_DEMAND_BUNDLES = ${JSON.stringify(onDemand)}\n`)
 }
@@ -39,15 +41,14 @@ function fixture(): string {
   roots.push(root)
   write(root, 'tsconfig.base.json', { compilerOptions: { moduleResolution: 'bundler', paths: {} } })
   pkg(root, 'apps/cli', '@deepseek-ai/dsh')
-  pkg(root, 'apps/desktop', '@fixture/desktop')
-  pkg(root, 'apps/web', '@fixture/web')
+  pkg(root, 'apps/desktop-host', '@fixture/desktop-host')
   write(root, 'apps/cli/src/bin.ts', 'export {}\n')
-  write(root, 'apps/desktop/src/main.ts', 'export {}\n')
-  write(root, 'apps/web/src/main.ts', 'export {}\n')
-  write(root, 'apps/web/index.html', '<script type="module" src="/src/main.ts"></script>')
+  write(root, 'apps/desktop-host/src/index.ts', 'export {}\n')
   pkg(root, 'packages/bundle/base', base, { dsh: { bundle: { patch: './cordis.patch.yml' } } })
+  pkg(root, 'packages/bundle/desktop-app', desktopApp, { dsh: { bundle: { patch: './cordis.patch.yml' } } })
   pkg(root, 'packages/core/core', core)
   write(root, patch, [{ insert: [{ id: 'core', name: core }] }])
+  write(root, desktopPatch, [])
   profiles(root)
   return root
 }
@@ -66,7 +67,7 @@ afterEach(() => {
 
 describe('product package use', () => {
   it('accepts a complete effective composition without build outputs', () => {
-    expect(verifyProductUse(fixture(), {})).toMatchObject({ failures: [], optionalPackages: [], configCount: 1 })
+    expect(verifyProductUse(fixture(), {})).toMatchObject({ failures: [], optionalPackages: [], configCount: 2 })
   })
 
   it('rejects an orphan even when an app manifest installs it', () => {
@@ -121,7 +122,7 @@ describe('product package use', () => {
     expect(failures(root)).toBe('')
   })
 
-  it.each(['apps/desktop/src/main.ts', 'apps/web/src/main.ts'])('reaches the %s entrypoint', (entry) => {
+  it.each(['apps/desktop-host/src/index.ts'])('reaches the %s entrypoint', (entry) => {
     const root = fixture()
     pkg(root, candidateDir, candidate)
     write(root, entry, `import '${candidate}'`)
@@ -226,7 +227,7 @@ describe('product package use', () => {
     } } })
     pkg(root, 'packages/core/host-only', '@deepseek-ai/dsh-host-only')
     write(root, `${candidateDir}/src/index.ts`, "import '@deepseek-ai/dsh-host-only'")
-    write(root, 'apps/web/src/main.ts', `import '${candidate}/remote'`)
+    write(root, 'apps/desktop-host/src/index.ts', `import '${candidate}/remote'`)
     const result = verifyProductUse(root, {})
     expect(result.defaultPackages).toContain(candidateDir)
     expect(result.defaultPackages).not.toContain('packages/core/host-only')
@@ -257,19 +258,6 @@ describe('product package use', () => {
     expect(failures(root)).toBe('')
   })
 
-  it('follows explicit directory-picker dynamic mounts and their client face', () => {
-    const root = fixture()
-    const picker = '@deepseek-ai/dsh-host-directory-picker-auto'
-    pkg(root, 'packages/host/directory-picker-auto', picker)
-    pkg(root, candidateDir, candidate, { dsh: { client: { platform: 'web' } } })
-    pkg(root, 'packages/client/indirect', '@deepseek-ai/dsh-client-indirect')
-    write(root, `${candidateDir}/src/client.ts`, "import '@deepseek-ai/dsh-client-indirect'")
-    write(root, 'packages/host/directory-picker-auto/src/index.ts',
-      `export const BACKEND_PACKAGES = { native: '${candidate}' }\nexport const SURFACE_PACKAGES = { native: '${candidate}' }\n`)
-    write(root, patch, [{ insert: [{ name: core }, { name: picker }] }])
-    expect(failures(root)).toBe('')
-  })
-
   it('accepts declaration-only infrastructure and rejects missing or miscategorized policy entries', () => {
     const root = fixture()
     const directory = 'packages/util/package-manifest'
@@ -279,17 +267,6 @@ describe('product package use', () => {
     pkg(root, candidateDir, candidate)
     expect(failures(root, declarations('declarations'))).toContain('invalid policy category declarations')
     expect(failures(root, { 'packages/core/missing': { category: 'optional', reason: 'Missing.' } })).toContain('stale package policy')
-  })
-
-  it('requires a declared Web distribution package to remain source-reachable', () => {
-    const root = fixture()
-    const directory = 'packages/client/web'
-    const name = '@deepseek-ai/dsh-client-web'
-    pkg(root, directory, name)
-    const policy = { [directory]: { category: 'web-distribution', reason: 'Browser boot kernel.' } } as const
-    expect(failures(root, policy)).toContain('stale web-distribution policy')
-    write(root, 'apps/web/src/main.ts', `import '${name}'`)
-    expect(failures(root, policy)).toBe('')
   })
 
   it('fails when the shipped profile corpus is narrowed', () => {

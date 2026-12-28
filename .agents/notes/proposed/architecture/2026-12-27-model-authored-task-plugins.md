@@ -29,14 +29,14 @@ Reading guide · [Presets](#baseline) · [Components and skill](#components) · 
 
 ### How the four presets combine
 
-The [Web bundle](../../../../packages/bundle/web-app/package.json) declares four presets and its [patch](../../../../packages/bundle/web-app/cordis.patch.yml) sets `standard` as the default. [Desktop](../../../../apps/desktop/README.md) runs the Web application. The proposed consolidation applies to session presets. Launch profiles select the application and host services. Permissions, plan mode and team collaboration each have their own state.
+The [Web bundle](../../../../packages/bundle/desktop-app/package.json) declares four presets and its [patch](../../../../packages/bundle/desktop-app/cordis.patch.yml) sets `standard` as the default. [Desktop](../../../../apps/desktop-winui/README.md) runs the Web application. The proposed consolidation applies to session presets. Launch profiles select the application and host services. Permissions, plan mode and team collaboration each have their own state.
 
 | Preset and evidence | Current implementation | Role in the unified session |
 | --- | --- | --- |
-| [Minimal `minimal`](../../../../packages/bundle/web-app/presets/minimal.patch.yml) | Short complete prompt, platform-specific persistent terminal, `read_image` and basic context compaction | Bound first-step cost. Preserve project instructions, permission context and discovery so `complete: true` cannot suppress essential guidance |
-| [Standard `standard`](../../../../packages/bundle/web-app/presets/standard.patch.yml) | File, search, memory, workflow, delegation and interaction tools | Supply on-demand primitives and result handling |
-| [Programmatic calls `ptc`](../../../../packages/bundle/web-app/presets/ptc.patch.yml) | Selects the PTC root registry and exposes bindings through `run_code` | Offer a named program entry alongside native tools with an explicit subset of bindings |
-| [Creator `cordis`](../../../../packages/bundle/web-app/presets/cordis.patch.yml) | Guidance for customizing the harness, runtime inspection and plugin authoring knowledge | Offer extensibility through an on-demand skill and a controlled task plugin interface |
+| [Minimal `minimal`](../../../../packages/bundle/desktop-app/presets/minimal.patch.yml) | Short complete prompt, platform-specific persistent terminal, `read_image` and basic context compaction | Bound first-step cost. Preserve project instructions, permission context and discovery so `complete: true` cannot suppress essential guidance |
+| [Standard `standard`](../../../../packages/bundle/desktop-app/presets/standard.patch.yml) | File, search, memory, workflow, delegation and interaction tools | Supply on-demand primitives and result handling |
+| [Programmatic calls `ptc`](../../../../packages/bundle/desktop-app/presets/ptc.patch.yml) | Selects the PTC root registry and exposes bindings through `run_code` | Offer a named program entry alongside native tools with an explicit subset of bindings |
+| [Creator `cordis`](../../../../packages/bundle/desktop-app/presets/cordis.patch.yml) | Guidance for customizing the harness, runtime inspection and plugin authoring knowledge | Offer extensibility through an on-demand skill and a controlled task plugin interface |
 
 ### Available mechanisms and gaps
 
@@ -50,7 +50,7 @@ The [Web bundle](../../../../packages/bundle/web-app/package.json) declares four
 
 The [composition tests](../../../../packages/extensions/cordis-host-runner/tests/composition.spec.ts) exercise late providers, withdrawal and restoration of tools. The [versioning tests](../../../../packages/extensions/cordis-host-runner/tests/versioning.spec.ts) establish a counterexample. `startFresh` retracts the old run first. If the new version fails to start, `currentPackageId` still identifies the old package while `activeRun` is empty. Explicitly rerunning that package restores service. Both suites passed in this checkout.
 
-The [Web preset tests](../../../../apps/cli/tests/web-agent-presets.e2e.ts) exposed two baseline discrepancies on Windows. The terminal was `pwsh` while some assertions expect `bash`. The Creator assertion also expects `edit` while the tool list offers `apply_patch`. [Pathfinder](../../../../packages/skill/skill-pack-pathfinder/src/index.ts) defaults to manual invocation, and the [model catalog](../../../../packages/skill/tool-skill/src/input/catalog.ts) filters by `isModelInvocable`. Migration comparisons need distinct observations of platform tools, registered skills and the catalog the model actually receives.
+The Web preset tests exposed two baseline discrepancies on Windows. The terminal was `pwsh` while some assertions expect `bash`. The Creator assertion also expects `edit` while the tool list offers `apply_patch`. [Pathfinder](../../../../packages/skill/skill-pack-pathfinder/src/index.ts) defaults to manual invocation, and the [model catalog](../../../../packages/skill/tool-skill/src/input/catalog.ts) filters by `isModelInvocable`. Migration comparisons need distinct observations of platform tools, registered skills and the catalog the model actually receives.
 
 <a id="components"></a>
 ## Components and call paths
@@ -90,11 +90,11 @@ flowchart TB
 
 | Location | Responsibility |
 | --- | --- |
-| [Web presets](../../../../packages/bundle/web-app/README.md) and [preset registry](../../../../packages/preset/agent-preset-registry/src/index.ts) | Compose the unified capability set and resolve old preset identities. Tasks share preset definitions and allocate state per live agent |
+| [Web presets](../../../../packages/bundle/desktop-app/README.md) and [preset registry](../../../../packages/preset/agent-preset-registry/src/index.ts) | Compose the unified capability set and resolve old preset identities. Tasks share preset definitions and allocate state per live agent |
 | `TaskPluginService` in the [extensions group](../../../../packages/extensions/README.md) | Declare the management API and implement versions, dependency graphs, trials, publication, rollback and cleanup. The `task_plugin` tool and session controls call the same service |
 | `TaskExecutor` and the [program runtime](../../../../packages/ptc-runtime/ptc-runtime-node/README.md) | Define confined requests, results and cancellation. Reuse process management, output budgets and binding transport. Choose an execution backend that enforces the required isolation |
 | [Scopes](../../../../packages/core/scope/README.md) and [tool registry](../../../../packages/core/tools/README.md) | Expose task tools to the designated agent with definition identity, policy, approval, cancellation and result logging |
-| [Session projections](../../../../packages/session/session-projection/README.md) and [plugin UI](../../../../packages/extensions/ui-cordis/README.md) | Record and show the versions, effects, failures and cleanup outcomes for the task. The management service supplies live health |
+| [Session projections](../../../../packages/session/session-projection/README.md) and plugin UI | Record and show the versions, effects, failures and cleanup outcomes for the task. The management service supplies live health |
 
 Compose new behavior through plugins, services and lifecycle events. `ctx.effect()` owns registrations and their disposers. `ctx.on()` owns listeners. Waterfall listeners call `next()` when delegating. Services react to events so the main loop needs neither polling nor specialized branches.
 
@@ -293,8 +293,8 @@ New sessions open directly on the task. An in-session list shows why the model c
 
 | Entry point | Target and migration action |
 | --- | --- |
-| [Preset settings](../../../../packages/client/ui-agent-preset/README.md) and session creation | Retire the four-way selector and preset editor for new sessions. Explain migration of saved defaults. Resume old records through compatibility definitions |
-| [Plugin market](../../../../packages/client/ui-plugin-market/README.md) and [plugin manager UI](../../../../packages/client/ui-plugin-manager/README.md) | Retire external discovery, downloads, installation and version exemptions. Ship and configure optional built-ins with the product. Provide a migration view of old dependencies, reasons for deactivation and export locations |
+| Preset settings and session creation | Retire the four-way selector and preset editor for new sessions. Explain migration of saved defaults. Resume old records through compatibility definitions |
+| Plugin market and plugin manager UI | Retire external discovery, downloads, installation and version exemptions. Ship and configure optional built-ins with the product. Provide a migration view of old dependencies, reasons for deactivation and export locations |
 | [Command line](../../../../apps/cli/src/plugin.ts), [management service](../../../../packages/boot/plugin-manager/src/index.ts) and [boot resolution](../../../../packages/boot/app-boot/src/profile-resolution/resolver.ts) | Remove installation tools from product composition. Apply one source policy to commands, remote management, patches and startup. Check the shipped inventory and resolved origin before evaluating executable configuration or importing modules |
 | [Development guide](../../../../packages/preset/agent-preset/skills/dsh-doc/SKILL.md), skills and MCP | Direct task authoring to `task-plugins`. Retain knowledge loading and configured external connections. MCP calls continue under their own authorization rules |
 

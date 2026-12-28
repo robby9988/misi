@@ -40,7 +40,7 @@ Mount before MCP account providers. The connectorAccounts service streams regist
 <a id="model-experience"></a>
 ## Model Experience
 
-None. This service adds no model input.
+None, as this service only registers and streams credential-free connector account views.
 
 #### KV Cache effect
 
@@ -50,7 +50,7 @@ None.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-Only registered providers can supply account operations.
+- Only registered providers can supply account operations.
 
 <a id="dev-note"></a>
 ### Dev Note

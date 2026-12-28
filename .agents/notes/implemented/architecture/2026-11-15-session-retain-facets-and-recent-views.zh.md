@@ -8,7 +8,7 @@ Status: implemented
 
 Web Client 的主视图切走一个 Session 时，会释放该 Session 的 `mainView` 引用。引用计数归零后，Client 销毁该 Session 的 binding、事件窗口和 Conversation 折叠状态，切回时只能重新拉取历史。
 
-保住 Session 本身代价不高：事件窗口只追加，数据流复用同一条 Gateway WebSocket，Host 侧订阅是被动的。真正的开销在派生计算。[`BoundConversation`](../../../../packages/client/ui-conversation/src/client/conversation/assembly.ts) 在构造时就订阅事件窗口，此后不论 Session 是否被渲染，每个事件（包括每个 `assistant/live-chunk`）都要经过 Definition 的 `match`/`update` 折叠，并按 rAF 合批发布。被保住的后台 Session 只要仍在运行，就会一直付出这笔计算。
+保住 Session 本身代价不高：事件窗口只追加，数据流复用同一条 Gateway WebSocket，Host 侧订阅是被动的。真正的开销在派生计算。`BoundConversation` 在构造时就订阅事件窗口，此后不论 Session 是否被渲染，每个事件（包括每个 `assistant/live-chunk`）都要经过 Definition 的 `match`/`update` 折叠，并按 rAF 合批发布。被保住的后台 Session 只要仍在运行，就会一直付出这笔计算。
 
 retain 接口只能表达保住或释放整个 Session，无法表达「只收数据，不做派生计算」。
 
@@ -43,8 +43,8 @@ export interface SessionRetainInfo {
 |---|---|
 | 连接 | 连接指 Session 自己的 follow 流及其维持最新的事件窗口，不是页面传输连接。第一个保留连接的引用出现时建立；作用域仍在而最后一个保留连接的引用被释放时，`Session.disconnect()` 关闭连接、清空窗口，并让 Session 回到 cold 状态，发送回显保留；下一个保留连接的引用按首次打开的流程重新连接 |
 | 子要素 | owner 包通过声明合并把子要素加入 `SessionRetainFacetMap`；Controller 不赋予任何子要素含义。未写的键不计算；子要素基于连接保有的数据计算，没有数据就无从计算 |
-| 缓冲的更早页 | 连接仍在而最后一个子要素被释放时，`Session.bufferOlder()` 只让按 Turn 对齐的最后一页可见，并把更早的条目交给它的 `SessionEventStream`。Session 的翻页逻辑不变；stream 读页时先按请求的 Turn 窗口从这些缓冲记录中切一页返回，不发请求，用完后再读 Host 分页。窗口被整体替换时丢弃缓冲，resync、断开或销毁时随 stream 一起丢弃。[`buffered-pages.ts`](../../../../packages/api/session-controller/src/client/sessions/buffered-pages.ts) 负责分页切点 |
-| 计数 | [`shiftFacetCounts`](../../../../packages/api/session-controller/src/client/sessions/facets.ts) 在 generation 的 `SessionRetainInfo` 中为每个子要素记一个计数，与 `connectionCount` 和按来源的 `retainedBy` 并列；`retainInfo(id)` 发布每次变化，owner 根据该快照与当前 binding 推导自己的子要素，因此 `SessionBinding` 不变 |
+| 缓冲的更早页 | 连接仍在而最后一个子要素被释放时，`Session.bufferOlder()` 只让按 Turn 对齐的最后一页可见，并把更早的条目交给它的 `SessionEventStream`。Session 的翻页逻辑不变；stream 读页时先按请求的 Turn 窗口从这些缓冲记录中切一页返回，不发请求，用完后再读 Host 分页。窗口被整体替换时丢弃缓冲，resync、断开或销毁时随 stream 一起丢弃。`buffered-pages.ts` 负责分页切点 |
+| 计数 | `shiftFacetCounts` 在 generation 的 `SessionRetainInfo` 中为每个子要素记一个计数，与 `connectionCount` 和按来源的 `retainedBy` 并列；`retainInfo(id)` 发布每次变化，owner 根据该快照与当前 binding 推导自己的子要素，因此 `SessionBinding` 不变 |
 | 不可变 | 一条引用的选项在创建时固定；更改时先 retain 新引用，再 release 旧引用 |
 | `using()` | 签名不变；借出的引用默认保留连接，不请求子要素 |
 | `retainAgentScope` | 既不保留连接，也不保留子要素 |
@@ -56,11 +56,11 @@ export interface SessionRetainInfo {
 - `BoundConversation` 仍然每个 binding 一个，其 `snapshot`、`openTurn` 和 `target(t)` 数据源保持对象标识稳定。`UiConversation.binding()` 先在 Session 作用域上登记该绑定的清理，再让绑定开始跟随；首次折叠失败时清理该绑定，下次解析重新开始。
 - 子要素被保留期间，绑定对当前整个窗口折叠一次、同步发布，并跟随窗口变化；折叠失败时绑定保持未折叠，下一次窗口变化重新整窗折叠。
 - 子要素被释放时，绑定退订、取消待发的 rAF、丢弃折叠结果，并发布一次空结果；释放期间的注册表变化要等再次保留时才生效。正在进行的事件分发会检查绑定是否仍在跟随，因此分发中途的释放会立即停止折叠。
-- 跟随 `conversation` 子要素的计算有两项：`BoundConversation` 与 [ui-chat](../../../../packages/client/ui-chat/src/client/apply.ts) 的 quota 监听；后者对子要素未被保留期间收到的失败既不发布也不补发提示。
+- 跟随 `conversation` 子要素的计算有两项：`BoundConversation` 与 ui-chat 的 quota 监听；后者对子要素未被保留期间收到的失败既不发布也不补发提示。
 
 ### `draft` 引用
 
-[输入 hub](../../../../packages/client/ui-conversation/src/client/input/hub.ts) 在某个 Session 的输入框草稿有附件且该 Session 未被移除时，以 `{ source: 'draft', connection: false }` 持有它。因此所有视图都释放该 Session 后，作用域以及同一个输入框 shell 和其中的浏览器侧附件仍然保留；切回时重新连接并重新折叠，输入框保留附件、上传进度和失败上传的重试。移除最后一个附件、发送它或移除 Session 会释放这条引用，随后作用域销毁时释放全部草稿附件。页面卸载时仍为草稿有附件的 Session 写标记，下一个页面提示这些附件已失效。
+输入 hub 在某个 Session 的输入框草稿有附件且该 Session 未被移除时，以 `{ source: 'draft', connection: false }` 持有它。因此所有视图都释放该 Session 后，作用域以及同一个输入框 shell 和其中的浏览器侧附件仍然保留；切回时重新连接并重新折叠，输入框保留附件、上传进度和失败上传的重试。移除最后一个附件、发送它或移除 Session 会释放这条引用，随后作用域销毁时释放全部草稿附件。页面卸载时仍为草稿有附件的 Session 写标记，下一个页面提示这些附件已失效。
 
 ### 引用来源与子要素
 
@@ -78,7 +78,7 @@ export interface SessionRetainInfo {
 
 ### 最近访问会话 `recentViews`
 
-ui-workspace 的 [navigation](../../../../packages/client/ui-workspace/src/client/navigation.ts) 持有一个 [`RecentSessionViews`](../../../../packages/client/ui-workspace/src/client/recent-views.ts)，为每个最近访问会话持有一条 `recentViews` 引用。
+ui-workspace 的 navigation 持有一个 `RecentSessionViews`，为每个最近访问会话持有一条 `recentViews` 引用。
 
 它的状态只记录用户做过什么：Session 离开主视图的顺序，以及主视图当前显示的 Session。一个幂等的 `sync()` 根据这些状态和当前的 Session 列表、Workspace 列表与 Session UI 状态算出应持有的 Session，先 retain 缺少的，再释放其余的。导航在 retain 新的 `mainView` 引用之后、释放上一个之前调用 `show(sessionId)`；Session 列表、Workspace 列表和状态变化时调用 `sync()`。retain 会同步发布 Session 列表，因此重入的 `sync()` 只标记状态已变化，正在执行的一轮会重复，直到选择稳定。
 
@@ -126,7 +126,7 @@ ui-workspace 的 [navigation](../../../../packages/client/ui-workspace/src/clien
 
 ## 测试
 
-- [reference-ownership.client.spec.ts](../../../../packages/api/session-controller/tests/reference-ownership.client.spec.ts) 覆盖按子要素与连接计数、不建立连接地持有 Session、最后一个保留连接的引用释放后断开、最后一个子要素释放后缓冲更早页，以及计数随 generation 退役与根释放结束；[session.client.spec.ts](../../../../packages/api/session-controller/tests/session.client.spec.ts) 覆盖缓冲页翻页、Turn 跳转、缓冲页用完后的 Host 分页、实时增长后再次缓冲，以及断开后重新连接。
-- [conversation-registry.client.spec.ts](../../../../packages/client/ui-conversation/tests/conversation-registry.client.spec.ts) 覆盖释放时丢弃折叠、保留时同步折叠一次、与持续跟随结果一致、未跟随期间的激活与注册表变化、分发中途的释放、被取消的 rAF 发布、折叠失败，以及首次折叠失败不残留订阅；[draft-attachment-retention.client.spec.ts](../../../../packages/client/ui-conversation/tests/draft-attachment-retention.client.spec.ts) 覆盖 `draft` 引用、其释放、被移除的 Session 与卸载标记。
-- [quota-notice.client.spec.tsx](../../../../packages/client/ui-chat/tests/quota-notice.client.spec.tsx) 覆盖 quota 提示只在子要素被保留时发布。
-- [recent-views.client.spec.ts](../../../../packages/client/ui-workspace/tests/recent-views.client.spec.ts) 与 [workspaces-service.client.spec.ts](../../../../packages/client/ui-workspace/tests/workspaces-service.client.spec.ts) 覆盖关注与置顶规则、retain 期间的同步重入、主视图 Session 不计数、淘汰后不自动回来、配置、由列表变化驱动的对账，以及经由同一 generation 切回最近访问会话且不重新打开历史。
+- reference-ownership.client.spec.ts 覆盖按子要素与连接计数、不建立连接地持有 Session、最后一个保留连接的引用释放后断开、最后一个子要素释放后缓冲更早页，以及计数随 generation 退役与根释放结束；session.client.spec.ts 覆盖缓冲页翻页、Turn 跳转、缓冲页用完后的 Host 分页、实时增长后再次缓冲，以及断开后重新连接。
+- conversation-registry.client.spec.ts 覆盖释放时丢弃折叠、保留时同步折叠一次、与持续跟随结果一致、未跟随期间的激活与注册表变化、分发中途的释放、被取消的 rAF 发布、折叠失败，以及首次折叠失败不残留订阅；draft-attachment-retention.client.spec.ts 覆盖 `draft` 引用、其释放、被移除的 Session 与卸载标记。
+- quota-notice.client.spec.tsx 覆盖 quota 提示只在子要素被保留时发布。
+- recent-views.client.spec.ts 与 workspaces-service.client.spec.ts 覆盖关注与置顶规则、retain 期间的同步重入、主视图 Session 不计数、淘汰后不自动回来、配置、由列表变化驱动的对账，以及经由同一 generation 切回最近访问会话且不重新打开历史。
