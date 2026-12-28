@@ -17,6 +17,7 @@
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import {
   BUILTIN_A2UI_FUNCTIONS,
+  validateBuiltinProps,
   type A2UIAction, type A2UICheckRule, type A2UIDataPatch, type A2UIDynamicValue,
   type A2UIFlatComponentInput, type A2UIFunctionName, type A2UILocalPatch, type A2UITreeComponentInput,
 } from '@deepseek-ai/dsh-util-a2ui-protocol'
@@ -195,10 +196,11 @@ function readStringArray(value: unknown, path: string, kind: string): readonly s
  * Read the members every authored component node shares.
  * @param value - raw node.
  * @param path - member path inside the submitted arguments.
+ * @param builtin - Whether to enforce the built-in property signatures.
  * @returns the node's type and its optional authored members.
  * @throws {ToolArgsError} when a member is not usable.
  */
-function readNodeMembers(value: Record<string, unknown>, path: string): {
+function readNodeMembers(value: Record<string, unknown>, path: string, builtin: boolean): {
   readonly id: string | undefined
   readonly type: string
   readonly props: Record<string, JsonValue> | undefined
@@ -212,6 +214,10 @@ function readNodeMembers(value: Record<string, unknown>, path: string): {
   if (id !== undefined && typeof id !== 'string') reject(`${path}.id`, 'must be a string')
   const props = value['props']
   if (props !== undefined && !isJsonRecord(props)) reject(`${path}.props`, 'must be an object')
+  if (builtin && props !== undefined) {
+    const issue = validateBuiltinProps(type, props, path + '.props')
+    if (issue) reject(issue.path, issue.message)
+  }
   const declaredVisible = value['visible']
   const declaredAction = value['action']
   return {
@@ -231,19 +237,20 @@ function readNodeMembers(value: Record<string, unknown>, path: string): {
  * @param value - raw tree node.
  * @param path - member path inside the submitted arguments.
  * @param depth - nesting depth reached so far.
+ * @param builtin - Whether to enforce the built-in property signatures.
  * @returns the node the compiler flattens.
  * @throws {ToolArgsError} when the node is not a usable component node.
  */
-function readTreeNode(value: unknown, path: string, depth: number): A2UITreeComponentInput {
+function readTreeNode(value: unknown, path: string, depth: number, builtin: boolean): A2UITreeComponentInput {
   if (depth > MAX_READ_DEPTH) reject(path, 'is nested too deeply')
   if (!isRecord(value)) reject(path, 'must be a component node')
-  const members = readNodeMembers(value, path)
+  const members = readNodeMembers(value, path, builtin)
   const declaredChildren = value['children']
   let children: readonly A2UITreeComponentInput[] | undefined
   if (declaredChildren !== undefined) {
     if (!Array.isArray(declaredChildren)) reject(`${path}.children`, 'must be an array of component nodes')
     children = declaredChildren.map((entry, index) =>
-      readTreeNode(entry, `${path}.children[${String(index)}]`, depth + 1))
+      readTreeNode(entry, `${path}.children[${String(index)}]`, depth + 1, builtin))
   }
   return {
     type: members.type,
@@ -260,26 +267,28 @@ function readTreeNode(value: unknown, path: string, depth: number): A2UITreeComp
  * Read the nested component tree one `render_ui` or `update_ui` call submitted.
  * @param value - raw `tree` member.
  * @param path - member path inside the submitted arguments.
+ * @param builtin - Whether to enforce the built-in property signatures.
  * @returns the authoring tree the compiler flattens.
  * @throws {ToolArgsError} when the member is not a usable component tree.
  */
-export function readTree(value: unknown, path: string): A2UITreeComponentInput {
-  return readTreeNode(value, path, 0)
+export function readTree(value: unknown, path: string, builtin = false): A2UITreeComponentInput {
+  return readTreeNode(value, path, 0, builtin)
 }
 
 /**
  * Read the flat adjacency list one `render_ui` or `update_ui` call submitted.
  * @param value - raw `components` member.
  * @param path - member path inside the submitted arguments.
+ * @param builtin - Whether to enforce the built-in property signatures.
  * @returns the components the compiler resolves by id.
  * @throws {ToolArgsError} when the member is not a usable component list.
  */
-export function readComponents(value: unknown, path: string): readonly A2UIFlatComponentInput[] {
+export function readComponents(value: unknown, path: string, builtin = false): readonly A2UIFlatComponentInput[] {
   if (!Array.isArray(value)) reject(path, 'must be an array of components')
   return value.map((entry, index): A2UIFlatComponentInput => {
     const itemPath = `${path}[${String(index)}]`
     if (!isRecord(entry)) reject(itemPath, 'must be a component')
-    const members = readNodeMembers(entry, itemPath)
+    const members = readNodeMembers(entry, itemPath, builtin)
     if (members.id === undefined) reject(`${itemPath}.id`, 'must be a string')
     const declaredChildren = entry['children']
     return {

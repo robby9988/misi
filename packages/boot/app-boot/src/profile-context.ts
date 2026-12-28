@@ -24,6 +24,8 @@ export interface ProfileContext {
   readonly home: string
   /** Bundle packages used to start this process, before any persisted edits. */
   readonly startedBundles: readonly string[]
+  /** Ordered patches passed to boot, available only while the launcher mounts the profile. */
+  readonly startupPatches?: readonly PatchOptions[]
   /** Absolute command-line overlay files in argv order, read on every composition and applied above profile and home patches. */
   readonly overlayPaths: readonly string[]
 }

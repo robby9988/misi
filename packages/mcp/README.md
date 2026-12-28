@@ -22,7 +22,7 @@ The `mcp/` group lets the model call external Model Context Protocol (MCP) tools
 <a id="packages"></a>
 ## Packages
 
-The client owns each configured connection, the manager runs a settings-driven fleet of clients, and the shared resource package supplies resource tools across those connections.
+The client owns each configured connection, the manager runs a settings-driven fleet of clients, the Windows registry bridge discovers explicitly selected managed servers for the manager, and the shared resource package supplies resource tools across those connections.
 
 | Package | What it provides |
 |---|---|
@@ -31,6 +31,7 @@ The client owns each configured connection, the manager runs a settings-driven f
 | [`mcp-manager/`](mcp-manager/README.md) | Manage a settings-driven fleet of mcp-client instances: live add/edit/enable/disable/delete, status, restart, probe; a composition can also declare a server as its own row |
 | [`mcp-pwsh/`](mcp-pwsh/README.md) | Optional Windows PowerShell directory with scoped discovery and approved nested tool/resource calls |
 | [`mcp-resources/`](mcp-resources/README.md) | Discover and read resources through shared tools with explicit server selection |
+| [`mcp-windows-registry/`](mcp-windows-registry/README.md) | Opt-in Windows On-device Agent Registry discovery that registers selected reviewed stdio launches with `mcp-manager` |
 
 -----
 

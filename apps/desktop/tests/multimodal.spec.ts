@@ -272,6 +272,10 @@ describe('DesktopMultimodalController', () => {
       }
       return mainWindow as never as BrowserWindow
     })
+    const loadPttAdapter = vi.fn(async () => {
+      if (options.pttAdapter === undefined) throw new Error('unexpected PTT adapter load')
+      return options.pttAdapter
+    })
 
     const controller = new DesktopMultimodalController({
       userData: options.userData,
@@ -284,11 +288,14 @@ describe('DesktopMultimodalController', () => {
       getLocale: () => 'zh-CN',
       voiceCapsule,
       snapOverlay,
-      ...(options.pttAdapter ? { loadPttAdapter: async () => options.pttAdapter! } : {}),
+      loadPttAdapter,
       pollIntervalMs: 10,
     })
 
-    return { controller, registered, globalShortcut, powerMonitor, mainWindow, voiceCapsule, snapOverlay, assertProductSender }
+    return {
+      controller, registered, globalShortcut, powerMonitor, mainWindow, voiceCapsule, snapOverlay,
+      assertProductSender, loadPttAdapter,
+    }
   }
 
   it('tracks globalShortcut registered, conflict, disabled, and unsupported states explicitly', async () => {
@@ -341,7 +348,15 @@ describe('DesktopMultimodalController', () => {
     }
     const f = setupController({ userData: dir, platform: 'win32', pttAdapter: adapter })
     await f.controller.initialize()
-    expect(f.controller.getStatus().win32Ptt).toBe('active')
+    expect(f.controller.getStatus().win32Ptt).toBe('inactive')
+    expect(adapter.start).not.toHaveBeenCalled()
+    expect(f.loadPttAdapter).not.toHaveBeenCalled()
+
+    const owned = { sender: f.mainWindow.webContents, senderFrame: f.mainWindow.webContents.mainFrame } as never
+    emitOn(DESKTOP_IPC.multimodalSetVoiceConsumer, owned, true)
+    await vi.waitFor(() => {
+      expect(f.controller.getStatus().win32Ptt).toBe('active')
+    })
     expect(adapter.start).toHaveBeenCalledWith({ key: 'right_alt' })
 
     await vi.waitFor(() => {
@@ -368,6 +383,88 @@ describe('DesktopMultimodalController', () => {
     await vi.waitFor(() => {
       expect(f.controller.getStatus().win32Ptt).toBe('unavailable')
     })
+
+    f.controller.dispose()
+  })
+
+  it('starts Win32 PTT only for an active voice consumer and stops on false, navigation reset, or suspend', async () => {
+    const dir = await makeTempDir()
+    const adapter: Win32PttAdapter = {
+      isSupported: vi.fn(() => true),
+      start: vi.fn(),
+      poll: vi.fn(() => []),
+      stop: vi.fn(),
+    }
+    const f = setupController({ userData: dir, platform: 'win32', pttAdapter: adapter })
+    await f.controller.initialize()
+    const owned = { sender: f.mainWindow.webContents, senderFrame: f.mainWindow.webContents.mainFrame } as never
+    const stopCount = (): number => vi.mocked(adapter.stop).mock.calls.length
+
+    expect(f.controller.getStatus()).toMatchObject({ win32Ptt: 'inactive', voiceConsumerActive: false })
+    expect(adapter.start).not.toHaveBeenCalled()
+    expect(f.loadPttAdapter).not.toHaveBeenCalled()
+
+    // Invalid payloads and non-owned senders leave the consumer inactive.
+    emitOn(DESKTOP_IPC.multimodalSetVoiceConsumer, owned, 'yes')
+    emitOn(DESKTOP_IPC.multimodalSetVoiceConsumer, owned, null)
+    emitOn(DESKTOP_IPC.multimodalSetVoiceConsumer, {
+      sender: { id: 999 },
+      senderFrame: { url: 'https://evil.example/' },
+    } as never, true)
+    await Promise.resolve()
+    expect(f.controller.getStatus()).toMatchObject({ win32Ptt: 'inactive', voiceConsumerActive: false })
+    expect(f.loadPttAdapter).not.toHaveBeenCalled()
+    expect(adapter.start).not.toHaveBeenCalled()
+
+    emitOn(DESKTOP_IPC.multimodalSetVoiceConsumer, owned, true)
+    await vi.waitFor(() => { expect(f.controller.getStatus().win32Ptt).toBe('active') })
+    expect(f.controller.getStatus().voiceConsumerActive).toBe(true)
+    expect(adapter.start).toHaveBeenCalledTimes(1)
+
+    const stopsBeforeFalse = stopCount()
+    emitOn(DESKTOP_IPC.multimodalSetVoiceConsumer, owned, false)
+    expect(stopCount()).toBeGreaterThan(stopsBeforeFalse)
+    await vi.waitFor(() => { expect(f.controller.getStatus().win32Ptt).toBe('inactive') })
+    expect(f.controller.getStatus().voiceConsumerActive).toBe(false)
+
+    emitOn(DESKTOP_IPC.multimodalSetVoiceConsumer, owned, true)
+    await vi.waitFor(() => { expect(f.controller.getStatus().win32Ptt).toBe('active') })
+    const stopsBeforeReset = stopCount()
+    f.controller.resetVoiceConsumer()
+    expect(stopCount()).toBeGreaterThan(stopsBeforeReset)
+    await vi.waitFor(() => { expect(f.controller.getStatus().win32Ptt).toBe('inactive') })
+    expect(f.controller.getStatus().voiceConsumerActive).toBe(false)
+
+    emitOn(DESKTOP_IPC.multimodalSetVoiceConsumer, owned, true)
+    await vi.waitFor(() => { expect(f.controller.getStatus().win32Ptt).toBe('active') })
+    const stopsBeforeSuspend = stopCount()
+    f.powerMonitor.emit('suspend')
+    expect(stopCount()).toBeGreaterThan(stopsBeforeSuspend)
+    expect(f.controller.getStatus().win32Ptt).toBe('disabled')
+
+    f.powerMonitor.emit('resume')
+    await vi.waitFor(() => { expect(f.controller.getStatus().win32Ptt).toBe('active') })
+    f.controller.dispose()
+  })
+
+  it('does not load or start Win32 PTT when the preference is disabled even with a voice consumer', async () => {
+    const dir = await makeTempDir()
+    await writeMultimodalPreferences(dir, { ...defaultMultimodalPreferences('win32'), win32PttEnabled: false })
+    const adapter: Win32PttAdapter = {
+      isSupported: vi.fn(() => true),
+      start: vi.fn(),
+      poll: vi.fn(() => []),
+      stop: vi.fn(),
+    }
+    const f = setupController({ userData: dir, platform: 'win32', pttAdapter: adapter })
+    await f.controller.initialize()
+    const owned = { sender: f.mainWindow.webContents, senderFrame: f.mainWindow.webContents.mainFrame } as never
+
+    emitOn(DESKTOP_IPC.multimodalSetVoiceConsumer, owned, true)
+    await vi.waitFor(() => { expect(f.controller.getStatus().voiceConsumerActive).toBe(true) })
+    expect(f.controller.getStatus().win32Ptt).toBe('disabled')
+    expect(f.loadPttAdapter).not.toHaveBeenCalled()
+    expect(adapter.start).not.toHaveBeenCalled()
 
     f.controller.dispose()
   })

@@ -15,6 +15,7 @@ import * as sharedTexture from './shared-texture.ts'
 
 import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { installWindowsDocuments } from './windows-documents.ts'
+import { installWindowsOfficeCapabilities } from './windows-office-capabilities.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { DesktopAuthenticationEnd, receiveDesktopSecret } from './authentication.ts'
@@ -60,6 +61,9 @@ async function main(): Promise<void> {
     resolvedProfile: { profile, installAnchor },
     patchFiles: [],
     args: ['--no-open', '--host', '127.0.0.1', '--port', '0'],
+    beforeMount: (hostCtx) => {
+      if (process.platform === 'win32') installWindowsOfficeCapabilities(hostCtx)
+    },
     ...(pnpm === undefined ? {} : {
       packageManager: {
         command: process.execPath,

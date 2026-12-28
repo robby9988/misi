@@ -33,7 +33,7 @@ Browser 在 Web profile 中默认禁用，在 Desktop 中默认启用。Web 用�
 
 ### 最小配置
 
-`webview.maxLive`（默认 `4`）限制右侧栏各标签页中 Electron `<webview>` 来宾的数量。申请和释放中的来宾都占用名额。达到上限时自动卸载最久未使用的隐藏来宾。可见窗格会等待空闲名额。Web profile 通过其 profile patch 启用随附条目：
+`webview.maxLive`（默认 `2`，可配置为 `1` 至 `64`）限制右侧栏各标签页中 Electron `<webview>` 来宾的数量。申请和释放中的来宾都占用名额。达到上限时自动卸载最久未使用的隐藏来宾。可见窗格会等待空闲名额。Web profile 通过其 profile patch 启用随附条目：
 
 ```yaml
 - id: ui-sidebar-browser

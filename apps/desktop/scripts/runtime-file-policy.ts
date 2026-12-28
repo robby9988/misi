@@ -1,5 +1,16 @@
 /** Desktop-only omissions from already installed production npm packages. */
 
+/** Runtime-resolved source entries retained for source and fallback launches. */
+const RUNTIME_SOURCE_EXCEPTIONS = new Set([
+  '@deepseek-ai/dsh-sandbox-windows-acl/src/runner.ts',
+  '@deepseek-ai/dsh-subprocess/src/control.ts',
+])
+
+/** Whether a runtime-resolved source file must stay in the Desktop runtime. */
+function retainsDeepseekSource(name: string, entry: string): boolean {
+  return name === '@deepseek-ai/dsh' || RUNTIME_SOURCE_EXCEPTIONS.has(`${name}/${entry}`)
+}
+
 /**
  * Identify build, diagnostic and other-platform files omitted from the immutable Desktop runtime.
  * Unrecognized assets and target runtime binaries are retained. Paths name the copied
@@ -24,6 +35,13 @@ export function desktopRuntimeFileExclusion(
   const nameParts = packageParts[0]?.startsWith('@') ? 2 : 1
   const name = packageParts.slice(0, nameParts).join('/')
   const entry = packageParts.slice(nameParts).join('/')
+  if (name.startsWith('@deepseek-ai/')) {
+    if (entry === 'README.zh.md') return 'localized package README'
+    if (entry === 'README.i18n.yaml') return 'translation pairing record'
+    if (/^src\/.*\.(?:ts|tsx)$/u.test(entry) && !retainsDeepseekSource(name, entry)) {
+      return 'package TypeScript source'
+    }
+  }
   if (name.startsWith('@deepseek-ai/libreoffice-kit-')) {
     if (name !== `@deepseek-ai/libreoffice-kit-${officeEngine}`) return 'LibreOffice other platform'
   }

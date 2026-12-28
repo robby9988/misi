@@ -8,7 +8,7 @@ English | [中文](session-control.zh.md)
 
 ## Summary
 
-Enable `session_send_message` in a Web profile when an Agent needs to send instructions or findings to another ordinary Session. The recipient can belong to a different Workspace or directory. You need a profile that includes the `@deepseek-ai/dsh-web-app` bundle, such as `web`, and the target Session's id. The tool is unavailable in the `headless`, `sdk`, `sdk-minimal`, and `acp` profiles.
+`session_send_message` is enabled by default in the interactive Web presets (`adaptive`, `standard`, `ptc`, and `cordis`) so an Agent can send instructions or findings to another ordinary Session. The recipient can belong to a different Workspace or directory. You need a profile that includes the `@deepseek-ai/dsh-web-app` bundle, such as `web`, and the target Session's id. The tool is unavailable in the `minimal`, `headless`, `sdk`, and `sdk-minimal` profiles.
 
 ## Table of Contents
 
@@ -23,21 +23,21 @@ Enable `session_send_message` in a Web profile when an Agent needs to send instr
 <a id="enable-messaging"></a>
 ## Enable messaging
 
-The tool is disabled by default. Enabling it allows any Agent that sees it, including a subagent, to address any ordinary Session that the Web Session controller can open, including Sessions outside its current Workspace or cwd.
+The interactive Web presets (`adaptive`, `standard`, `ptc`, and `cordis`) mount `tool-session-control` enabled by default. Any Agent in those presets, including a subagent, can address any ordinary Session that the Web Session controller can open, including Sessions outside its current Workspace or cwd.
 
-Append this patch to `$DSH_HOME/profiles/<profile>/cordis.patch.yml` of a Web profile, preserving existing entries. If `DSH_HOME` is unset, use `~/.dsh`:
+To also expose `tool-session-control` at the Host plane (or to toggle the Host row in a custom profile patch), append this patch to `$MISI_HOME/profiles/<profile>/cordis.patch.yml` of a Web profile, preserving existing entries. If `MISI_HOME` (or the `DSH_HOME` alias) is unset, use `~/.misi`:
 
 ```yaml
 - id: tool-session-control
   disabled: false
 ```
 
-Restart the profile after changing its patch. The patch targets the `tool-session-control` row of the Web bundle. The `headless`, `sdk`, `sdk-minimal`, and `acp` profiles have no such row, so the Loader warns that the entry is not found and skips the patch there.
+Restart the profile after changing its patch. The patch targets the Host-plane `tool-session-control` row of the Web bundle (the `headless`, `sdk`, and `sdk-minimal` profiles have no such row, so the Loader warns that the entry is not found and skips the patch there). To disable cross-Session messaging in a preset, disable its `tool-session-control` row in a preset override.
 
 From a source checkout, the same patch is available in [session-control.overlay.yml](../../apps/cli/config/examples/session-control.overlay.yml). Inspect its effect without starting the Web server:
 
 ```sh
-pnpm dsh --profile web --patch apps/cli/config/examples/session-control.overlay.yml --dump-config
+pnpm misi --profile web --patch apps/cli/config/examples/session-control.overlay.yml --dump-config
 ```
 
 The composed `tool-session-control` row has `disabled: false`. Keep the overlay when launching that profile, or keep the patch in the profile file above. The [profile reference](../../apps/cli/README.md#profiles) explains patch precedence and configuration inspection.

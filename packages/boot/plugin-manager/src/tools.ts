@@ -166,5 +166,5 @@ export function apply(ctx: Context): void {
       }
     },
     presentCall: args => ({ card: 'generic', title: 'Manage profile plugins', kind: args.action.startsWith('list_') ? 'read' : 'other', rawInput: args }),
-  }))
+  }), 'plugin-manager:tool:plugin_manager')
 }

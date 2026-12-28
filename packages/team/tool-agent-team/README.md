@@ -25,6 +25,8 @@ This package lets every agent in a subagent tree create, claim, and complete sha
 <a id="use-this-package"></a>
 ## Use this package
 
+`ctx.tools.inspectProvisionPaths(agent)` links this plugin’s Agent-specific offers to the `tool-agent-team` catalog entries.
+
 Team tools are offered to an Agent only while its root Session enables Team mode. Prompt providers read the same selection when evaluated. Ordinary subagent controls remain available.
 
 Mount this package with `@deepseek-ai/dsh-agent-team` when models need the shared board. The root and descendants receive identical task schemas and task policy.

@@ -2,15 +2,23 @@
 
 [English](voice-input.md) | 中文
 
-实验性语音识别包含三个角色：[服务定义](../../packages/experimental/speech-to-text/README.zh.md)路由具名 Provider，[SenseVoice Provider](../../packages/experimental/speech-to-text-sensevoice/README.zh.md)拥有本地推理，[Remote 消费者](../../packages/experimental/api-speech-to-text/README.zh.md)服务浏览器。[可选 Bundle](../../packages/experimental/voice-input-bundle/README.zh.md)将它们与麦克风 UI 组合。
+实验性语音识别包含三个角色：[服务定义](../../packages/experimental/speech-to-text/README.zh.md)路由具名 Provider，[SenseVoice Provider](../../packages/experimental/speech-to-text-sensevoice/README.zh.md)拥有 SenseVoice、Qwen3-ASR 与 Fun-ASR-Nano 模型家族的本地推理，[Remote 消费者](../../packages/experimental/api-speech-to-text/README.zh.md)服务浏览器。[可选 Bundle](../../packages/experimental/voice-input-bundle/README.zh.md)将它们与麦克风 UI 组合。
 
 ## Provider 选择
 
 `SpeechProviderId` 为注册标识添加类型品牌。`SpeechProviderInfo` 携带显示名称、支持的 `languages` 语言提示及 `host-local` 或 `cloud` 处理位置。`SpeechRequest` 包含 WAV 字节和可选的 Provider、语言选择；`resolve()` 生成捕获一个 Provider 实例的 `SpeechSpec`。缺失的 Provider 或不支持的语言会报错；替换或撤销会使已解析的任务失效。音频不会回退到其他 Provider。
 
-`defaultProvider: auto` 在录音前选择 `autoOrder` 中第一个无需准备即可录音的已注册 Provider；没有时选择第一个既不是 `unavailable` 也不是 `failed` 的。Bundle 把 [DeepSeek 云端 Provider](../../packages/experimental/speech-to-text-deepseek/README.zh.md) 排在 SenseVoice 之前，因此已登录 DeepSeek 账号或配置了 DeepSeek API Key 时使用云端识别。云端 Provider 用 `ctx.deepseekAuth` 发放的凭据把录音发送到 `/v1/tools/asr`，账号登录优先于 API Key；两者都没有时处于带 `sign-in-required` 的 `unavailable`。服务自行判断语言，因此云端 Provider 只声明 `auto`；未列出已保存语言的 Provider 收到 `auto`。可预期的失败通过 Remote 携带 `SpeechFailureCode`，供界面本地化恢复提示。
+`defaultProvider: auto` 在录音前选择 `autoOrder` 中第一个无需准备即可录音的已注册 Provider；没有时选择第一个既不是 `unavailable` 也不是 `failed` 的。Bundle 把 [DeepSeek 云端 Provider](../../packages/experimental/speech-to-text-deepseek/README.zh.md) 排在本地 SenseVoice、Qwen3-ASR 与 Fun-ASR-Nano Provider（`deepseek-asr`、`sensevoice-local`、`qwen3-asr-local`、`funasr-nano-local`）之前，因此已登录 DeepSeek 账号或配置了 DeepSeek API Key 时使用云端识别。云端 Provider 用 `ctx.deepseekAuth` 发放的凭据把录音发送到 `/v1/tools/asr`，账号登录优先于 API Key；两者都没有时处于带 `sign-in-required` 的 `unavailable`。服务自行判断语言，因此云端 Provider 只声明 `auto`；未列出已保存语言的 Provider 收到 `auto`。可预期的失败通过 Remote 携带 `SpeechFailureCode`，供界面本地化恢复提示。
 
 `SpeechProvider.transcribe()` 接收完整的 `SpeechInput` 与 `AbortSignal`。`Transcript` 返回纯文本 `text`、`audioSeconds` 和 `inferenceSeconds`。Provider 响应取消，并在注销完成前结束其任务。本地 Provider 串行执行调用、限制队列，并独立于 Session 管理工作进程生命周期。
+
+## 本地模型与识别行为
+
+本地行注册 `sensevoice-local`、`qwen3-asr-local` 与 `funasr-nano-local`；`modelFamily` 选择 `sensevoice`、`qwen3-asr` 或 `funasr-nano`，每个家族拥有自己的语言集合、模型文件与工作线程。Fun-ASR-Nano 把每段音频限制在 20 秒内。本地行共用来自 `dshHomePath('speech-to-text', 'sensevoice')` 的 `dataRoot`。
+
+启动时的 CPU 与 VNNI 探测评估一次 CPU 音频模型，并把结果缓存到 `dataRoot/models/funasr-nano/cpu-probe-cache.json`，键由模型键、sherpa 版本、CPU 型号、平台与架构组成。`cpuProbeEnabled` 默认是 true；探测结果为 `unsupported` 时 Provider 处于带 `cpu-unsupported` 的 `unavailable`。
+
+识别接受有界热词：`maxHotwords` 默认是 24、上限为 64，并执行清洗、不区分大小写的去重以及整词 ASCII 标识的规范大小写。预览请求传递 `preview=1` 与 Host 的 `x-dsh-hotwords` 请求头；预览会合并，因此只有一个在运行，较新且未完成的预览取代待定预览，最终转写抢占排队中的预览而不打断正在运行的预览，`maxPending` 限制等待队列。
 
 ## 浏览器与 Host 所有权
 
@@ -26,7 +34,13 @@ Host Provider 在页面和 Session 变化期间拥有同一个准备任务。Cli
 
 准备失败时可包含 `SpeechDownloadFailure`，提供文件、下载源、原因分类以及可选错误码或 HTTP 状态。Client 将恢复建议本地化；原始下载错误留在 Host。
 
-麦克风占用模型选择器与发送按钮之间的 `conversation.input.activity`。点击开始录音并展开工具栏；停止后转写并插入草稿。活动栏保留编辑器与提交按钮，拥有局部反馈，并在卸载时释放展开状态。取消、Escape 或隐藏页面会丢弃录音。波形历史展示实测麦克风音量。Bundle 详情包含识别偏好、准备状态和进度。显式启用时通过 `plugins.bundle.activation` 引导缺少模型的用户前往安装；列表只显示 Bundle 描述和开关。
+麦克风占用模型选择器与发送按钮之间的 `conversation.input.activity`。点击开始录音并展开工具栏；停止后转写并插入草稿。活动栏保留编辑器与提交按钮，拥有局部反馈，并在卸载时释放展开状态。取消或 Escape 会丢弃录音；在权限请求或录音期间失焦与可见性变化不会取消录音。波形历史展示实测麦克风音量。Bundle 详情包含识别偏好、准备状态和进度。显式启用时通过 `plugins.bundle.activation` 引导缺少模型的用户前往安装；列表只显示 Bundle 描述和开关。
+
+## Desktop 按键说话与快捷键
+
+Desktop 语音桥只在 Windows 上提供按键说话。`userData/multimodal.json` 保存默认 true 的 `win32PttEnabled` 与默认 `right_alt` 的 `win32PttKey`，以及默认 `Alt+Space` 的 `voiceToggleAccelerator` 和默认 `Alt+Shift+A` 的 `snapAccelerator`。桥把 `win32Ptt` 报告为：非 Windows 时 `unavailable`，语音关闭、暂停或已释放时 `disabled`，没有语音消费者时 `inactive`，只有门完全打开时才是 `active`；也只有此时才延迟导入 `@deepseek-ai/node-addon-system/ptt`。它默认每 25 毫秒轮询一次，并在主框架非原地导航、销毁与渲染进程丢失时重置语音消费者。
+
+常规设置通过“交互与快捷键”下的 `ui-shortcuts` 设置项提供 Desktop 全局快捷键。快捷键状态为 `registered`、`conflict`、`disabled` 或 `unsupported` 之一；按键说话状态为 `active`、`inactive`、`disabled` 或 `unavailable`，空的快捷键会禁用对应项。
 
 ## 设计依据
 

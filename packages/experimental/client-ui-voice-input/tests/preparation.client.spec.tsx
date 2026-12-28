@@ -244,7 +244,7 @@ it('gives each speech recognition language a distinct localized name', () => {
 it('renders Desktop global shortcut controls and surfaces update failures and conflicts', async () => {
   const initialStatus: DesktopMultimodalStatus = {
     preferences: { voiceToggleAccelerator: 'Alt+Space', snapAccelerator: 'Alt+Shift+A', win32PttEnabled: false, win32PttKey: 'right_alt' },
-    voiceShortcut: 'conflict', snapShortcut: 'registered', win32Ptt: 'disabled',
+    voiceShortcut: 'conflict', snapShortcut: 'registered', win32Ptt: 'disabled', voiceConsumerActive: false,
   }
   const updateDesktop = vi.fn(async (patch: Partial<DesktopMultimodalStatus['preferences']>) => ({
     ...initialStatus,
@@ -323,7 +323,7 @@ it('reports Desktop shortcut status load failures', async () => {
     view2.unmount()
     resolveAfterUnmount.resolve({
       preferences: { voiceToggleAccelerator: 'Alt+Space', snapAccelerator: 'Alt+Shift+A', win32PttEnabled: false, win32PttKey: 'right_alt' },
-      voiceShortcut: 'registered', snapShortcut: 'registered', win32Ptt: 'disabled',
+      voiceShortcut: 'registered', snapShortcut: 'registered', win32Ptt: 'disabled', voiceConsumerActive: false,
     })
     await act(async () => {})
 
@@ -339,7 +339,7 @@ it('reports Desktop shortcut status load failures', async () => {
     // Unmount while updatePreferences is in flight (resolve & reject).
     const okStatus: DesktopMultimodalStatus = {
       preferences: { voiceToggleAccelerator: 'Alt+Space', snapAccelerator: 'Alt+Shift+A', win32PttEnabled: true, win32PttKey: 'right_alt' },
-      voiceShortcut: 'registered', snapShortcut: 'registered', win32Ptt: 'active',
+      voiceShortcut: 'registered', snapShortcut: 'registered', win32Ptt: 'active', voiceConsumerActive: true,
     }
     const upd1 = Promise.withResolvers<DesktopMultimodalStatus>()
     vi.mocked(bridge.getStatus).mockResolvedValueOnce(okStatus)

@@ -115,7 +115,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   }
 
   for (const tool of createMemoryTools(ctx, maxSearchResults, bumpLocalVersion)) {
-    ctx.tools.register(tool)
+    ctx.tools.register(tool, `tool-memory:tool:${tool.name}`)
   }
 
   registerMemoryBaseline(ctx, projection, injectBaseline, readMemoryVersion)

@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for a2ui.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/user/guide/a2ui.md
+/interactive-surfaces-with-a2ui:
+  en: 6deb463a43bc4ed5
+  zh: 05a0d36497d76fcd
+/interactive-surfaces-with-a2ui/what-the-model-can-do:
+  en: 9e48a0d3c2d997e0
+  zh: 90467bc1f3ddd9aa
+/interactive-surfaces-with-a2ui/three-presentations:
+  en: 456d807e8218ecaa
+  zh: ea70dd4a3789bcf6
+/interactive-surfaces-with-a2ui/standard-mode-and-simple-mode:
+  en: fc1c212089ca8135
+  zh: afe9e7468da9c99f
+/interactive-surfaces-with-a2ui/actions:
+  en: a148df1ec327def8
+  zh: 0e288c1a4f5a93de
+/interactive-surfaces-with-a2ui/further-exploration:
+  en: 0650b04d80bbcb09
+  zh: d66429ce606a8453

@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-在 Web 中选择 Agent preset 和新任务默认值，查看各模式的说明与声明的配置。创建与修改引导至创造模式。
+在 Web 中选择 Agent preset 和新任务默认值，查看各模式的说明与声明的配置。创建与修改引导至创造模式。 Web 和桌面端随附的组合包禁用了这套可选界面，新会话统一使用 `adaptive`。
 
 ## 目录
 

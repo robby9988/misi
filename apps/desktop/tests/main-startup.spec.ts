@@ -315,6 +315,7 @@ vi.mock('../src/background-notice.ts', () => ({ DesktopBackgroundNotice: class {
 vi.mock('../src/multimodal.ts', () => ({ DesktopMultimodalController: class {
   async initialize() {}
   syncMainWindowVisibility() {}
+  resetVoiceConsumer() {}
   emitVoiceCommand() {}
   emitSnapLifecycle() {}
   emitSnapResult() {}

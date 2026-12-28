@@ -14,7 +14,7 @@
             config:
               prefix: >-
                 You are a coding agent powered by the {{model}} model.
-                You help the user customize DeepSeek Harness itself.
+                You help the user customize Misi itself.
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'
             config:
@@ -29,6 +29,9 @@
             disabled: !!js process.platform !== 'win32'
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              checkpoints: true
+              metadata: true
           - id: tool-fs-search
             name: '@deepseek-ai/dsh-tool-fs-search'
             config:
@@ -146,3 +149,15 @@
           - id: tool-skill-market
             name: '@deepseek-ai/dsh-skill-market/tools'
             disabled: !!js "!ctx.get('profileContext')"
+          - id: tool-session-control
+            name: '@deepseek-ai/dsh-tool-session-control'
+          - id: windows-desktop
+            name: '@deepseek-ai/dsh-windows-desktop'
+            disabled: !!js process.platform !== 'win32'
+            config:
+              enableMutations: true
+              notifications:
+                enabled: false
+          - id: tool-device-control
+            name: '@deepseek-ai/dsh-tool-device-control'
+            disabled: !!js process.platform !== 'win32'

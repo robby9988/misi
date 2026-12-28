@@ -126,5 +126,5 @@ export function registerListSubagentModels(ctx: Context): void {
         ...hasText(args.model) ? { model: args.model } : {},
       }, exec)
     },
-  }))
+  }), 'tool-subagent:tool:list_subagent_models')
 }

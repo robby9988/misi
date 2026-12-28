@@ -91,5 +91,5 @@ export function registerSkillTool(ctx: Context, excludedSkills: ReadonlySet<stri
       return { card: 'generic', title: `Load skill ${args.name}`, kind: 'read', rawInput: args.name }
     },
   })
-  ctx.tools.register(skillTool)
+  ctx.tools.register(skillTool, 'tool-skill:tool:skill')
 }

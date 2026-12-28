@@ -28,7 +28,11 @@ kind: "package-group"
 |---|---|---|
 | [`web/`](web/README.zh.md) | 启动浏览器外壳 | — |
 | [`modules/`](modules/README.zh.md) | 加载浏览器侧客户端模块 | `ctx.clientModules` / `ctx.modules` |
+| [`config/`](config/README.zh.md) | 浏览器插件读取实时 Host 配置所用的类型，通过 `ctx.config` 读取 | `ctx.config`（类型） |
+| [`script-realm/`](script-realm/README.zh.md) | 按名称注册脚本环境提供方并创建调用方持有的脚本环境实例 | `ctx.scriptRealms` |
+| [`script-realm-iframe/`](script-realm-iframe/README.zh.md) | 可选同源 iframe 脚本环境提供方 | 注册到 `ctx.scriptRealms` |
 | [`connection/`](connection/README.zh.md) | 维护浏览器与宿主之间的 RPC 通信与事件投递 | `ctx.connection` |
+| [`remote-connection/`](remote-connection/README.zh.md) | 设置中的访问地址、二维码登录、私有登录链接与所有者批准的浏览器配对 | `ctx.remoteConnection` |
 | [`file-upload/`](file-upload/README.zh.md) | 在页面线程之外发送原始 Blob 与字节流请求体 | `ctx.fileUpload` |
 | [`shortcuts/`](shortcuts/README.zh.md) | 注册应用键盘命令 | `ctx.shortcuts` |
 | [`ui-shortcuts/`](ui-shortcuts/README.zh.md) | 展示快捷键速查 | — |
@@ -42,7 +46,10 @@ kind: "package-group"
 | [`ui-session-status/`](ui-session-status/README.zh.md) | 在宿主内存中保存阅读提醒，并把运行状态、生效的待交互请求和共享提醒汇总为会话状态表，通过 `useSessionStatus` 提供 | `ctx.sessionStatus` / `ctx.uiSession.sessionStatus` |
 | [`ui-theme/`](ui-theme/README.zh.md) | 应用所选颜色主题 | — |
 | [`ui-primitives/`](ui-primitives/README.zh.md) | 提供共享 React 控件、图标与内容渲染器 | — |
+| [`ui-context-menu/`](ui-context-menu/README.zh.md) | 类型化、插件可扩展的右键菜单，捕获点击目标并共享 Web 呈现 | `ctx.contextMenus` |
 | [`ui-attachment/`](ui-attachment/README.zh.md) | 注册输入框与消息图片的附件呈现 | — |
+| [`ui-file-actions/`](ui-file-actions/README.zh.md) | 下载并保存原文件且不改变编码，并把图片复制为可粘贴的 PNG | `ctx.fileActions` |
+| [`ui-file-drag/`](ui-file-drag/README.zh.md) | 应用作用域的文件传递、拖动失败反馈与原生文件拖放请求 | `ctx.fileDrag` |
 | [`ui-layout/`](ui-layout/README.zh.md) | 排列应用的主要区域 | — |
 | [`ui-responsive/`](ui-responsive/README.zh.md) | 以 `useMediaQuery` 与 `useMobile` 向每个 Slot 组件提供页面的媒体查询结果和设备类别 | — |
 | [`ui-dockkit/`](ui-dockkit/README.zh.md) | 提供停靠布局操作与 React 组件 | — |
@@ -50,6 +57,7 @@ kind: "package-group"
 | [`ui-sidebar-right/`](ui-sidebar-right/README.zh.md) | 管理右侧 Sidebar 及其 tab 类型 | `ctx.sidebarRight`, `ctx.sidebarRightTabs` |
 | [`ui-sidebar-documentpreview/`](ui-sidebar-documentpreview/README.zh.md) | 在右侧 Sidebar 的 tab 中显示文档 | `ctx.documentPreviews` |
 | [`ui-sidebar-browser/`](ui-sidebar-browser/README.zh.md) | 在右侧 Sidebar tab 中浏览 sandboxed HTTP(S) 页面，包括 loopback 服务 | — |
+| [`ui-sidebar-terminal/`](ui-sidebar-terminal/README.zh.md) | 在右侧 Sidebar 的起始页与终端 tab 中运行 shell 终端，支持重命名与重载恢复 | — |
 | [`resources/`](resources/README.zh.md) | 统一资源模型：`useResource` 会话标准钩子背后的协议提供方 | `ctx.resources` |
 | [`ui-sidebar-files/`](ui-sidebar-files/README.zh.md) | 工作区文件页，以及停靠与浮动文件预览旁每个分栏一棵的工作区目录树 | — |
 | [`ui-brand-official/`](ui-brand-official/README.zh.md) | 用官方名称与标记填充通用浏览器品牌 slot | — |
@@ -81,6 +89,8 @@ kind: "package-group"
 | [`ui-agent-preset/`](ui-agent-preset/README.zh.md) | 选择会话的 agent 预设并编写预设组合 | — |
 | [`ui-settings/`](ui-settings/README.zh.md) | 承载设置界面及其扩展区域 | — |
 | [`ui-settings-general/`](ui-settings-general/README.zh.md) | 提供常规设置分区 | — |
+| [`ui-settings-account/`](ui-settings-account/README.zh.md) | 展示 DeepSeek 账号设置、侧栏账号菜单、登录流程与 Desktop 引导说明 | `ctx.accountUi` / `ctx.accountSignIn` |
+| [`ui-account-notifications/`](ui-account-notifications/README.zh.md) | 在账号菜单上方显示服务端生成的账号通知，并在界面语言变化时刷新内容 | — |
 | [`ui-settings-models/`](ui-settings-models/README.zh.md) | 提供模型提供方配置与 DeepSeek 引导 | — |
 | [`ui-settings-shell/`](ui-settings-shell/README.zh.md) | 在插件页提供终端设置页 | — |
 | [`ui-settings-agent-loop/`](ui-settings-agent-loop/README.zh.md) | 在插件页提供 Agent 循环设置页 | — |
@@ -95,7 +105,6 @@ kind: "package-group"
 | [`ui-message-feedback/`](ui-message-feedback/README.zh.md) | 提供消息赞踩，以及从赞踩、`/feedback` 或会话标题栏菜单打开的反馈弹窗 | `ctx.feedbackUi` |
 | [`ui-directory-picker-browse/`](ui-directory-picker-browse/README.zh.md) | 面向工作区目录流程的应用内目录浏览界面 | — |
 | [`ui-directory-picker-native/`](ui-directory-picker-native/README.zh.md) | 驱动本地 Desktop 或 Host OS 选择器的原生目录选择界面 | — |
-| [`ui-open-in-app/`](ui-open-in-app/README.zh.md) | 在已安装应用中打开工作区目录的会话标题栏拆分按钮，以及文档预览里用默认应用打开单个文件的控件 | — |
 
 -----
 

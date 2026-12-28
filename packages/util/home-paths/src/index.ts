@@ -230,12 +230,12 @@ export function dshPath(location: DshHomeCategory | DshPathLocation, ...segments
  * Describe a resolved Misi home symbolically for user-facing display.
  *
  * It never returns an absolute machine path: the default home is labelled
- * `~/.misi`, and any configured home is labelled `$DSH_HOME`.
+ * `~/.misi`, and any configured home is labelled `$MISI_HOME`.
  * @param resolvedHome - the absolute path returned by {@link resolveDshHome}.
- * @returns `~/.misi` for the default home, otherwise `$DSH_HOME`.
+ * @returns `~/.misi` for the default home, otherwise `$MISI_HOME`.
  */
 export function dshHomeDisplay(resolvedHome: string): string {
-  return rootDisplay(resolvedHome, defaultDshHome(), DEFAULT_MISI_HOME_DISPLAY, DSH_HOME_ENV)
+  return rootDisplay(resolvedHome, defaultDshHome(), DEFAULT_MISI_HOME_DISPLAY, MISI_HOME_ENV)
 }
 
 /**

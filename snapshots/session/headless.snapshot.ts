@@ -1425,7 +1425,7 @@ describe('headless recorded-session snapshots', () => {
       const spillRoot = await mkdtemp(join(tmpdir(), 'acp-snap-spill-'))
       const fixturePath = join(scenario.dir, fixtureFiles[0] ?? sessionFixtureName(0, SESSION_FORMAT_VERSION))
       const locatorRoot = snapshotSpillRoot(fixturePath)
-      const mcpDemo = ['plugin-manager-mcp', 'mcp-template-error', 'mcp-oauth-error', 'mcp-tool-loading', 'linear-plugin', 'notion-plugin', 'tencent-docs-plugin'].includes(scenario.name)
+      const mcpDemo = ['plugin-manager-mcp', 'mcp-template-error', 'mcp-oauth-error', 'mcp-tool-loading'].includes(scenario.name)
         ? await startHttpMcpFixture({ rejectToolCalls: scenario.name === 'mcp-template-error', authorizationFailure: scenario.name === 'mcp-oauth-error' }) : undefined
       let mcpSearch: Awaited<ReturnType<typeof startSearchMcpFixture>> | undefined
       let result: Awaited<ReturnType<typeof runLoaderSmoke>>
@@ -1584,25 +1584,6 @@ describe('headless recorded-session snapshots', () => {
               expect(header?.data.header.tools?.filter(tool => tool.name.startsWith('mcp__demo__')).map(tool => tool.name))
                 .toEqual(['mcp__demo__catalog_00', 'mcp__demo__catalog_01', 'mcp__demo__employee_lookup', 'mcp__demo__load_tools', 'mcp__demo__search_tools'])
               expect(mcpSearch.calls).toEqual([{ name: 'employee_lookup', email: 'ada@example.test' }])
-            }
-            if (scenario.name === 'linear-plugin' && mcpDemo !== undefined) {
-              // Without a saved grant the Linear server is never contacted: the fixture records the authorization
-              // header of every request it receives, so an empty list means no request. The committed tool-schemas
-              // sidecar pins the absent tools; the transcript check below only guards the recorded text.
-              expect(mcpDemo.authorization).toEqual([])
-              expect(actualLogs[0]!.content).not.toContain('mcp__linear__ping')
-            }
-            if (scenario.name === 'notion-plugin' && mcpDemo !== undefined) {
-              // Without a saved grant the Notion server is never contacted. The committed tool-schemas sidecar pins
-              // the absent tools; the transcript check below only guards the recorded text.
-              expect(mcpDemo.authorization).toEqual([])
-              expect(actualLogs[0]!.content).not.toContain('mcp__notion__ping')
-            }
-            if (scenario.name === 'tencent-docs-plugin' && mcpDemo !== undefined) {
-              // Without a saved grant the Tencent Docs server is never contacted. The committed tool-schemas sidecar pins
-              // the absent tools; the transcript check below only guards the recorded text.
-              expect(mcpDemo.authorization).toEqual([])
-              expect(actualLogs[0]!.content).not.toContain('mcp__tencent-docs__ping')
             }
             if (scenario.name === 'toolcall-unused-args') {
               const events = parseSessionLog(actualLogs[0]!.content)

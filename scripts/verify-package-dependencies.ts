@@ -339,6 +339,15 @@ export function resolveLocal(importer: string, specifier: string): string | unde
   return candidates.find(candidate => existsSync(candidate))
 }
 
+/**
+ * Resolve a package's Host source even when a local compile emitted adjacent JavaScript.
+ * @param manifest - absolute path to the workspace manifest.
+ * @returns the TypeScript entry or a JavaScript-only Host entry.
+ */
+export function resolveHostEntry(manifest: string): string | undefined {
+  return resolveLocal(manifest, './src/index.ts') ?? resolveLocal(manifest, './src/index.js')
+}
+
 function nodeExportTargets(value: unknown): string[] {
   if (typeof value === 'string') return /\.[cm]?js$/.test(value) ? [value] : []
   if (Array.isArray(value)) return value.flatMap(nodeExportTargets)
@@ -375,7 +384,7 @@ function generatedHostSources(root: string, packages: readonly WorkspacePackageM
  * package-asset subpaths publish no Host code.
  */
 function hostSourceEntries(root: string, pkg: WorkspacePackageManifest): string[] {
-  const entry = resolveLocal(resolve(root, pkg.manifestPath), './src/index.js')
+  const entry = resolveHostEntry(resolve(root, pkg.manifestPath))
   if (entry === undefined) {
     throw new Error(`${pkg.manifestPath}: Host runtime entry ./src/index.js has no source module`)
   }

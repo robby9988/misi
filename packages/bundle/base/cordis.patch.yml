@@ -157,7 +157,7 @@
       name: '@deepseek-ai/dsh-session-query-sqlite'
       config:
         path: ':memory:'
-        openAt: never
+        openAt: first-search
 
     # Shared projection registry: subagent catalog identity (mode/label) folds
     # through its registered units, so the `list_agents` surface below fails
@@ -201,11 +201,9 @@
 
     - id: subprocess
       name: '@deepseek-ai/dsh-subprocess-local'
-
-    # CLI app plugins register their vendor CLI and account with this Service,
-    # which adds nothing to a composition until one registers.
-    - id: cli-account
-      name: '@deepseek-ai/dsh-cli-account'
+      config:
+        asyncSpill: true
+        windowsJobRequired: true
 
     # Every shipped CLI mode starts with the same file-effect boundary.
     # The environment remains an explicit deployment override; otherwise fresh
@@ -264,10 +262,12 @@
 
     - id: fs-observation-policy
       name: '@deepseek-ai/dsh-fs-observation-policy'
-      disabled: true
 
     - id: tool-fs
       name: '@deepseek-ai/dsh-tool-fs'
+      config:
+        checkpoints: true
+        metadata: true
 
     - id: tool-fs-search
       name: '@deepseek-ai/dsh-tool-fs-search'
@@ -302,15 +302,11 @@
 
     - id: skill-pack-pathfinder
       name: '@deepseek-ai/dsh-skill-pack-pathfinder'
+      config:
+        modelInvocable: true
 
     - id: tool-skill-market
       name: '@deepseek-ai/dsh-skill-market/tools'
-      disabled: true
-
-    # CLI app plugins register their entry skill and its pinned upstream files
-    # with this Service, which downloads nothing until one registers.
-    - id: upstream-skills
-      name: '@deepseek-ai/dsh-upstream-skills'
 
     - id: commands
       name: '@deepseek-ai/dsh-commands'
@@ -405,6 +401,8 @@
 
     - id: ptc-runtime
       name: '@deepseek-ai/dsh-ptc-runtime-node'
+      config:
+        disableNodeApi: true
 
     - id: workflow-ptc
       name: '@deepseek-ai/dsh-workflow-ptc'
@@ -533,6 +531,10 @@
     # Shared tool definitions and the deployment’s native executor.
     - id: tools
       name: '@deepseek-ai/dsh-tools'
+      config:
+        resourceScheduling: true
+        singleflight: true
+        executionMetrics: true
 
     - id: tool-registry-native
       name: '@deepseek-ai/dsh-tool-registry-native'
@@ -554,11 +556,19 @@
       name: '@deepseek-ai/dsh-agent-loop'
       config:
         agents: []
+        toolPrefetch: true
 
     # The sandboxed filesystem provider. `cwd` defaults to `process.cwd()`; an
     # overlay can pin another workspace.
     - id: fs-sandbox
       name: '@deepseek-ai/dsh-fs-sandbox'
+      config:
+        readCache: true
+        checkpoints:
+          enabled: true
+          maxTotalBytes: 1073741824
+          maxFiles: 512
+        metadataEnabled: true
 
     # The native DeepSeek adapter. No key or endpoint is inlined: both resolve per
     # request from the `llm-deepseek:` settings section over this entry, with the

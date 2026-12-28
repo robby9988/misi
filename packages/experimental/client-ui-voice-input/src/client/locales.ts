@@ -153,6 +153,7 @@ export const zh = {
   'desktop.ptt.active': '已启用',
   'desktop.ptt.disabled': '已禁用',
   'desktop.ptt.unavailable': '不可用',
+  'desktop.ptt.inactive': '未激活',
   'desktop.updateFailed': '更新桌面快捷键失败：{message}',
   'fileAction.transcribe': '转写为文字',
 } as const
@@ -310,6 +311,7 @@ export const en: Record<VoiceKey, string> = {
   'desktop.ptt.active': 'Active',
   'desktop.ptt.disabled': 'Disabled',
   'desktop.ptt.unavailable': 'Unavailable',
+  'desktop.ptt.inactive': 'Inactive',
   'desktop.updateFailed': 'Failed to update desktop shortcut settings: {message}',
   'fileAction.transcribe': 'Transcribe to text',
 }
@@ -483,6 +485,7 @@ export const ja = {
   'desktop.ptt.active': '有効',
   'desktop.ptt.disabled': '無効',
   'desktop.ptt.unavailable': '利用不可',
+  'desktop.ptt.inactive': '未アクティブ',
   'desktop.updateFailed': 'デスクトップショートカットの更新に失敗しました: {message}',
   'fileAction.transcribe': 'テキストに文字起こし',
 } satisfies Record<keyof typeof en, string>
@@ -637,6 +640,7 @@ export const es = {
   'desktop.ptt.active': 'Activo',
   'desktop.ptt.disabled': 'Desactivado',
   'desktop.ptt.unavailable': 'No disponible',
+  'desktop.ptt.inactive': 'Inactivo',
   'desktop.updateFailed': 'Error al actualizar los atajos de escritorio: {message}',
   'fileAction.transcribe': 'Transcribir a texto',
 } satisfies Record<keyof typeof en, string>
@@ -791,6 +795,7 @@ export const fr = {
   'desktop.ptt.active': 'Actif',
   'desktop.ptt.disabled': 'Désactivé',
   'desktop.ptt.unavailable': 'Indisponible',
+  'desktop.ptt.inactive': 'Inactif',
   'desktop.updateFailed': 'Échec de la mise à jour des raccourcis du bureau : {message}',
   'fileAction.transcribe': 'Transcrire en texte',
 } satisfies Record<keyof typeof en, string>
@@ -945,6 +950,7 @@ export const de = {
   'desktop.ptt.active': 'Aktiv',
   'desktop.ptt.disabled': 'Deaktiviert',
   'desktop.ptt.unavailable': 'Nicht verfügbar',
+  'desktop.ptt.inactive': 'Inaktiv',
   'desktop.updateFailed': 'Desktop-Tastenkürzel konnten nicht aktualisiert werden: {message}',
   'fileAction.transcribe': 'In Text transkribieren',
 } satisfies Record<keyof typeof en, string>
@@ -1099,6 +1105,7 @@ export const ru = {
   'desktop.ptt.active': 'Активно',
   'desktop.ptt.disabled': 'Отключено',
   'desktop.ptt.unavailable': 'Недоступно',
+  'desktop.ptt.inactive': 'Неактивно',
   'desktop.updateFailed': 'Не удалось обновить сочетания клавиш: {message}',
   'fileAction.transcribe': 'Расшифровать в текст',
 } satisfies Record<keyof typeof en, string>
@@ -1253,6 +1260,7 @@ export const pt = {
   'desktop.ptt.active': 'Ativo',
   'desktop.ptt.disabled': 'Desativado',
   'desktop.ptt.unavailable': 'Indisponível',
+  'desktop.ptt.inactive': 'Inativo',
   'desktop.updateFailed': 'Falha ao atualizar atalhos da área de trabalho: {message}',
   'fileAction.transcribe': 'Transcrever para texto',
 } satisfies Record<keyof typeof en, string>

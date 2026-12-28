@@ -227,7 +227,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async list(): Promise<AgentPreset[]>',
-        description: 'Read every declared preset, including activation failures.',
+        description: 'Read the presets offered for new sessions, including activation failures.',
         parameters: [],
         returns: 'Display metadata and loading diagnostics.',
       },
@@ -604,46 +604,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Reserve the sole provider slot until the contribution is disposed. A second registration fails even when it repeats the current name. Providers must stop their tools and await owned work before releasing this registration.',
         parameters: [{ name: 'name', description: 'provider-owned name used in registration diagnostics.' }],
         returns: 'the effect disposer for this exact registration.',
-      },
-    ],
-  },
-  {
-    key: 'claudeCodeMods',
-    summary: 'The bridge service: loaded mods, their hooks, and the harness listeners that raise their events.',
-    description: 'The bridge service: loaded mods, their hooks, and the harness listeners that raise their events. Mods join through ClaudeCodeMods.add, which defineMod calls when a mod plugin mounts. The Remote methods let a Client draw each session\'s band above the prompt and press its buttons.',
-    methods: [
-      {
-        signature: '@Remote({ mode: \'stream\' }) watchBand(agent: Agent, signal: AbortSignal): AsyncIterable<SurfaceSnapshot>',
-        description: 'Watch the band above the prompt of one session: the current drawing, then every redraw, until the Client stops watching.',
-        parameters: [{ name: 'agent', description: 'the session\'s agent, resolved by the Gateway.' }, { name: 'signal', description: 'carrier cancellation.' }],
-        returns: 'the band\'s snapshots.',
-      },
-      {
-        signature: '@Remote pressBand(agent: Agent, generation: number, actionId: string): Promise<SurfaceSnapshot>',
-        description: 'Press a button of the band\'s current drawing: runs the mod\'s `onPress` and redraws.',
-        parameters: [{ name: 'agent', description: 'the session\'s agent, resolved by the Gateway.' }, { name: 'generation', description: 'the drawing the Client saw.' }, { name: 'actionId', description: 'the button\'s action id in that drawing.' }],
-        returns: 'the snapshot after the press.',
-      },
-      {
-        signature: 'async add(definition: ModDefinition): Promise<() => Promise<void>>',
-        description: 'Load one mod beneath every mod loaded before it: run its `register`, keep its hooks, and report which of its events this host never raises.',
-        parameters: [{ name: 'definition', description: 'the mod as its plugin defined it.' }],
-        returns: 'the disposer that removes the mod\'s hooks, closes its timers, and releases its registrations.',
-        throws: ['Error when the name is invalid or taken, or when `register` throws (Claude Code\'s `hooks module did not load` wording).'],
-      },
-    ],
-  },
-  {
-    key: 'cliAccounts',
-    summary: 'Holds what CLI app plugins register: for each plugin, the CLI path the model reads in runtime context, the account operations that run one at a time, and the account the Plugins page shows.',
-    description: 'Holds what CLI app plugins register: for each plugin, the CLI path the model reads in runtime context, the account operations that run one at a time, and the account the Plugins page shows.',
-    methods: [
-      {
-        signature: 'register<Account, Kind extends string, Phase extends string, Command extends string, Key extends string>( registration: CliAccountRegistration<Account, Kind, Phase, Command, Key>, ): CliAccountHandle<Account, Kind, Phase, Command>',
-        description: 'Register the calling plugin\'s CLI and account: add the CLI\'s absolute path to required runtime context, run the plugin\'s account operations one at a time, and show the account on the Plugins page while `connectorAccounts` is loaded. With a `prepare` step, the path stays out of runtime context while the step reports that something is missing, and each check first runs the step; a check that starts with nothing missing replaces an account the step left `unprepared` with the registration\'s first account. The registration belongs to the calling plugin: unloading that plugin withdraws it, after the active operation and the CLI processes it started have stopped.',
-        parameters: [{ name: 'registration', description: 'the plugin\'s CLI, account operations, and Plugins page text.' }],
-        returns: 'the handle for the plugin\'s own reads and updates of the account.',
-        throws: ['when the runtime-context name `<name>:cli` is already registered.'],
       },
     ],
   },
@@ -2453,112 +2413,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
-    key: 'im',
-    summary: 'Single-process IM host; module wiring only — behaviour lives in the per-concern modules.',
-    description: 'Single-process IM host; module wiring only — behaviour lives in the per-concern modules.',
-    methods: [
-      {
-        signature: 'readonly store: ImStore',
-        description: 'Durable message store and the `ctx.im.history` read side.',
-        parameters: [],
-      },
-      {
-        signature: 'readonly media: ImMediaStore',
-        description: 'Media references and bounded download into attachments (`im_read_image`, `im_read_file`).',
-        parameters: [],
-      },
-      {
-        signature: 'readonly formatter: ImFormatter',
-        description: '`ctx.im.format` renderer of stored messages.',
-        parameters: [],
-      },
-      {
-        signature: 'readonly agentHost: ImAgentHost',
-        description: 'Live agents of hosted sessions, created/resumed from their stored composition.',
-        parameters: [],
-      },
-      {
-        signature: 'readonly sessions: ImSessionHost',
-        description: '`ctx.im.sessions` records, bindings and durable deliveries.',
-        parameters: [],
-      },
-      {
-        signature: 'readonly sender: ImSender',
-        description: '`ctx.im.send`/`stream` outbound sender with durable receipts and own-message attribution.',
-        parameters: [],
-      },
-      {
-        signature: 'readonly intake: ImIntake',
-        description: '`satori/receive` intake and the `im/message` dispatch loop.',
-        parameters: [],
-      },
-      {
-        signature: 'readonly dispatcher: ImDispatcher | undefined',
-        description: 'The default dispatcher behind every other `im/message` listener; undefined when `config.defaultDispatch` is absent.',
-        parameters: [],
-      },
-      {
-        signature: 'readonly activity: ImActivityTracker',
-        description: 'Per-turn activity of hosted sessions, emitted as `im/activity`.',
-        parameters: [],
-      },
-      {
-        signature: 'source(id: string): ImSourceConfig | undefined',
-        description: 'Configured admission rule by id.',
-        parameters: [{ name: 'id', description: 'the operator id of the source.' }],
-        returns: 'the source, or undefined when no source carries that id.',
-      },
-      {
-        signature: 'send(chat: ImChatKey, content: Fragment, options?: ImSendOptions): Promise<ImSendResult>',
-        description: 'Publish content into one admitted chat, recording a durable receipt when `operationId` is provided.',
-        parameters: [{ name: 'chat', description: 'the target chat key.' }, { name: 'content', description: 'the message content, normalized by the adapter\'s mode.' }, { name: 'options', description: 'quote, thread, operation id and delivery overrides.' }],
-        returns: 'the published handle and the render report of every part.',
-      },
-      {
-        signature: 'stream(chat: ImChatKey, options?: ImSendOptions & StreamOptions): Promise<MessageStream>',
-        description: 'Open a streaming publication into one admitted chat.',
-        parameters: [{ name: 'chat', description: 'the target chat key.' }, { name: 'options', description: 'quote, thread and the stream strategy options.' }],
-        returns: 'the message stream the caller drives with updates.',
-      },
-      {
-        signature: 'format(messages: readonly ImMessage[], options?: ImFormatOptions): Promise<UserMessage[\'content\']>',
-        description: 'Format stored messages as model-facing user-message content.',
-        parameters: [{ name: 'messages', description: 'the messages to format, in chat order.' }, { name: 'options', description: 'style, media admission and header options.' }],
-        returns: 'the text (and admitted images) the model receives.',
-      },
-      {
-        signature: 'bot(chat: ImChatKey): Bot',
-        description: 'The mounted bot that serves one chat.',
-        parameters: [{ name: 'chat', description: 'the chat key, whose bot segment names the bot.' }],
-        returns: 'the bot serving that chat.',
-      },
-      {
-        signature: 'chat(key: ImChatKey): ImChat | undefined',
-        description: 'The retained record of one admitted chat.',
-        parameters: [{ name: 'key', description: 'the chat key.' }],
-        returns: 'the chat record, or undefined when the chat was never admitted.',
-      },
-      {
-        signature: 'async readMessage(chat: ImChatKey, id: string, signal?: AbortSignal): Promise<ImMessage>',
-        description: 'One message of one chat: the stored message when this deployment received it, and a platform read otherwise, so a reference to a message that never reached this deployment still resolves. A platform read is admitted and stored like any other message, which gives it a sequence number and keeps later reads of it local.',
-        parameters: [{ name: 'chat', description: 'chat to read in; its bot serves the platform request.' }, { name: 'id', description: 'platform message id.' }, { name: 'signal', description: 'optional cancellation signal from the caller.' }],
-        returns: 'the message as the store holds it, with a merged forward\'s entries filled in when the platform has them.',
-      },
-      {
-        signature: 'async members(chat: ImChatKey, cursor?: string, limit?: number, signal?: AbortSignal): Promise<MembersPage>',
-        description: 'One page of the people a chat lists as its members: the id a mention addresses and the name to show.',
-        parameters: [{ name: 'chat', description: 'chat whose members are listed; its bot answers the platform request.' }, { name: 'cursor', description: '`page_token` of the previous page.' }, { name: 'limit', description: 'page-size hint; the platform bounds it.' }, { name: 'signal', description: 'optional cancellation signal from the caller.' }],
-        returns: 'the page the adapter read.',
-      },
-      {
-        signature: 'status(): ImStatus',
-        description: 'A snapshot of the deployment: bots, sources, sessions, pending work and recent messages.',
-        parameters: [],
-        returns: 'the current status.',
-      },
-    ],
-  },
-  {
     key: 'insightsController',
     summary: 'Host service backing the generated `ctx.remote.insights` namespace.',
     description: 'Host service backing the generated `ctx.remote.insights` namespace. The namespace stays registered while `ctx.sessionInsights` is absent, so a profile without the session-insights plugin answers `insights/unavailable` instead of an unknown endpoint. Every request is validated against its wire schema before the provider runs, and an aborted call never reaches the provider. The two Session-addressed reads declare the `session` resource so `remoteAccess` decides them per Session; the other three touch `global`.',
@@ -2804,10 +2658,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The abstract `llm` service: an adapter registry plus a streaming model-call API, interceptable via the `llm/stream` waterfall.',
     methods: [
       {
-        signature: 'registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle',
+        signature: 'registerAdapter(providers: string[], adapter: LlmAdapter, definitionId?: AdapterRegistrationView[\'definitionId\']): AdapterRegistrationHandle',
         description: 'Register an adapter for the given provider routes. Throws `LlmError` with code `DUPLICATE_ADAPTER` if any provider already has an adapter (all-or-nothing). Disposed with the fiber.',
-        parameters: [{ name: 'providers', description: 'every provider route this adapter should serve.' }, { name: 'adapter', description: 'the adapter that streams calls for those providers.' }],
+        parameters: [{ name: 'providers', description: 'every provider route this adapter should serve.' }, { name: 'adapter', description: 'the adapter that streams calls for those providers.' }, { name: 'definitionId', description: 'optional stable provider identity in the contribution catalog.' }],
         returns: 'the disposer, carrying {@link AdapterRegistrationHandle.replace}.',
+      },
+      {
+        signature: 'inspectRegistrations(): AdapterRegistrationView[]',
+        description: 'Inspect every adapter in this service, including those holding zero routes.',
+        parameters: [],
+        returns: 'detached route lists and live registration lifetimes.',
       },
       {
         signature: '@Remote listProviders(): LlmProviderInfo[]',
@@ -3533,6 +3393,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: 'readonly startedBundles: readonly string[]',
         description: 'Bundle packages used to start this process, before any persisted edits.',
+        parameters: [],
+      },
+      {
+        signature: 'readonly startupPatches?: readonly PatchOptions[]',
+        description: 'Ordered patches passed to boot, available only while the launcher mounts the profile.',
         parameters: [],
       },
       {
@@ -4790,6 +4655,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Layered registry of skill providers, the host+per-scope shape the tools registry established. A registration files into the layer of its calling context\'s scope (scopeOf): host rows and repository plugins land in the global layer, while a plugin mounted by an agent preset\'s standing composition lands in that preset\'s layer. A read merges the global layer with the viewing scope\'s chain — the nearest layer\'s entry wins a duplicate name outright, and the rank order decides duplicates only within one layer. It exposes sorted invocation-neutral summaries and loads full skill bodies on demand. Registered policy overrides adjust that outcome on every read: they can hide a winning skill or replace its invocation controls without touching the provider that contributed it.',
     methods: [
       {
+        signature: 'inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): SkillRegistrationView[]',
+        description: 'Inspect installations without loading provider catalogs or evaluating policies.',
+        parameters: [{ name: 'scope', description: 'viewer, defaulting to the calling context\'s scope.' }],
+        returns: 'live registrations on the selected scope chain.',
+      },
+      {
         signature: 'registerProvider(create: (control: SkillProviderControl) => SkillProvider): () => void',
         description: 'Register a borrowed same-process provider synchronously during plugin apply, into the calling context\'s layer: a scoped context (an agent preset\'s standing mount) registers for that scope alone, an unscoped context registers globally. Duplicate names within one layer and reserved names throw; remote initialization belongs in `list()`. Fiber disposal unregisters the provider and invalidates catalog caches.',
         parameters: [{ name: 'create', description: 'synchronous factory receiving this registration\'s lifecycle and invalidation control.' }],
@@ -5208,6 +5079,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Registry service for the prompt inputs assembled before each model step.',
     methods: [
       {
+        signature: 'inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): PromptRegistrationView[]',
+        description: 'Inspect contributions without rendering sections or invoking providers.',
+        parameters: [{ name: 'scope', description: 'viewer, defaulting to the calling context\'s scope.' }],
+        returns: 'live registrations on the selected scope chain.',
+      },
+      {
         signature: 'section(section: PromptSection): () => void',
         description: 'Register a section; the nearest scope wins, then the latest registration within that scope. Disposal reveals the next live definition. Retirement is admitted only after no registration remains in the visible scope chain.',
         parameters: [{ name: 'section', description: 'definition, canonical order and optional transition notices.' }],
@@ -5546,16 +5423,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: '`ctx.tools`: routes scoped tool contributions to the root registry each scope selects, answers lookups and dispatch from that root, and applies scoped restrictions and guards. A root receives the registrations its scope sees when it is selected; a native root offers them as model entries, and a PTC root binds them in programs.',
     methods: [
       {
-        signature: 'register(tool: ToolDefinition): () => void',
+        signature: 'readonly observationKey: object = {}',
+        description: 'Stable service identity for host-side step matching.',
+        parameters: [],
+      },
+      {
+        signature: 'register(tool: ToolDefinition, definitionId?: ToolRegistrationView[\'definitionId\'], providerName?: string): () => void',
         description: 'Register in the calling scope. The tool reaches the root the scope selects and the roots its descendant scopes select: a native root offers it as an entry, a PTC root binds it in programs. Nearer scopes shadow farther ones; duplicates within one scope, a name an inclusion in the scope already offers, and the reserved `run_code` name fail. A tool\'s `guidance` registers its system prompt section in the same effect; the section renders while the viewing scope\'s registrations resolve the tool.',
-        parameters: [{ name: 'tool', description: 'tool schema, execution, and optional finalization, presentation, or guidance.' }],
+        parameters: [{ name: 'tool', description: 'tool schema, execution, and optional finalization, presentation, or guidance.' }, { name: 'providerName', description: 'configured backend for a named exposure.' }, { name: 'definitionId', description: 'optional catalog definition or dynamic factory responsible for this tool.' }],
         returns: 'the exact disposer that unregisters the tool and its guidance.',
         throws: ['ToolCompositionError when the scope\'s inclusions already offer another definition with the name.'],
       },
       {
-        signature: 'include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void',
+        signature: 'include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>, owner?: string): () => void',
         description: 'Include another registry\'s entries in the calling scope; they reach roots as registrations do. Each query reads the source for the viewing scope. Descendant scopes inherit the entries, so their restrictions apply; the including scope\'s own restrictions do not.',
-        parameters: [{ name: 'registry', description: 'source that keeps ownership of its definitions.' }],
+        parameters: [{ name: 'registry', description: 'source that keeps ownership of its definitions.' }, { name: 'owner', description: 'optional package short name when all entries use their public names as catalog keys.' }],
         returns: 'the exact disposer that removes this inclusion.',
         throws: ['ToolCompositionError when the scope already offers another definition under one of the source\'s names, when the source itself offers several definitions under one of them, or when the source includes this service.'],
       },
@@ -5565,6 +5447,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'filter', description: 'inherited-tool mask: `allow` (keep only) and/or `deny` (remove).' }],
         returns: 'the exact disposer that lifts this restriction.',
         throws: ['Error when the context is unscoped, the filter is empty, a name is `run_code`, or an `allow` name is not inherited.'],
+      },
+      {
+        signature: 'inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): ToolRegistrationView[]',
+        description: 'Inspect direct registrations on the current chain, including hidden entries.',
+        parameters: [{ name: 'scope', description: 'viewer, defaulting to the calling context\'s scope.' }],
+        returns: 'placement and visibility snapshots with live registration lifetimes.',
+      },
+      {
+        signature: 'inspectContributions(agent: ScopeKey, step?: ToolStep): { toolPaths: ToolProvisionPath[] participation: { observation: ToolProvisionPath[\'observation\']; entries: Participation[] } }',
+        description: 'Observe scoped plugin effects and tool paths together for one resolver request.',
+        parameters: [{ name: 'agent', description: 'viewing Agent.' }, { name: 'step', description: 'optional declarations captured by that Agent.' }],
+        returns: 'one batch of installed effects and current offers.',
+      },
+      {
+        signature: 'inspectProvisionPaths(scope?: ScopeKey, step?: ToolStep): ToolProvisionPath[]',
+        description: 'Trace direct and included offers and the selected program root, retaining parallel paths.',
+        parameters: [{ name: 'scope', description: 'viewer, defaulting to the step\'s Agent or the calling context\'s scope.' }, { name: 'step', description: 'optional captured declarations and program bindings for this same Agent.' }],
+        returns: 'current scoped paths with registration or inclusion lifetimes and step evidence.',
       },
       {
         signature: 'get(name: string, scope?: ScopeKey): ToolDefinition | undefined',
@@ -5704,20 +5604,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Open one live stream Remote method without assuming a physical carrier.',
         parameters: [{ name: 'request', description: 'decoded endpoint, named wire arguments, and the Client uplink when the carrier has one.' }],
         returns: 'a cancellation-aware iterable over the business results.',
-      },
-    ],
-  },
-  {
-    key: 'upstreamSkills',
-    summary: 'Holds what CLI app plugins register: for each plugin, the entry skill and the download of the upstream files it indexes.',
-    description: 'Holds what CLI app plugins register: for each plugin, the entry skill and the download of the upstream files it indexes.',
-    methods: [
-      {
-        signature: 'register(registration: UpstreamSkillsRegistration): UpstreamSkillsHandle',
-        description: 'Register the calling plugin\'s entry skill and start downloading the upstream files unless they are in place. The download starts at load so that a session without a client also gets the skill; a failure is logged as a warning and the files stay missing until a call of `install()` downloads them. In a profile, the files go to that profile\'s own directory for the plugin, and the registration deletes the other pins there once, the first time its own pin is in place. The registration belongs to the calling plugin: unloading that plugin aborts the download and removes the entry skill.',
-        parameters: [{ name: 'registration', description: 'the plugin\'s provider name, entry, pinned files, and optional skills directory.' }],
-        returns: 'the handle the plugin reads the files\' presence from and waits for the download through.',
-        throws: ['when the entry has no skill name or description in its frontmatter, `skillsDir` is not a directory, or a skill provider named `name` is already registered.'],
       },
     ],
   },
@@ -6406,6 +6292,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'request', description: 'Authenticated incoming HTTP request.' }, { name: 'response', description: 'Response owned until the delegated bridge settles.' }, { name: 'next', description: 'Delegate to the next listener or the shared API bridge.' }],
   },
   {
+    name: 'contribution/inspect',
+    mode: 'emit',
+    signature: '\'contribution/inspect\'(this: Scoped<object>, surface: Participation[\'surface\'], collect: (row: Participation) => void): void',
+    summary: 'Enumerate installed effects visible to the same subject as their primary listener.',
+    description: 'Enumerate installed effects visible to the same subject as their primary listener.',
+    parameters: [{ name: 'surface', description: 'event family being observed.' }, { name: 'collect', description: 'synchronous receiver for one visible installation.' }],
+  },
+  {
     name: 'cordis/dynamic-package',
     mode: 'emit',
     signature: '\'cordis/dynamic-package\'(pkg: DynamicCordisPackage): void',
@@ -6604,86 +6498,6 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Module replacements have finished loading.',
     description: 'Module replacements have finished loading.',
     parameters: [{ name: 'reloads', description: 'Replaced plugins and their module locations.' }],
-  },
-  {
-    name: 'im/activity',
-    mode: 'emit',
-    signature: '\'im/activity\'(activity: ImActivity, change: ImActivityChange): void',
-    summary: 'A hosted session\'s turn activity changed; output renderers subscribe to redraw their message.',
-    description: 'A hosted session\'s turn activity changed; output renderers subscribe to redraw their message.',
-    parameters: [{ name: 'activity', description: 'the whole activity of the turn, with every segment so far.' }, { name: 'change', description: 'which part changed: start, a segment delta, a tool update, or the end.' }],
-  },
-  {
-    name: 'im/before-send',
-    mode: 'waterfall',
-    signature: '\'im/before-send\'(outgoing: ImOutgoing, next: () => Promise<void>): Promise<void>',
-    summary: 'One `ctx.im.send` publication is about to be dispatched (grants already checked): listeners may replace `outgoing.content` or set `outgoing.drop`, then call `next()`.',
-    description: 'One `ctx.im.send` publication is about to be dispatched (grants already checked): listeners may replace `outgoing.content` or set `outgoing.drop`, then call `next()`. Not run for streams or for replayed operations.',
-    parameters: [{ name: 'outgoing', description: 'the mutable draft: chat, caller options, the caller\'s original content and the current content.' }, { name: 'next', description: 'the rest of the waterfall.' }],
-  },
-  {
-    name: 'im/button',
-    mode: 'emit',
-    signature: '\'im/button\'(event: ImButtonEvent): void',
-    summary: 'A button of a published message was clicked, with the chat, sender and producing session.',
-    description: 'A button of a published message was clicked, with the chat, sender and producing session.',
-    parameters: [{ name: 'event', description: 'the click, its message and the raw platform interaction.' }],
-  },
-  {
-    name: 'im/check',
-    mode: 'emit',
-    signature: '\'im/check\'(event: ImCheckEvent): void',
-    summary: 'A checkbox of a published message was toggled, with the chat, sender, new state and producing session.',
-    description: 'A checkbox of a published message was toggled, with the chat, sender, new state and producing session.',
-    parameters: [{ name: 'event', description: 'the toggle, its message and the raw platform interaction.' }],
-  },
-  {
-    name: 'im/message',
-    mode: 'waterfall',
-    signature: '\'im/message\'(event: ImMessageEvent, next: () => Promise<ImOutcome>): Promise<ImOutcome>',
-    summary: 'An admitted inbound message; listeners call `next()` to pass it on and the default outcome ignores it.',
-    description: 'An admitted inbound message; listeners call `next()` to pass it on and the default outcome ignores it.',
-    parameters: [{ name: 'event', description: 'the admitted message with its chat, source and renderer state.' }, { name: 'next', description: 'the rest of the waterfall; call it to let the next listener decide the outcome.' }],
-  },
-  {
-    name: 'im/reaction',
-    mode: 'emit',
-    signature: '\'im/reaction\'(event: ImReactionEvent): void',
-    summary: 'A reaction was added to or removed from a stored message in an admitted chat.',
-    description: 'A reaction was added to or removed from a stored message in an admitted chat.',
-    parameters: [{ name: 'event', description: 'the reaction, its target message, actor, and producing session when known.' }],
-  },
-  {
-    name: 'im/select',
-    mode: 'emit',
-    signature: '\'im/select\'(event: ImSelectEvent): void',
-    summary: 'A `<select>` of a published message was used, with the chat, sender, picked values and producing session.',
-    description: 'A `<select>` of a published message was used, with the chat, sender, picked values and producing session.',
-    parameters: [{ name: 'event', description: 'the pick, its message and the raw platform interaction.' }],
-  },
-  {
-    name: 'im/session/created',
-    mode: 'emit',
-    signature: '\'im/session/created\'(record: ImSessionRecord): void',
-    summary: 'A hosted session record was created, including the new record a reset creates.',
-    description: 'A hosted session record was created, including the new record a reset creates.',
-    parameters: [{ name: 'record', description: 'the created record with its session id and generation.' }],
-  },
-  {
-    name: 'im/session/reset',
-    mode: 'emit',
-    signature: '\'im/session/reset\'(record: ImSessionRecord, reason: string): void',
-    summary: 'A hosted session was reset: its generation advanced and a fresh session id was issued.',
-    description: 'A hosted session was reset: its generation advanced and a fresh session id was issued.',
-    parameters: [{ name: 'record', description: 'the record that was just replaced; the new record arrives through `im/session/created`.' }, { name: 'reason', description: 'why the reset happened, as the caller reported it.' }],
-  },
-  {
-    name: 'im/stored',
-    mode: 'emit',
-    signature: '\'im/stored\'(message: ImMessage): void',
-    summary: 'A message was stored: an admitted inbound message or an own outbound publication.',
-    description: 'A message was stored: an admitted inbound message or an own outbound publication.',
-    parameters: [{ name: 'message', description: 'the stored record with its per-chat sequence number.' }],
   },
   {
     name: 'llm-pi-ai/request-headers',
@@ -7326,6 +7140,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AdapterRegistrationHandle {\n    (): void;\n    replace(providers: string[]): void;\n}',
   },
   {
+    name: 'AdapterRegistrationView',
+    declaration: 'export interface AdapterRegistrationView {\n    readonly definitionId: `${string}:provider:llm` | undefined;\n    readonly registration: ContributionRegistration;\n    readonly routes: readonly string[];\n}',
+  },
+  {
     name: 'AddShareSessionsRequest',
     declaration: 'export interface AddShareSessionsRequest {\n    readonly shareId: string;\n    readonly sessionIds: readonly string[];\n}',
   },
@@ -7418,10 +7236,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AnyConnectorAccountView = ConnectorAccountView<unknown, string, string>;',
   },
   {
-    name: 'AnyHook',
-    declaration: 'export type AnyHook = ModHook<unknown, unknown>;',
-  },
-  {
     name: 'ApiKeyRecord',
     declaration: 'export interface ApiKeyRecord {\n    readonly kind: \'api-key\';\n    readonly key?: string;\n    readonly env?: Readonly<Record<string, string>>;\n}',
   },
@@ -7452,10 +7266,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ArchiveSessionOptions',
     declaration: 'export interface ArchiveSessionOptions {\n    readonly stopActivity?: boolean;\n}',
-  },
-  {
-    name: 'AskOptions',
-    declaration: 'export interface AskOptions {\n    options?: readonly string[];\n    header?: string;\n    multiSelect?: true;\n}',
   },
   {
     name: 'AskUserQuestionAnswer',
@@ -7638,10 +7448,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type BindingOrigin = \'created\' | \'referenced\' | \'discovered\' | \'tracked\';',
   },
   {
-    name: 'BoxProps',
-    declaration: 'export interface BoxProps {\n    readonly flexDirection?: \'row\' | \'column\' | undefined;\n    readonly paddingX?: number | undefined;\n    readonly paddingY?: number | undefined;\n    readonly padding?: number | undefined;\n    readonly gap?: number | undefined;\n    readonly border?: boolean | string | undefined;\n    readonly borderColor?: string | undefined;\n    readonly children?: UiNode | undefined;\n}',
-  },
-  {
     name: 'BranchUpdateMethod',
     declaration: 'export type BranchUpdateMethod = \'merge\' | \'rebase\';',
   },
@@ -7672,10 +7478,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'BundleRowInfo',
     declaration: 'export interface BundleRowInfo {\n    rowId: string;\n    moduleName: string;\n    meta?: PluginLocalizedMeta;\n    entryId?: PluginEntryId;\n}',
-  },
-  {
-    name: 'ButtonProps',
-    declaration: 'export interface ButtonProps {\n    readonly label: string;\n    readonly hotkey?: string | undefined;\n    readonly disabled?: boolean | undefined;\n    readonly onPress?: (() => unknown) | undefined;\n}',
   },
   {
     name: 'ChangeRequestActivity',
@@ -7782,64 +7584,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ClaimOutcome {\n    readonly claimed: number;\n    readonly skipped: number;\n}',
   },
   {
-    name: 'CliAccountDictionaries',
-    declaration: 'export type CliAccountDictionaries<Key extends string> = {\n    readonly en: Readonly<Record<Key, string>>;\n} & {\n    readonly [language: string]: Readonly<Record<Key, string>>;\n};',
-  },
-  {
-    name: 'CliAccountHandle',
-    declaration: 'export interface CliAccountHandle<Account, Kind extends string, Phase extends string, Command extends string> {\n    snapshot(): CliAccountView<Account, Kind, Phase, Command>;\n    publish(account: Account): void;\n    refresh(): void;\n    dispose(): Promise<void>;\n}',
-  },
-  {
-    name: 'CliAccountPreparation',
-    declaration: 'export interface CliAccountPreparation<Account, Phase extends string> {\n    readonly phase: Phase;\n    readonly unprepared: Account;\n    ready(): boolean;\n    run(signal: AbortSignal): Promise<void>;\n}',
-  },
-  {
-    name: 'CliAccountPresenter',
-    declaration: 'export interface CliAccountPresenter<Kind extends string, Key extends string> {\n    start(operation: Kind): CliStartCommand<Kind>;\n    cancelButton(): ConnectorAccountButton;\n    confirmButton(options: {\n        readonly label: Key;\n        readonly command: ConnectorAccountCommand;\n        readonly title: Key;\n        readonly body: Key;\n        readonly variant?: ConnectorAccountButton[\'variant\'] | undefined;\n    }): ConnectorAccountButton;\n    checking(operation?: {\n        readonly phase: string;\n        readonly cancellable: boolean;\n    }): ConnectorAccountDisplay;\n    connecting(options: {\n        readonly status: LocalizedText;\n        readonly cancellable: boolean;\n        readonly openLink?: boolean | undefined;\n        readonly detail?: LocalizedText | undefined;\n    }): ConnectorAccountDisplay;\n    authOperation(operation: {\n        readonly kind: Kind;\n        readonly phase: string;\n        readonly cancellable: boolean;\n        readonly authorizationUrl?: string | undefined;\n    }): ConnectorAccountDisplay;\n    pendingOrUnavailable(state: \'unchecked\' | \'not-installed\' | \'unverified\', options?: {\n        readonly notes?: readonly ConnectorAccountNote[] | undefined;\n        readonly failure?: ConnectorAccountFailure | undefined;\n    }): ConnectorAccountDisplay;\n    unavailable(options: {\n        readonly missing: boolean;\n        readonly notes?: readonly ConnectorAccountNote[] | undefined;\n        readonly failure?: ConnectorAccountFailure | undefined;\n    }): C /* …truncated — full shape in source */',
-  },
-  {
-    name: 'CliAccountRegistration',
-    declaration: 'export interface CliAccountRegistration<Account, Kind extends string, Phase extends string, Command extends string, Key extends string> {\n    readonly name: string;\n    readonly packageName: string;\n    readonly cli: CliPathContext;\n    readonly prepare?: CliAccountPreparation<Account, Phase>;\n    readonly account: Account;\n    readonly check: Kind;\n    readonly cancellable: readonly Phase[];\n    readonly authorizationHosts: readonly string[];\n    perform(kind: Kind, control: CliOperationControl<Account, Phase, Command>, signal: AbortSignal): Promise<void>;\n    readonly dictionaries: CliAccountDictionaries<Key>;\n    operations(text: CliAccountText<Key>): readonly ConnectorAccountOperation<Kind>[];\n    copy?(text: CliAccountText<Key>): ConnectorAccountCopy;\n    present(view: CliAccountView<Account, Kind, Phase, Command>, text: CliAccountText<Key>, ui: CliAccountPresenter<Kind, Key>): ConnectorAccountDisplay;\n}',
-  },
-  {
-    name: 'CliAccountText',
-    declaration: 'export type CliAccountText<Key extends string> = (key: Key, params?: Readonly<Record<string, string>>) => LocalizedText;',
-  },
-  {
-    name: 'CliAccountView',
-    declaration: 'export type CliAccountView<Account, Kind extends string, Phase extends string, Command extends string = string> = ConnectorAccountView<Account, Kind, Phase | \'checking\' | \'cancelling\', CliCommandFailure<Command>>;',
-  },
-  {
-    name: 'CliCommandFailure',
-    declaration: 'export interface CliCommandFailure<Command extends string = string> {\n    readonly command: Command;\n    readonly exitCode: number | null;\n}',
-  },
-  {
-    name: 'CliCommandResult',
-    declaration: 'export interface CliCommandResult {\n    readonly exitCode: number | null;\n    readonly stdout: string;\n    readonly stderr: string;\n}',
-  },
-  {
     name: 'ClientArtifactBaseline',
     declaration: 'export interface ClientArtifactBaseline {\n    readonly path: string;\n    readonly mtimeMs: number;\n    readonly ctimeMs: number;\n    readonly size: number;\n}',
   },
   {
     name: 'ClientIsolation',
     declaration: 'export type ClientIsolation = \'script\' | \'style\' | \'scriptandstyle\';',
-  },
-  {
-    name: 'CliOperationControl',
-    declaration: 'export interface CliOperationControl<Account, Phase extends string, Command extends string> {\n    stage(phase: Phase | \'checking\'): void;\n    offer(url: string): boolean;\n    run(command: Command, args: readonly string[], signal: AbortSignal, options?: CliRunOptions): Promise<CliCommandResult>;\n    publish(account: Account): void;\n}',
-  },
-  {
-    name: 'CliPathContext',
-    declaration: 'export interface CliPathContext {\n    readonly product: string;\n    readonly program: string;\n    readonly executable: string;\n    readonly scripts?: boolean;\n}',
-  },
-  {
-    name: 'CliRunOptions',
-    declaration: 'export interface CliRunOptions {\n    readonly awaitsUser?: boolean;\n    readonly onLine?: (stream: \'stdout\' | \'stderr\', line: string) => void;\n}',
-  },
-  {
-    name: 'CliStartCommand',
-    declaration: 'export interface CliStartCommand<Kind extends string = string> {\n    readonly kind: \'start\';\n    readonly operation: Kind;\n}',
   },
   {
     name: 'CollectedOutput',
@@ -7870,10 +7620,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CommandId = Branded<\'CommandId\'>;',
   },
   {
-    name: 'CommandInfo',
-    declaration: 'export interface CommandInfo {\n    name: string;\n    description: string;\n    source: \'builtin\' | \'plugin\' | \'user\' | \'mcp\';\n    plugin?: string;\n}',
-  },
-  {
     name: 'CommandInputDescriptor',
     declaration: 'export interface CommandInputDescriptor {\n    readonly hint: string;\n    readonly attachments?: boolean;\n}',
   },
@@ -7884,18 +7630,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CommandResult',
     declaration: 'export type CommandResult = {\n    readonly kind: \'success\';\n    readonly text?: string;\n    readonly sourceEventSeq?: SessionSeq;\n} | {\n    readonly kind: \'error\';\n    readonly text: string;\n};',
-  },
-  {
-    name: 'CommandRunInput',
-    declaration: 'export interface CommandRunInput {\n    command: string;\n    args: string;\n    origin: PromptOrigin;\n}',
-  },
-  {
-    name: 'CommandRunResult',
-    declaration: 'export interface CommandRunResult {\n    text?: string;\n}',
-  },
-  {
-    name: 'CommandSpec',
-    declaration: 'export interface CommandSpec {\n    name: string;\n    description: string;\n    argumentHint?: string;\n    immediate?: true;\n}',
   },
   {
     name: 'CommandSubmitAttachment',
@@ -8100,6 +7834,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ContinuableCreateSpec',
     declaration: 'export interface ContinuableCreateSpec {\n    readonly seed?: readonly SessionEvent[];\n}',
+  },
+  {
+    name: 'ContributionRegistration',
+    declaration: 'export interface ContributionRegistration {\n    readonly instanceId: BrandedNumber<\'ContributionInstance\'>;\n    readonly registryId: BrandedNumber<\'ContributionRegistry\'>;\n    readonly fiberId: BrandedNumber<\'ContributionFiber\'>;\n    readonly scopeId: BrandedNumber<\'ContributionScope\'> | null;\n    readonly state: \'active\' | \'disposed\';\n}',
   },
   {
     name: 'CordisDynamicPackageId',
@@ -9214,30 +8952,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export class HarnessError extends Error {\n    readonly code: string;\n    constructor(message: string, code: string, options?: ErrorOptions);\n}',
   },
   {
-    name: 'HookBudget',
-    declaration: 'export interface HookBudget {\n    readonly ms: number;\n    readonly remainingMs: number;\n}',
-  },
-  {
-    name: 'HookFailure',
-    declaration: 'export interface HookFailure {\n    readonly kind: \'throw\' | \'timeout\';\n    readonly message: string;\n}',
-  },
-  {
-    name: 'HookMatcher',
-    declaration: 'export type HookMatcher = Readonly<Record<string, MatcherValue>>;',
-  },
-  {
-    name: 'HookNext',
-    declaration: 'export interface HookNext<E, R> {\n    (e: E): Promise<R>;\n    readonly signal: AbortSignal;\n    readonly origin: HookOrigin;\n    readonly budget: HookBudget;\n    to(e: E, tier: ModTier): Promise<R>;\n    readonly error?: HookFailure;\n    readonly called?: boolean;\n}',
-  },
-  {
-    name: 'HookOrigin',
-    declaration: 'export interface HookOrigin {\n    readonly plugin: string;\n    readonly tier: ModTier;\n}',
-  },
-  {
-    name: 'HookRegistration',
-    declaration: 'export interface HookRegistration {\n    catch(handler: AnyHook): void;\n}',
-  },
-  {
     name: 'HostConnectionFetch',
     declaration: 'export interface HostConnectionFetch {\n    register(route: ConnectionFetchRoute): () => Promise<void>;\n}',
   },
@@ -9246,28 +8960,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface HostConnectionRpc {\n    handle(channel: string, handler: ConnectionRpcHandler): () => Promise<void>;\n    intercept(channel: \'/api\', matches: ConnectionRpcEndpointMatcher, handler: ConnectionRpcHandler): () => Promise<void>;\n}',
   },
   {
-    name: 'HostResolver',
-    declaration: 'export type HostResolver = (hostname: string) => Promise<readonly string[]>;',
-  },
-  {
     name: 'HumanReadableApprovalCopy',
     declaration: 'export interface HumanReadableApprovalCopy {\n    readonly appSummary: BilingualText;\n    readonly actionSummary: BilingualText;\n    readonly reasonSummary: BilingualText;\n    readonly controlModeSummary: BilingualText;\n    readonly displayReason: BilingualText;\n}',
-  },
-  {
-    name: 'ImActivity',
-    declaration: 'export interface ImActivity {\n    session: ImSessionRecord;\n    turn: number;\n    status: \'running\' | \'done\' | \'cancelled\' | \'error\';\n    segments: readonly ImSegment[];\n    trigger?: ImMessage;\n    error?: string;\n    startedAt: number;\n    updatedAt: number;\n}',
-  },
-  {
-    name: 'ImActivityChange',
-    declaration: 'export type ImActivityChange = \'start\' | \'delta\' | \'tool\' | \'end\';',
-  },
-  {
-    name: 'ImActivityDeps',
-    declaration: 'export interface ImActivityDeps {\n    hosted(sessionId: SessionId): ImSessionRecord | undefined;\n    trigger(sessionId: SessionId): ImMessage | undefined;\n}',
-  },
-  {
-    name: 'ImActivityTracker',
-    declaration: 'export class ImActivityTracker {\n    constructor(readonly ctx: Context, readonly deps: ImActivityDeps);\n    start(): void;\n    current(sessionId: SessionId): ImActivity | undefined;\n    running(sessionId: SessionId): boolean;\n}',
   },
   {
     name: 'ImageAttachmentLimits',
@@ -9286,10 +8980,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ImageMediaType = \'image/png\' | \'image/jpeg\' | \'image/webp\' | \'image/gif\';',
   },
   {
-    name: 'ImAgentHost',
-    declaration: 'export class ImAgentHost {\n    constructor(readonly ctx: Context);\n    open(record: ImSessionRecord): Promise<Agent>;\n    live(sessionId: SessionId): Agent | undefined;\n    dispose(sessionId: SessionId): Promise<void>;\n    async disposeAll(): Promise<void>;\n}',
-  },
-  {
     name: 'ImageRequestTarget',
     declaration: 'export interface ImageRequestTarget {\n    width: number;\n    height: number;\n    maxImageBytes: number;\n    imageTargetBytes: number;\n}',
   },
@@ -9300,206 +8990,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ImageVariantId',
     declaration: 'export type ImageVariantId = Branded<\'ImageVariantId\'>;',
-  },
-  {
-    name: 'ImBinding',
-    declaration: 'export interface ImBinding {\n    chat: ImChatKey;\n    writable: boolean;\n    home?: boolean;\n    thread?: string;\n}',
-  },
-  {
-    name: 'ImButtonEvent',
-    declaration: 'export interface ImButtonEvent {\n    readonly id: string;\n    readonly data?: unknown;\n    readonly values?: ButtonEvent[\'values\'];\n    readonly chat: ImChat;\n    readonly user: UserRef;\n    readonly bot: Bot;\n    readonly message?: ImMessage;\n    readonly session?: SessionId;\n    readonly time: number;\n    readonly raw: ButtonEvent;\n}',
-  },
-  {
-    name: 'ImChat',
-    declaration: 'export interface ImChat {\n    key: ImChatKey;\n    bot: string;\n    ref: ChatRef;\n    source: ImSourceId;\n}',
-  },
-  {
-    name: 'ImChatKey',
-    declaration: 'export type ImChatKey = Branded<\'ImChatKey\'>;',
-  },
-  {
-    name: 'ImCheckEvent',
-    declaration: 'export interface ImCheckEvent {\n    readonly id: string;\n    readonly checked: boolean;\n    readonly data?: unknown;\n    readonly chat: ImChat;\n    readonly user: UserRef;\n    readonly bot: Bot;\n    readonly message?: ImMessage;\n    readonly session?: SessionId;\n    readonly time: number;\n    readonly raw: CheckEvent;\n}',
-  },
-  {
-    name: 'ImCommand',
-    declaration: 'export interface ImCommand {\n    name: string;\n    rawInput: string;\n}',
-  },
-  {
-    name: 'ImComposition',
-    declaration: 'export interface ImComposition {\n    agentPreset: string;\n    cwd: string;\n    provider: string;\n    model: string;\n    restrict?: ToolRestriction;\n}',
-  },
-  {
-    name: 'ImConfig',
-    declaration: 'export interface ImConfig {\n    sources: ImSourceConfig[];\n    retentionMs: number;\n    maxRecords: number;\n    maxInputBytes: number;\n    retryIntervalMs: number;\n    platformTimeoutMs: number;\n    compositionWarnMs: number;\n    media: {\n        download: boolean;\n        maxBytes: number;\n        maxItems: number;\n        timeoutMs: number;\n        source: {\n            file: boolean;\n            internal: boolean;\n        };\n    };\n    send: {\n        maxMediaBytes: number;\n        operationTimeoutMs: number;\n    };\n    tools: {\n        readOnly: boolean;\n        maxReadBytes: number;\n        maxHistoryItems: number;\n        maxMembers: number;\n        maxMemberPages: number;\n        fileDir: string;\n    };\n    defaultDispatch?: ImDispatcherConfig | undefined;\n}',
-  },
-  {
-    name: 'ImDelivery',
-    declaration: 'export interface ImDelivery {\n    id: string;\n    mode: ImDeliveryMode;\n    content: UserMessage[\'content\'] | readonly ImMessage[];\n    trigger?: ImMessage;\n    media?: boolean;\n    header?: string;\n}',
-  },
-  {
-    name: 'ImDeliveryMode',
-    declaration: 'export type ImDeliveryMode = \'steer\' | \'followup\' | \'inject\';',
-  },
-  {
-    name: 'ImDispatcher',
-    declaration: 'export class ImDispatcher {\n    constructor(readonly config: ImDispatcherConfig, readonly sessions: Pick<ImSessions, \'ensure\' | \'get\' | \'of\' | \'deliveredTo\'>);\n    async handle(event: ImMessageEvent): Promise<ImOutcome>;\n    guidance(agent: Agent | undefined): string;\n}',
-  },
-  {
-    name: 'ImDispatcherConfig',
-    declaration: 'export interface ImDispatcherConfig {\n    agentPreset: string;\n    provider: string;\n    model: string;\n    cwd: string;\n    output: string;\n    delivery: ImDeliveryMode;\n    restrict?: {\n        allow?: string[];\n        deny?: string[];\n    } | undefined;\n    prompt: {\n        name: string;\n        order: number;\n        text: string;\n    };\n}',
-  },
-  {
-    name: 'ImDispatchState',
-    declaration: 'export interface ImDispatchState {\n    message: ImMessage;\n    dispatch: \'pending\' | \'done\' | \'none\';\n    outcome?: ImOutcome;\n}',
-  },
-  {
-    name: 'ImDomain',
-    declaration: 'export type ImDomain = Domain<typeof imDomain>;',
-  },
-  {
-    name: 'ImEventDelivery',
-    declaration: 'export type ImEventDelivery = Omit<ImDelivery, \'id\' | \'content\'> & {\n    id?: string;\n    content?: ImDelivery[\'content\'];\n};',
-  },
-  {
-    name: 'ImFormatOptions',
-    declaration: 'export interface ImFormatOptions {\n    style?: \'xml\' | \'line\';\n    media?: boolean;\n    header?: string;\n    signal?: AbortSignal;\n}',
-  },
-  {
-    name: 'ImFormatter',
-    declaration: 'export class ImFormatter {\n    constructor(readonly ctx: Context, readonly config: ImConfig, readonly history: ImHistory, readonly media: Pick<ImMediaStore, \'admit\'>);\n    async format(messages: readonly ImMessage[], options: ImFormatOptions = {}): Promise<UserMessage[\'content\']>;\n}',
-  },
-  {
-    name: 'ImHistory',
-    declaration: 'export interface ImHistory {\n    after(chat: ImChatKey, seq: number, limit: number, keep?: (message: ImMessage) => boolean): ImMessage[];\n    before(chat: ImChatKey, seq: number, limit: number, keep?: (message: ImMessage) => boolean): ImMessage[];\n    get(key: ImMessageKey): ImMessage | undefined;\n    latest(chat: ImChatKey): ImMessage | undefined;\n}',
-  },
-  {
-    name: 'ImIntake',
-    declaration: 'export class ImIntake {\n    constructor(readonly ctx: Context, readonly config: ImConfig, readonly store: ImStore, readonly host: ImIntakeHost);\n    async receive(session: Session): Promise<void>;\n    outbound(bot: Bot, result: SendResult): Promise<ImMessage | undefined>;\n    async announced(key: ImMessageKey): Promise<ImMessage | undefined>;\n    async drainAnnouncements(): Promise<void>;\n    hold(): void;\n    release(): void;\n    pump(): void;\n    async idle(): Promise<void>;\n    async dispose(): Promise<void>;\n}',
-  },
-  {
-    name: 'ImIntakeHost',
-    declaration: 'export interface ImIntakeHost {\n    event(message: ImMessage, source: ImSourceConfig): ImMessageEvent;\n    readonly unhandled?: (event: ImMessageEvent) => Promise<ImOutcome>;\n}',
-  },
-  {
-    name: 'ImMediaFileItem',
-    declaration: 'export interface ImMediaFileItem extends ImMediaItem {\n    data?: Uint8Array;\n}',
-  },
-  {
-    name: 'ImMediaItem',
-    declaration: 'export interface ImMediaItem {\n    ref: ImMediaRef;\n    image?: ImageBlock;\n    file?: FileBlock;\n    mime?: string;\n    bytes?: number;\n    skipped?: string;\n}',
-  },
-  {
-    name: 'ImMediaKind',
-    declaration: 'export type ImMediaKind = \'image\' | \'file\' | \'audio\' | \'video\';',
-  },
-  {
-    name: 'ImMediaRef',
-    declaration: 'export interface ImMediaRef {\n    message: ImMessageKey;\n    chat: ImChatKey;\n    seq: number;\n    index: number;\n    kind: ImMediaKind;\n    src: string;\n    name?: string;\n    mime?: string;\n}',
-  },
-  {
-    name: 'ImMediaStore',
-    declaration: 'export class ImMediaStore {\n    constructor(readonly ctx: Context, readonly config: ImConfig, options: ImMediaStoreOptions = {});\n    async admit(refs: readonly ImMediaRef[], signal?: AbortSignal): Promise<ImMediaItem[]>;\n    async read(chat: ImChatKey, id: string, signal?: AbortSignal, allow?: (message: ImMessage) => boolean): Promise<ImMediaItem>;\n    async readFile(chat: ImChatKey, id: string, signal?: AbortSignal, allow?: (message: ImMessage) => boolean): Promise<ImMediaFileItem>;\n}',
-  },
-  {
-    name: 'ImMediaStoreOptions',
-    declaration: 'export interface ImMediaStoreOptions {\n    resolveHost?: HostResolver;\n}',
-  },
-  {
-    name: 'ImMessage',
-    declaration: 'export interface ImMessage {\n    key: ImMessageKey;\n    aliases?: readonly string[];\n    seq: number;\n    chat: ImChat;\n    thread?: {\n        id: string;\n        root?: string;\n    };\n    sender: UserRef & {\n        self: boolean;\n    };\n    content: Element<\'message\'>;\n    text: string;\n    quote?: {\n        key: ImMessageKey;\n        sender?: UserRef;\n        text?: string;\n    };\n    mentions: InboundMessage[\'mentions\'];\n    addressed: boolean;\n    command?: ImCommand;\n    time: number;\n    via: \'platform\' | \'self\';\n    referrer?: unknown;\n}',
-  },
-  {
-    name: 'ImMessageDraft',
-    declaration: 'export type ImMessageDraft = Omit<ImMessage, \'seq\'>;',
-  },
-  {
-    name: 'ImMessageEvent',
-    declaration: 'export interface ImMessageEvent {\n    readonly message: ImMessage;\n    readonly source: ImSourceConfig;\n    readonly bot: Bot;\n    reply(content: Fragment, options?: ImSendOptions): Promise<ImSendResult>;\n    send(content: Fragment, options?: ImSendOptions): Promise<ImSendResult>;\n    deliver(target: SessionId | string, options: ImEventDelivery): Promise<void>;\n}',
-  },
-  {
-    name: 'ImMessageKey',
-    declaration: 'export type ImMessageKey = Branded<\'ImMessageKey\'>;',
-  },
-  {
-    name: 'ImOutcome',
-    declaration: 'export type ImOutcome = {\n    kind: \'handled\';\n    by: string;\n    sessions?: SessionId[];\n} | {\n    kind: \'ignored\';\n    reason?: string;\n};',
-  },
-  {
-    name: 'ImOutgoing',
-    declaration: 'export interface ImOutgoing {\n    readonly chat: ImChatKey;\n    readonly options: Readonly<ImSendOptions>;\n    readonly original: Fragment;\n    content: Fragment;\n    drop?: string;\n}',
-  },
-  {
-    name: 'ImReactionEvent',
-    declaration: 'export interface ImReactionEvent {\n    readonly action: \'added\' | \'removed\';\n    readonly emoji: string;\n    readonly chat: ImChat;\n    readonly user: UserRef;\n    readonly bot: Bot;\n    readonly message: ImMessage;\n    readonly session?: SessionId;\n    readonly time: number;\n    readonly id?: string;\n}',
-  },
-  {
-    name: 'ImResetOptions',
-    declaration: 'export interface ImResetOptions {\n    operationId?: string;\n    expectedGeneration?: number;\n}',
-  },
-  {
-    name: 'ImSegment',
-    declaration: 'export type ImSegment = {\n    kind: \'reasoning\';\n    text: string;\n} | {\n    kind: \'text\';\n    text: string;\n} | {\n    kind: \'tool\';\n    callId: string;\n    name: string;\n    args: string;\n    status: \'running\' | \'done\' | \'error\';\n    result?: string;\n};',
-  },
-  {
-    name: 'ImSelectEvent',
-    declaration: 'export interface ImSelectEvent {\n    readonly id: string;\n    readonly values: string[];\n    readonly data?: unknown;\n    readonly chat: ImChat;\n    readonly user: UserRef;\n    readonly bot: Bot;\n    readonly message?: ImMessage;\n    readonly session?: SessionId;\n    readonly time: number;\n    readonly raw: SelectEvent;\n}',
-  },
-  {
-    name: 'ImSender',
-    declaration: 'export class ImSender {\n    constructor(readonly ctx: Context, readonly config: ImConfig, readonly deps: ImSenderDeps);\n    async start(): Promise<void>;\n    async dispose(): Promise<void>;\n    send(chat: ImChatKey, content: Fragment, options: ImSendOptions = {}): Promise<ImSendResult>;\n    async stream(chat: ImChatKey, options: ImSendOptions & StreamOptions = {}): Promise<MessageStream>;\n    target(chat: ImChatKey, options: Pick<ImSendOptions, \'thread\' | \'quote\' | \'referrer\'> = {}): Target;\n    referrerOf(chat: ImChatKey, quote: ImMessageKey | undefined, thread?: boolean | string): unknown;\n    sessionOf(message: ImMessageKey): SessionId | undefined;\n}',
-  },
-  {
-    name: 'ImSenderDeps',
-    declaration: 'export interface ImSenderDeps {\n    store: ImStore;\n    sessions: Pick<ImSessions, \'of\' | \'get\' | \'trigger\'>;\n    announced?: (key: ImMessageKey) => Promise<ImMessage | undefined>;\n    onResult?: (bot: Bot, result: SendResult) => void;\n}',
-  },
-  {
-    name: 'ImSendOptions',
-    declaration: 'export interface ImSendOptions extends SendOptions {\n    operationId?: string;\n    quote?: ImMessageKey;\n    thread?: string | true;\n    referrer?: unknown;\n    session?: SessionId;\n}',
-  },
-  {
-    name: 'ImSendResult',
-    declaration: 'export interface ImSendResult {\n    status: \'confirmed\' | \'failed\' | \'uncertain\' | \'partial\';\n    handle?: MessageHandle;\n    report?: RenderReport;\n    error?: string;\n    message?: ImMessage;\n    dropped?: true;\n}',
-  },
-  {
-    name: 'ImSessionFilter',
-    declaration: 'export interface ImSessionFilter {\n    owner?: string;\n    chat?: ImChatKey;\n    parent?: SessionId;\n}',
-  },
-  {
-    name: 'ImSessionHost',
-    declaration: 'export class ImSessionHost implements ImSessions {\n    constructor(readonly ctx: Context, readonly config: ImConfig, readonly deps: ImSessionHostDeps);\n    async start(): Promise<void>;\n    hold(): void;\n    release(): void;\n    retry(): void;\n    async whenRecovered(): Promise<void>;\n    async dispose(): Promise<void>;\n    hosted(sessionId: SessionId): ImSessionRecord | undefined;\n    trigger(sessionId: SessionId): ImMessage | undefined;\n    pendingDeliveries(): number;\n    async ensure(spec: ImSessionSpec): Promise<ImSessionRecord>;\n    get(keyOrId: string | SessionId): ImSessionRecord | undefined;\n    list(filter: ImSessionFilter = {}): ImSessionRecord[];\n    forChat(chat: ImChatKey): ImSessionRecord[];\n    deliveredTo(key: string, deliveryId: string): SessionId | undefined;\n    async deliver(target: SessionId | string, delivery: ImDelivery): Promise<void>;\n    async reset(key: string, reason: string, options: ImResetOptions = {}): Promise<SessionId | undefined>;\n    async bind(target: SessionId | string, bindings: ImBinding[]): Promise<void>;\n    async agent(target: SessionId | string): Promise<Agent>;\n    of(sessionId: SessionId): ImSessionRecord | undefined;\n    async stop(target: SessionId | string): Promise<boolean>;\n    admit(sessionId: SessionId, id: string, fresh: boolean = false): Promise<void>;\n}',
-  },
-  {
-    name: 'ImSessionHostDeps',
-    declaration: 'export interface ImSessionHostDeps {\n    agents: ImAgentHost;\n    formatter: Pick<ImFormatter, \'format\'>;\n}',
-  },
-  {
-    name: 'ImSessionRecord',
-    declaration: 'export interface ImSessionRecord extends ImSessionSpec {\n    sessionId: SessionId;\n    generation: number;\n    createdAt: number;\n    lastActiveAt: number;\n}',
-  },
-  {
-    name: 'ImSessions',
-    declaration: 'export interface ImSessions {\n    ensure(spec: ImSessionSpec): Promise<ImSessionRecord>;\n    get(keyOrId: string | SessionId): ImSessionRecord | undefined;\n    list(filter?: ImSessionFilter): ImSessionRecord[];\n    forChat(chat: ImChatKey): ImSessionRecord[];\n    deliver(target: SessionId | string, delivery: ImDelivery): Promise<void>;\n    deliveredTo(key: string, deliveryId: string): SessionId | undefined;\n    reset(key: string, reason: string, options?: ImResetOptions): Promise<SessionId | undefined>;\n    bind(target: SessionId | string, bindings: ImBinding[]): Promise<void>;\n    agent(target: SessionId | string): Promise<Agent>;\n    of(sessionId: SessionId): ImSessionRecord | undefined;\n    stop(target: SessionId | string): Promise<boolean>;\n    trigger(sessionId: SessionId): ImMessage | undefined;\n}',
-  },
-  {
-    name: 'ImSessionSpec',
-    declaration: 'export interface ImSessionSpec {\n    key: string;\n    owner: string;\n    composition: ImComposition;\n    bindings: ImBinding[];\n    output?: string;\n    parent?: SessionId;\n    ephemeral?: boolean;\n    meta?: Record<string, unknown>;\n}',
-  },
-  {
-    name: 'ImSourceConfig',
-    declaration: 'export interface ImSourceConfig {\n    id: string;\n    bot: string;\n    chats?: string[];\n    users?: string[];\n    writable: boolean;\n    store: \'all\' | \'addressed\';\n}',
-  },
-  {
-    name: 'ImSourceId',
-    declaration: 'export type ImSourceId = Branded<\'ImSourceId\'>;',
-  },
-  {
-    name: 'ImStatus',
-    declaration: 'export interface ImStatus {\n    bots: {\n        id: string;\n        platform: string;\n        sid: string;\n        status: number;\n    }[];\n    sources: ImSourceConfig[];\n    sessions: ImSessionRecord[];\n    pendingDeliveries: number;\n    pendingMessages: number;\n    recent: {\n        key: ImMessageKey;\n        outcome: ImOutcome;\n        at: number;\n    }[];\n}',
-  },
-  {
-    name: 'ImStore',
-    declaration: 'export class ImStore implements ImHistory {\n    domain: ImDomain | undefined;\n    constructor(readonly ctx: Context, readonly config: ImConfig);\n    async start(): Promise<void>;\n    async dispose(): Promise<void>;\n    async touchChat(chat: ImChat): Promise<void>;\n    chat(key: ImChatKey): ImChat | undefined;\n    put(draft: ImMessageDraft, dispatch: \'pending\' | \'none\'): Promise<ImMessage>;\n    settle(key: ImMessageKey, outcome: ImOutcome): Promise<void>;\n    pending(): ImDispatchState[];\n    state(key: ImMessageKey): ImDispatchState | undefined;\n    recent(limit: number): {\n        key: ImMessageKey;\n        outcome: ImOutcome;\n        at: number;\n    }[];\n    event(key: string): StoredEvent | undefined;\n    remember(key: string, event: StoredEvent): Promise<void>;\n    sweep(now: number): Promise<void>;\n    after(chat: ImChatKey, seq: number, limit: number, keep?: (message: ImMessage) => boolean): ImMessage[];\n    before(chat: ImChatKey, seq: number, limit: number, keep?: (message: ImMessage) => boolean): ImMessage[];\n    get(key: ImMessageKey): ImMessage | undefined;\n    latest(chat: ImChatKey): ImMessage | undefined;\n}',
   },
   {
     name: 'IncompatiblePlugin',
@@ -9895,7 +9385,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'LlmRuntime',
-    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle;\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async isModelInCatalog(provider: string, model: string): Promise<boolean>;\n    async resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<LlmResolvedModelInfo>;\n    async resolveCallConfig(config: LlmCallCo /* …truncated — full shape in source */',
+    declaration: 'export class LlmRuntime extends TypertRemoteService {\n    constructor(ctx: Context);\n    registerAdapter(providers: string[], adapter: LlmAdapter, definitionId?: AdapterRegistrationView[\'definitionId\']): AdapterRegistrationHandle;\n    inspectRegistrations(): AdapterRegistrationView[];\n    @Remote\n    listProviders(): LlmProviderInfo[];\n    registerConfigurableProviders(entries: readonly LlmConfigurableProvider[]): DirectoryRegistrationHandle;\n    @Remote\n    listConfigurableProviders(): LlmConfigurableProvider[];\n    registerModelDiscovery(settingsNs: string, discover: (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>): () => void;\n    async discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal?: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    @Remote(\'discoverModels\')\n    async remoteDiscoverModels(settingsNs: string, request: LlmModelDiscoveryRequest, signal: AbortSignal): Promise<LlmDiscoveredModel[]>;\n    providerRetryPolicy(provider: string): ResolvedRetryPolicy;\n    imageRequestPricing(provider: string, model: string): LlmImageRequestPricing | undefined;\n    imageRequestTarget(provider: string, model: string, image: ImageAttachmentRef): ImageRequestTarget;\n    fileRequestText(ref: FileAttachmentRef): string;\n    async listModels(provider: string): Promise<LlmModelInfo[]>;\n    async isModelInCatalog(provider: string, model: string): Promise<boolean>;\n    async resolveModelInfo(provider: string, mod /* …truncated — full shape in source */',
   },
   {
     name: 'LocalAtInput',
@@ -10032,10 +9522,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MarketVersion',
     declaration: 'export interface MarketVersion {\n    readonly version: string;\n    readonly publishTimestamp: number;\n    readonly source: MarketSource;\n    readonly engines: MarketEngines;\n}',
-  },
-  {
-    name: 'MatcherValue',
-    declaration: 'export type MatcherValue = string | number | boolean | null | RegExp | readonly (string | number | boolean | null)[];',
   },
   {
     name: 'McpAccountCopy',
@@ -10227,7 +9713,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MemoryWriteInput',
-    declaration: 'export interface MemoryWriteInput {\n    readonly id?: MemoryId;\n    readonly scope: MemoryScope;\n    readonly workspaceKey?: MemoryWorkspaceKey;\n    readonly cwd?: string;\n    readonly kind: MemoryKind;\n    readonly state?: MemoryState;\n    readonly origin?: MemoryOrigin;\n    readonly title: string;\n    readonly summary: string;\n    readonly content: string;\n    readonly pinned?: boolean;\n    readonly sourceSessionId?: SessionId;\n    readonly verifiedPaths?: readonly string[];\n}',
+    declaration: 'export interface MemoryWriteInput {\n    readonly expectedUpdatedAt?: number;\n    readonly id?: MemoryId;\n    readonly scope: MemoryScope;\n    readonly workspaceKey?: MemoryWorkspaceKey;\n    readonly cwd?: string;\n    readonly kind: MemoryKind;\n    readonly state?: MemoryState;\n    readonly origin?: MemoryOrigin;\n    readonly title: string;\n    readonly summary: string;\n    readonly content: string;\n    readonly pinned?: boolean;\n    readonly sourceSessionId?: SessionId;\n    readonly verifiedPaths?: readonly string[];\n}',
   },
   {
     name: 'Mergeability',
@@ -10338,10 +9824,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MobileAppMetadata {\n    readonly packageName: string;\n    readonly activityName?: string;\n    readonly displayId: number;\n    readonly isVirtualDisplay: boolean;\n    readonly screenLocked: boolean;\n}',
   },
   {
-    name: 'ModDefinition',
-    declaration: 'export interface ModDefinition {\n    readonly name: string;\n    readonly version?: string;\n    readonly root?: string;\n    readonly options?: PluginOptions;\n    readonly register: ModRegister;\n}',
-  },
-  {
     name: 'Model',
     declaration: 'export interface Model {\n    current(): Readonly<ModelSelection> | undefined;\n    select(selection: Readonly<ModelSelection>): void;\n}',
   },
@@ -10390,36 +9872,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ModelReasoningEffort {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n}',
   },
   {
-    name: 'ModEvents',
-    declaration: 'export interface ModEvents {\n    \'session.start\': {\n        input: SessionStartInput;\n        result: SessionStartResult;\n    };\n    \'session.end\': {\n        input: SessionEndInput;\n        result: SessionEndResult;\n    };\n    \'prompt.submit\': {\n        input: PromptSubmitInput;\n        result: PromptSubmitResult;\n    };\n    \'turn.start\': {\n        input: TurnStartInput;\n        result: TurnStartResult;\n    };\n    \'turn.complete\': {\n        input: TurnCompleteInput;\n        result: TurnCompleteResult;\n    };\n    \'tool.call\': {\n        input: ToolCallInput;\n        result: ToolCallResult;\n    };\n    \'command.run\': {\n        input: CommandRunInput;\n        result: CommandRunResult;\n    };\n    \'ui.render\': {\n        input: UiRenderInput;\n        result: UiRenderResult;\n    };\n}',
-  },
-  {
-    name: 'ModHook',
-    declaration: 'export type ModHook<E, R> = ($: ModsApi, e: E, next: HookNext<E, R>) => R | Promise<R>;',
-  },
-  {
-    name: 'ModOn',
-    declaration: 'export interface ModOn {\n    <K extends keyof ModEvents>(event: K, hook: ModHook<ModEvents[K][\'input\'], ModEvents[K][\'result\']>): HookRegistration;\n    <K extends keyof ModEvents>(event: K, matcher: HookMatcher, hook: ModHook<ModEvents[K][\'input\'], ModEvents[K][\'result\']>): HookRegistration;\n    (event: string, hook: AnyHook): HookRegistration;\n    (event: string, matcher: HookMatcher, hook: AnyHook): HookRegistration;\n}',
-  },
-  {
-    name: 'ModRegister',
-    declaration: 'export type ModRegister = (on: ModOn, options: PluginOptions) => unknown;',
-  },
-  {
-    name: 'ModsApi',
-    declaration: 'export interface ModsApi {\n    readonly plugin: {\n        readonly name: string;\n        readonly root: string;\n    };\n    readonly ui: {\n        log(text: string, options?: UiLogOptions): void;\n        toast(text: string, options?: ToastOptions): void;\n        status(text: string | undefined): void;\n        invalidate(event: string): void;\n        open(pane: PaneOpenArgs): Promise<PaneOpenResult>;\n        close(pane: {\n            id: string;\n        }): Promise<void>;\n        panes(): Promise<never[]>;\n        ask(question: string, options?: readonly string[] | AskOptions): Promise<string>;\n        resolve(e: UiRenderInput): UiElements;\n    };\n    readonly command: {\n        register(command: CommandSpec): Promise<void>;\n        run(input: {\n            command: string;\n            args?: string;\n        }): Promise<CommandRunResult>;\n        list(): Promise<CommandInfo[]>;\n    };\n    readonly tool: {\n        register(tool: ToolSpec): Promise<void>;\n        call(input: {\n            tool: string;\n            [argument: string]: unknown;\n        }): Promise<ToolCallResult>;\n        list(): Promise<ToolInfo[]>;\n    };\n    readonly prompt: {\n        submit(input: PromptSubmitArgs): Promise<{\n            text: string;\n        }>;\n    };\n    readonly session: {\n        id(): Promise<string>;\n        cwd(): Promise<string>;\n        root(): Promise<string>;\n        model(): Promise<string>;\n        turns(): Promise<number>;\n        messages(): Promise<SessionMessage[]>;\n        us /* …truncated — full shape in source */',
-  },
-  {
-    name: 'ModTier',
-    declaration: 'export type ModTier = \'prepend\' | \'user\' | \'append\' | \'builtin\' | \'core\';',
-  },
-  {
     name: 'NativeFileApplication',
     declaration: 'export interface NativeFileApplication {\n    readonly id: string;\n    readonly name: string;\n    readonly default: boolean;\n    readonly icon: string | null;\n}',
   },
   {
     name: 'NormalRetryPolicyConfig',
     declaration: 'export interface NormalRetryPolicyConfig {\n    mode: \'normal\';\n    maxRetries?: number;\n    retryableCodes?: string[];\n    backoff?: BackoffConfig;\n}',
+  },
+  {
+    name: 'NormBox',
+    declaration: 'export type NormBox = readonly [\n    number,\n    number,\n    number,\n    number\n];',
   },
   {
     name: 'NormPoint',
@@ -10432,6 +9894,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ObjectJsonSchema',
     declaration: 'export type ObjectJsonSchema = JsonSchemaNode & {\n    type: \'object\';\n};',
+  },
+  {
+    name: 'ObservationContext',
+    declaration: 'export interface ObservationContext {\n    readonly viewerId: BrandedNumber<\'ContributionScope\'> | null;\n    readonly stepId: BrandedNumber<\'ContributionStep\'> | null;\n}',
   },
   {
     name: 'OfficeConversionFormat',
@@ -10570,12 +10036,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PairingRequestsValue {\n    readonly requests: readonly PendingPairingRequest[];\n    readonly pollIntervalMs: number;\n}',
   },
   {
-    name: 'PaneOpenArgs',
-    declaration: 'export interface PaneOpenArgs {\n    id: string;\n    title?: string;\n    focus?: true;\n    closeOnEscape?: true;\n    holdToasts?: true;\n    rows?: number;\n    columns?: number;\n}',
-  },
-  {
-    name: 'PaneOpenResult',
-    declaration: 'export interface PaneOpenResult {\n    id: string;\n    isPlaced: boolean;\n    reason?: string;\n}',
+    name: 'Participation',
+    declaration: 'export interface Participation {\n    readonly definitionId: `${string}:${\'context\' | \'policy\' | \'feedback\' | \'driver\'}:${string}`;\n    readonly surface: \'agent\' | \'tools\';\n    readonly registration: ContributionRegistration;\n}',
   },
   {
     name: 'PatchHunk',
@@ -10746,14 +10208,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type PluginOperationId = Branded<\'PluginOperationId\'>;',
   },
   {
-    name: 'PluginOptions',
-    declaration: 'export type PluginOptions = Readonly<Record<string, PluginOptionValue>>;',
-  },
-  {
-    name: 'PluginOptionValue',
-    declaration: 'export type PluginOptionValue = string | number | boolean | readonly string[];',
-  },
-  {
     name: 'PluginRegistries',
     declaration: 'export interface PluginRegistries {\n    readonly registry: Registry;\n    readonly fallbackRegistries: readonly string[];\n    readonly resolved: string | null;\n}',
   },
@@ -10835,7 +10289,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PresetDefinition',
-    declaration: 'export interface PresetDefinition {\n    readonly id: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly order?: number;\n    readonly plugins: readonly (Omit<EntryOptions, \'id\' | \'disabled\'> & {\n        id?: string;\n        disabled?: EntryOptions[\'disabled\'] | JsExpr;\n    })[];\n}',
+    declaration: 'export interface PresetDefinition {\n    readonly id: string;\n    readonly name?: string;\n    readonly description?: string;\n    readonly order?: number;\n    readonly exclusiveForNewSessions?: boolean;\n    readonly plugins: readonly (Omit<EntryOptions, \'id\' | \'disabled\'> & {\n        id?: string;\n        disabled?: EntryOptions[\'disabled\'] | JsExpr;\n    })[];\n}',
   },
   {
     name: 'PresetOption',
@@ -10930,12 +10384,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PromptFileBinding extends Disposable {\n    commit(): void;\n}',
   },
   {
-    name: 'PromptOrigin',
-    declaration: 'export type PromptOrigin = {\n    kind: \'composer\';\n} | {\n    kind: \'plugin\';\n    name: string;\n};',
-  },
-  {
     name: 'PromptPresentation',
     declaration: 'export interface PromptPresentation {\n    sections: AssembledSection[];\n    contexts: AssembledContext[];\n    variables: Record<string, string | undefined>;\n}',
+  },
+  {
+    name: 'PromptRegistrationView',
+    declaration: 'export interface PromptRegistrationView extends ScopedRegistration {\n    readonly kind: \'section\' | \'context\' | \'suppressor\' | \'tools\' | \'variable\';\n    readonly name?: string;\n}',
   },
   {
     name: 'PromptSection',
@@ -10944,18 +10398,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PromptSectionOrderName',
     declaration: 'export type PromptSectionOrderName = keyof typeof SECTION_ORDERS;',
-  },
-  {
-    name: 'PromptSubmitArgs',
-    declaration: 'export interface PromptSubmitArgs {\n    text: string;\n    asUser?: boolean;\n}',
-  },
-  {
-    name: 'PromptSubmitInput',
-    declaration: 'export interface PromptSubmitInput {\n    text: string;\n    context?: readonly string[];\n    turnId?: string;\n    wait: boolean;\n    origin: PromptOrigin;\n}',
-  },
-  {
-    name: 'PromptSubmitResult',
-    declaration: 'export type PromptSubmitResult = {\n    text: string;\n    context?: readonly string[];\n    drop?: undefined;\n} | {\n    drop: string;\n    text?: undefined;\n    context?: undefined;\n};',
   },
   {
     name: 'PromptTierRates',
@@ -11482,6 +10924,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type Scoped<T extends object> = object & {\n    readonly [ScopedBrand]: T;\n};',
   },
   {
+    name: 'ScopedRegistration',
+    declaration: 'export interface ScopedRegistration {\n    readonly registration: ContributionRegistration;\n    readonly placement: \'global\' | \'ancestor\' | \'local\';\n}',
+  },
+  {
     name: 'ScopeKey',
     declaration: 'export type ScopeKey = object;',
   },
@@ -11522,16 +10968,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SelectAction {\n    readonly type: \'select\';\n    readonly shortId: string;\n    readonly itemShortId?: string;\n}',
   },
   {
+    name: 'SemanticPattern',
+    declaration: 'export type SemanticPattern = \'invoke\' | \'value\' | \'toggle\' | \'selection\' | \'expand_collapse\' | \'scroll\' | \'window\' | \'text\' | \'range_value\';',
+  },
+  {
     name: 'SemanticRole',
     declaration: 'export type SemanticRole = \'window\' | \'dialog\' | \'pane\' | \'toolbar\' | \'menu\' | \'menuitem\' | \'button\' | \'input\' | \'checkbox\' | \'radio\' | \'switch\' | \'combobox\' | \'list\' | \'listitem\' | \'tab\' | \'tabitem\' | \'tree\' | \'treeitem\' | \'table\' | \'cell\' | \'text\' | \'image\' | \'link\' | \'slider\' | \'spinner\' | \'progress\' | \'custom\';',
-  },
-  {
-    name: 'SerializedElement',
-    declaration: 'export interface SerializedElement {\n    readonly type: \'Box\' | \'Text\' | \'Button\';\n    readonly props: Readonly<Record<string, string | number | boolean>>;\n    readonly children: readonly SerializedNode[];\n    readonly actionId?: string;\n}',
-  },
-  {
-    name: 'SerializedNode',
-    declaration: 'export type SerializedNode = SerializedElement | string;',
   },
   {
     name: 'ServerDraft',
@@ -11632,14 +11074,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionCreateValue',
     declaration: 'export interface SessionCreateValue {\n    readonly sessionId: SessionId;\n    readonly agentPreset?: string;\n}',
-  },
-  {
-    name: 'SessionEndInput',
-    declaration: 'export interface SessionEndInput {\n    reason: \'clear\' | \'logout\' | \'prompt_input_exit\' | \'resume\' | \'other\';\n    sessionId: string;\n}',
-  },
-  {
-    name: 'SessionEndResult',
-    declaration: 'export interface SessionEndResult {\n    sessionId: string;\n}',
   },
   {
     name: 'SessionEvent',
@@ -11828,10 +11262,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionLogSnapshot',
     declaration: 'export interface SessionLogSnapshot {\n    session: SessionHeader;\n    inheritedEventCount: SessionLogOffset;\n    events: SessionEvent[];\n}',
-  },
-  {
-    name: 'SessionMessage',
-    declaration: 'export interface SessionMessage {\n    role: \'user\' | \'assistant\';\n    text: string;\n    toolUses: ToolUseSummary[];\n}',
   },
   {
     name: 'SessionMessageProjection',
@@ -12064,14 +11494,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionSeqCursor',
     declaration: 'export type SessionSeqCursor = SessionSeq | -1;',
-  },
-  {
-    name: 'SessionStartInput',
-    declaration: 'export interface SessionStartInput {\n    cwd: string;\n    surface: string | null;\n    isInteractive: boolean;\n}',
-  },
-  {
-    name: 'SessionStartResult',
-    declaration: 'export interface SessionStartResult {\n    cwd: string;\n}',
   },
   {
     name: 'SessionStartSource',
@@ -12518,6 +11940,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SkillRegistration = Omit<SkillDefinition, \'invocation\' | \'provider\'> & {\n    readonly invocation?: SkillInvocationPolicy;\n    readonly provider?: string;\n};',
   },
   {
+    name: 'SkillRegistrationView',
+    declaration: 'export interface SkillRegistrationView extends ScopedRegistration {\n    readonly kind: \'provider\' | \'skill\' | \'policy\';\n    readonly name: string;\n}',
+  },
+  {
     name: 'SkillResourceBase',
     declaration: 'export type SkillResourceBase = {\n    readonly kind: \'directory\';\n    readonly path: string;\n} | {\n    readonly kind: \'url\';\n    readonly url: string;\n} | {\n    readonly kind: \'opaque\';\n    readonly description: string;\n};',
   },
@@ -12700,10 +12126,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'StorageForms',
     declaration: 'export interface StorageForms {\n}',
-  },
-  {
-    name: 'StoredEvent',
-    declaration: 'export interface StoredEvent {\n    digest: string;\n    message?: ImMessageKey;\n    receivedAt: number;\n}',
   },
   {
     name: 'StoredImageAttachment',
@@ -12906,10 +12328,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SurfaceOp = \'append\' | {\n    op: \'replace\';\n    startSeq: SessionSeq;\n    endSeq: SessionSeq;\n};',
   },
   {
-    name: 'SurfaceSnapshot',
-    declaration: 'export interface SurfaceSnapshot {\n    readonly generation: number;\n    readonly tree: readonly SerializedNode[] | null;\n}',
-  },
-  {
     name: 'SyncedConfig',
     declaration: 'export type SyncedConfig<C> = {\n    readonly [K in keyof C as NonNullable<C[K]> extends Volatile<unknown> ? K : never]-?: NonNullable<C[K]> extends Volatile<infer V> ? SyncedConfigRef<V | undefined> : never;\n};',
   },
@@ -12983,7 +12401,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SystemPrompt',
-    declaration: 'export class SystemPrompt extends Service {\n    static inject;\n    static Config: z<Config>;\n    constructor(ctx: Context, config: Config);\n    section(section: PromptSection): () => void;\n    getSectionOrder(name: PromptSectionOrderName): number;\n    getContextOrder(name: PromptContextOrderName): number;\n    context(context: PromptContext): () => void;\n    suppressRuntimeContext(): () => void;\n    tools(provider: (context: AssembleContext) => ToolProviderResult): () => void;\n    variable(name: string, provider: (context: AssembleContext) => string | undefined): () => void;\n    refreshContext(assembly: PromptAssembly, context: AssembleContext = {}): PromptAssembly;\n    async assemble(context: AssembleContext = {}): Promise<PromptAssembly>;\n}',
+    declaration: 'export class SystemPrompt extends Service {\n    static inject;\n    static Config: z<Config>;\n    constructor(ctx: Context, config: Config);\n    inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): PromptRegistrationView[];\n    section(section: PromptSection): () => void;\n    getSectionOrder(name: PromptSectionOrderName): number;\n    getContextOrder(name: PromptContextOrderName): number;\n    context(context: PromptContext): () => void;\n    suppressRuntimeContext(): () => void;\n    tools(provider: (context: AssembleContext) => ToolProviderResult): () => void;\n    variable(name: string, provider: (context: AssembleContext) => string | undefined): () => void;\n    refreshContext(assembly: PromptAssembly, context: AssembleContext = {}): PromptAssembly;\n    async assemble(context: AssembleContext = {}): Promise<PromptAssembly>;\n}',
   },
   {
     name: 'SystemPromptMessageSource',
@@ -13162,20 +12580,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface TestPublishRequest {\n    readonly sessionId: string;\n}',
   },
   {
-    name: 'TextProps',
-    declaration: 'export interface TextProps {\n    readonly color?: string | undefined;\n    readonly bold?: boolean | undefined;\n    readonly dimColor?: boolean | undefined;\n    readonly italic?: boolean | undefined;\n    readonly underline?: boolean | undefined;\n    readonly children?: UiNode | undefined;\n}',
-  },
-  {
     name: 'TimedUserQuestionResult',
     declaration: 'export type TimedUserQuestionResult = AskUserQuestionAnswer | {\n    pending: true;\n    callId: ToolCallId;\n};',
   },
   {
     name: 'TimelineInstallation',
     declaration: 'export interface TimelineInstallation {\n    readonly scope: ScopeKey | undefined;\n}',
-  },
-  {
-    name: 'ToastOptions',
-    declaration: 'export interface ToastOptions {\n    timeoutMs?: number;\n}',
   },
   {
     name: 'ToggleAction',
@@ -13222,12 +12632,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ToolCallId = Branded<\'ToolCallId\'>;',
   },
   {
-    name: 'ToolCallInput',
-    declaration: 'export interface ToolCallInput {\n    tool: string;\n    tool_use_id: string;\n    agentId?: string;\n    [argument: string]: unknown;\n}',
-  },
-  {
     name: 'ToolCallKind',
     declaration: 'export type ToolCallKind = \'read\' | \'edit\' | \'delete\' | \'move\' | \'search\' | \'execute\' | \'fetch\' | \'other\';',
+  },
+  {
+    name: 'ToolCallResult',
+    declaration: 'export interface ToolCallResult {\n    readonly callId: ToolCallId;\n    readonly result: ToolExecutionResult;\n}',
   },
   {
     name: 'ToolCallView',
@@ -13298,10 +12708,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ToolHistory {\n    readonly tools: readonly ToolSchema[];\n    readonly updates: readonly {\n        readonly messageId: MessageId;\n        readonly additions: readonly ToolSchema[];\n    }[];\n}',
   },
   {
-    name: 'ToolInfo',
-    declaration: 'export interface ToolInfo {\n    name: string;\n    description: string;\n}',
-  },
-  {
     name: 'ToolLoading',
     declaration: 'export type ToolLoading = {\n    readonly mode: \'eager\';\n} | {\n    readonly mode: \'on-demand\';\n    readonly summary: string;\n} | {\n    readonly mode: \'auto\';\n    readonly summary: string;\n    readonly matches: (text: string) => boolean;\n};',
   },
@@ -13318,8 +12724,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ToolProviderResult {\n    readonly schemas: readonly ToolSchema[];\n    readonly knownNames?: readonly string[];\n}',
   },
   {
+    name: 'ToolProvisionPath',
+    declaration: 'export interface ToolProvisionPath extends ToolRegistrationView {\n    readonly origin: \'direct\' | \'included\' | \'root\';\n    readonly observation: ObservationContext & {\n        readonly observationId: string;\n    };\n    readonly pendingProgram: boolean;\n    readonly via: readonly string[];\n    readonly declared: boolean | undefined;\n    readonly programs: readonly string[];\n}',
+  },
+  {
+    name: 'ToolRegistrationView',
+    declaration: 'export interface ToolRegistrationView extends ScopedRegistration {\n    readonly name: string;\n    readonly definitionId: `${string}:tool:${string}` | `${string}:factory:${string}` | undefined;\n    readonly providerName?: string;\n    readonly visibility: \'visible\' | \'restricted\' | \'shadowed\' | \'conflict\';\n}',
+  },
+  {
     name: 'ToolRegistry',
-    declaration: 'export interface ToolRegistry {\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    getDeclarations?(scope: ScopeKey): readonly ToolDefinition[];\n}',
+    declaration: 'export interface ToolRegistry {\n    readonly observationKey?: object;\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    getDeclarations?(scope: ScopeKey): readonly ToolDefinition[];\n    readonly programEntry?: ToolDefinition;\n    readonly programDefinitionId?: `${string}:tool:${string}`;\n    declaresProjection?(tool: ToolDefinition, step: ToolStep): boolean;\n    capturedProgram?(step: ToolStep): {\n        entry: ToolDefinition;\n        bindings: readonly ToolDefinition[];\n    } | undefined;\n}',
   },
   {
     name: 'ToolRemovalBlock',
@@ -13350,24 +12764,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ToolSchema {\n    deferLoading?: true;\n    name: string;\n    description: string;\n    parameters: Record<string, unknown>;\n}',
   },
   {
-    name: 'ToolSpec',
-    declaration: 'export interface ToolSpec {\n    name: string;\n    description: string;\n    inputSchema?: Record<string, unknown>;\n}',
-  },
-  {
     name: 'ToolsService',
-    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config: z<Config>;\n    constructor(ctx: Context, readonly config: Config = {});\n    register(tool: ToolDefinition): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    getDeclarations(scope?: ScopeKey): readonly ToolDefinition[];\n    setRoot(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
+    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config: z<Config>;\n    readonly observationKey: object;\n    constructor(ctx: Context, readonly config: Config = {});\n    register(tool: ToolDefinition, definitionId?: ToolRegistrationView[\'definitionId\'], providerName?: string): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>, owner?: string): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): ToolRegistrationView[];\n    inspectContributions(agent: ScopeKey, step?: ToolStep): {\n        toolPaths: ToolProvisionPath[];\n        participation: {\n            observation: ToolProvisionPath[\'observation\'];\n            entries: Participation[];\n        };\n    };\n    inspectProvisionPaths(scope?: ScopeKey, step?: ToolStep): ToolProvisionPath[];\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    getDeclarations(scope?: ScopeKey): readonly ToolDefinition[];\n    setRoot(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
   },
   {
     name: 'ToolStep',
-    declaration: 'export class ToolStep {\n    static capture(tools: Pick<ToolRegistry, \'getAll\' | \'getDeclarations\'>, agent: Agent): ToolStep;\n    get declarations(): readonly ToolDefinition[];\n    declares(definition: ToolDefinition): boolean;\n}',
+    declaration: 'export class ToolStep {\n    readonly observation: ObservationContext;\n    static capture(tools: Pick<ToolRegistry, \'getAll\' | \'getDeclarations\' | \'observationKey\'>, agent: Agent): ToolStep;\n    get declarations(): readonly ToolDefinition[];\n    declares(definition: ToolDefinition): boolean;\n}',
   },
   {
     name: 'ToolUpdate',
     declaration: 'export type ToolUpdate = \'in-history\' | \'addition-only\';',
-  },
-  {
-    name: 'ToolUseSummary',
-    declaration: 'export interface ToolUseSummary {\n    tool_use_id: string;\n    tool: string;\n    input: Record<string, unknown>;\n}',
   },
   {
     name: 'TouchLongPressAction',
@@ -13410,14 +12816,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface TurnBoundaryProjection {\n    readonly openTurnStartSeq: OptionalSessionSeq;\n    readonly lastStepStartSeq: OptionalSessionSeq;\n    readonly lastStepBoundary: {\n        readonly kind: \'start\' | \'end\';\n        readonly seq: SessionSeq;\n    } | null;\n    readonly lastTurn: number;\n}',
   },
   {
-    name: 'TurnCompleteInput',
-    declaration: 'export interface TurnCompleteInput {\n    turnId: string;\n    answer: string;\n    durationMs: number;\n    isAborted: boolean;\n    reason: \'answer\' | \'aborted\' | \'error\';\n    agentId?: string;\n    usage?: TurnUsage;\n}',
-  },
-  {
-    name: 'TurnCompleteResult',
-    declaration: 'export interface TurnCompleteResult {\n    text: string;\n}',
-  },
-  {
     name: 'TurnEndCancelCause',
     declaration: 'export type TurnEndCancelCause = AgentCancelCause | {\n    readonly kind: \'legacy\';\n};',
   },
@@ -13428,18 +12826,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TurnEndReasonMap',
     declaration: 'export interface TurnEndReasonMap {\n    completed: {\n        kind: \'completed\';\n    };\n    aborted: {\n        kind: \'aborted\';\n        reason: TurnEndCancelCause;\n    };\n    blocked: {\n        kind: \'blocked\';\n    };\n    error: {\n        kind: \'error\';\n        error: LlmFailure;\n    };\n    \'max-tokens\': {\n        kind: \'max-tokens\';\n    };\n    interrupted: {\n        kind: \'interrupted\';\n    };\n    forked: {\n        kind: \'forked\';\n    };\n}',
-  },
-  {
-    name: 'TurnStartInput',
-    declaration: 'export interface TurnStartInput {\n    text: string;\n    turnId: string;\n    agentId?: string;\n}',
-  },
-  {
-    name: 'TurnStartResult',
-    declaration: 'export interface TurnStartResult {\n    turnId: string;\n}',
-  },
-  {
-    name: 'TurnUsage',
-    declaration: 'export interface TurnUsage {\n    input_tokens: number;\n    output_tokens: number;\n    cache_read_input_tokens: number;\n    cache_creation_input_tokens: number;\n    model: string;\n}',
   },
   {
     name: 'TypertCodec',
@@ -13574,24 +12960,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface TypeTextAction {\n    readonly type: \'type_text\';\n    readonly text: string;\n}',
   },
   {
-    name: 'UiElement',
-    declaration: 'export interface UiElement {\n    readonly type: \'Box\' | \'Text\' | \'Button\';\n    readonly props: Readonly<Record<string, unknown>>;\n}',
+    name: 'UiNode',
+    declaration: 'export interface UiNode {\n    readonly shortId: string;\n    readonly parentShortId?: string;\n    readonly role: SemanticRole;\n    readonly name: string;\n    readonly automationId: string;\n    readonly enabled: boolean;\n    readonly offscreen: boolean;\n    readonly password: boolean;\n    readonly sensitive: boolean;\n    readonly normBox: NormBox;\n    readonly physicalBox: PhysicalRect;\n    readonly patterns: readonly SemanticPattern[];\n    readonly state: string;\n    readonly source: UiNodeSource;\n}',
   },
   {
-    name: 'UiElements',
-    declaration: 'export interface UiElements {\n    readonly Box: (props: BoxProps) => UiElement;\n    readonly Text: (props: TextProps) => UiElement;\n    readonly Button: (props: ButtonProps) => UiElement;\n}',
-  },
-  {
-    name: 'UiLogOptions',
-    declaration: 'export interface UiLogOptions {\n    to?: \'transcript\' | \'debug\';\n}',
-  },
-  {
-    name: 'UiRenderInput',
-    declaration: 'export interface UiRenderInput {\n    component: \'AbovePrompt\' | \'Pane\';\n    surface: string;\n    requestId?: string;\n    props: Readonly<Record<string, unknown>>;\n    viewport: {\n        readonly columns: number;\n        readonly rows?: number;\n    };\n}',
-  },
-  {
-    name: 'UiRenderResult',
-    declaration: 'export type UiRenderResult = UiNode;',
+    name: 'UiNodeSource',
+    declaration: 'export type UiNodeSource = \'uia\' | \'ax\' | \'ocr\' | \'visual\';',
   },
   {
     name: 'UiTreeSnapshot',
@@ -13608,22 +12982,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'UpdateTeamTaskRequest',
     declaration: 'export interface UpdateTeamTaskRequest {\n    readonly taskId: TeamTaskId;\n    readonly expectedRevision: number;\n    readonly action: TeamTaskAction;\n    readonly subject?: string;\n    readonly description?: string;\n    readonly blockedBy?: readonly TeamTaskId[];\n    readonly writeScopes?: readonly string[];\n    readonly owner?: SessionId;\n}',
-  },
-  {
-    name: 'UpstreamSkillSelection',
-    declaration: 'export interface UpstreamSkillSelection {\n    readonly repository: string;\n    readonly commit: string;\n    readonly directory: string;\n    readonly exclude: readonly string[];\n    readonly license: string;\n}',
-  },
-  {
-    name: 'UpstreamSkillSet',
-    declaration: 'export interface UpstreamSkillSet extends UpstreamSkillSelection {\n    readonly bytes: number;\n    readonly sha256: string;\n}',
-  },
-  {
-    name: 'UpstreamSkillsHandle',
-    declaration: 'export interface UpstreamSkillsHandle {\n    readonly directory: string;\n    installed(): boolean;\n    install(signal: AbortSignal): Promise<void>;\n    dispose(): void;\n}',
-  },
-  {
-    name: 'UpstreamSkillsRegistration',
-    declaration: 'export interface UpstreamSkillsRegistration {\n    readonly name: string;\n    readonly entry: string;\n    readonly set: UpstreamSkillSet;\n    readonly skillsDir?: string | undefined;\n}',
   },
   {
     name: 'UserMessage',

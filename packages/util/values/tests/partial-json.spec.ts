@@ -2,6 +2,35 @@ import fc from 'fast-check'
 import { describe, expect, it, vi } from 'vitest'
 import { type JsonValue, PartialArguments } from '../src/index.ts'
 
+describe('record prefix publication', () => {
+  it.each(['tree', 'components'])('publishes complete %s records independently of fragment boundaries', (key) => {
+    const first = { text: '汉字"}]\\😀' }
+    const second = { rows: [{ n: 1 }] }
+    const wrap = (items: object[]) => key === 'tree' ? { type: 'Column', children: items } : items
+    const full = JSON.stringify({ [key]: wrap([first, second]) })
+    const args = new PartialArguments()
+    expect(args.recordPrefix(key, 512)).toBeUndefined()
+    const published: unknown[] = []
+    for (const character of full.split('')) {
+      args.append(character)
+      if (args.refresh()) published.push(args.recordPrefix(key, 512))
+    }
+    expect(published).toEqual([wrap([first]), wrap([first, second]), wrap([first, second])])
+    expect(args.recordPrefix(key, 1)).toBeUndefined()
+    expect(args.settle(full).value(key)).toEqual(wrap([first, second]))
+  })
+
+  it('isolates malformed prefixes and replaces a conflicting stream at settlement', () => {
+    const args = new PartialArguments()
+    args.append('{"x":[{"v":bad}')
+    expect(args.recordPrefix('x', 128)).toBeUndefined()
+    expect(args.invalid).toBe(false)
+    args.append('}')
+    expect(args.recordPrefix('x', 128)).toBeUndefined()
+    expect(args.settle('{"x":[{}]}').recordPrefix('x', 128)).toEqual([{}])
+  })
+})
+
 /** Complete, valid objects exercising strings, escapes, scalars, nested values, and whitespace. */
 const CLOSED_TEXTS = [
   String.raw`{"file_path":"src/a.ts","content":"line 1\nline \"2\"\t\u4e2d\ud83d\ude00","n":-1.5e3,"t":true}`,

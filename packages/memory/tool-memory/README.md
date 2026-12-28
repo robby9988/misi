@@ -52,7 +52,7 @@ Mount this plugin after `memory`, `tools`, `systemPrompt`, `sessionProjections`,
 |---|---|
 | [`src/index.ts`](src/index.ts) | Register the projection and connect tool mutations to baseline version checks |
 | [`src/projection.ts`](src/projection.ts) | Shared session state for baseline injection and background extraction |
-| [`src/input/baseline.ts`](src/input/baseline.ts) | Static `tool:memory` guidance and frozen `agent/pre-step` baseline |
+| [`src/input/baseline.ts`](src/input/baseline.ts) | Static `tool:memory` guidance and frozen `agent/pre-step` baseline built with `dsh-llm/message` independently of the extraction model |
 | [`src/output/tools.ts`](src/output/tools.ts) | Declare and execute `memory_search`, `memory_read`, `memory_write` and `memory_delete` |
 | [`src/output/extractor.ts`](src/output/extractor.ts) | Extract candidates from summaries or idle conversations, validate JSON, serialize work per session and cancel on disposal |
 

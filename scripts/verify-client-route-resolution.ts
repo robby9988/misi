@@ -35,7 +35,7 @@ import { faceConfigs } from './ts-project.ts'
 const root = resolve(import.meta.dirname, '..')
 const GATE = 'verify-client-route-resolution'
 /** App-owned route prefixes; a foreign path (`/assets/x`) is not governed here. */
-const APP_ROUTE_PREFIX = '(?:api|plugins|open-in-app)(?:/|$)'
+const APP_ROUTE_PREFIX = '(?:api|plugins)(?:/|$)'
 /** A root-absolute or protocol-relative app route literal. */
 const ROOT_ABSOLUTE_ROUTE = new RegExp(`^/{1,2}${APP_ROUTE_PREFIX}`)
 /** An absolute or protocol-relative app route literal on any origin or scheme. */

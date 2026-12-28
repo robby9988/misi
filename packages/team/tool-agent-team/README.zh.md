@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`ctx.tools.inspectProvisionPaths(agent)` 把该插件按 Agent 提供的工具关联到 `tool-agent-team` 的目录条目。
+
 仅当某个 Agent 的根 Session 开启 Team 模式时，才会向该 Agent 提供 Team 工具。提示词提供方在求值时读取同一选择。普通 subagent 控制工具始终可用。
 
 模型需要共享任务板时，将此包与 `@deepseek-ai/dsh-agent-team` 一起挂载。根和后代接收相同的任务 schema 和任务策略。

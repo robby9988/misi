@@ -3,26 +3,26 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/bundle/base/README.md
 /:
-  en: 21c1b63e74134d34
-  zh: 78c69828d5930a86
+  en: d41fb3cedd6a6115
+  zh: 48fe2f4842317787
 /deepseek-ai-dsh-base:
   en: 501b1b61d4739d2a
   zh: 5faba14f2480be3b
 /deepseek-ai-dsh-base/summary:
-  en: 5c15f68a65aadc7d
-  zh: 7ac9ace622e161ae
+  en: c720e0c82f0aa3fa
+  zh: cb7b567d507b8c5f
 /deepseek-ai-dsh-base/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-base/use-this-package:
-  en: 4c0d7045f95ff79c
-  zh: 456bb24bd1d35db1
+  en: 57d5bed1a7de9f2f
+  zh: 303497481e951a6c
 /deepseek-ai-dsh-base/use-this-package/a-minimal-custom-profile:
-  en: 0f971f7ac7c09139
-  zh: ceb866da681c709c
+  en: 921707cf828190e1
+  zh: 5ef94cb5d2f804fd
 /deepseek-ai-dsh-base/use-this-package/what-you-get:
-  en: 65e7cb62ed2756a5
-  zh: db6fc32a9784ae3e
+  en: f184c7dd9925498b
+  zh: 5b32ade36679ac10
 /deepseek-ai-dsh-base/use-this-package/shell-tools-per-platform:
   en: 2dce12f82d6ee955
   zh: d4599eb899a3cd88

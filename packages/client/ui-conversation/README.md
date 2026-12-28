@@ -17,6 +17,7 @@ English | [中文](README.zh.md)
 - [Conversation assembly](#conversation-assembly)
 - [Sent user text](#sent-user-text)
 - [Shell and standard props](#shell-and-standard-props)
+- [Desktop Snap bridge](#desktop-snap-bridge)
 - [Temporary composer entries](#temporary-composer-entries)
 - [Model Experience](#model-experience)
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
@@ -135,6 +136,8 @@ The main Conversation body can keep room free at its inline end for something th
 
 The built-in composer exposes `conversation.input.placeholder` for an empty, editable Session input. A chain entry matches the owner's `sessionId` and renders localized text or non-interactive inline JSX such as `<kbd>/</kbd>`. The visible hint supplies the textbox's accessible name. When every selector returns `null`, the composer shows its usual home, Plan, or default hint. Workspace selection, blocked input, unavailable Sessions, and queue steering use the composer's own prompts.
 
+The built-in composer also declares `conversation.input.file.action`, a session-scoped list slot rendered by `conversation.input.attachments` on ready generic draft file cards. Each entry receives the browser `file`, `attachmentId`, `sessionId`, public `inputActions`, and `locked`; the attachment owner renders the list only while the card is ready.
+
 For plugins that replace `conversation.composer.bar`, `ComposerBarProps` defaults to a fixed set of child slots, so adding a slot to the built-in composer preserves existing plugin types. A replacement can use `ComposerBarProps<keyof typeof children>` to derive its render keys from the `children` table it passes to `slots.register`.
 
 The resident composer survives no-Session and Session transitions. Whitespace hides its placeholder; a whitespace-only draft without attachments cannot be sent. The no-Session state keeps the same composer surface mounted but inert while the Workspace picker connects a blank Session. The surface is a shell-owned Lexical editor: reference chips are atomic decorator nodes carrying the owner's serialization identity (submission expands them through the owner codec), the claimed slash command is an atomic leading chip that carries its claim, folder text references carry the folder glyph as an icon prefix, and the draft's text and semantic references are persisted by the per-Session Conversation store. QueueDock reads `next-turn` from the Session `inbox` projection, including cold recovered messages, and excludes only requestIds still owned by local transcript submissions. Other queued rows retain their normal display and actions. Queue operations address exact queue occurrences through the scoped `ctx.conversation` service; queue previews use the [UserText Factory](#sent-user-text) (wire session forms fold to their label) and show local or durable images and files in original attachment order. Images use thumbnails; files use compact name-and-size cards. An edit exposes the literal sent text in the ui-primitives `InlineEditor`, so line breaks survive re-editing. Durable thumbnails resolve through the session image URL cache. Busy Enter behavior is stored in the Host-backed `ui-conversation` settings namespace. The composer keymap arbitrates the trigger menu's keys through the slash pipeline — Tab settles the highlighted completion (or drills a drillable one), Escape and Shift+Tab leave the menu without settling — and leaves every other key to the editor. On Apple platforms, Home and End move the caret to the start or end of the current visual line instead of scrolling the conversation, and Shift extends the selection; End immediately before a quote takes the same path as Cmd+Right to the end of that line. An overlay that takes the keyboard hands it back through `SessionInput.focus()`, which rides Lexical's own focus so the caret returns where the draft left it rather than at the start.
@@ -165,6 +168,11 @@ Two independent Escape presses in the focused Chat or Composer stop its current 
 The attachment and send controls share a 32px diameter and the toolbar center line in both the initial composer and the docked composer.
 
 The task panel keeps its heading and task text on one column, using equal leading slots without changing the icon artwork.
+
+<a id="desktop-snap-bridge"></a>
+## Desktop Snap bridge
+
+When the Desktop preload exposes `window.dshDesktop.multimodal`, the plugin installs one bridge under its `conversation` service injection; disposing the effect removes the preload listeners and cancels pending submit waits. A Snap result targets the active bound Session: the bridge adds the PNG as a draft attachment through the composer's validated intake, inserts the note at the captured insertion span when present (otherwise appending it to a plain or claimed draft), and focuses the composer. When `submit` is set and the intake added an attachment, the bridge waits for that attachment's upload to settle before calling the shell's `submit('queue')`, reports a failed upload through the shell notice, and cancels the wait when the Session unbinds or the bridge disposes. Without an active bound Session, it reports the no-active-Session notice through the optional `onNoSession` callback instead. A `toggle` voice command with no `conversation.input.activity` occupant opens the Plugins list and shows the voice-enable hint on the active bound Session; the bridge ignores that command when an activity entry is present.
 
 <a id="temporary-composer-entries"></a>
 ## Temporary composer entries

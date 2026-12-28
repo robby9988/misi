@@ -25,6 +25,10 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`goal-round-driver:driver:goal-round` 标识在目标满足续跑条件时安排下一轮的驱动。参见[贡献项观察](../../../docs/subsystems/core.zh.md#participation)。
+
+运行 `pnpm contributions goal --resolve --operation inspect --prefer continue`，分别检查历史读取和自动续跑。等待子任务结束后，驱动会重新读取当前目标。进程内撤销续跑权限时，持久化版本号保持原值，驱动会同时停止预留新轮次和写入轮次上限阻塞记录。
+
 当 active 的 goal 应在无人干预的情况下持续推进时，挂载 `dsh-goal-round-driver`。它与 goal 服务和 goal 工具组合使用：服务拥有状态，工具让模型控制状态，本包负责调度轮次。
 
 ### 组合方式
@@ -77,7 +81,9 @@ Round 只在整个 agent 进入 idle 时启动；加载了子 agent 服务时，
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口：驱动器状态机、竞态防护、teardown |
+| [`src/index.ts`](src/index.ts) | 按 Agent 管理预留状态，负责串行调度、事件监听、持久化检查和卸载 |
+| [`src/policy.ts`](src/policy.ts) | 核对续跑权限与目标版本，判断等待、达到上限后阻塞或预留下一轮 |
+| [`src/reservation.ts`](src/reservation.ts) | 匹配提示与领取记录，检查步骤准入，判断取消后回到空闲时如何处理预留 |
 | [`src/prompt.ts`](src/prompt.ts) | 保留的 `<goal_round>` 续行提示词 |
 
 ### Round 提示词

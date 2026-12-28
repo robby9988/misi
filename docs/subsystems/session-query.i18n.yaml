@@ -26,3 +26,21 @@
 /session-query/errors:
   en: 34e775125232d999
   zh: 0c5c608760c4865d
+/session-query/session-insights:
+  en: 4971a1abcafcce3f
+  zh: 2d662a1a09f1362f
+/session-query/session-insights/the-sessionusageledger-projection:
+  en: d2f79a52926e6fae
+  zh: cd484148e27a5cb7
+/session-query/session-insights/derived-sqlite-index:
+  en: 282f9778b6539214
+  zh: 2f8f2df5f5dffcbd
+/session-query/session-insights/pricing-sources:
+  en: 9b84552923c578d6
+  zh: b636491a35031d7f
+/session-query/session-insights/context-inspection-and-request-inputs:
+  en: e941f9746515860d
+  zh: 6e3fef9ddee5e7d4
+/session-query/session-insights/contributors:
+  en: 977c1377819fd115
+  zh: 742799934bfc0952

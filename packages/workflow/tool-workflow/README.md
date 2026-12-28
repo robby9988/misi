@@ -89,7 +89,11 @@ Decided up front per the [render-intent Agent Note](../../../.agents/notes/imple
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: tool registration, run lifecycle, background job registration, recorder wiring |
+| [`src/index.ts`](src/index.ts) | Plugin configuration, prompt, schema and dispatch. Only top-level calls receive a Session recorder |
+| [`src/call.ts`](src/call.ts) | Script arguments and completion text for both delivery modes |
+| [`src/execution/foreground.ts`](src/execution/foreground.ts) | Step cancellation, run disposal and direct value delivery |
+| [`src/execution/background.ts`](src/execution/background.ts) | Job admission, cancellation and completion after cleanup |
+| [`src/recording/session.ts`](src/recording/session.ts) | Parent Session records keyed by run ID through disposal |
 | [`src/record.ts`](src/record.ts) | Background runs' live-progress mirror into the job's output ring |
 | [`src/types.ts`](src/types.ts) | The four log-only record event payloads and their `SessionEventMap` declaration |
 

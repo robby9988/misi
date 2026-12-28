@@ -27,8 +27,14 @@
   en: b7656dc60169fbf0
   zh: ea831c9e033c3161
 /mcp/powershell-discovery-adapters:
-  en: 99105c97afe5b18c
-  zh: 0e490857db6e7c83
+  en: 67d3dd4fb1dd61a1
+  zh: 280830f222ef1422
+/mcp/windows-on-device-agent-registry:
+  en: aab3e57c21e2fc11
+  zh: 8a2edd773cdf1fdd
+/mcp/reconnect-metadata-cache:
+  en: 0eba5d27e468eba1
+  zh: 6f247249c22d6dea
 /mcp/limits:
   en: 27a59706525c88ed
   zh: 1fb1684bc03bb6ae

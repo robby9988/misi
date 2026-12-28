@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-27-remove-im-and-hook-protocol.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-27-remove-im-and-hook-protocol.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-27-remove-im-and-hook-protocol:
+  en: 2e677616d5e5ad71
+  zh: 8456dcc4b2ab93c8
+/2026-12-27-remove-im-and-hook-protocol/summary:
+  en: 7363db05a8c8c186
+  zh: 078bbd152f29418a
+/2026-12-27-remove-im-and-hook-protocol/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-27-remove-im-and-hook-protocol/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-27-remove-im-and-hook-protocol/compatibility:
+  en: 3bce83db53fbd4a9
+  zh: 8ea08dc9858ffec8
+/2026-12-27-remove-im-and-hook-protocol/verification:
+  en: 9c0986b24f6d2329
+  zh: 1c269225fc39541c
+/2026-12-27-remove-im-and-hook-protocol/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

@@ -1065,9 +1065,16 @@ The abstract `llm` service: an adapter registry plus a streaming model-call API,
  * Disposed with the fiber.
  * @param providers - every provider route this adapter should serve.
  * @param adapter - the adapter that streams calls for those providers.
+ * @param definitionId - optional stable provider identity in the contribution catalog.
  * @returns the disposer, carrying {@link AdapterRegistrationHandle.replace}.
  */
-registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle
+registerAdapter(providers: string[], adapter: LlmAdapter, definitionId?: AdapterRegistrationView['definitionId']): AdapterRegistrationHandle
+
+/**
+ * Inspect every adapter in this service, including those holding zero routes.
+ * @returns detached route lists and live registration lifetimes.
+ */
+inspectRegistrations(): AdapterRegistrationView[]
 
 /**
  * Describe provider routes with a registered adapter.
@@ -1230,7 +1237,7 @@ async prepareCall( config: LlmCallConfig, signal?: AbortSignal, configure?: Conf
 stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 ```
 
-Types: [FileAttachmentRef](attachment.zh.md) · [ImageAttachmentRef](attachment.zh.md) · [ImageRequestTarget](attachment.zh.md)
+Types: [AdapterRegistrationView](core.zh.md) · [FileAttachmentRef](attachment.zh.md) · [ImageAttachmentRef](attachment.zh.md) · [ImageRequestTarget](attachment.zh.md)
 
 Source: [`packages/llm/llm/src/index.ts`](../../packages/llm/llm/src/index.ts)
 

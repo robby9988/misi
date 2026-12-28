@@ -16,6 +16,7 @@ import { en, ja, es, fr, de, ru, pt, NS, zh } from './locales.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-account/client'
 import { observeReadiness } from './readiness.ts'
+import { getDesktopMultimodal } from './desktop-bridge.ts'
 import { VoicePreparation } from './PreparationCard.tsx'
 import { VoiceSetupPrompt } from './VoiceSetupPrompt.tsx'
 
@@ -27,6 +28,9 @@ interface ThemeServiceLike {
 
 function registerUi(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }))
+  ctx.effect(() => () => {
+    getDesktopMultimodal()?.setVoiceConsumerActive?.(false)
+  }, 'voice-input: release desktop voice consumer')
   const recordings = new Set<Recording>()
   const microphone = createMicrophoneDeviceStore()
   const voicePreferences = createVoicePreferencesStore()

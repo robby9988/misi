@@ -754,12 +754,17 @@ async function main(): Promise<void> {
     window.webContents.on('preload-error', (_event, _path, error) => {
       if (!quitting && !window.isDestroyed()) reportFatal(error, 'renderer')
     })
+    window.webContents.on('did-start-navigation', (_event, _url, inPlace, mainFrame) => {
+      if (mainFrame && !inPlace) multimodal.resetVoiceConsumer()
+    })
+    window.webContents.once('destroyed', () => { multimodal.resetVoiceConsumer() })
     // Only a committed cross-document navigation replaces the document; cancelled, intercepted, and same-document
     // navigations keep its textures.
     window.webContents.on('did-navigate', () => {
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup after navigation failed', error) })
     })
     window.webContents.on('render-process-gone', (_event, details) => {
+      multimodal.resetVoiceConsumer()
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
       navigation = undefined
       if (!quitting && !window.isDestroyed() && details.reason !== 'clean-exit') {

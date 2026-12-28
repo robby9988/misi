@@ -31,7 +31,7 @@ function props(
   const snapshot = {} as SessionSnapshot
   const useSession = ((selector: (value: SessionSnapshot) => unknown) => selector(snapshot)) as ToolTreeProps['useSession']
   const renderSlot = ((_key: string, owner: ToolCallOwnerProps, options?: { fallback?: React.ReactNode }) => {
-    owners?.push(owner)
+    if (_key === 'tool.call.toolview') owners?.push(owner)
     return options?.fallback ?? null
   }) as unknown as ToolTreeProps['renderSlot']
   const fixture: Partial<ToolTreeProps> = {
@@ -72,6 +72,21 @@ function openProgramCalls(container: HTMLElement): void {
 }
 
 describe('ToolCallTree', () => {
+  it('mounts the keyed preview only while its root call is preparing', () => {
+    const args = new PartialArguments()
+    const block = { phase: 'preparing' as const, name: 'render_ui', args, callId: 'preview', turn: 1, step: 1, time: 1, subCalls: [] }
+    const input = props(block)
+    const spy = vi.fn()
+    const renderSlot: ToolTreeProps['renderSlot'] = (key, owner, opts) => {
+      spy(key, owner, opts)
+      return input.renderSlot(key, owner, opts)
+    }
+    const view = render(<ToolCallTree {...input} renderSlot={renderSlot} />)
+    expect(spy).toHaveBeenCalledWith('tool.call.preview', { block }, { entryKey: 'render_ui', fallback: null })
+    spy.mockClear()
+    view.rerender(<ToolCallTree {...props({ ...block, phase: 'start', argsRaw: '{}' })} renderSlot={renderSlot} />)
+    expect(spy.mock.calls.map(call => call[0])).toEqual(['tool.call.toolview'])
+  })
   it('binds root and nested fallback files without a Markdown provider', () => {
     const block = { ...root('parent', { name: 'read', argsRaw: '{"file_path":"parent.ts"}' }),
       subCalls: [root('child', { name: 'read', argsRaw: '{"file_path":"child.ts"}' })] }

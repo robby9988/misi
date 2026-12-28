@@ -377,7 +377,7 @@ export function apply(ctx: Context): void {
       return { deviceId: args.deviceId, targets: targets.map(serializeTarget) }
     },
     presentCall: args => ({ card: 'generic', title: 'List devices', kind: 'read', rawInput: args }),
-  }))
+  }), 'tool-device-control:tool:device_list')
 
   ctx.tools.register(defineTool({
     name: 'device_inspect',
@@ -431,7 +431,7 @@ export function apply(ctx: Context): void {
       }
     },
     presentCall: args => ({ card: 'generic', title: 'Inspect device target', kind: 'read', rawInput: args }),
-  }))
+  }), 'tool-device-control:tool:device_inspect')
 
   ctx.tools.register(defineTool({
     name: 'device_capture',
@@ -484,7 +484,7 @@ export function apply(ctx: Context): void {
       }
     },
     presentCall: args => ({ card: 'generic', title: 'Capture device target', kind: 'read', rawInput: args }),
-  }))
+  }), 'tool-device-control:tool:device_capture')
 
   ctx.tools.register(defineTool({
     name: 'device_act',
@@ -574,5 +574,5 @@ export function apply(ctx: Context): void {
       }
     },
     presentCall: args => ({ card: 'generic', title: 'Operate device target', rawInput: args }),
-  }))
+  }), 'tool-device-control:tool:device_act')
 }

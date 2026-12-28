@@ -15,14 +15,13 @@ This table connects model-visible tool names to the plugin package and service s
 
 | Tool package | Model-visible names | Requires | Writes / affects | Shipped aliases | Deployment note |
 | --- | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-im` | `im_history`, `im_members`, `im_read`, `im_read_file`, `im_read_image`, `im_reply`, `im_send`, `im_send_file` | `ctx.tools`, `ctx.im`, `ctx.systemPrompt`, `ctx.fs + ctx.workingDirectory (im_send_file)` | `tool/call`, `IM send receipts for publication`, `tool/result` | - | Read messages, history pages, and the media of the chats the caller may use, explicitly publish markdown messages, replies, or files, and read one image or one file of a message. `tools.readOnly` registers only the reads. Assistant output remains private unless the session streams replies; uncertain sends are never automatically repeated. |
 | `@deepseek-ai/dsh-tool-session-control` | `session_send_message` | `ctx.tools`, `ctx.sessionController`, `ctx.workspaceRegistry`, `a calling Agent` | `tool/call`, `agent/inbox/spliced in the recipient`, `tool/result` | - | The dsh-web-app bundle mounts this package on a disabled row; the Web Session controller activates each target. |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-skill-market` | `skill_market` | `ctx.tools`, `ctx.skillMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-client` | `mcp__example__load_tools`, `mcp__example__search_tools` | `ctx.tools`, `a calling Agent (load_tools)` | `tool/call`, `tool/result`, `calling Agent tool registrations (load_tools)` | - | The example server name represents the configured serverName; these tools use that server's namespace. `toolLoading: search` exposes search_tools and load_tools with fixed discovery guidance. `on-demand` exposes only load_tools and a prompt catalog; `eager` exposes the remote tools directly. Search returns bounded metadata pages without invoking a remote tool, and loading adds selected definitions only to the calling Agent's next model step. |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
-| `@deepseek-ai/dsh-tool-a2ui` | `render_ui`, `update_ui` | `ctx.tools`, `ctx.a2ui` | `tool/call`, `tool/result`, `a2ui/create, a2ui/update, or a2ui/delete per call`, `user/message when a dispatched action resolves no foreground wait` | - | render_ui writes one a2ui/create event and can hold the call until the user acts; update_ui writes a2ui/update or a2ui/delete. A rendered surface adds nothing to model context until the user acts. |
+| `@deepseek-ai/dsh-tool-a2ui` | `describe_ui`, `render_ui`, `update_ui` | `ctx.tools`, `ctx.a2ui` | `tool/call`, `tool/result`, `a2ui/create, a2ui/update, or a2ui/delete per call`, `user/message when a dispatched action resolves no foreground wait` | - | render_ui writes one a2ui/create event and can hold the call until the user acts; update_ui writes a2ui/update or a2ui/delete. A rendered surface adds nothing to model context until the user acts. |
 | `@deepseek-ai/dsh-tool-ask-user` | `ask_user_question` | `ctx.tools`, `ctx.userQuestions` | `tool/call`, `tool/result after an answer or timeout`, `late user/message` | - | ask_user_question keeps the original blocking behavior by default; set `mode: timed` to opt into a foreground timeout and pending result while the question remains answerable. In timed mode, `timeout: -1` keeps that call blocking indefinitely. |
 | `@deepseek-ai/dsh-tool-registry-ptc` | `run_code` | `ctx.workingDirectory (Agent executions)`, `ctx.tools`, `ctx.ptcRuntime`, `ctx.systemPrompt` | `tool/call`, `one tool/ptc-dispatch-start + tool/ptc-dispatch pair per bridged sub-call`, `tool/result` | - | A PTC root registry exposes only run_code to the model and declares the other tools its scope offers in a generated TypeScript SDK. Program bindings enter the shared guarded tool pipeline in submission order; concurrency-safe bodies overlap up to maxParallelSubCalls, and nested results remain linked to the outer program. The resolved timeout and maxSubCallsPerMinute set the total call allowance; exceeding it terminates the program. |
 | `@deepseek-ai/dsh-plan-mode` | `exit_plan_mode` | `ctx.tools`, `ctx.systemPrompt`, `ctx.agents`, `ctx.userQuestions (execution time, opportunistic)` | `tool/call`, `plan/mode inactive on an approved review`, `tool/result` | - | exit_plan_mode stays in the model-facing schema while planning is inactive so transitions add no tool-catalog churn on top of the plan-policy change. Its execute path rejects calls outside plan mode; in plan mode it presents the plan over the user-questions seam (approve / keep planning with feedback), and approval logs plan mode inactive at the step boundary. |
@@ -33,7 +32,6 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-cordis` | `cordis_inspect` | `ctx.tools`, `ctx.cordisInspect` | `tool/call`, `tool/result` | - | The Desktop Standard and Creator modes and the SDK profile provide one read-only runtime inspection tool. Omit query for the provider directory; pass query to inspect a declared method. The Cordis host runner supplies the inspection registry; Client queries require a connected page. Author persistent changes as bundles and install them with plugin_manager. |
 | `@deepseek-ai/dsh-tool-bash-persistent` | `bash` | `ctx.workingDirectory`, `ctx.tools`, `ctx.terminals`, `an owning Agent at execution time` | `tool/call`, `PTY shell state`, `tool/result` | - | One owner-isolated persistent bash tool; deployment composition supplies the PTY backend and may override the model-facing environment description. |
 | `@deepseek-ai/dsh-tool-pwsh-persistent` | `pwsh`, `pwsh_sudo` | `ctx.workingDirectory`, `ctx.tools`, `ctx.terminals`, `an owning Agent at execution time` | `tool/call`, `PTY shell state`, `tool/result` | - | One owner-isolated persistent pwsh tool, the Windows counterpart of the persistent bash tool; deployment composition supplies a pwsh-dialect PTY backend and may override the model-facing environment description. Optional pwsh_sudo is harvested here without a native probe; real registration requires Windows, enableSudo and live approval, subprocess and policy services. Every elevated call requires full-access session policy, native inline mode and one-shot approval; UAC remains active. |
-| `@deepseek-ai/dsh-tool-str-replace-editor` | `str_replace_editor` | `ctx.tools`, `ctx.fs` | `tool/call`, `fs/observed after view presence/absence, edit absence, or successful mutation`, `tool/result` | - | Standalone view/create/unique literal replace/line insert tool over the filesystem seam; it composes with any shell or terminal API. |
 | `@deepseek-ai/dsh-tool-fs` | `apply_patch`, `edit`, `file_history`, `file_metadata`, `read`, `read_image`, `write` | `ctx.workingDirectory`, `ctx.tools`, `ctx.fs`, `ctx.systemPrompt`, `ctx.attachments (image-tool registration)`, `ctx.llm + an image-capable route (image-tool execution)` | `tool/call`, `fs/write-intent, fs/edit-intent, or fs/delete-intent for mutations`, `fs/observed after read presence/absence or successful file operation`, `durable attachment (read_image)`, `tool/result` | - | The read-before-write/edit policy is added by `@deepseek-ai/dsh-fs-observation-policy` (an `fs/*` event-gate plugin, no schema change); the shipped compositions leave its row disabled, so mutations are unconditional unless a deployment enables it. The image tool is not registered without `ctx.attachments`; its schema is route-independent, and execution refuses unless the exact routed model declares image input. `apply_patch` registers when `applyPatch` resolves to true; unset, it follows `edit`, so every shipped composition that keeps `edit` offers it, including the Web `standard`, `ptc`, and `cordis` presets. The catalog enables optional `file_history`; deployments must enable provider checkpoints and the tool switch explicitly, and restoration remains owner-scoped, version-checked, and sequential. |
 | `@deepseek-ai/dsh-tool-fs-search` | `glob`, `grep` | `ctx.workingDirectory`, `ctx.tools`, `ctx.subprocess`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | glob and grep are unconditional discovery tools that spawn the packaged ripgrep binary (`@vscode/ripgrep`) through ctx.subprocess as ordinary foreground calls (never background jobs) — no host `rg` install and no shell layer. The catalog uses `sampleOverCapGlobResults: true`; deployments must choose that behavior explicitly. Capped results save the complete formatted list through the optional ctx.spillStore backend; returned locators are follow-up-readable/searchable when the backend exposes local paths in co-located deployments. |
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`, `terminal_list`, `terminal_open`, `terminal_read`, `terminal_send`, `terminal_signal` | `ctx.workingDirectory`, `ctx.tools`, `ctx.terminals`, `ctx.systemPrompt`, `ctx.jobs at call time for run_in_background` | `tool/call`, `tool/result` | - | The six terminal tools are opt-in and complement one-shot shell/filesystem tools. `terminal_send(run_in_background: true)` registers with `ctx.jobs`; TUI, named key sequences, BEL, resize, auto-start, and cross-agent sharing are absent from the schema. |
@@ -59,231 +57,6 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`, `web_search` | `ctx.tools`, `ctx.web`, `ctx.systemPrompt`, `ctx.agents` | `tool/call`, `tool/result` | - | web_search and web_fetch keep provider selection behind ctx.web so model-visible schemas stay stable across backend swaps. |
 | `@deepseek-ai/dsh-tool-device-control` | `device_act`, `device_capture`, `device_inspect`, `device_list` | `ctx.tools`, `ctx.deviceControl`, `a calling Agent`, `ctx.llm (capture)` | `tool/call`, `tool/result`, `approval/asked + approval/decided (high-risk actions)`, `device-control/action` | - | Four compact tools (device_list, device_inspect, device_capture, device_act) over ctx.deviceControl. GUI automation moved here from @deepseek-ai/dsh-windows-desktop. |
 | `@deepseek-ai/dsh-windows-desktop` | `windows_clipboard_write`, `windows_desktop_query`, `windows_excel_read`, `windows_excel_write`, `windows_office_list`, `windows_outlook_draft`, `windows_word_outline` | `ctx.tools`, `ctx.subprocess`, `a calling Agent`, `ctx.approval (writes)` | `tool/call`, `tool/result`, `approval/asked + approval/decided (writes)`, `attached Excel cells, Outlook drafts, or Windows clipboard (approved writes)` | - | Optional Windows connector for attached Office COM documents, clipboard writes, CIM system queries, and toast notifications. Mutations are disabled by default and require host approval; installed COM registrations determine available Office tools. GUI automation lives in @deepseek-ai/dsh-device-control, @deepseek-ai/dsh-device-win32, and @deepseek-ai/dsh-tool-device-control. |
-
-<a id="deepseek-aidsh-im"></a>
-
-## `@deepseek-ai/dsh-im`
-
-### `im_history`
-
-Read a bounded page of one IM chat you may read. Page older messages with before or newer ones with after, both cursors being seq numbers.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "before": {
-      "type": "integer",
-      "description": "Only messages with a lower seq than this cursor."
-    },
-    "after": {
-      "type": "integer",
-      "description": "Only messages with a higher seq than this cursor."
-    },
-    "limit": {
-      "type": "integer",
-      "description": "Page size, within the operator-configured history limit."
-    }
-  }
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_members`
-
-List the people a chat you may read has as members, each with the markdown that mentions them: a mention addresses the platform user id and shows the name. Filter with query rather than paging by hand.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "query": {
-      "type": "string",
-      "description": "Keep only members whose name carries this text; use it instead of paging a large chat by hand."
-    }
-  }
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_read`
-
-Read one message of an IM chat you may read: its sender, time, text, quote and media labels.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "message": {
-      "type": "string",
-      "description": "Message key (bot|id) or the per-chat seq number shown as #12."
-    },
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    }
-  },
-  "required": [
-    "message"
-  ]
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_read_file`
-
-Save the file of one media label such as [文件 #12.2 report.pdf] into your workspace and get the path to open with your file tools.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "id": {
-      "type": "string",
-      "description": "Stable media id such as 12.2 from [文件 #12.2 report.pdf]."
-    }
-  },
-  "required": [
-    "id"
-  ]
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_read_image`
-
-Read the image of one media label such as [图片 #12.1] and see it.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "id": {
-      "type": "string",
-      "description": "Stable media id such as 12.1 from [图片 #12.1]."
-    }
-  },
-  "required": [
-    "id"
-  ]
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_reply`
-
-Publish one markdown reply to a message of an IM chat you may write; a reply to a message inside a thread or topic stays there.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "message": {
-      "type": "string",
-      "description": "Message to answer, by key (bot|id) or seq."
-    },
-    "text": {
-      "type": "string",
-      "description": "Complete markdown reply."
-    },
-    "thread": {
-      "type": "boolean",
-      "description": "Also answer inside that message thread."
-    }
-  },
-  "required": [
-    "message",
-    "text"
-  ]
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_send`
-
-Publish one markdown message into an IM chat you may write. Returns the delivery status: confirmed, failed, uncertain or partial.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "text": {
-      "type": "string",
-      "description": "Complete markdown to publish as one message."
-    },
-    "thread": {
-      "type": "string",
-      "description": "Thread id to publish into; omit to answer in the thread this session answered last, or the chat itself when none."
-    }
-  },
-  "required": [
-    "text"
-  ]
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_send_file`
-
-Publish one local file into an IM chat you may write as an image, video, audio or file message; the extension picks the platform message kind.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "path": {
-      "type": "string",
-      "description": "Local path of the file to publish."
-    },
-    "quote": {
-      "type": "string",
-      "description": "Message to answer, by key or seq; omit to publish in the thread this session answered last, or the chat itself when none."
-    }
-  },
-  "required": [
-    "path"
-  ]
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-Read messages, history pages, and the media of the chats the caller may use, explicitly publish markdown messages, replies, or files, and read one image or one file of a message. `tools.readOnly` registers only the reads. Assistant output remains private unless the session streams replies; uncertain sends are never automatically repeated.
 
 <a id="deepseek-aidsh-tool-session-control"></a>
 
@@ -617,6 +390,30 @@ Source: [`packages/mcp/mcp-resources/src/tools.ts`](../packages/mcp/mcp-resource
 <a id="deepseek-aidsh-tool-a2ui"></a>
 
 ## `@deepseek-ai/dsh-tool-a2ui`
+
+### `describe_ui`
+
+Look up built-in component signatures and example tree nodes before using render_ui or update_ui.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "components": {
+      "type": "array",
+      "description": "Component names, e.g. Table and Slider.",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "components"
+  ]
+}
+```
+
+Source: [`packages/interaction/tool-a2ui/src/index.ts`](../packages/interaction/tool-a2ui/src/index.ts)
 
 ### `render_ui`
 
@@ -1286,112 +1083,6 @@ Run a reviewed PowerShell command elevated using Windows native sudo inline. Req
 Source: [`packages/shell/tool-pwsh-persistent/src/windows-sudo.ts`](../packages/shell/tool-pwsh-persistent/src/windows-sudo.ts)
 
 One owner-isolated persistent pwsh tool, the Windows counterpart of the persistent bash tool; deployment composition supplies a pwsh-dialect PTY backend and may override the model-facing environment description. Optional pwsh_sudo is harvested here without a native probe; real registration requires Windows, enableSudo and live approval, subprocess and policy services. Every elevated call requires full-access session policy, native inline mode and one-shot approval; UAC remains active.
-
-<a id="deepseek-aidsh-tool-str-replace-editor"></a>
-
-## `@deepseek-ai/dsh-tool-str-replace-editor`
-
-### `str_replace_editor`
-
-Custom editing tool for viewing, creating and editing files
-* State is persistent across command calls and discussions with the user
-* If `path` is a file, `view` displays the result of applying `cat -n`. If `path` is a directory, `view` lists non-hidden files and directories up to 2 levels deep
-* The `create` command cannot be used if the specified `path` already exists as a file
-* If a `command` generates a long output, it will be truncated and marked with `<response clipped>`
-* A null placeholder for a parameter unused by the selected command is treated as omitted. Required parameters still need values; omit `str_replace.new_str` rather than setting it to null when deleting a match
-
-Notes for using the `str_replace` command:
-* The `old_str` parameter should match EXACTLY one or more consecutive lines from the original file. Be mindful of whitespaces!
-* If the `old_str` parameter is not unique in the file, the replacement will not be performed. Make sure to include enough context in `old_str` to make it unique
-* The `new_str` parameter should contain the edited lines that should replace the `old_str`
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "command": {
-      "type": "string",
-      "description": "The commands to run. Allowed options are: `view`, `create`, `str_replace`, `insert`.",
-      "enum": [
-        "view",
-        "create",
-        "str_replace",
-        "insert"
-      ]
-    },
-    "path": {
-      "type": "string",
-      "description": "Absolute path to file or directory, e.g. `/repo/file.py` or `/repo`."
-    },
-    "file_text": {
-      "oneOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Required string parameter of `create` command, with the content of the file to be created. A null placeholder is treated as omitted by commands that do not use this parameter."
-    },
-    "insert_line": {
-      "oneOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Required integer parameter of `insert` command. The `new_str` will be inserted AFTER the line `insert_line` of `path`. A null placeholder is treated as omitted by commands that do not use this parameter."
-    },
-    "new_str": {
-      "oneOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Optional string parameter of `str_replace` command containing the new string (if omitted, no string will be added). Required string parameter of `insert` command containing the string to insert. A null placeholder is accepted only by commands that do not use this parameter."
-    },
-    "old_str": {
-      "oneOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Required string parameter of `str_replace` command containing the string in `path` to replace. A null placeholder is treated as omitted by commands that do not use this parameter."
-    },
-    "view_range": {
-      "oneOf": [
-        {
-          "type": "array",
-          "items": {
-            "type": "integer"
-          }
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Optional parameter of `view` command when `path` points to a file. If omitted or null, the full file is shown. If provided, the file will be shown in the indicated line number range, e.g. [11, 12] will show lines 11 and 12. Indexing at 1 to start. Setting `[start_line, -1]` shows all lines from `start_line` to the end of the file."
-    }
-  },
-  "required": [
-    "command",
-    "path"
-  ]
-}
-```
-
-Source: [`packages/fs/tool-str-replace-editor/src/index.ts`](../packages/fs/tool-str-replace-editor/src/index.ts)
-
-Standalone view/create/unique literal replace/line insert tool over the filesystem seam; it composes with any shell or terminal API.
 
 <a id="deepseek-aidsh-tool-fs"></a>
 

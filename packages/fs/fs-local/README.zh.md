@@ -75,7 +75,7 @@ Chokidar 通过 OS 事件观察单个文件或目录的直接子项，不使用�
 
 在提供方上启用 `checkpoints.enabled`，并在 `dsh-tool-fs` 上启用 `checkpoints`，即可提供 `file_history`。使用随附 profile 时，修改现有 `fs-sandbox` 与 `tool-fs` 条目；`fs-sandbox` 继承这些上限，并在恢复前重新检查当前写入权限。禁用检查点时，现有组合的行为保持不变。启用后，经此提供方执行的每次变更都要求处于有效的 `captureChanges(owner, action)` 作用域；未捕获的写入以 `FS_CHECKPOINT_REQUIRED` 拒绝。
 
-目前自动捕获的消费方是 `dsh-tool-fs` 的 `write`、`edit` 与 `apply_patch`。其他直接调用 `ctx.fs` 的消费方，包括 `tool-str-replace-editor`、SSH 辅助进程与实验性连接器，必须先用 `captureChanges` 包裹变更，再在其提供方上启用检查点。否则其原有写入会以 `FS_CHECKPOINT_REQUIRED` 拒绝；更换提供方不会自动适配这些消费方。
+目前自动捕获的消费方是 `dsh-tool-fs` 的 `write`、`edit` 与 `apply_patch`。其他直接调用 `ctx.fs` 的消费方，包括 SSH 辅助进程与实验性连接器，必须先用 `captureChanges` 包裹变更，再在其提供方上启用检查点。否则其原有写入会以 `FS_CHECKPOINT_REQUIRED` 拒绝；更换提供方不会自动适配这些消费方。
 
 插件调用方将稳定的所有者对象（通常是当前 Agent）传给 `captureChanges`。回调返回值保留在 `value` 中；发生变更的操作组还会返回检查点摘要。提供方在变更锁内为 `writeText`、`writeBytes`、`editText`、`patchText`、`deleteFile` 以及 `moveFile` 两端捕获原始字节或原先缺失的状态。同一路径的多次变更只保留首次原始状态。同一所有者的嵌套捕获加入外层操作组。整个捕获与此提供方的其他捕获串行执行，包括不同所有者的捕获。
 

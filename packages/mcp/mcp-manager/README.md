@@ -65,6 +65,9 @@ A profile’s `cordis.patch.yml` replaces the entry’s complete `servers` map. 
 
 | Field | Default | Meaning |
 |---|---|---|
+| `defaultConnectionMode` | `eager` | Manager-wide fallback when a server omits `connectionMode`; [`dsh-web-app`](../../bundle/web-app/README.md) sets `on-demand` |
+| `defaultToolLoading` | `eager` | Manager-wide fallback when a server omits `toolLoading`; [`dsh-web-app`](../../bundle/web-app/README.md) sets `search` |
+| `defaultToolMetadataCacheTtlMs` | Unset (`0`) | Manager-wide fallback reconnect metadata cache TTL when a server omits `toolMetadataCacheTtlMs`; [`dsh-web-app`](../../bundle/web-app/README.md) sets `300,000` |
 | `servers.<name>` | `{}` | One managed server per key; the key is the instance's `serverName` (`[A-Za-z0-9_-]{1,32}`) |
 | `transport` | required | `stdio` or `streamable-http` |
 | `command` / `args` / `env` / `cwd` | — | stdio: executable, arguments, extra child env, working directory |
@@ -72,10 +75,10 @@ A profile’s `cordis.patch.yml` replaces the entry’s complete `servers` map. 
 | `enabled` | `true` | Durable intent: `false` unmounts the instance and keeps the entry |
 | `startupTimeoutMs` | `30,000` | Budget for template resolution, negotiation, connection, and initial tool discovery |
 | `toolCallTimeoutMs` / `closeTimeoutMs` / `reconnect` | mcp-client defaults | Per-server call, closure, and reconnect budgets |
-| `connectionMode` | `eager` | `eager` connects during startup; `on-demand` defers the transport until `mcp__<serverName>__connect` is called |
-| `toolLoading` | `eager` | `on-demand` supplies a prompt catalog; `search` uses [bounded tool search](../mcp-client/README.md#search-tool-discovery) before loading |
+| `connectionMode` | `defaultConnectionMode` | `eager` connects during startup; `on-demand` defers the transport until `mcp__<serverName>__connect` is called |
+| `toolLoading` | `defaultToolLoading` | `on-demand` supplies a prompt catalog; `search` uses [bounded tool search](../mcp-client/README.md#search-tool-discovery) before loading |
 | `toolSearchPageSize` / `toolSearchMaxBytes` | `20` / `16,384` | Per-server result count and complete JSON byte limits; the [client](../mcp-client/README.md#search-tool-discovery) defines their behavior |
-| `toolMetadataCacheTtlMs` / `toolMetadataCacheMaxBytes` | `0` / `1,048,576` | Opt-in reconnect metadata age and serialized byte limit; the [client](../mcp-client/README.md#startup-updates-and-reconnection) defines invalidation and freshness |
+| `toolMetadataCacheTtlMs` / `toolMetadataCacheMaxBytes` | `defaultToolMetadataCacheTtlMs` / `1,048,576` | Opt-in reconnect metadata age and serialized byte limit; the [client](../mcp-client/README.md#startup-updates-and-reconnection) defines invalidation and freshness |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-mcp-manager) is the exhaustive source for every accepted field.
 

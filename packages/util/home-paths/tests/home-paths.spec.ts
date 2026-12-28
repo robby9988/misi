@@ -70,9 +70,9 @@ describe('misi home path helpers', () => {
     expect(dshHomePath('storages', 'cache')).toBe(join(homedir(), 'env-dsh', 'storages', 'cache'))
   })
 
-  it('labels a resolved home by whether it is the default root', () => {
+  it('labels a resolved home as ~/.misi or $MISI_HOME by whether it is the default root', () => {
     expect(dshHomeDisplay(resolve(defaultDshHome()))).toBe('~/.misi')
-    expect(dshHomeDisplay('/some/other/root')).toBe('$DSH_HOME')
+    expect(dshHomeDisplay('/some/other/root')).toBe('$MISI_HOME')
   })
 
   it('owns the shared default agents home directory name', () => {

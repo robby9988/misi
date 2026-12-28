@@ -11,6 +11,7 @@
 
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type { Context } from '@deepseek-ai/cordis'
+import { registerParticipation } from '@deepseek-ai/dsh-scope'
 import { Config, resolveConfig } from './config.ts'
 import { createInstructionInbox } from './input/inbox.ts'
 import { createFileTouchTracker } from './output/file-touches.ts'
@@ -50,4 +51,6 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('session/event', touches.onSessionEvent)
   ctx.on('agent/pre-step', inbox.preStep)
   ctx.on('tools/result', touches.onResult)
+  registerParticipation(ctx, 'agent-instructions:context:workspace', 'agent')
+  registerParticipation(ctx, 'agent-instructions:feedback:file-touch', 'tools')
 }

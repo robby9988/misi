@@ -89,7 +89,11 @@ kind: "package-reference"
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口：工具注册、运行生命周期、后台任务注册、记录器接线 |
+| [`src/index.ts`](src/index.ts) | 插件配置、提示、工具声明与分派。只有顶层调用接收会话记录器 |
+| [`src/call.ts`](src/call.ts) | 两种交付方式共用的脚本参数和完成文本 |
+| [`src/execution/foreground.ts`](src/execution/foreground.ts) | 跟随步骤取消，清理运行资源后直接交付结果 |
+| [`src/execution/background.ts`](src/execution/background.ts) | 后台任务准入、取消与清理后的结果交付 |
+| [`src/recording/session.ts`](src/recording/session.ts) | 按运行 ID 写入父会话，持续到清理结束 |
 | [`src/record.ts`](src/record.ts) | 后台运行进任务输出环的实时进度镜像 |
 | [`src/types.ts`](src/types.ts) | 四个 log-only 记录事件 payload 及其 `SessionEventMap` 声明 |
 

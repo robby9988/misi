@@ -1,4 +1,5 @@
 /** Entries one model step declared, shared by its direct calls and program calls. @module */
+import { observationContext, type ObservationContext } from '@deepseek-ai/dsh-scope'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolDefinition } from './contracts.ts'
 import type { ToolRegistry } from './registry.ts'
@@ -15,7 +16,11 @@ import { resolveToolList } from './entries.ts'
 export class ToolStep {
   private readonly entries: ReadonlyMap<string, ToolDefinition>
 
-  private constructor(readonly agent: Agent, declarations: readonly ToolDefinition[]) {
+  /** Capture order and viewer identity for host-side registration checks. */
+  readonly observation: ObservationContext
+
+  private constructor(readonly agent: Agent, declarations: readonly ToolDefinition[], readonly observationKey?: object) {
+    this.observation = observationContext(agent, this)
     this.entries = new Map(declarations.map(definition => [definition.name, definition]))
   }
 
@@ -27,9 +32,9 @@ export class ToolStep {
    * @throws ToolRegistryUnavailableError when `ctx.tools` has no available root for the Agent.
    * @throws ToolCompositionError when the registry offers several definitions under one name.
    */
-  static capture(tools: Pick<ToolRegistry, 'getAll' | 'getDeclarations'>, agent: Agent): ToolStep {
+  static capture(tools: Pick<ToolRegistry, 'getAll' | 'getDeclarations' | 'observationKey'>, agent: Agent): ToolStep {
     const declarations = tools.getDeclarations?.(agent) ?? tools.getAll(agent)
-    return new ToolStep(agent, resolveToolList(declarations))
+    return new ToolStep(agent, resolveToolList(declarations), tools.observationKey)
   }
 
   /** Declared root entries in declaration order. */

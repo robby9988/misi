@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { createLaunchEnvironmentSnapshot } from '@deepseek-ai/dsh-launch-environment'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import {
   captureStableAria, compareOrRefreshGolden, launchWebScaffold, readPersistedEvents,
@@ -24,24 +23,16 @@ describe.skipIf(mode === 'record')('web e2e: workspace shortcuts', () => {
   let browser: Browser
   let page: Page
   let previous: string | undefined
-  const launched: { app: string; path: string }[] = []
   beforeAll(async () => {
-    scaffold = await launchWebScaffold({ developerTools: false, openInAppEnvironment: createLaunchEnvironmentSnapshot([]) })
+    scaffold = await launchWebScaffold({ developerTools: false })
     await seedSession(scaffold, await readFile(seed, 'utf8'), sourceId)
     await mkdir(join(scaffold.workspaceCwd, 'keyboard-project'))
     browser = await chromium.launch()
     const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1440, height: 1000 } })
     await context.addInitScript(() => {
       Object.defineProperty(navigator, 'platform', { value: 'MacIntel' })
-      localStorage.setItem('dsh.open-in-app.choice', JSON.stringify('vscode'))
     })
     page = await context.newPage()
-    // OS application discovery and launch are the external boundary; the command and HTTP carrier stay real.
-    await page.route('**/open-in-app/apps', route => route.fulfill({ json: { apps: ['finder', 'vscode'] } }))
-    await page.route('**/open-in-app/open', async (route) => {
-      launched.push(route.request().postDataJSON() as { app: string; path: string })
-      await route.fulfill({ json: { ok: true } })
-    })
     const startup = watchConsole(page)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     const group = page.getByRole('treeitem').first()
@@ -174,39 +165,6 @@ describe.skipIf(mode === 'record')('web e2e: workspace shortcuts', () => {
     await expect.poll(() => page.getByRole('treeitem', { selected: true }).textContent()).toContain('New Session')
     expect(workspace.sessionIds).toEqual(previousSessionIds)
 
-    await bind('Open locally')
-    await page.keyboard.press('Meta+Shift+Comma')
-    await expect.poll(() => launched).toEqual([{ app: 'vscode', path: workspace.path }])
-
-    await page.keyboard.press('Meta+Alt+P')
-    const files = page.locator('[data-files-page]')
-    await files.locator('[data-files-row="empty"]').waitFor()
-    // The directory opener sits in the files page's header, above the tree.
-    const opener = files.locator('[data-open-target="directory"]')
-    const tools = files.locator('[data-files-reload], [data-files-search-toggle], [data-open-target="directory"] button')
-    expect((await tools.evaluateAll(elements => elements.map(element => element.hasAttribute('data-files-reload')
-      ? 'reload' : element.hasAttribute('data-files-search-toggle') ? 'search' : 'open'))).slice(0, 3))
-      .toEqual(['reload', 'search', 'open'])
-    await opener.getByRole('button', { name: 'Open in VS Code', exact: true }).click()
-    await expect.poll(() => launched).toEqual([
-      { app: 'vscode', path: workspace.path }, { app: 'vscode', path: workspace.path },
-    ])
-    await opener.getByRole('button', { name: 'More ways to open', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Finder', exact: true }).click()
-    await expect.poll(() => launched.at(-1)).toEqual({ app: 'finder', path: workspace.path })
-    await opener.getByRole('button', { name: 'Open in Finder', exact: true }).waitFor()
-    await page.keyboard.press('Meta+Shift+Comma')
-    await expect.poll(() => launched).toEqual([
-      { app: 'vscode', path: workspace.path }, { app: 'vscode', path: workspace.path },
-      { app: 'finder', path: workspace.path }, { app: 'finder', path: workspace.path },
-    ])
-    await expect.poll(() => opener.getAttribute('data-state')).toBe('idle')
-    await compareOrRefreshGolden(join(root, 'files-open.expected.md'),
-      await captureStableAria(page, '[data-files-page]', scaffold.workspaceCwd), mode)
-    await opener.getByRole('button', { name: 'More ways to open', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Finder (default)', exact: true }).waitFor()
-    await page.keyboard.press('Escape')
-    await page.getByRole('menu').waitFor({ state: 'hidden' })
     expect(console.pageErrors).toEqual([])
   })
 })

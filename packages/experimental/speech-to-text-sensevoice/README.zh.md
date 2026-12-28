@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-此 Provider 在 Host CPU 上使用 SenseVoiceSmall ONNX 与 Silero VAD 识别语音。各平台的 sherpa-onnx Node 包包含 ONNX Runtime；用户无需 Python、编译器或模型转换。启用时检查缓存资源，不加载模型或下载资源。
+此 Provider 在 Host CPU 上使用 SenseVoiceSmall、Qwen3-ASR 0.6B 或 Fun-ASR-Nano ONNX 模型与 Silero VAD 识别语音。各平台的 sherpa-onnx Node 包包含 ONNX Runtime；用户无需 Python、编译器或模型转换。它支持有上限的热词、合并的实时预览，以及 Fun-ASR-Nano INT8 的缓存启动 CPU 探测。启用时检查缓存资源，不加载模型或下载资源。
 
 ## 目录
 
@@ -27,6 +27,14 @@ kind: "package-reference"
 
 [Bundle](../voice-input-bundle/README.zh.md) 在 DSH 主目录下提供绝对 `dataRoot`。准备会下载固定修订的模型文件，校验大小与 SHA-256，再加载模型。`precision` 默认为 `int8`，`fp32` 选择较大的参考权重。`modelDirectory` 提供包含所选 ONNX 文件和 `tokens.txt` 的已有绝对目录，`vadModelPath` 选择已有 Silero ONNX 文件。取消或失败后复用已完成并通过校验的文件。
 
+`modelFamily` 选择本地识别器家族：`sensevoice`（默认）、`qwen3-asr` 或 `funasr-nano`，`providerId` 设置注册 id。SenseVoice 接受 `auto`、`zh`、`en`、`yue`、`ja`、`ko`；Qwen3-ASR 另接受 `es`、`fr`、`de`、`ru`、`pt`；Fun-ASR-Nano 接受 `auto`、`zh`、`en`、`ja`，并把语音段上限固定为 20 秒。Qwen3-ASR 0.6B 与 Fun-ASR-Nano 使用固定修订的 INT8 资产，`precision` 只选择 SenseVoice 权重。
+
+Fun-ASR-Nano INT8 在工作进程加载模型后运行缓存的 VNNI 启动探测：它转写固定修订的探测音频，Host 把 `ok` 或 `unsupported` 结论保存到 `dataRoot/models/funasr-nano/cpu-probe-cache.json`，键包含模型键、已安装的 `sherpa-onnx-node` 版本、CPU 型号、平台与架构。缓存的 `unsupported` 结论会把该 Provider 报告为带 `cpu-unsupported` 原因的 `unavailable`，且无需下载；`ok` 结论在该身份变化前持续复用。`cpuProbeEnabled` 默认为 `true`，控制该探测。
+
+`maxHotwords`（默认 24，最大 64）限制转发给识别器的上下文热词数量。热词会清洗、按大小写不敏感去重，转写会把整词 ASCII 标识符匹配恢复为热词的大小写。不支持上下文偏置的 Provider 不会收到热词。
+
+预览请求会合并。`preview` 请求要求一次中间转写，较晚的预览会取代更早的排队预览，因此只有最新的预览执行；最终转写会抢占待执行的预览，正在运行的预览不会被打断。`maxPending` 限制队列长度。
+
 下载每个缺失文件前，Host 会比较兼容 Hugging Face 的 `modelOrigins`，默认为 `https://huggingface.co` 和 [HF-Mirror](https://hf-mirror.com)。并发 HEAD 请求沿用固定文件路径，通过 Host 的 fetch 代理跟随重定向，先返回 2xx 的源优先下载。`modelProbeTimeoutMs` 默认为 3000 毫秒；所有探测均失败时按配置顺序下载。网络、HTTP、证书或完整性校验失败会尝试其他源；取消、存储错误和未分类错误会停止准备。所有源都必须符合固定修订、大小和 SHA-256 校验值。响应延迟不代表下载吞吐量，完整下载仍受准备阶段的总超时约束。
 
 显式 `modelOrigin` 仅使用指定源，不探测也不回退到公共源。只有一个地址的 `modelOrigins` 同样跳过探测。已校验的缓存和显式离线路径无需请求下载源。语音 UI 在准备或重试前提供已公布的下载源。手动选择仅覆盖本次任务，只使用指定源而不回退，且不能替换进行中任务的源。Host 拒绝配置之外的源；完全离线部署不公布下载源。
@@ -43,7 +51,7 @@ kind: "package-reference"
 <details>
 <summary>维护者信息 — 点击展开</summary>
 
-一个托管 Node 子进程串行执行推理。唤醒期间提交的录音进入有界队列。工作进程在执行时要求资源处于就绪或待唤醒状态。转写不会启动准备下载。`threads`、`segmentSeconds`、`vadThreshold`、`minSpeechSeconds`、`minSilenceSeconds` 和 `vadOnsetPaddingSeconds` 调节 CPU 推理与分段，其中最后一项回填冷启动检测器迟报的起音；`maxPending` 限制已接收任务数。准备和推理分别有截止时间。无效语言或 WAV 输入在原生推理前被拒绝，保留已加载的工作进程；推理失败、响应格式错误和传输失败会回收进程。取消会终止运行中的工作进程并等待其进程范围退出；已取消的排队录音不会执行。`idleTimeoutMs` 在空闲后释放进程，零表示保留至插件释放。模型继续保留在缓存中。带认证的环回请求仅在内存中保存音频。Electron 工作进程使用 Node 模式，并复制 VAD 缓冲区以兼容 V8 内存笼。
+一个托管 Node 子进程串行执行推理。唤醒期间提交的录音进入有界队列。工作进程在执行时要求资源处于就绪或待唤醒状态。转写不会启动准备下载。`threads`、`segmentSeconds`、`vadThreshold`、`minSpeechSeconds`、`minSilenceSeconds` 和 `vadOnsetPaddingSeconds` 调节 CPU 推理与分段，其中最后一项回填冷启动检测器迟报的起音；`maxPending` 限制已接收任务数。准备和推理分别有截止时间。无效语言或 WAV 输入在原生推理前被拒绝，保留已加载的工作进程；推理失败、响应格式错误和传输失败会回收进程。取消会终止运行中的工作进程并等待其进程范围退出；已取消的排队录音不会执行。`idleTimeoutMs` 在空闲后释放进程，零表示保留至插件释放。模型继续保留在缓存中。带认证的环回请求仅在内存中保存音频。Electron 工作进程使用 Node 模式，并复制 VAD 缓冲区以兼容 V8 内存笼。Host 以 `x-dsh-hotwords` 头转发清洗后的热词，并为预览请求标记 `preview=1`；`maxHotwords` 限制转发的热词长度，`modelFamily` 选择加载的识别器。
 
 Host 在页面和 Session 变化期间拥有准备任务：检查资源、下载识别权重与词表、下载 VAD、校验文件、加载工作进程。显式模型路径会省略对应下载步骤。下载报告字节，其他步骤报告等待时间。空闲进程保留已准备路径，唤醒时只需加载模型。准备结果发布后再取消，只等待任务收尾，不会覆盖该结果。
 
@@ -71,7 +79,7 @@ Host 在页面和 Session 变化期间拥有准备任务：检查资源、下载
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- 仅使用 CPU。原生包面向 macOS arm64/x64、Linux glibc arm64/x64 和 Windows x64；Windows ARM64 与 Linux musl 尚非已验证部署目标。INT8 权重约 239 MB，FP32 约 938 MB，另需运行时和 VAD。模型内存大于文件大小，并随录音长度增长；安装提示属于估算。语言提示包括自动、中文、英语、粤语、日语和韩语。禁用插件保留模型缓存。桌面发行包仍需各平台签名和麦克风权限验收；Linux 桌面分发不属于此 Provider。
+- 仅使用 CPU。原生包面向 macOS arm64/x64、Linux glibc arm64/x64 和 Windows x64；Windows ARM64 与 Linux musl 尚非已验证部署目标。SenseVoice 的 INT8 权重约 239 MB，FP32 约 938 MB；Qwen3-ASR 0.6B 与 Fun-ASR-Nano 的 INT8 资产是固定修订的多文件发布，另需运行时和 VAD。模型内存大于文件大小，并随录音长度增长；安装提示属于估算。语言提示为自动及各家族对应的集合：SenseVoice 接受中文、英语、粤语、日语、韩语；Qwen3-ASR 另接受西班牙语、法语、德语、俄语、葡萄牙语；Fun-ASR-Nano 接受中文、英语、日语。禁用插件保留模型缓存。桌面发行包仍需各平台签名和麦克风权限验收；Linux 桌面分发不属于此 Provider。
 
 -----
 

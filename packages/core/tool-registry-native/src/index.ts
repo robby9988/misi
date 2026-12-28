@@ -15,10 +15,15 @@ export const inject = ['tools']
 export interface Config {
   /** Offer a loader for tools with an on-demand or automatic loading policy. */
   onDemand?: boolean
+  /** A nonempty list limits initial declarations of unmarked tools. Explicit tool loading policies take precedence. */
+  initialTools?: string[]
 }
 
 /** Eager declarations are the default for existing compositions. */
-export const Config: z<Config> = z.object({ onDemand: z.boolean().default(false) })
+export const Config: z<Config> = z.object({
+  onDemand: z.boolean().default(false),
+  initialTools: z.array(z.string().min(1)).default([]),
+})
 
 /**
  * Install a native root in the mounting scope.
@@ -27,5 +32,6 @@ export const Config: z<Config> = z.object({ onDemand: z.boolean().default(false)
  * @param config - opt in to selective tool declarations for this scope.
  */
 export function apply(ctx: Context, config: Config = {}): void {
-  ctx.tools.setRoot(config.onDemand ? new OnDemandRegistry(ctx) : new NativeToolRegistry())
+  if (config.initialTools?.length && !config.onDemand) throw new Error('initialTools requires onDemand')
+  ctx.tools.setRoot(config.onDemand ? new OnDemandRegistry(ctx, config.initialTools) : new NativeToolRegistry())
 }

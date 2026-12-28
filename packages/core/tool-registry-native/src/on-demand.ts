@@ -2,16 +2,12 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
-import type { ToolDefinition, ToolRegistry } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools'
 import { ToolEntries } from '@deepseek-ai/dsh-tools/pipeline'
 
 interface Catalog {
   readonly tools: readonly ToolDefinition[]
   readonly loader: ToolDefinition
-}
-
-function loadable(tool: ToolDefinition): boolean {
-  return tool.loading !== undefined && tool.loading.mode !== 'eager'
 }
 
 /**
@@ -24,10 +20,16 @@ export class OnDemandRegistry extends ToolEntries implements ToolRegistry {
   private readonly catalogs = new WeakMap<ScopeKey, Catalog>()
   private readonly entry = this.createLoader([])
 
-  /** @param ctx - native root's owner. The loader inherits the same restrictions as ordinary tools. */
-  constructor(ctx: Context) {
+  private readonly initial?: ReadonlySet<string>
+
+  /**
+   * @param ctx - native root's owner. The loader inherits the same restrictions as ordinary tools.
+   * @param initialTools - names initially declared among tools without a loading policy.
+   */
+  constructor(ctx: Context, initialTools?: readonly string[]) {
     super('an on-demand native registry')
-    ctx.tools.register(this.entry)
+    if (initialTools?.length) this.initial = new Set(initialTools)
+    ctx.tools.register(this.entry, 'tool-registry-native:tool:load_tools')
     ctx.on('agent/inbox/claimed', ({ agent, message }) => {
       if (message.source.kind !== 'user') return
       const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
@@ -35,6 +37,21 @@ export class OnDemandRegistry extends ToolEntries implements ToolRegistry {
       const matches = this.resolveAll(agent).filter(tool => tool.loading?.mode === 'auto' && tool.loading.matches(text))
       if (matches.length) this.activate(agent, matches)
     })
+  }
+
+  /** Match the Agent's loader without rebuilding its catalog during inspection.
+   * @param tool - registered offer.
+   * @param step - captured model declarations.
+   * @returns whether this loader's current projection was declared.
+   */
+  declaresProjection(tool: ToolDefinition, step: ToolStep): boolean {
+    const loader = this.catalogs.get(step.agent)?.loader
+    return tool === this.entry && loader !== undefined && step.declares(loader)
+  }
+
+  private loadable(tool: ToolDefinition): boolean {
+    if (tool.loading) return tool.loading.mode !== 'eager'
+    return tool !== this.entry && this.initial !== undefined && !this.initial.has(tool.name)
   }
 
   override get(name: string, scope?: ScopeKey): ToolDefinition | undefined {
@@ -56,13 +73,13 @@ export class OnDemandRegistry extends ToolEntries implements ToolRegistry {
     if (!tools.includes(this.entry)) return tools
     const catalog = this.catalog(scope, tools)
     const active = this.loaded.get(scope)
-    return tools.filter(tool => tool !== this.entry && (!loadable(tool) || active?.has(tool)))
+    return tools.filter(tool => tool !== this.entry && (!this.loadable(tool) || active?.has(tool)))
       .concat(catalog ? [catalog.loader] : [])
   }
 
   /** Keep the loader's identity while a step is in flight, including after a successful load. */
   private catalog(scope: ScopeKey, entries: readonly ToolDefinition[]): Catalog | undefined {
-    const tools = entries.filter(loadable).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+    const tools = entries.filter(tool => this.loadable(tool)).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
     if (tools.length === 0) return undefined
     const previous = this.catalogs.get(scope)
     if (previous && previous.tools.length === tools.length && tools.every((tool, i) => previous.tools[i] === tool)) {
@@ -83,8 +100,12 @@ export class OnDemandRegistry extends ToolEntries implements ToolRegistry {
 
   private createLoader(tools: readonly ToolDefinition[]): ToolDefinition {
     const names = tools.map(tool => tool.name)
-    const summaries = tools.flatMap(({ name, loading }) =>
-      loading && loading.mode !== 'eager' ? [`- ${name}: ${loading.summary}`] : [])
+    const summaries = tools.map(({ name, loading, description }) => {
+      const summary = loading && loading.mode !== 'eager'
+        ? loading.summary
+        : Array.from(description.trim().split('\n', 1).join('')).slice(0, 100).join('')
+      return `- ${name}: ${summary || name}`
+    })
     return defineTool({
       name: 'load_tools',
       description: [

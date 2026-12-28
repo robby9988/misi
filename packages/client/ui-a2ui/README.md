@@ -25,6 +25,8 @@ One agent-authored interactive surface renders in three places that share one lo
 <a id="use-this-package"></a>
 ## Use this package
 
+While a root `render_ui` call streams, the tool row can show completed children in a read-only preview. The preview disappears at dispatch or cancellation. Modal content waits for the committed surface.
+
 The Web bundle mounts the plugin and it needs no configuration. It registers the `a2ui` dictionaries, the `a2ui-surface` Conversation Node, the keyed Chat renderer, the Right Workbench tab type with its body and chip title, the `a2ui` Markdown fence layer, and the General settings row.
 
 ### Inline card, Workbench tab, and fence preview

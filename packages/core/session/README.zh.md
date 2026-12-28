@@ -29,6 +29,8 @@ kind: "package-reference"
 
 ### 创建与检查会话
 
+从 `@deepseek-ai/dsh-session/types` 导入 `SessionId`、`SessionSeq`、`SessionLogOffset` 和 `SESSION_FORMAT_VERSION`，可独立使用标识、位置和写入格式版本。运行中的 `Session` 类型从包主入口导入。
+
 `SessionId` 是包根入口与 `/types` 导出的类型。使用 `dsh-brand` 的 `brandString<SessionId>(value)` 为已准入的字符串添加品牌；品牌转换不校验或生成 id。
 
 `ctx.sessions.create()` 构建绑定到调用方 fiber 的实时会话；`get(id)` 与 `list()` 查找会话，`fork()` 从实时会话的精确前缀创建独立会话。它复制历史、`cwd`、`isSeeded` 和继承事件数，不记录来源关系。`parentSession` 记录子代理的直接创建者和侧边对话的源会话；历史普通 fork 可能仍在此字段保留来源，因此分类使用 `origin`：`subagent` 表示子代理，`side` 表示侧边对话，缺失表示普通 Session。
@@ -125,7 +127,7 @@ surface 事件（`system/message`、`developer/message`、`user/message`、`assi
 | [`src/validation.ts`](src/validation.ts) | Session 构造与 `validateSessionLog` 共用的 Session 日志校验；头部构建 |
 | [`src/types.ts`](src/types.ts) | `SessionEventMap`、`SessionEvent`、`UserMessage`、`SessionHeader`、`TurnEndReasonMap` |
 | [`src/surface.ts`](src/surface.ts) | 有序 surface 投影、替换校验、`deriveEventMessage` |
-| [`src/request-header.ts`](src/request-header.ts) | `request/header` 折叠与重建 |
+| [`src/request-header.ts`](src/request-header.ts) | 折叠 `request/header` 快照，通过 `@deepseek-ai/dsh-llm/call-config-equals` 比较模型设置。 |
 | [`dsh-util-values`](../../util/values/README.zh.md) | 共享无损 JSON 校验与分离式快照 |
 | [`src/repair.ts`](src/repair.ts) | 失败步骤、中断日志与 fork 种子共享的工具结果恢复 |
 

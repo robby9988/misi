@@ -91,6 +91,21 @@ type SpillLocator = Branded<'SpillLocator'>
 
 本地后端（[dsh-spill-local](../../packages/spill/spill-local)）写入 `<root>/session-<hash>/<random>-<safeName>`：根目录是已配置或延迟创建的私有（0700）目录，会话子目录采用 `sha256(sessionId)`，并通过排他且仅所有者可访问的写入（`open(path, 'wx', 0o600)`）防止预先植入的符号链接重定向写入。其 `locator` 是本地路径，`retrievalHint` 则告知模型在该路径上使用 `read` 或 `grep`。策略消费方（[dsh-spill-policy](../../packages/spill/spill-policy)）会把超过 `maxInlineTokens` 的图文结果替换为按原顺序保留的首尾内容和 spill 地址；该过程尽力而为：保存失败时保留原始内联结果，而不会把成功的调用变成 `isError`。
 
+## 结构感知输出压缩
+
+`@deepseek-ai/dsh-spill-policy` 提供可选的压缩阶段，在 post-execute 策略接受结果之后、首尾保留之前运行。其插件 schema 将 `compaction.enabled` 与 `compaction.stripTerminalControl` 默认设为 `false`，且 `maxInlineTokens` 默认省略，因此除非显式配置，保留与压缩均关闭。随产品发布的 `packages/bundle/base/cordis.patch.yml` 为所有 `dsh-base` profile（Web、Desktop、Headless 与 SDK 衍生）显式覆盖这些默认值：设置 `maxInlineTokens: 12500`、`compaction.enabled: true`、`stripTerminalControl: true`、`minBytes: 4096`、`minSavingsRatio: 0.3`、四个策略开关全为 `true`、`jsonMaxArrayItems: 6`、`jsonMaxStringChars: 512`、`diffMaxHunkLines: 120` 与 `duplicateMinRepeat: 3`。其余限制的包 schema 默认值与这些数字一致。
+
+准备阶梯按顺序作用于每个被接受的文本/图像结果。首先，当 `stripTerminalControl` 为 true 时，文本块会去除 ANSI/C1 控制序列、退格与回车重绘帧，而普通换行保留。接着，当 `enabled` 为 true 且清理后的文本至少达到 `minBytes` 个 UTF-8 字节时，每个文本块按固定优先级运行结构感知策略——`git-diff`、`test-output`、`json`、`duplicate-lines`——采用首个能严格缩短该块的策略；可通过 `compaction.strategies` 开关单个策略（省略的开关默认为 `true`）。仅当至少一个文本块被缩短且总字节节省比例达到 `minSavingsRatio`（取值在 0 与 1 之间、不含端点）时才接受压缩，否则以清理后的内容作为候选。返回的内联内容会合并相邻文本块，使框架开销只支付一次。
+
+| 策略 | 折叠内容 |
+|---|---|
+| `git-diff` | 锁文件与生成类 diff 路径（`pnpm-lock.yaml`、`package-lock.json`、`yarn.lock`、`bun.lock`、`cargo.lock`、`uv.lock`、`go.sum`、`*.min.js`、`*.min.css`、`*.map`、`*.snap` 等）以及超过 `diffMaxHunkLines` 的 hunk 中间部分；低于该阈值的普通源码 diff 保持原样。 |
+| `test-output` | 连续的明确通过测试行（单次连续至少两行、整体至少折叠四行），绝不折叠含失败标志、堆栈或断言差异的行。 |
+| `json` | 冗余空白、超大数组（围绕 `jsonMaxArrayItems` 保留头尾并插入省略标记）以及超过 `jsonMaxStringChars` 的字符串（截断尾部），深度上限 64。 |
+| `duplicate-lines` | 连续重复至少 `duplicateMinRepeat` 次的重复行或多行块（最多 8 行），替换为首次出现加计数标记。 |
+
+当接受结构压缩时，即使压缩后的候选仍在 `maxInlineTokens` 以内，完整原始内容也最多保存到 spill 一次，内联结果携带横幅 `[Compacted (<strategies>): <raw> -> <compacted> bytes]` 与指向该原始内容的 spill 提示。若只应用了无损清理且结果未超预算，则清理后的内容直接内联替换原文，不保存 spill。若压缩后的候选仍超过预算，则对候选运行首尾保留并附带同一横幅与 spill 提示；缺少 spill 后端或图像计价时保留原始内联内容并记录原因。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>

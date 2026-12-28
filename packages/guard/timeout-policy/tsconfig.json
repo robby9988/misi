@@ -13,6 +13,9 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../core/scope"
+    },
+    {
       "path": "../../../vendor/schemastery"
     },
     {

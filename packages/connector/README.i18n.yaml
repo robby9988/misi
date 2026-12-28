@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/connector/README.md
 /:
-  en: 7858f8c6b44c6cbd
-  zh: 7d12cc2c00869507
-/connector-application-plugins:
-  en: ef6d2dd74a9b63e0
-  zh: 2d1b1b1d6de9d5af
-/connector-application-plugins/summary:
-  en: aac8c492c68154ca
-  zh: f76fa8d4958e4ca0
-/connector-application-plugins/table-of-contents:
+  en: 2260be47d2e4bc9c
+  zh: 0e2406d42ec9a7d1
+/connector-windows-desktop-plugin:
+  en: a6aa36715e7f0754
+  zh: 227b831682b665dd
+/connector-windows-desktop-plugin/summary:
+  en: bf1cd37ce7001898
+  zh: 83b4f2d9657caf88
+/connector-windows-desktop-plugin/table-of-contents:
   en: 1eb35b015a6c423f
   zh: a8a3dceee2c9e943
-/connector-application-plugins/packages:
-  en: d1922a1aaef639ac
-  zh: d8f8003f0a233a37
-/connector-application-plugins/related-documentation:
-  en: a8c37c85ac7dfaf1
-  zh: 9f894caf2f0322c2
-/connector-application-plugins/dev-note:
+/connector-windows-desktop-plugin/packages:
+  en: d29bfc09cd0f9fb6
+  zh: 06dd52c09ad7a724
+/connector-windows-desktop-plugin/related-documentation:
+  en: 3b083b151948f836
+  zh: 08573e755c50c6a1
+/connector-windows-desktop-plugin/dev-note:
   en: 5de1d6304e00c58f
   zh: 3fee785f424f1018

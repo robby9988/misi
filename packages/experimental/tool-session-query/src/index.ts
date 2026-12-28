@@ -71,7 +71,7 @@ export function apply(ctx: Context, config: Config): void {
     timeoutMs: resolved.searchTimeoutMs,
     execute: (args, exec) => operations.executeSessionSearch(ctx, args, exec, resolved.maxSearchResults),
     presentCall: presentation.presentSessionSearchCall,
-  }))
+  }), 'tool-session-query:tool:session_search')
 
   ctx.tools.register(defineTool({
     name: 'session_event_search',
@@ -81,7 +81,7 @@ export function apply(ctx: Context, config: Config): void {
     timeoutMs: resolved.searchTimeoutMs,
     execute: (args, exec) => operations.executeEventSearch(ctx, args, exec, resolved.maxSearchResults),
     presentCall: presentation.presentEventSearchCall,
-  }))
+  }), 'tool-session-query:tool:session_event_search')
 
   ctx.tools.register(defineTool({
     name: 'session_trace',
@@ -91,7 +91,7 @@ export function apply(ctx: Context, config: Config): void {
     isConcurrencySafe: () => true,
     execute: (args, exec) => operations.executeSessionTrace(ctx, args, exec),
     presentCall: presentation.presentSessionTraceCall,
-  }))
+  }), 'tool-session-query:tool:session_trace')
 
   ctx.tools.register(defineTool({
     name: 'session_event_trace',
@@ -104,7 +104,7 @@ export function apply(ctx: Context, config: Config): void {
     isConcurrencySafe: () => true,
     execute: (args, exec) => operations.executeEventTrace(ctx, args, exec),
     presentCall: args => presentation.presentEventTargetCall('Trace event', args),
-  }))
+  }), 'tool-session-query:tool:session_event_trace')
 
   ctx.tools.register(defineTool({
     name: 'session_event_read',
@@ -119,7 +119,7 @@ export function apply(ctx: Context, config: Config): void {
     isConcurrencySafe: () => true,
     execute: (args, exec) => operations.executeEventRead(ctx, args, exec),
     presentCall: args => presentation.presentEventTargetCall('Read event', args),
-  }))
+  }), 'tool-session-query:tool:session_event_read')
 }
 
 function resolveConfig(config: Config): ResolvedConfig {

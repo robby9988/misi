@@ -31,6 +31,9 @@ type relaySocket struct {
 	*websocket.Conn
 	peer     net.Conn
 	activity atomic.Bool
+	// Reused by the single writer goroutine when expanding batched poll
+	// replies into one Relay frame per request id.
+	pollBuf []byte
 }
 
 func (r registration) endpoint(secure bool) (*url.URL, error) {

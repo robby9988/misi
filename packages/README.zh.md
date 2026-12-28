@@ -25,6 +25,8 @@ kind: "package-group"
 <a id="model-io"></a>
 ## 模型输入与输出
 
+[插件作用域与生效时间](../docs/agent-lifecycle.zh.md#composition) · [贡献项关系图](../docs/subsystems/core.zh.md#contributions) · [架构检查](../docs/subsystems/core.zh.md#contribution-checks)
+
 按要修改的行为查找入口。双向插件在 `index.ts` 连接输入和输出。两边共用的状态由插件实例或会话持有。
 
 | 职责 | 模型输入 | 模型输出与反馈 |

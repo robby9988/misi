@@ -132,6 +132,14 @@ interface PruneResult {
 }
 ```
 
+## 可回溯压缩与历史召回
+
+`@deepseek-ai/dsh-compact-recallable` 是 `ctx.compaction` 的另一种 Service Provider。它不在每次压缩时重写一整块头部摘要，而是按 `chunkTokens`（默认 8000）把新近失效的历史分成均衡分块，在 `stubTokens`（默认 250）约束下将各分块总结为冻结索引桩（并把最近 `recentStubsContext`（默认 2）个已提交桩传给新桩调用以保持连续性），然后写一个受 `stateMaxTokens`（默认 2048）约束的可变状态检查点，覆盖决策、约束与后续步骤。压力、保留、模型覆盖与重试字段与 `@deepseek-ai/dsh-compaction-basic` 一致。Web 的 `standard`、`ptc` 与 `cordis` 预设会把它与 `tool-recall` 一起挂载；其他已发布 profile 仍使用 `compaction-basic`。完整配置见[后端 README](../../packages/compaction/compact-recallable/README.zh.md)。
+
+每个已提交检查点都以一行确定性、由代码组装的页脚结束，格式为 `[checkpoint c<seq>: shadows conversation span #<start>–#<end>; originals retrievable via history_read]` 或 `[state checkpoint c<seq>: ...]`，其中给出所属 `compaction/summary` 的 seq 与被遮蔽的 surface 范围。`ctx.sessionProjections` 上的私有 `recallableCompaction` 投影跟踪打开的轮次状态、未匹配的 `compaction/start` 元数据、`session/end-seed`、已回答的模型路由、system 头部 seq、轮次起始 seq、已提交检查点元数据以及最新状态类摘要 seq；完整记录读取通过 `ctx.sessionQuery.readSession()` 异步执行，不维护任何伴随存储。阶段 1 在 surface 之外并发运行桩总结与状态重写；仅用于召回的分块（只含 `history_read`/`history_search` 调用与结果）以及失败的桩调用会生成确定性的仅代码指针桩，而不中止整次压缩。膨胀防护会把估算的替换 token 数与被替换区段按路由计价的 token 数比较：替换并未严格变小时，自动压力会干净地关闭而不改动 surface，手动 `compactNow` 则抛出 `ManualCompactionError('summary')`。阶段 2 从左到右提交各桩，最后提交状态检查点，把每个 `compaction/summary` 与紧随其后的替换 `user/message` 配对。若崩溃留下了已提交桩却缺少尾部状态检查点，下一次压缩会把日志中最新状态类摘要作为合并基准。
+
+`@deepseek-ai/dsh-tool-recall` 注册只读且并发安全的 `history_read` 与 `history_search` 工具，以及静态 `tool:recall` 提示词小节。两者都要求 agent 调用方（否则为 `RecallError` 错误码 `RECALL_AGENT_REQUIRED`），并通过 `ctx.sessionQuery.readSession()` 读取调用方会话，不依赖索引或伴随缓存。`history_read` 接受 `c12` 或 `12` 形式的检查点 id，或所属 `compaction/summary` 事件的数字 seq（格式无效时 `RECALL_INVALID_CHECKPOINT`；缺失或孤立检查点时 `RECALL_CHECKPOINT_NOT_FOUND`），渲染其 `shadowedSeqs`（被取代的状态检查点标注 `[prior state checkpoint]` 并保留原样页脚），从 `offset`（默认 0）起按 `maxReadChars`（默认 8000）限制的 `limitChars` 分页，并在 UTF-16 代理项安全边界处切分。`history_search` 对所有已提交检查点的被遮蔽区段（或指定检查点）执行大小写不敏感的字面扫描，`limit` 受 `maxSearchLimit`（默认 50；默认 `defaultSearchLimit` 为 10）与 `snippetContextChars`（默认 160）约束，报告 `scannedCheckpoints`、`scannedEvents`、`matched`、`truncated`、命中项，以及在无命中时指向 `history_read` 的提示。错误使用 `RecallError` 错误码 `RECALL_AGENT_REQUIRED`、`RECALL_INVALID_CHECKPOINT`、`RECALL_CHECKPOINT_NOT_FOUND` 与 `RECALL_INVALID_ARGS`。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>

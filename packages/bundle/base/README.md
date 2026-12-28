@@ -1,5 +1,5 @@
 ---
-description: "The shared dsh core: model access, tools, durable sessions, and safety defaults for every dsh --profile surface, for users composing or customizing a profile."
+description: "The shared Misi core: model access, tools, durable sessions, and safety defaults for every misi --profile surface, for users composing or customizing a profile."
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Every base-backed `dsh --profile` surface runs on `dsh-base`, so those surfaces share a model connection, the full tool set, durable session history, and workspace safety defaults. The shipped `sdk-minimal` profile deliberately uses a complete standalone tree instead. You rarely touch this bundle directly — shipped base-backed profiles already include it, and a custom base-backed profile names it first. When you need different defaults, change your profile patch or add a later bundle; this package is not a library you import.
+Every base-backed `misi --profile` surface runs on `dsh-base`, so those surfaces share a model connection, the full tool set, durable session history, and workspace safety defaults. The shipped `sdk-minimal` profile deliberately uses a complete standalone tree instead. You rarely touch this bundle directly — shipped base-backed profiles already include it, and a custom base-backed profile names it first. When you need different defaults, change your profile patch or add a later bundle; this package is not a library you import.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ Every base-backed `dsh --profile` surface runs on `dsh-base`, so those surfaces 
 <a id="use-this-package"></a>
 ## Use this package
 
-You get the dsh core automatically: the shipped `web`, `headless`, `sdk`, and `acp` profiles already include it, and a custom profile names it as its first bundle. After that, everything works with no further configuration.
+You get the Misi core automatically: the shipped `web`, `headless`, and `sdk` profiles already include it, and a custom profile names it as its first bundle. After that, everything works with no further configuration.
 
 ### A minimal custom profile
 
@@ -43,7 +43,7 @@ To build a profile on the shared core, create a profile with a `package.json` th
 }
 ```
 
-Run `dsh --profile my-profile "your task"` and you get a working agent with model access, tools, persistence, and the default permission policy. The shipped `web`, `headless`, `sdk`, and `acp` profiles are created for you on first use. To add more bundles, run `dsh plugin --profile <name> add <package>`; in-box bundles resolve from the dsh installation. The profile contract is documented in the [app-boot profile section](../../boot/app-boot/README.md).
+Run `misi --profile my-profile "your task"` and you get a working agent with model access, tools, persistence, and the default permission policy. The shipped `web`, `headless`, and `sdk` profiles are created for you on first use. To add more bundles, run `misi plugin --profile <name> add <package>`; in-box bundles resolve from the Misi installation. The profile contract is documented in the [app-boot profile section](../../boot/app-boot/README.md).
 
 ### What you get
 
@@ -55,17 +55,11 @@ The bundle also mounts [Agent Teams](../../team/agent-team/README.md) and its ta
 
 The `tool-subagent-control` row sets `interrupt: false`, so ordinary subagents and Team mode omit `interrupt_agent`. Set `config.interrupt: true` on that row in a later patch to enable it. The plugin itself still defaults to `true`.
 
-Current directory information appears in user context; Host operations such as worktree creation move the directory, and the model has no tool that does. Default file editing uses `read`, `write`, and `edit`. The `str_replace_editor` tool remains available as an explicit opt-in. To add it to a base-backed profile, put this entry in the profile, home, or invocation patch:
-
-```yaml
-- insert:
-    - id: tool-str-replace-editor
-      name: '@deepseek-ai/dsh-tool-str-replace-editor'
-      config:
-        maxOutputChars: 16000
-```
+Current directory information appears in user context; Host operations such as worktree creation move the directory, and the model has no tool that does. Default file editing uses `read`, `write`, and `edit`.
 
 The bundle mounts [MCP resources](../../mcp/mcp-resources/README.md) once. Configure only [MCP client entries](../../mcp/mcp-client/README.md) for the servers you need. Clients mounted by another provider also count as configured in their scope. Callers with no configured server in scope receive no MCP tools or prompt text.
+
+The bundle enables the [spill-policy](../../spill/spill-policy/README.md) structured-output defaults: compaction is on with terminal-control cleanup and the git-diff, test-output, JSON, and duplicate-line strategies before head/tail retention. It also enables batch tool scheduling, singleflight read sharing, and execution metrics on `tools`, attempt-scoped `toolPrefetch` on `agent-loop`, `readCache`/`checkpoints`/`metadataEnabled` on `fs-sandbox` (with `checkpoints`/`metadata` on `tool-fs` and `fs-observation-policy` active), `asyncSpill` and `windowsJobRequired` on `subprocess`, `disableNodeApi` on `ptc-runtime`, and deferred `openAt: first-search` full-text search on `session-query-sqlite`. Persistent memory runs through [memory-local](../../memory/memory-local/README.md), which provides `ctx.memory` and stores Markdown workspaces under the home `memory` directory. The [A2UI service](../../interaction/a2ui/README.md) provides the `ctx.a2ui` surface layer and its Session projection; model-facing A2UI tools stay in the Web presets. [skill-manager](../../skill/skill-manager/README.md) supplies install audits, snapshots, rollback, and governance through `ctx.skills`, [skill-pack-pathfinder](../../skill/skill-pack-pathfinder/README.md) enables `modelInvocable: true`, and [skill-market](../../skill/skill-market/README.md) enables the `skills.sh` source and its `skill_market` tool by default.
 
 ### Shell tools per platform
 

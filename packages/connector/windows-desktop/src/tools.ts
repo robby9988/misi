@@ -155,7 +155,7 @@ export function registerDesktopTools(
     output: OUTPUT,
     execute: (args, exec) => dispatch('system_query', { query: args.query }, exec),
     presentCall: args => ({ card: 'generic', title: 'Windows desktop status', kind: 'read', rawInput: args }),
-  }))
+  }), 'windows-desktop:tool:windows_desktop_query')
 
   const applications: string[] = []
   if (capabilities.excel) applications.push('excel')
@@ -168,7 +168,7 @@ export function registerDesktopTools(
       output: OUTPUT,
       execute: (args, exec) => dispatch('office_list', { application: args.application }, exec),
       presentCall: args => ({ card: 'generic', title: 'Open Office documents', kind: 'read', rawInput: args }),
-    }))
+    }), 'windows-desktop:tool:windows_office_list')
   }
 
   if (capabilities.excel) {
@@ -182,7 +182,7 @@ export function registerDesktopTools(
         return dispatch('excel_read', { documentId: args.documentId, sheet: args.sheet, range: args.range }, exec)
       },
       presentCall: args => ({ card: 'generic', title: 'Read Excel range', kind: 'read', rawInput: args }),
-    }))
+    }), 'windows-desktop:tool:windows_excel_read')
     if (config.enableMutations) {
       ctx.tools.register(defineTool({
         name: 'windows_excel_write',
@@ -212,7 +212,7 @@ export function registerDesktopTools(
           })
         },
         presentCall: args => ({ card: 'generic', title: 'Write Excel range', rawInput: args }),
-      }))
+      }), 'windows-desktop:tool:windows_excel_write')
     }
   }
 
@@ -227,7 +227,7 @@ export function registerDesktopTools(
         return dispatch('word_outline', { documentId: args.documentId }, exec)
       },
       presentCall: args => ({ card: 'generic', title: 'Read Word outline', kind: 'read', rawInput: args }),
-    }))
+    }), 'windows-desktop:tool:windows_word_outline')
   }
 
   if (!config.enableMutations) return
@@ -254,7 +254,7 @@ export function registerDesktopTools(
         })
       },
       presentCall: args => ({ card: 'generic', title: 'Create Outlook draft', rawInput: args }),
-    }))
+    }), 'windows-desktop:tool:windows_outlook_draft')
   }
 
   ctx.tools.register(defineTool({
@@ -289,5 +289,5 @@ export function registerDesktopTools(
       })
     },
     presentCall: args => ({ card: 'generic', title: 'Write Windows clipboard', rawInput: args }),
-  }))
+  }), 'windows-desktop:tool:windows_clipboard_write')
 }

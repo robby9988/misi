@@ -29,7 +29,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { z as zod } from 'zod'
 import type { ZodType } from 'zod'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
@@ -415,7 +415,7 @@ export class PlanModeController extends Service {
       }),
     })), 'dsh-plan-mode: exit tool')
     // Including after registration lets a name conflict fail this service at load.
-    ctx.tools.include(this.exitTool)
+    ctx.tools.include(this.exitTool, 'plan-mode')
     // Agents created before this service loaded receive no creation event.
     for (const agent of ctx.agents.list()) this.offerExit(agent)
   }

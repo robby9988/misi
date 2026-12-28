@@ -68,6 +68,7 @@
                 disabled: !!js process.platform !== 'win32'
                 config:
                   timeoutMs: 300000
+                  eventDrivenReadiness: true
                   description: |-
                     Run commands in a PowerShell shell
                     * When invoking this tool, the contents of the "command" parameter does NOT need to be XML-escaped.

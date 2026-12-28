@@ -52,5 +52,5 @@ class MockAdapter extends LlmAdapter {
  * @param config - validated settings.
  */
 export function apply(ctx: Context, config: Config): void {
-  ctx.llm.registerAdapter([MOCK_PROVIDER], new MockAdapter(config.reply))
+  ctx.llm.registerAdapter([MOCK_PROVIDER], new MockAdapter(config.reply), 'llm-mock:provider:llm')
 }

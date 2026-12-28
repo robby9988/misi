@@ -32,6 +32,8 @@ it('omits development artifacts while preserving executable modules, assets and 
     '@deepseek-ai/libreoffice-kit-wasm/assets/soffice.data',
     '@deepseek-ai/libreoffice-kit-darwin-arm64/bin/dsoffice',
     '.modules.yaml', '.pnpm-workspace-state-v1.json', '.bin/tool', '.pnpm/cache',
+    '@deepseek-ai/dsh/README.zh.md', '@deepseek-ai/dsh/README.i18n.yaml',
+    '@deepseek-ai/dsh-session/src/index.ts', '@deepseek-ai/dsh-client-ui-chat/src/client/Page.tsx',
   ]
   const retained = [
     'example/index.js', 'example/index.cjs', 'example/index.mjs', 'example/worker.js',
@@ -57,8 +59,14 @@ it('omits development artifacts while preserving executable modules, assets and 
     '@deepseek-ai/dsh-session/lib/index.js',
     '@deepseek-ai/dsh/src/bin.ts', '@deepseek-ai/dsh/docs/architecture.md',
     '@deepseek-ai/dsh/docs/upgrade-guide/v0.2.0/example/guide.md',
-    '@deepseek-ai/dsh-session/src/index.ts',
-    '@deepseek-ai/dsh-client-ui-chat/src/client/Page.tsx',
+    '@deepseek-ai/dsh/README.md', '@deepseek-ai/dsh/src/sdk-source.cordis.patch.yml',
+    '@deepseek-ai/dsh-sandbox-windows-acl/src/runner.ts',
+    '@deepseek-ai/dsh-subprocess/src/control.ts',
+    '@deepseek-ai/dsh-base/cordis.patch.yml',
+    '@deepseek-ai/dsh-a2ui/locale/en.json',
+    '@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/locate-docs.md',
+    '@deepseek-ai/dsh-sandbox-windows-acl/assets/diagnose-windows-sandbox-acl/SKILL.md',
+    '@deepseek-ai/dsh-win32-process/native/prebuilds/win32-x64/dsh_windows_job.node',
   ]
   try {
     const runtime = runtimeFixture(source)
@@ -88,6 +96,20 @@ it('applies package-specific rules inside scoped and nested dependency container
   expect(desktopRuntimeFileExclusion('outer\\node_modules\\node-pty\\prebuilds\\win32-arm64\\conpty.node', windows, 'win32-x64')).toBeDefined()
   expect(desktopRuntimeFileExclusion('outer/node_modules/unrelated/test/data.html', windows, 'win32-x64')).toBeUndefined()
   expect(desktopRuntimeFileExclusion('outer/fs-ext/build/Release/fs_ext.lib', windows, 'win32-x64')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('outer/node_modules/@deepseek-ai/dsh-session/src/index.ts', windows, 'win32-x64')).toBe('package TypeScript source')
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh-client-ui-chat/src/client/Page.tsx', windows, 'win32-x64')).toBe('package TypeScript source')
+  expect(desktopRuntimeFileExclusion('outer/node_modules/@deepseek-ai/dsh/README.zh.md', windows, 'win32-x64')).toBe('localized package README')
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh/README.i18n.yaml', windows, 'win32-x64')).toBe('translation pairing record')
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh/README.md', windows, 'win32-x64')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh/docs/architecture.md', windows, 'win32-x64')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh/src/bin.ts', windows, 'win32-x64')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh-sandbox-windows-acl/src/runner.ts', windows, 'win32-x64')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh-subprocess/src/control.ts', windows, 'win32-x64')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh-base/cordis.patch.yml', windows, 'win32-x64')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh-agent-preset/skills/dsh-doc/references/locate-docs.md', windows, 'win32-x64')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh-a2ui/locale/en.json', windows, 'win32-x64')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('@deepseek-ai/dsh-host-webserver/node_modules/negotiator/src/index.ts', windows, 'win32-x64')).toBeUndefined()
+  expect(desktopRuntimeFileExclusion('example/src/entry.ts', windows, 'win32-x64')).toBeUndefined()
 })
 
 it('retains native prebuilds for the selected macOS architecture', () => {

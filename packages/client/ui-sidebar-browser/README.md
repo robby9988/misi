@@ -33,7 +33,7 @@ Choose Browser for a Web page that should remain beside the current Session. Cho
 
 ### Minimal configuration
 
-`webview.maxLive` (default `4`) limits Electron `<webview>` guests across right-Sidebar tabs. Pending acquisitions and releases count toward the limit. At capacity, the least recently used hidden guest detaches. A visible pane waits for a free slot. A Web profile enables the shipped entry through its profile patch:
+`webview.maxLive` (default `2`, configurable from `1` to `64`) limits Electron `<webview>` guests across right-Sidebar tabs. Pending acquisitions and releases count toward the limit. At capacity, the least recently used hidden guest detaches. A visible pane waits for a free slot. A Web profile enables the shipped entry through its profile patch:
 
 ```yaml
 - id: ui-sidebar-browser

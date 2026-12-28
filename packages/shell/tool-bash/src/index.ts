@@ -18,7 +18,7 @@ import z from '@deepseek-ai/schemastery'
 import { isAbsolute, sep } from 'node:path'
 import { defineTool, TOOL_ABORTED, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, TerminalCallView, ToolDefinition, ToolExecution, ToolResult, ToolResultView } from '@deepseek-ai/dsh-tools'
-import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type { JobId, JobRegistry, JobView } from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-shell-env'
@@ -586,17 +586,17 @@ export function apply(ctx: Context, config: Config = {}): void {
   // foreground-only one returns when the registry unloads while this plugin
   // stays. Both registrations belong to this plugin's own fiber.
   if (!backgroundEnabled) {
-    ctx.tools.register(bashTool(undefined))
+    ctx.tools.register(bashTool(undefined), 'tool-bash:tool:bash')
     return
   }
-  let foregroundOnly = ctx.get('jobs') === undefined ? ctx.tools.register(bashTool(undefined)) : undefined
+  let foregroundOnly = ctx.get('jobs') === undefined ? ctx.tools.register(bashTool(undefined), 'tool-bash:tool:bash') : undefined
   ctx.inject(['jobs'], (jobCtx) => {
     foregroundOnly?.()
     foregroundOnly = undefined
-    const unregister = ctx.tools.register(bashTool(jobCtx.jobs))
+    const unregister = ctx.tools.register(bashTool(jobCtx.jobs), 'tool-bash:tool:bash')
     jobCtx.effect(() => () => {
       unregister()
-      if (ctx.fiber.state === FiberState.ACTIVE) foregroundOnly = ctx.tools.register(bashTool(undefined))
+      if (ctx.fiber.state === FiberState.ACTIVE) foregroundOnly = ctx.tools.register(bashTool(undefined), 'tool-bash:tool:bash')
     })
   })
 }

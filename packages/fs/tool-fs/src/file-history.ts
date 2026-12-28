@@ -117,5 +117,5 @@ export function applyFileHistoryTool(ctx: Context, sandbox: FsSandboxController)
         throw sandbox.mapError(error, sandboxPolicy)
       }
     },
-  }))
+  }), 'tool-fs:tool:file_history')
 }

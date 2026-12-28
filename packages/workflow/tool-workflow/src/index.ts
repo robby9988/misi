@@ -16,22 +16,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { ToolCallView, ToolResultView } from '@deepseek-ai/dsh-tools'
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { JobId, JobOutcome, JobToolCall } from '@deepseek-ai/dsh-jobs'
-import type { Session, SessionEventMap } from '@deepseek-ai/dsh-session'
-import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { WorkflowError } from '@deepseek-ai/dsh-workflow'
-import type {
-  WorkflowResult, WorkflowRun, WorkflowStopReason,
-} from '@deepseek-ai/dsh-workflow'
-import type { WorkflowRunId } from '@deepseek-ai/dsh-workflow/types'
+import { renderResult, type WorkflowCallArgs } from './call.ts'
+import { startBackgroundRun } from './execution/background.ts'
+import { runForeground } from './execution/foreground.ts'
 import { createWorkflowRecordMirror } from './record.ts'
-import type { WorkflowRecordMirror } from './record.ts'
-import type {
-  ToolWorkflowAgentEndData, ToolWorkflowAgentStartData,
-  ToolWorkflowRunEndData, ToolWorkflowRunStartData,
-} from './types.ts'
+import { createWorkflowRecorder } from './recording/session.ts'
 
 declare module '@deepseek-ai/dsh-jobs' {
   interface JobKindMap {
@@ -66,92 +56,6 @@ export const Config: z<Config> = z.object({
 
 type ResolvedConfig = Required<Config>
 
-interface WorkflowRecorder {
-  start(session: Session, run: WorkflowRun): void
-  finish(runId: WorkflowRunId, stopReason: WorkflowStopReason): void
-  abandon(runId: WorkflowRunId): void
-}
-
-interface ToolWorkflowRecordEventMap {
-  'tool-workflow/run-start': ToolWorkflowRunStartData
-  'tool-workflow/agent-start': ToolWorkflowAgentStartData
-  'tool-workflow/agent-end': ToolWorkflowAgentEndData
-  'tool-workflow/run-end': ToolWorkflowRunEndData
-}
-
-/** Render a contained recording failure without trusting the thrown value. */
-function renderRecordingError(error: unknown): string {
-  try {
-    return String(error)
-  } catch {
-    return '[unrenderable thrown value]'
-  }
-}
-
-/**
- * Project active top-level workflow runs into their parent Sessions without
- * letting recording failure affect tool execution.
- */
-function createWorkflowRecorder(ctx: Context): WorkflowRecorder {
-  const active = new Map<WorkflowRunId, Session>()
-  const append = <Type extends keyof ToolWorkflowRecordEventMap>(
-    session: Session,
-    type: Type,
-    data: SessionEventMap[Type],
-  ): boolean => {
-    // These four package-owned events are all log-only. Narrowing the generic
-    // append face here discharges Session.append's conditional options tuple.
-    const appendRecord = session.append.bind(session) as <Event extends keyof ToolWorkflowRecordEventMap>(
-      event: Event,
-      value: SessionEventMap[Event],
-    ) => void
-    try {
-      appendRecord(type, data)
-      return true
-    } catch (error: unknown) {
-      ctx.logger.warn(`tool-workflow: disabled durable record after ${type} append failed: ${renderRecordingError(error)}`)
-      return false
-    }
-  }
-
-  ctx.on('workflow/agent-start', (info, agent) => {
-    const session = active.get(info.id)
-    if (session === undefined) return
-    const data: ToolWorkflowAgentStartData = {
-      runId: info.id,
-      seq: agent.seq,
-      label: agent.label,
-      ...agent.phase === undefined ? {} : { phase: agent.phase },
-      childId: agent.childId,
-    }
-    if (!append(session, 'tool-workflow/agent-start', data)) active.delete(info.id)
-  })
-  ctx.on('workflow/agent-end', (info, agent) => {
-    const session = active.get(info.id)
-    if (session === undefined) return
-    const data: ToolWorkflowAgentEndData = {
-      runId: info.id,
-      seq: agent.seq,
-      outcome: agent.outcome,
-    }
-    if (!append(session, 'tool-workflow/agent-end', data)) active.delete(info.id)
-  })
-
-  return {
-    start(session, run) {
-      if (append(session, 'tool-workflow/run-start', { runId: run.id, name: run.meta.name })) {
-        active.set(run.id, session)
-      }
-    },
-    finish(runId, stopReason) {
-      const session = active.get(runId)
-      if (session !== undefined) append(session, 'tool-workflow/run-end', { runId, stopReason })
-      active.delete(runId)
-    },
-    abandon: (runId) => { active.delete(runId) },
-  }
-}
-
 /**
  * The script-authoring contract, embedded in the tool description: the hooks,
  * their exact semantics, and the supported schema subset. Parameter-level
@@ -166,18 +70,6 @@ Script-body hooks:
 - \`phase(title)\` — start a progress phase; \`log(message)\` — narrate progress; \`args\` — the tool call's \`args\` input, verbatim.
 
 Misused hooks (bad arguments, unknown options, unsupported schemas, tripped caps) end the whole script instead of producing \`null\`. The script has no filesystem, network, timer, or Node.js APIs; the agents do the work.`
-
-type WorkflowCallArgs = {
-  script: string
-  meta: {
-    name: string
-    description: string
-    whenToUse?: string
-    phases?: { title: string; detail?: string; provider?: string; model?: string }[]
-  }
-  args?: Record<string, unknown>
-  run_in_background?: boolean
-}
 
 /** The pending-state card: a generic card titled by the workflow's meta name. */
 function presentWorkflowCall(args: WorkflowCallArgs): ToolCallView {
@@ -195,128 +87,11 @@ function presentWorkflowResult(args: WorkflowCallArgs, result: { content: Conten
   return { card: 'generic' }
 }
 
-/** A non-`completed` stop reason means the script did not finish cleanly. */
-function stopReasonError(result: WorkflowResult): WorkflowError | undefined {
-  switch (result.stopReason) {
-    case 'completed':
-      return undefined
-    case 'cancelled':
-      return new WorkflowError(`workflow run was cancelled${result.error !== undefined ? ` (${result.error})` : ''}`, 'CANCELLED')
-    case 'error':
-      return new WorkflowError(`workflow run failed: ${result.error ?? 'unknown error'}`, result.errorCode ?? 'RUN_FAILED')
-    /* v8 ignore start -- defensive: WorkflowStopReason is a closed union, exhaustive by construction; a future variant fails here loudly */
-    default:
-      return new WorkflowError(`workflow run ended abnormally (${String(result.stopReason satisfies never)})`, 'RUN_FAILED')
-    /* v8 ignore stop */
-  }
-}
-
 /**
- * Map a settled background run onto the job outcome vocabulary. A completed
- * run carries the rendered return value as the job's result; a
- * cancelled run leaves the detail to the registry's kill-reason merge (the
- * cancel reason it forwarded is the same string); an errored run fails with
- * the script's failure message.
+ * Register workflow guidance, tool execution and run observers together.
+ * @param ctx - Plugin installation context.
+ * @param config - Validated workflow settings.
  */
-function jobOutcomeOf(result: WorkflowResult, name: string, maxChars: number): JobOutcome {
-  switch (result.stopReason) {
-    case 'completed':
-      return {
-        status: 'completed',
-        detail: `${result.agentsStarted} agent${result.agentsStarted === 1 ? '' : 's'}`,
-        result: renderResult(name, result.agentsStarted, result.value as JsonValue, maxChars),
-      }
-    case 'cancelled':
-      return { status: 'killed' }
-    case 'error':
-      return { status: 'failed', detail: result.error ?? 'unknown error' }
-    /* v8 ignore start -- defensive: WorkflowStopReason is a closed union, exhaustive by construction; a future variant fails here loudly */
-    default:
-      return { status: 'failed', detail: `workflow run ended abnormally (${String(result.stopReason satisfies never)})` }
-    /* v8 ignore stop */
-  }
-}
-
-/** Render the run's outcome text: the meta name, agent count, and the JSON value (capped). */
-function renderResult(name: string, agentsStarted: number, value: JsonValue, maxChars: number): string {
-  // The engine returns JSON data (null for a valueless script), so stringify never yields undefined.
-  const rendered = JSON.stringify(value, null, 2)
-  const clipped = rendered.length > maxChars
-    ? `${rendered.slice(0, maxChars)}\n… [truncated: ${rendered.length - maxChars} more characters]`
-    : rendered
-  return `workflow "${name}" completed (${agentsStarted} agent${agentsStarted === 1 ? '' : 's'}).\nReturn value:\n${clipped}`
-}
-
-/**
- * Register a background run as an owned job. The engine run is started
- * inside the job starter with no tool-step signal — the run belongs to the
- * job, so a registry kill or owner teardown is what cancels it — and its
- * settlement is the job's settlement: dispose, stop the mirrors, then map the
- * stop reason onto the job outcome (a completed run's rendered return value
- * rides `result` to the model's first read after settlement).
- * @param ctx - plugin context (engine, optional jobs registry, logger).
- * @param args - the validated tool call.
- * @param parent - the calling agent; owns the job.
- * @param toolCall - creating invocation, including its root call.
- * @param recordsRun - whether this top-level call records durable run events.
- * @param deps - the tool's recorder/mirror taps and the render cap.
- * @returns the background result for the tool's output schema.
- */
-function startBackgroundRun(
-  ctx: Context,
-  args: WorkflowCallArgs,
-  parent: Agent,
-  toolCall: JobToolCall,
-  recordsRun: boolean,
-  deps: { recorder: WorkflowRecorder; mirror: WorkflowRecordMirror; maxResultChars: number },
-): { kind: 'background'; jobId: JobId; runId: WorkflowRunId } {
-  const jobs = ctx.get('jobs')
-  if (jobs === undefined) {
-    throw new ToolContextUnavailableError('background jobs unavailable: load @deepseek-ai/dsh-jobs and @deepseek-ai/dsh-tool-jobs')
-  }
-  let run!: WorkflowRun
-  const jobId = jobs.start({
-    kind: 'workflow',
-    label: args.meta.name,
-    owner: parent.id,
-    toolCall,
-    run: (job) => {
-      // A synchronous engine rejection (META_INVALID/SCRIPT_PARSE) propagates
-      // out of the starter, so the registry registers nothing and the model
-      // sees the violation list as an ordinary tool error.
-      run = ctx.workflowEngine.start({
-        script: args.script,
-        meta: args.meta,
-        ...args.args !== undefined ? { args: args.args } : {},
-        parent,
-      })
-      deps.mirror.start(run.id, job)
-      if (recordsRun) deps.recorder.start(parent.session, run)
-      const done = run.result.then(async (result): Promise<JobOutcome> => {
-        try {
-          // Keep member listeners alive through disposal: an engine may
-          // synthesize cancelled member endings while reaching quiescence.
-          await run.dispose()
-        } catch (error: unknown) {
-          // done must not reject; a failed disposal still has a settled result to report.
-          ctx.logger.warn(`background workflow run ${run.id} dispose failed: ${String(error)}`)
-        }
-        deps.mirror.stop(run.id)
-        if (recordsRun) {
-          deps.recorder.finish(run.id, result.stopReason)
-          deps.recorder.abandon(run.id)
-        }
-        return jobOutcomeOf(result, args.meta.name, deps.maxResultChars)
-      })
-      return {
-        cancel: (reason?: string) => { run.cancel(reason ?? 'background workflow job killed') },
-        done,
-      }
-    },
-  })
-  return { kind: 'background' as const, jobId, runId: run.id }
-}
-
 export function apply(ctx: Context, config: Config): void {
   // schemastery (the exported Config schema) has already filled the defaulted
   // fields; the assertion records that resolution, not a hidden fallback.
@@ -422,77 +197,21 @@ export function apply(ctx: Context, config: Config): void {
         // parent to attribute the children to. Fail loud rather than guess.
         throw new ToolContextUnavailableError('workflow tool requires a calling agent (exec.agent was undefined)')
       }
+      const sessionRecorder = exec.parent === undefined ? recorder : undefined
       if (args.run_in_background === true) {
         if (!enableRunInBackground) {
           // The schema omits the field when disabled, so the model corrects by omitting it.
           throw new ToolArgsError(['run_in_background is disabled for this tool'])
         }
-        // No pre-abort check here, unlike bash/pwsh: ToolRuntime re-reads the
-        // caller signal right before execute(), and this branch reaches
-        // jobs.start synchronously from there. The shell tools await a
-        // sandbox escalation approval before registering, which is the window
-        // their check covers.
-        return startBackgroundRun(ctx, args, parent, { callId: exec.callId, rootCallId: exec.rootCallId }, exec.parent === undefined, {
-          recorder,
+        return startBackgroundRun(ctx, args, parent, { callId: exec.callId, rootCallId: exec.rootCallId }, {
+          recorder: sessionRecorder,
           mirror,
           maxResultChars,
         })
       }
-
-      // Meta/body validation failures (META_INVALID/SCRIPT_PARSE) throw
-      // synchronously here and become isError results via the registry — the
-      // model sees the violation list and can correct the call.
-      const run = ctx.workflowEngine.start({
-        script: args.script,
-        meta: args.meta,
-        ...args.args !== undefined ? { args: args.args } : {},
-        parent,
-        signal: exec.signal,
-      })
-      const recordsRun = exec.parent === undefined
-      // The engine publishes member events after start() returns and this run record is active.
-      if (recordsRun) recorder.start(parent.session, run)
-
-      // Bridge the tool's abort signal to the run: if the parent step is aborted while the
-      // script is in flight, cancel the whole run. The signal also enters the engine directly, but
-      // this local bridge preserves the tool contract even if an implementation ignores it.
-      const onAbort = (): void => { run.cancel('parent step aborted') }
-      exec.signal.addEventListener('abort', onAbort, { once: true })
-
-      let result: WorkflowResult | undefined
-      try {
-        result = await run.result
-        const error = stopReasonError(result)
-        if (error !== undefined) {
-          // Caller cancellation keeps the registry's AbortError identity; any
-          // other non-clean finish becomes a coded isError result. Report the
-          // reason, not partial output.
-          exec.signal.throwIfAborted()
-          throw error
-        }
-        return {
-          kind: 'foreground' as const,
-          runId: run.id,
-          agentsStarted: result.agentsStarted,
-          result: result.value as JsonValue,
-        }
-      } finally {
-        exec.signal.removeEventListener('abort', onAbort)
-        try {
-          // Keep member listeners alive through disposal: an engine may
-          // synthesize cancelled member endings while reaching quiescence.
-          await run.dispose()
-          if (recordsRun) {
-            /* v8 ignore next -- WorkflowRun.result never rejects by contract, so result is assigned before finally. */
-            if (result === undefined) throw new WorkflowError('workflow run settled without a result', 'RUN_FAILED')
-            recorder.finish(run.id, result.stopReason)
-          }
-        } finally {
-          if (recordsRun) recorder.abandon(run.id)
-        }
-      }
+      return runForeground(ctx, args, parent, exec.signal, sessionRecorder)
     },
     presentCall: args => presentWorkflowCall(args),
     presentResult: (args, result) => presentWorkflowResult(args, result),
-  }))
+  }), 'tool-workflow:tool:workflow')
 }

@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`ctx.systemPrompt.inspectRegistrations(agent)` 列出组装前的[注册实例](../../../docs/subsystems/core.zh.md#registrations)，包含同名叠加的片段。查询时不会求值。
+
 在任何运行 agent 的地方挂载 `dsh-system-prompt`：它提供 `ctx.systemPrompt`，即每个提示词贡献所落入的注册表。通过 `agent.ctx` 注册只向该 agent 贡献内容。同名段以最近的作用域为准；同一作用域中，最后一个活跃注册优先。兄弟作用域互不影响。
 
 <a id="configure-the-prompt"></a>

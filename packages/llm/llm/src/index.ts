@@ -7,6 +7,8 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
+import { beginRegistration } from '@deepseek-ai/dsh-scope'
+import type { ContributionRegistration } from '@deepseek-ai/dsh-scope'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
@@ -31,7 +33,7 @@ import { freezeMessage } from './message.ts'
 import { resolveRetryPolicy } from './retry-policy.ts'
 import type { ResolvedRetryPolicy } from './retry-policy.ts'
 import type { ProviderRequestId } from './brand.ts'
-import { callConfigEquals } from './call-config.ts'
+import { callConfigEquals } from './call-config-equals.ts'
 import type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults } from './call-config.ts'
 import { HarnessError } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
@@ -54,7 +56,8 @@ export {
 } from './message.ts'
 export * from './retry-policy.ts'
 export { BlockAssembler } from './assembler.ts'
-export { callConfigEquals, isAgentLoopRequest, markAgentLoopRequest } from './call-config.ts'
+export { callConfigEquals }
+export { isAgentLoopRequest, markAgentLoopRequest } from './call-config.ts'
 export type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults, LlmCallControls } from './call-config.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -284,6 +287,13 @@ export abstract class LlmAdapter {
   abstract stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 }
 
+/** Service-wide adapter installation and its current provider routes. */
+export interface AdapterRegistrationView {
+  readonly definitionId: `${string}:provider:llm` | undefined
+  readonly registration: ContributionRegistration
+  readonly routes: readonly string[]
+}
+
 /**
  * What {@link LlmRuntime.registerAdapter} returns: the disposer, plus an
  * atomic route replacement for the same adapter instance.
@@ -335,6 +345,7 @@ export interface DirectoryRegistrationHandle {
  */
 export class LlmRuntime extends TypertRemoteService {
   private adapters = new Map<string, AdapterRegistration>()
+  private readonly installations = new Map<Set<string>, Omit<AdapterRegistrationView, 'routes'>>()
   private directory = new Map<string, LlmConfigurableProvider>()
   private discoveries = new Map<
     string,
@@ -378,9 +389,10 @@ export class LlmRuntime extends TypertRemoteService {
    * Disposed with the fiber.
    * @param providers - every provider route this adapter should serve.
    * @param adapter - the adapter that streams calls for those providers.
+   * @param definitionId - optional stable provider identity in the contribution catalog.
    * @returns the disposer, carrying {@link AdapterRegistrationHandle.replace}.
    */
-  registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle {
+  registerAdapter(providers: string[], adapter: LlmAdapter, definitionId?: AdapterRegistrationView['definitionId']): AdapterRegistrationHandle {
     // The routes this registration currently holds; `replace` rewrites it, and
     // the disposer releases whatever it holds at disposal time.
     const owned = new Set<string>()
@@ -389,9 +401,14 @@ export class LlmRuntime extends TypertRemoteService {
     let released = false
     const dispose = this.ctx.effect(function* (this: LlmRuntime) {
       if (providers.length === 0) throw new LlmError('an adapter must register at least one provider', 'INVALID_ADAPTER')
-      this.commitRoutes(owned, this.prepareRoutes(providers, adapter, owned))
+      const prepared = this.prepareRoutes(providers, adapter, owned)
+      const { registration, release } = beginRegistration(this.ctx, this.adapters)
+      this.installations.set(owned, { registration, definitionId })
+      this.commitRoutes(owned, prepared)
       yield () => {
         released = true
+        this.installations.delete(owned)
+        release()
         for (const provider of owned) this.adapters.delete(provider)
         owned.clear()
         this.emitAdaptersUpdated()
@@ -409,6 +426,14 @@ export class LlmRuntime extends TypertRemoteService {
       this.commitRoutes(owned, this.prepareRoutes(next, adapter, owned))
     }
     return handle
+  }
+
+  /**
+   * Inspect every adapter in this service, including those holding zero routes.
+   * @returns detached route lists and live registration lifetimes.
+   */
+  inspectRegistrations(): AdapterRegistrationView[] {
+    return [...this.installations].map(([routes, instance]) => ({ ...instance, routes: [...routes] }))
   }
 
   /**

@@ -77,8 +77,16 @@ export class AgentPresetRegistry extends TypertRemoteService {
     })
   }
 
+  /** Only this preset can start sessions when a deployment reserves the others for recovery. */
+  get newSessionPreset(): string | undefined {
+    for (const { config } of this.definitions.values()) {
+      if (config.exclusiveForNewSessions) return config.id
+    }
+    return undefined
+  }
+
   /** Default preset for a subsequently created session; undefined when the deployment configures none. */
-  get defaultId(): string | undefined { return this.config.selectedDefault.get() ?? this.config.default }
+  get defaultId(): string | undefined { return this.newSessionPreset ?? this.config.selectedDefault.get() ?? this.config.default }
 
   /** The requested preset, or the default for a caller that names none. */
   private requested(id: string | undefined): string {
@@ -108,6 +116,9 @@ export class AgentPresetRegistry extends TypertRemoteService {
     const context = this.ctx
     if (!definition.id.trim()) throw new Error('Preset id must not be empty')
     if (this.definitions.has(definition.id)) throw new Error(`Duplicate agent preset: ${definition.id}`)
+    if (definition.exclusiveForNewSessions && this.newSessionPreset !== undefined) {
+      throw new Error('Only one agent preset can be exclusive for new sessions')
+    }
     const record: Definition = { config: definition, context, ready: Promise.resolve() }
     this.definitions.set(definition.id, record)
     let disposed = false
@@ -197,11 +208,13 @@ export class AgentPresetRegistry extends TypertRemoteService {
     }))
   }
 
-  /** Read every declared preset, including activation failures.
+  /** Read the presets offered for new sessions, including activation failures.
    * @returns Display metadata and loading diagnostics.
    */
   async list(): Promise<AgentPreset[]> {
-    const rows = await Promise.all([...this.definitions.values()].map(async (record) => {
+    const exclusive = this.newSessionPreset
+    const selectable = [...this.definitions.values()].filter(record => exclusive === undefined || record.config.id === exclusive)
+    const rows = await Promise.all(selectable.map(async (record) => {
       const broken = await this.diagnostic(record)
       return {
         id: record.config.id,
@@ -378,6 +391,10 @@ export class AgentPresetRegistry extends TypertRemoteService {
       const boundary = this.owner.agents.turnBoundaryOf(agent.session)
       if (boundary.openTurnStartSeq !== null || boundary.lastTurn > 0) {
         throw new RemoteError('agent-preset/locked', 'This session has already started', { sessionId: agent.id, agentPreset })
+      }
+      const exclusive = this.newSessionPreset
+      if (exclusive !== undefined && exclusive !== agentPreset) {
+        throw new RemoteError('agent-preset/not-found', 'Preset unavailable for new sessions', { agentPreset, available: [exclusive] })
       }
       const current = this.definitions.get(agentPreset)?.generation
       if (current !== undefined && this.generationFor(agent.ctx) === current

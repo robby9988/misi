@@ -25,6 +25,8 @@ Keep oversized text and image results within a shared estimated token budget. Th
 <a id="use-this-package"></a>
 ## Use this package
 
+`spill-policy:policy:retention` identifies the result and dispatch log policy. See [effect observations](../../../docs/subsystems/core.md#participation).
+
 Mount the policy alongside a spill backend. Text and images share the configured budget after post-execute policy accepts the result.
 
 ### Minimal configuration

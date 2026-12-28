@@ -41,6 +41,7 @@ export const DESKTOP_IPC = {
   sharedTextureReleased: 'dsh-desktop:shared-texture-released',
   multimodalGetStatus: 'dsh-desktop:multimodal-get-status',
   multimodalUpdatePreferences: 'dsh-desktop:multimodal-update-preferences',
+  multimodalSetVoiceConsumer: 'dsh-desktop:multimodal-set-voice-consumer',
   multimodalStartSnap: 'dsh-desktop:multimodal-start-snap',
   multimodalUpdateVoiceCapsule: 'dsh-desktop:multimodal-update-voice-capsule',
   multimodalVoiceCommand: 'dsh-desktop:multimodal-voice-command',
@@ -68,7 +69,9 @@ export interface DesktopMultimodalStatus {
   readonly preferences: DesktopMultimodalPreferences
   readonly voiceShortcut: DesktopShortcutState
   readonly snapShortcut: DesktopShortcutState
-  readonly win32Ptt: 'active' | 'disabled' | 'unavailable'
+  readonly win32Ptt: 'active' | 'inactive' | 'disabled' | 'unavailable'
+  /** Whether the renderer currently has a voice-input consumer subscribed to voice commands. */
+  readonly voiceConsumerActive: boolean
 }
 
 /** Discrete voice control command emitted from global shortcuts, PTT, tray, or the floating capsule. */
@@ -117,6 +120,7 @@ export interface DesktopSnapTranscriptPayload {
 export interface DesktopMultimodalApi {
   getStatus(): Promise<DesktopMultimodalStatus>
   updatePreferences(patch: Partial<DesktopMultimodalPreferences>): Promise<DesktopMultimodalStatus>
+  setVoiceConsumerActive(active: boolean): void
   startSnap(): Promise<boolean>
   updateVoiceCapsule(state: DesktopVoiceCapsuleState): void
   onVoiceCommand(listener: (command: DesktopVoiceCommand) => void): () => void

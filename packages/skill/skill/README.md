@@ -25,6 +25,8 @@ Use this package to give agents and users one catalog of reusable, task-specific
 <a id="use-this-package"></a>
 ## Use this package
 
+`ctx.skills.inspectRegistrations(agent)` lists [registrations](../../../docs/subsystems/core.md#registrations) for runtime skills, providers and policies without reading catalogs or running policies.
+
 Mount the plugin to give a composition one skill registry. Skill sources (providers) and consumers (the model-facing catalog and loader, or your own code) all talk to `ctx.skills`; the registry merges everything any provider reports, so one lookup sees skills from every source.
 
 ### When to choose it

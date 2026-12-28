@@ -1,5 +1,5 @@
 ---
-description: "Installation-owned lists of official dsh bundles (shipped profile templates, the default list, and the optional, on-demand, connector, and retired bundles) and the plugin manager's protected and presented packages."
+description: "Installation-owned lists of official dsh bundles (shipped profile templates, the default list, and the optional, on-demand, and retired bundles) and the plugin manager's protected and presented packages."
 kind: "package-library"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-official-bundles` holds the bundle package names the installation decides on: which bundles each shipped profile starts with, which bundles it ships switched off, which official bundles and connectors install on request, which bundles earlier releases shipped and profiles drop, and which packages the plugin manager protects, hides, orders, or marks experimental. [`dsh-app-boot`](../../boot/app-boot/README.md) applies these lists when loading a profile; the plugin manager, the CLI, Desktop, the image packer, and repository checks read them directly. The package holds data only, so changing a list leaves app-boot and the plugin manager untouched. Use it as a direct library dependency, not through `cordis.yml`.
+`@deepseek-ai/dsh-official-bundles` holds the bundle package names the installation decides on: which bundles each shipped profile starts with, which bundles it ships switched off, which bundles install on request, which bundles earlier releases shipped and profiles drop, and which packages the plugin manager protects, hides, orders, or marks experimental. [`dsh-app-boot`](../../boot/app-boot/README.md) applies these lists when loading a profile; the plugin manager, the CLI, Desktop, the image packer, and repository checks read them directly. The package holds data only, so changing a list leaves app-boot and the plugin manager untouched. Use it as a direct library dependency, not through `cordis.yml`.
 
 ## Table of Contents
 
@@ -42,10 +42,6 @@ Edit this package when the installation's bundle selection or the plugin manager
 ### On-demand bundles
 
 `ON_DEMAND_BUNDLES` names the public Official packages installed only on request. `OFFICIAL_ON_DEMAND_CATALOG` embeds their package-owned localized metadata, icons, and optional `dsh.bundle.platforms` declarations for offline discovery and Host platform checks before installation; `pnpm gen-official-bundle-catalog` explicitly updates generated content, and `verify-official-bundle-catalog` checks resource completeness and freshness; builds consume the committed catalog without importing provider code. The catalog contains no install target: the plugin manager derives it from the running version and installation and uses the ordinary bundle installer. The [product-use check](../../../scripts/verify-product-use.ts) composes shipped and on-demand selections against Web without executing providers.
-
-### Connector bundles
-
-`CONNECTOR_BUNDLES` names the official connector packages; the installation does not ship them, and each installs separately at the DSH version. `OFFICIAL_CONNECTOR_CATALOG` embeds their package-owned localized metadata and icons in list order, maintained by the same generator and freshness check as the on-demand catalog. The plugin manager reads neither, so an uninstalled connector stays out of the Plugins page's own lists.
 
 -----
 

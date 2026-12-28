@@ -396,7 +396,7 @@ function registerScheduleTools(ctx: Context): void {
       }, agent.session.id, exec.signal).then(modelTask))
     },
     presentCall: args => present('Create scheduled task', 'other', args.title),
-  }))
+  }), 'tool-schedule:tool:schedule_create')
 
   ctx.tools.register(defineTool({
     name: 'schedule_list',
@@ -421,7 +421,7 @@ function registerScheduleTools(ctx: Context): void {
       }).then(page => ({ ...page, items: page.items.map(modelTask) })))
     },
     presentCall: () => present('List scheduled tasks', 'read'),
-  }))
+  }), 'tool-schedule:tool:schedule_list')
 
   ctx.tools.register(defineTool({
     name: 'schedule_view',
@@ -437,7 +437,7 @@ function registerScheduleTools(ctx: Context): void {
         .then(result => 'kind' in result ? modelTask(result) : result))
     },
     presentCall: args => present('View scheduled task', 'read', args.id),
-  }))
+  }), 'tool-schedule:tool:schedule_view')
 
   ctx.tools.register(defineTool({
     name: 'schedule_edit',
@@ -500,5 +500,5 @@ function registerScheduleTools(ctx: Context): void {
       })
     },
     presentCall: args => present(args.action === 'delete' ? 'Delete scheduled task' : 'Edit scheduled task', 'other', args.id),
-  }))
+  }), 'tool-schedule:tool:schedule_edit')
 }

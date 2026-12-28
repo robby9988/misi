@@ -2,7 +2,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
 import { workspaceBaselineIdentity, type ResolvedConfig } from '../config.ts'
 import { findProjectRoot, loadBaselineInstructionSet } from '../files.ts'

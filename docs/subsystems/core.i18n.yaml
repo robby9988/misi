@@ -6,8 +6,41 @@
   en: f6ae07d8902e8edf
   zh: c92fef531c6da331
 /core/the-spine-package-by-package:
-  en: c90cb23528ddb6c8
-  zh: 62724b7255b586b6
+  en: 20f51f2f92699586
+  zh: a5a5ecfc407898ac
+/core/task-observation:
+  en: 9bf3ef4ab7ae6017
+  zh: d06443370700d432
+/core/task-observation/task-lifecycle:
+  en: 50bff1215c89c5ba
+  zh: 43cc954f1bae4417
+/core/task-observation/responsibility-and-control:
+  en: 12ff832b570519c7
+  zh: 4545194e6b716390
+/core/task-observation/offline-task-bindings:
+  en: 86fbce5efc8f4cb9
+  zh: 8e2197ea918fedcb
+/core/contribution-definitions-and-relations:
+  en: 68616c4a98609fe3
+  zh: b1764f22f3edce01
+/core/contribution-definitions-and-relations/verify-contribution-architecture:
+  en: d1d3d9c8420de760
+  zh: 823477b96cecde73
+/core/contribution-definitions-and-relations/trace-contributions:
+  en: 3c9aa58d280fa107
+  zh: 3f8624710e1949a7
+/core/contribution-definitions-and-relations/resolve-a-composition:
+  en: f6e49cde3538a573
+  zh: 8904abac297df358
+/core/contribution-definitions-and-relations/inspect-adapter-bindings:
+  en: 84d12e42cfb2d4d4
+  zh: c7af1c05f41b9a8c
+/core/contribution-definitions-and-relations/trace-effects-across-a-task:
+  en: 50aaa88557302a6e
+  zh: 2790f7970d5e7b31
+/core/contribution-definitions-and-relations/inspect-live-contributions:
+  en: 900dd1957152ea5b
+  zh: cc9413d584a7cf6e
 /core/creation-and-ownership:
   en: 030ff148580f93f6
   zh: 234feb524cfd4d56

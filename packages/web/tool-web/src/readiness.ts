@@ -26,7 +26,7 @@ export function addWhenRouteReady(
 ): AgentToolRegistry {
   const registry = new AgentToolRegistry()
   ctx.effect(() => registry.register(tool), `tool-web.${tool.name}`)
-  ctx.tools.include(registry)
+  ctx.tools.include(registry, 'tool-web')
   let closed = false
   ctx.effect(() => () => { closed = true }, `tool-web.${tool.name}.checks`)
   // The latest check for each Agent, keyed by identity so a newer check supersedes it.

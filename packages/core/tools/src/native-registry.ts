@@ -2,7 +2,7 @@
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import type { ToolDefinition } from './contracts.ts'
 import type { ToolRegistry } from './registry.ts'
-import { ToolEntries } from './entries.ts'
+import { ToolEntries, traceEntries, type EntryPath } from './entries.ts'
 
 /**
  * Registry whose entries are its registrations plus the entries of the
@@ -31,5 +31,16 @@ export class NativeToolRegistry implements ToolRegistry {
 
   getAll(scope?: ScopeKey): readonly ToolDefinition[] {
     return this.entries.getAll(scope)
+  }
+
+  /** Expose native inclusion positions to the scoped inspection service. */
+  [traceEntries](scope?: ScopeKey): EntryPath[] | undefined {
+    if (this.getAll !== NativeToolRegistry.prototype.getAll) return undefined
+    return this.nativePaths(scope)
+  }
+
+  /** Native sources before a derived registry applies its own eligibility filter. */
+  protected nativePaths(scope?: ScopeKey): EntryPath[] {
+    return this.entries[traceEntries](scope)
   }
 }

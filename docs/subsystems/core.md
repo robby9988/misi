@@ -19,6 +19,147 @@ A turn flows through the six packages in one loop: the driver in [`agent-loop`](
 
 `scope/` is the one non-service package: a dependency-free library (`createScope`/`scopeOf`/`scopeTarget`) that sits below `session/` and `system-prompt/` in the module graph precisely so they can consume it without a cycle. `agent-loop` is the one concrete implementation of the public `Agent` contract and lives here because it is the harness's default product loop; it runs each driver inside `ctx.agents.withInitiator()`. Extension plugins depend on `agent` — including when they need the initiating Agent — and never on `agent-loop` directly, so the loop stays swappable. [`dsh-base`](../../packages/bundle/base/README.md) is the default product composition, while [`dsh-sdk-minimal`](../../packages/bundle/sdk-minimal/README.md) declares a smaller standalone tree.
 
+<a id="task-observation"></a>
+
+## Task observation
+
+`pnpm tasks <session.jsonl>` reads one Session offline. Use `--from` to follow outgoing relationships, `--to` to trace incoming references and `--json` for nodes, edges and evidence gaps. Select a full reference or a unique local key. For example, `pnpm tasks snapshots/session/ptc-turn/session.v4.jsonl --to '{{id:1}}'` traces one job to its dispatch and root call.
+
+Each [reference](../../scripts/task-observation.ts) encodes the object kind, Session, domain scope and local key within one file. Forks exclude inherited events. Event names and sequence numbers support each link across goal revisions, rounds, steps, calls, jobs, workflow members, child Sessions, team assignments and presented files. Reachability describes recorded relationships only. Each plugin retains control of execution and permissions. Missing or conflicting references appear as gaps. Workflow starts lack an explicit caller ID.
+
+`pnpm tasks` audits v4 recordings independently. A decode failure fails the command unless the retired fixture list matches both path and SHA-256. `pnpm run verify-task-observation` checks the corpus and tracing examples.
+
+### Task lifecycle
+
+Each node in `pnpm tasks <session.jsonl> --json` includes a [lifecycle](../../scripts/task-lifecycle.ts). Its `history` keeps the raw domain value, event and sequence for each milestone. The latest observation supplies `phase`, `outcome`, `cleanup`, `delivery` and `objective`. A start records past activity. A missing or conflicting result leaves the outcome unknown. Replacing a displayed tool result during compaction adds no execution.
+
+| Evidence | Interpretation |
+| --- | --- |
+| Goal or team revision | Goal completion sets `objective=complete`. Team completion settles the task. Clearing or deleting records removal. |
+| Job settlement | `killed` maps to cancellation. The history keeps `cause` and `producerReported` separately. Resource release remains unknown. |
+| Workflow end | The engine attempted disposal. Background disposal can fail before the end record. |
+| Child notice | Each received notice describes one activation. Historical notices without a stop reason leave its outcome unknown. |
+| Presented file | Presentation is recorded independently of execution success or goal completion. |
+
+### Responsibility and control
+
+Each [responsibility](../../scripts/task-responsibility.ts) links a subject to an actor, a role and its supporting event. Use `pnpm tasks snapshots/session/team-task-inbox/session.v4.jsonl --from task-1 --role control` to inspect control checks by revision. Add `--actor 'session:{{session:2}}'` to restrict the result to the assignee. Actor and role filters apply after tracing. A query lists historical bindings and retains the event sequence.
+
+| Basis | Interpretation |
+| --- | --- |
+| `recorded` | A matched call initiated a job or delivery. Session identities identify job owners, team assignees, workflow parents and member executors, catalog parents, notice recipients and goal scope. |
+| `policy` | Current service rules describe control checks and cleanup duties. Job operations check the owner. Reassignment requires the Team Lead. Interrupting a child as an agent requires live ancestry. Goal mutations check the revision. Job disposal and workflow cleanup identify the responsible service or package. |
+
+Runtime services still check current state, dependencies, scope and caller identity. A historical role grants no access. A cancellation cause leaves the caller unidentified. Missing roles stay unresolved, including the launching call for a workflow with no recorded caller.
+
+### Offline task bindings
+
+The model can choose tools again after each result. A task needs no predefined sequence or requirement list. [Binding queries](../../scripts/task-bindings.ts) read structured assistant tool calls in output order and retain the block index. They match calls by turn, step, call ID and name. A request without a unique invocation stays `unmatched`. An invocation lacking a matching block stays `unattributed`. Program dispatches carry parent and root IDs separately. Assistant records describe observed messages and attempts, including imported history. They provide no evidence of private intent or a particular adapter instance.
+
+| Query | Result |
+| --- | --- |
+| `pnpm tasks snapshots/session/ptc-turn/session.v4.jsonl --bindings` | Assistant choices, program calls, outcomes and current catalog candidates |
+| `pnpm tasks --binding-gaps --json` | Unresolved tool identities by file, including absent, ambiguous and unconfirmed candidates |
+| `pnpm contributions tool-bash --tasks` | Candidate uses by package, key, public name or definition ID. Add `--session <file>` to restrict the reverse query. |
+
+Combine a single file with task and responsibility filters. JSON includes event positions, enclosing task references, initiated jobs or deliveries, model routes and root declaration evidence. SDK and headless fixtures may use [pinned expected schemas](../../scripts/task-binding-pins.ts). Root declarations describe the model entry surface. Programs can dispatch additional tools. A unique name or configuration alias supplies a candidate only. The query leaves selected definitions and registrations unresolved, including on successful calls. Historical observations never constrain later model choices.
+
+<a id="contributions"></a>
+
+## Contribution definitions and relations
+
+Run `pnpm contributions` for counts, `pnpm contributions office` for matching owners, local keys and exposure names, or `pnpm contributions --json` for the full graph. An exact ID such as `tool-document:tool:document_convert` selects one definition and its incoming and outgoing links. The [identity model](../../scripts/contribution-model.ts) qualifies a local key with its package short name and kind. Package version and source path are separate metadata. Use the owning registry to check live availability and authorization.
+
+The [catalog](../../scripts/contributions.ts) combines service roles, harvested tool schemas, bundled skills, literal projection and command declarations, and selected model uses and compositions. Package nodes own definitions (`owns`), providers implement services (`provides`), and consumers reference services (`uses`, `requires`). Tool requirements retain the package manifest's conditions. An exposure names a tool (`exposes`) and selects a backend (`selects`). Activation (`activates`) can affect later steps. Compositions nest through `contains`. The documentation gate checks references, relation endpoints and containment cycles. MCP discovery tools use the catalog's example namespace. External tools appear through a factory definition.
+
+<a id="contribution-checks"></a>
+
+### Verify contribution architecture
+
+Run `pnpm run verify-contribution-architecture` before changing a protocol entry, model consumer, adapter or composition. The same check runs in `doc-sync` and `ci-static`. The [source checks](../../scripts/contribution-architecture.ts) scan workspace package TypeScript sources. Use protocol entries when all named value imports from a root are protocol helpers. Agent and Session must load independently of the LLM root. Protocol entries may reach local helpers and approved foundational packages. Diagnostics show the dependency path through local imports and re-exports.
+
+Keep the [catalog](../../scripts/contributions.ts) aligned with direct `llm.stream`, `llm.prepareCall` and `llm.registerAdapter` calls. Dispatch coverage is per source file. Aliased receivers and computed calls need separate review. Memory, Office, workspace reading, workflow and delegation share the literal `inject` requirements of their mounting plugins. Put narrower dependencies on their consuming members. [Resolution scenarios](../../scripts/contribution-participation.spec.ts) withdraw one dependency at a time and check both the affected operation and its siblings. Add a scenario when a new operation has independent prerequisites.
+
+<a id="provision-paths"></a>
+
+### Trace contributions
+
+Run `pnpm contributions llm:protocol:message --impact` to find source consumers. [Import analysis](../../scripts/contribution-source.ts) records named imports in workspace package `src` modules (`.ts`, `.tsx`, `.mts`, excluding declarations). The four protocol entries are `llm/message`, `llm/types`, `llm/call-config-equals` and `session/types`. Edges retain the file and original symbol names. Explicit type references (`references`) also cover the LLM and Session roots. Value imports (`imports`) of protocol helpers and descriptive service uses (`uses`) contribute no runtime prerequisites.
+
+Run `pnpm contributions llm:service:llm --impact --json` to inspect service requirements and the branches they affect. Package conditions describe the manifest. The resolver applies phased requirements along the selected path. For example, memory baseline messages use the message protocol, while only `memory.extract` requires inference. Affected paths can include alternatives and gated members. Use `--resolve` to evaluate them.
+
+Combine `--domain`, `--kind`, `--role`, `--flow`, `--scope`, `--phase` and `--resource` with an optional identity. Domains follow workspace groups. [Facets](../../scripts/contribution-facets.ts) describe potential participation. Empty lists indicate missing annotations. Scope and resource tags describe where to check availability and authorization.
+
+| Query | Interpretation |
+| --- | --- |
+| `pnpm contributions --domain document --flow output` | Document tools participating in model output |
+| `pnpm contributions office --operation preview` | Render entry, activation, shared mount requirements and call-time image checks |
+| `pnpm contributions workflow --resolve --operation foreground --prefer background` | Check direct delivery and report job delivery separately |
+| `pnpm contributions jobs --resolve --operation list --prefer output,wait,kill` | Check discovery separately from operations on a particular job |
+| `pnpm contributions goal --resolve --operation inspect --prefer manage,continue` | Check the durable projection, human command and automatic follow-up independently |
+| `pnpm contributions memory --paths` | Nested extraction and direct memory roles with their own conditions |
+| `pnpm contributions inference --paths` | Adapter candidates, including test and experimental providers |
+| `pnpm contributions subagent_fork --paths` | Configured tool exposure and selected backend |
+
+Each path preserves its member roles. Required and optional membership apply within the enclosing composition. Conditional membership carries a human-readable predicate. Alternatives sharing a select role offer the same operation and result. The graph expands containment, exposure and selection, and records provider-to-service paths. Package requirements stay at package level. Conditions, activation and operation checks still need runtime evidence.
+
+`ctx.tools.inspectProvisionPaths(agent, step)` lists direct registrations, included offers and the selected program root. For included offers, the lifetime belongs to the inclusion. Native paths preserve nested positions, which can change after removal. Opaque sources expose their public listing. The root selection owns the lifetime of `run_code`. Dynamic MCP entries identify their factory. Compare the optional catalog ID with the static target. The optional step adds exact object matches against direct declarations and already captured program bindings. A match may survive reinstalling the same object. The resolver rejects direct declarations installed after step capture.
+
+<a id="composition-resolution"></a>
+
+### Resolve a composition
+
+Run `pnpm contributions office --resolve --operation convert --prefer preview` to see which observations the [resolver](../../scripts/contribution-resolver.ts) needs. Add `--facts observations.json` to check a snapshot and `--json` for the decision tree. Use a unique composite key or full ID. Comma-separated operations under `--operation` are mandatory. Omit that flag to check the complete public surface. Preferences require an explicit mandatory operation. Shared mount checks apply to the whole request.
+
+Both [workflow](../../packages/workflow/tool-workflow/README.md) operations use the same definition under its registered name and require `tools:service:tools.callingAgent`. Foreground calls omit `run_in_background`. Background calls set it to `true` and require `workflow.enableRunInBackground`, `jobs:service:jobs` and a controller serving this caller (`jobs:service:jobs.controller`). A `forOperation` requirement applies only to the named branch in resolution and dependency reports.
+
+The snapshot accepts a `facts` object and a `toolPaths` array from `ctx.tools.inspectProvisionPaths(agent, step)` for the same prepared step. Use boolean facts keyed by the IDs, feature names and condition keys printed in the tree. For example, `{"facts":{"office.active":true,"llm:service:llm.imageInput":false}}` rules out preview. A tool ID can have either a boolean availability fact or observed paths. Use all paths from a single inspection. The resolver rejects mixed registries, viewers, steps or batches using registration IDs and `observation`. Legacy rows only support checks on the fields they supply. A visible, active path must match a direct declaration or a captured program binding. Missing paths and pending SDK capture leave availability unknown. Exclusion after capture blocks the path.
+
+The [goal driver](../../packages/goal/goal-round-driver/README.md) provides `continue` for an active, armed goal with rounds left. Supply `goal:service:goals.active`, `.armed` and `.roundAvailable` for one revision. Set `goal.schedulerReady` only when the live Agent is idle, competing input is absent and pending checkpoints and descendant work have settled. The driver rechecks eligibility before admission. Only a recorded numbered goal message spends a round.
+
+The separate model operations `read`, `create` and `update` require `agent:service:agents.currentOpenTurn`. Creation checks `goal.directHuman`. For updates, `goal.updateAuthorized` describes the requested action and revision under the [tool policy](../../packages/goal/tool-goal/src/authority.ts). Observations describe readiness. The tool enforces authority at execution.
+
+For [job controls](../../packages/jobs/tool-jobs/README.md), `list` needs no target. Supply `jobs:service:jobs.targetVisible` for the requested job and caller. Both `output` and `wait` collect through `job_output`, with `wait` set to false and true respectively. A wait can return a running job. The `kill` operation requests cancellation or reports an already finished job. The separate `jobs:service:jobs.controller` check applies when a producer starts background work.
+
+Inference requires the current `llm` service. Delegation requires `tools`, `systemPrompt` and `subagents`. A delegation path must match both the public name and the configured provider. Standalone `extraction.extract` checks candidate generation. The enclosing `memory.extract` also requires automatic extraction, the mounting services and the memory service for admission.
+
+The report uses `ready`, `blocked` and `unknown`. A missing observation stays unknown. A failed mandatory check blocks the group. Any ready candidate satisfies a selection. Optional branches report their own status. A false activation condition stops that branch. The resolver checks declared prerequisites only. Authorization and actual execution remain with the host. The CLI returns the decision in its output and reserves errors for invalid queries, graphs or inputs.
+
+<a id="adapter-bindings"></a>
+
+### Inspect adapter bindings
+
+Use `pnpm contributions tool-memory:model-use:extract --resolve --facts observations.json` to check a model consumer directly. Boolean-only scenarios retain their existing availability checks. For a prospective dispatch include `adapters.observation` from the same inspection batch as the tools and effects and `adapters.entries` from one complete `ctx.llm.inspectRegistrations()` call. Supply a fresh route list after a route change. Adapter observations replace provider availability facts. Keep service, consumer and model suitability facts separate.
+
+Key `adapters.bindings` by model-use ID or `llm:composite:inference`. A value such as `{"registryId":2,"instanceId":3,"route":"local"}` pins one intended installation. Removal, replacement or route withdrawal blocks that binding for new calls. With an adapter snapshot but no pin, an individual model use stays unknown while active routes exist. The inference composition can consider all candidates. A registry snapshot describes availability at inspection time. An already prepared call retains its own binding.
+
+<a id="participation"></a>
+
+### Trace effects across a task
+
+Run `pnpm contributions --event tools/result` or `pnpm contributions --delivery next-step` to find [participating plugins](../../scripts/contribution-participation.ts). The catalog distinguishes context, execution and retention policies, feedback, and task drivers. Each `Participation` records the definition ID, primary event surface and registration lifetime. Resolve an effect directly with `pnpm contributions goal-round --resolve`.
+
+Use `pnpm contributions workspace-reading --resolve --operation read --prefer image,metadata,instructions,refresh` to require text and inspect the other branches. Image reading requires attachments and a model with image input. Metadata lookup uses `file_metadata` with `action=read` and requires companion metadata support. The argument description guides composition. The tool still validates each call.
+
+`observes` identifies successful read, write and edit results. After parent settlement and any open step, `feeds` connects file touches to workspace context in the same plugin installation. The next entering step waits for pending refreshes. A ready path means the listeners are available. Whether instructions changed depends on the files touched.
+
+Capture `ctx.tools.inspectContributions(agent, step)` once and add the service and feature `facts` for that observation. Pass the JSON to `--facts`. An omitted participation snapshot leaves effects unknown unless supplied as facts. A complete snapshot with no active matching entry rules out that effect. Mixing batches or supplying both participation rows and effect facts is an error. Tool paths and effects follow their respective event filters and disposal rules.
+
+<a id="registrations"></a>
+
+### Inspect live contributions
+
+Call `inspectRegistrations()` on the relevant host service. Every row has a [registration](../../packages/core/scope/src/registration.ts) with a host-local `instanceId`, owning `fiberId`, `registryId` and originating `scopeId` (null for unscoped contexts). Retain the registration to observe its state change from `active` to `disposed`. A new query omits released instances. Registering the same object again gives it a new ID. Where supplied, `definitionId` links to the catalog independently of the instance.
+
+| Host query | Result | What the snapshot covers |
+| --- | --- | --- |
+| `ctx.tools.inspectRegistrations(agent)` | `ToolRegistrationView` | Direct entries, including shadowed, restricted and conflicting names, before root selection and execution checks |
+| `ctx.skills.inspectRegistrations(agent)` | `SkillRegistrationView` | Runtime skills, providers and policies before catalog lookup |
+| `ctx.systemPrompt.inspectRegistrations(agent)` | `PromptRegistrationView` | Sections, contexts, suppressors, variables and tool providers before rendering |
+| `ctx.llm.inspectRegistrations()` | `AdapterRegistrationView` | Adapters in this service instance, including empty route sets |
+
+The first three queries default to the calling context's scope. They walk global, ancestor and local layers in order. Repeat the query after reparenting, changing a restriction or replacing routes. These changes can alter the view while the same installation stays active.
+
 ## Creation and ownership
 
 Consumers create agents through `ctx.agents` — `create()` builds a fresh session and agent under one caller-supplied `SessionId`, `resume()` loads a persisted session first — or declaratively through the loop's config entries. Programmatic creation returns the owner's handle:
@@ -598,7 +739,7 @@ async register(definition: PresetDefinition): Promise<() => Promise<void>>
  */
 inspectCompositions(ctx?: Context): AgentPresetInspection[]
 
-/** Read every declared preset, including activation failures.
+/** Read the presets offered for new sessions, including activation failures.
  * @returns Display metadata and loading diagnostics.
  */
 async list(): Promise<AgentPreset[]>
@@ -1187,4 +1328,28 @@ One session committed a different agent preset to its durable log. Consumers inv
 ```
 
 Source: [`packages/preset/agent-preset-registry/src/types.ts`](../../packages/preset/agent-preset-registry/src/types.ts)
+
+<a id="contribution-events"></a>
+
+### `contribution/*` events
+
+<a id="contributioninspect--emit"></a>
+
+#### `contribution/inspect` — emit
+
+Enumerate installed effects visible to the same subject as their primary listener.
+
+```ts cordis-catalog
+/**
+ * Enumerate installed effects visible to the same subject as their primary listener.
+ * @param surface - event family being observed.
+ * @param collect - synchronous receiver for one visible installation.
+ * @mode emit
+ */
+'contribution/inspect'(this: Scoped<object>, surface: Participation['surface'], collect: (row: Participation) => void): void
+```
+
+Types: [Scoped](scope.md)
+
+Source: [`packages/core/scope/src/participation.ts`](../../packages/core/scope/src/participation.ts)
 <!-- END GENERATED cordis-surface -->

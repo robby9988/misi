@@ -116,5 +116,5 @@ export function apply(ctx: Context, config: Config = {}): void {
         })),
       }
     },
-  }))
+  }), 'tool-ask-user:tool:ask_user_question')
 }

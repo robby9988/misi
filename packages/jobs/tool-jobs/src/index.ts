@@ -12,24 +12,24 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { boundContextSummary, createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { ContextFormed, MessageId } from '@deepseek-ai/dsh-llm'
+import type { ContextFormed, ContentBlock } from '@deepseek-ai/dsh-llm'
 import { TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { JobId } from '@deepseek-ai/dsh-jobs'
-import type { JobEvent, JobView, JobRead } from '@deepseek-ai/dsh-jobs'
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-agent'
-import { publicJob, renderModelDelta, statusLine } from './render.ts'
+import { createJobDelivery } from './delivery.ts'
+import { publicJob, statusLine } from './render.ts'
 import type { PublicJobSnapshot } from './render.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
+
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'tool-jobs': { kind: 'tool-jobs' } & ContextFormed
   }
 }
 
+/** Model-facing controller for the visible job registry. */
 export const name = 'tool-jobs'
 export const inject = ['tools', 'jobs', 'systemPrompt']
 
@@ -101,12 +101,6 @@ function retainTail(text: string, maxBytes: number): string {
   return retainer.finish().text
 }
 
-function retainHead(text: string, maxBytes: number): string {
-  const retainer = new TextRetainer({ kind: 'head', maxBytes })
-  retainer.push(text)
-  return retainer.finish().text
-}
-
 function fitWithSuffix(
   content: string,
   suffix: string,
@@ -119,67 +113,6 @@ function fitWithSuffix(
   const fixedBytes = encoder.encode(fixed).byteLength
   if (fixedBytes >= maxBytes) return retainTail(fixed, maxBytes)
   return `${retainTail(content, maxBytes - fixedBytes)}${fixed}`
-}
-
-/**
- * One-line account of a settled job for the `notice` form's collapsed row.
- * @param job - the settled job.
- * @returns its kind, label, and status, bounded like every notice summary.
- */
-function completionSummary(job: JobView): string {
-  return boundContextSummary(`${job.kind} ${job.label} ${statusLine(publicJob(job))}`)
-}
-
-/**
- * The job's label as a notice names it: the first non-empty line, bounded
- * like a notice summary. The model wrote the full command and holds the job id.
- * @param job - the settled job.
- * @returns ` (kind: label) finished [status: …]`.
- */
-function noticeDetail(job: JobView): string {
-  const text = job.label.trimStart()
-  const newline = text.indexOf('\n')
-  const label = boundContextSummary(newline === -1 ? text : `${text.slice(0, newline)}…`)
-  return ` (${job.kind}: ${label}) finished ${statusLine(publicJob(job))}`
-}
-
-/**
- * The notice that carries the job's output and final result, when the
- * complete text fits both `maxBytes` and the producer's cap.
- * @param job - the settled job.
- * @param output - the consuming read taken at settlement.
- * @param maxBytes - the configured inline bound.
- * @returns the notice text, or undefined when it does not fit.
- */
-function inlineCompletionNotice(job: JobView, output: string, maxBytes: number): string | undefined {
-  const head = `background job ${job.id}${noticeDetail(job)}`
-  const text = output.length === 0 ? `${head}. No new output.` : `${head}. Output:\n${output.replace(/\n$/, '')}`
-  const bytes = encoder.encode(text).byteLength
-  return bytes <= maxBytes && bytes <= (job.outputLimitBytes ?? Infinity) ? text : undefined
-}
-
-function fitCompletionNotice(job: JobView): string {
-  const prefix = `background job ${job.id}`
-  const detail = noticeDetail(job)
-  const action = '\nDone; job_output.'
-  const complete = `${prefix}${detail}. Read its output with job_output.`
-  const maxBytes = job.outputLimitBytes
-  if (maxBytes === undefined || encoder.encode(complete).byteLength <= maxBytes) return complete
-  const omitted = '\n[notice truncated]'
-  const fixed = `${prefix}${omitted}${action}`
-  const fixedBytes = encoder.encode(fixed).byteLength
-  if (fixedBytes <= maxBytes) {
-    return fixedBytes === maxBytes
-      ? fixed
-      : `${prefix}${retainHead(detail, maxBytes - fixedBytes)}${omitted}${action}`
-  }
-  const compact = `${prefix}${action}`
-  const compactBytes = encoder.encode(compact).byteLength
-  if (compactBytes <= maxBytes) return compact
-  // A partial UUID cannot identify the job. Point the model at the listing instead.
-  const recovery = 'background job ended; use job_list for id.'
-  if (encoder.encode(recovery).byteLength <= maxBytes) return recovery
-  return retainHead('job_list', maxBytes)
 }
 
 function rawSingleText(content: readonly ContentBlock[]): string | undefined {
@@ -219,25 +152,11 @@ function presentJobCall(title: string, kind: 'read' | 'execute', rawInput?: stri
   return { card: 'generic', title, kind, ...rawInput !== undefined ? { rawInput } : {} }
 }
 
-/** A completion notice not yet logged; see the `pending` map in {@link apply}. */
-interface PendingNotice {
-  readonly owner: NonNullable<JobView['owner']>
-  readonly messageId: MessageId
-  /** Whether the notice carries `held`; otherwise `job_output` returns it. */
-  readonly inline: boolean
-  /** The consuming read taken at settlement, absent when the read stayed in the registry. */
-  readonly held?: string
-}
-
-/** The consuming read as the model sees it: the delta, then the result once, then the status line. */
-function readBody(read: JobRead): { text: string; job: PublicJobSnapshot } {
-  const delta = renderModelDelta(read.chunks, read.lossy, read.job.output.spillPaths ?? [])
-  const text = read.result === undefined
-    ? delta
-    : `${delta}${delta.length > 0 && !delta.endsWith('\n') ? '\n' : ''}${read.result}`
-  return { text, job: publicJob(read.job) }
-}
-
+/**
+ * Register job controls and deliver uncollected completions to the owner.
+ * @param ctx - Controller installation context.
+ * @param config - Wait limits and notification settings.
+ */
 export function apply(ctx: Context, config: Config): void {
   const waitDefault = config.waitTimeoutMs ?? 30_000
   const waitCap = config.maxWaitTimeoutMs ?? 600_000
@@ -245,10 +164,6 @@ export function apply(ctx: Context, config: Config): void {
   const wakeBudget = config.maxConsecutiveWakes
   const inlineBytes = config.inlineOutputBytes ?? 2048
 
-  // Turns this plugin opened on each owner since that owner last consumed
-  // human input. Keyed by the exact Agent, so a same-session replacement
-  // starts with a full budget.
-  const spentWakes = new WeakMap<Agent, number>()
   if (waitDefault > waitCap) {
     throw new Error(`tool-jobs: waitTimeoutMs (${waitDefault}) exceeds maxWaitTimeoutMs (${waitCap})`)
   }
@@ -258,30 +173,7 @@ export function apply(ctx: Context, config: Config): void {
     throw new Error(`tool-jobs: maxConsecutiveWakes (${wakeBudget}) must be a whole number of turns`)
   }
 
-  // Each completion notice until the model receives its output. A notice
-  // whose job wrote at most `inlineOutputBytes` took the consuming read at
-  // settlement. When the complete notice fits, it carries that read until it
-  // is logged as a `user/message`; a notice claimed by a step that is then
-  // rejected or cancelled leaves the read for `job_output`. Otherwise
-  // `job_output` returns the held read. `job_output` also withdraws a notice
-  // still pending, which would only repeat its result.
-  const pending = new Map<JobId, PendingNotice>()
-
-  if (delivery === 'wakeup' && wakeBudget !== undefined) {
-    ctx.on('agent/inbox/claimed', ({ agent, message }) => {
-      // Claiming is the point the human's input actually enters a step; a notice
-      // this plugin itself queued must not refill the budget it just spent.
-      if (message.source.kind === 'user') spentWakes.delete(agent)
-    })
-  }
-  ctx.on('session/event', (session, event) => {
-    if (event.type !== 'user/message' || event.data.source.kind !== 'tool-jobs') return
-    for (const [id, notice] of pending) {
-      if (notice.messageId !== event.data.id || notice.owner !== session.id) continue
-      // A logged notice keeps only a read it did not carry, for `job_output`.
-      if (notice.inline || notice.held === undefined) pending.delete(id)
-    }
-  })
+  const notices = createJobDelivery(ctx, delivery, wakeBudget, inlineBytes)
 
   const outputLimits = new WeakMap<ToolExecution, number>()
   ctx.on('tools/pre-execute', (exec, next) => {
@@ -321,115 +213,7 @@ export function apply(ctx: Context, config: Config): void {
     retirement: 'The background-job tools are no longer available. Their guidance no longer applies.',
   })
 
-  // Live jobs whose kill the model itself requested through `job_kill`: that
-  // tool result is the model's delivery, so the settlement notice would only
-  // repeat it. A wait needs no entry here — the registry reports a settlement
-  // that released a live wait as `awaited`, whichever plugin was waiting.
-  const killedByModel = new Set<JobId>()
-
-  // Waits this plugin ended on next-step input whose consuming read has not
-  // committed yet. A settlement inside that window is carried by that read's
-  // terminal state and result, so its notice would repeat them; the registry
-  // cannot report it `awaited`, because releasing the wait already left the
-  // waiter set. One pending claim per released read keeps parallel waits on the
-  // same job covered until the last of their reads commits.
-  const releasedReads = new Map<JobId, { pending: number }>()
-  /** A settlement a released read is expected to carry; delivered at once if that read never commits. */
-  const suppressedSettlements = new Map<JobId, SettledEvent>()
-  /** A settlement event, the one kind this plugin delivers. */
-  type SettledEvent = Extract<JobEvent, { type: 'settled' }>
-  const beginReleasedRead = (id: JobId): (() => void) => {
-    const claim = releasedReads.get(id) ?? { pending: 0 }
-    releasedReads.set(id, claim)
-    claim.pending += 1
-    return () => {
-      claim.pending -= 1
-      if (claim.pending !== 0) return
-      releasedReads.delete(id)
-      // Every released read committed: the result carried the settlement.
-      const pending = suppressedSettlements.get(id)
-      if (pending === undefined) return
-      suppressedSettlements.delete(id)
-      deliverSettlement(pending)
-    }
-  }
-
-  // A busy owner is injected: the notice waits in its next-step inbox, which
-  // the turn cannot close over, so jobs settling together cost one step. An
-  // idle owner is woken instead, because an undelivered notice is a completion
-  // the model never learns about. Either way, disposal before delivery
-  // discards it with the owner, and a teardown settlement has no reader left.
-  // A settlement this plugin's own released wait is about to collect is
-  // skipped too, so the model receives it once, in that tool result.
-  //
-  // The registry routes each settlement to the scope this plugin was mounted
-  // under, so a mount under one preset never sees another preset's agents;
-  // this listener owns delivery, not the choice of whom to deliver to.
-  /**
-   * Deliver one settlement that no caller already collected.
-   * @param event - the settlement to announce.
-   */
-  const deliverSettlement = (event: SettledEvent): void => {
-    if (event.cause === 'teardown' || event.job.owner === undefined) return
-    // The destination is the agent registered for the owner session now. An
-    // owned job needed the agent registry to start, so the registry is only
-    // absent here when it left before settlement — and then no inbox is left.
-    const owner = ctx.get('agents')?.get(event.job.owner)
-    if (owner === undefined) return
-    // A stream longer than the bound cannot fit, so the read stays in the
-    // registry. A read whose result makes the notice too long is held for
-    // `job_output`, whose result the tool pipeline bounds and spills.
-    const held = inlineBytes > 0 && event.job.output.total <= inlineBytes
-      ? readBody(ctx.jobs.read(event.job.id, event.job.owner)).text
-      : undefined
-    const inline = held === undefined ? undefined : inlineCompletionNotice(event.job, held, inlineBytes)
-    const message = createUserMessage({
-      content: [{
-        type: 'text',
-        text: inline ?? fitCompletionNotice(event.job),
-      }],
-      source: {
-        kind: 'tool-jobs',
-        form: 'notice',
-        summary: completionSummary(event.job),
-      },
-    })
-    pending.set(event.job.id, {
-      owner: event.job.owner, messageId: message.id, inline: inline !== undefined, ...held === undefined ? {} : { held },
-    })
-    if (delivery === 'wakeup' && owner.status === 'idle') {
-      if (wakeBudget === undefined) {
-        owner.followup(message)
-        return
-      }
-      const spent = spentWakes.get(owner) ?? 0
-      if (spent < wakeBudget) {
-        spentWakes.set(owner, spent + 1)
-        owner.followup(message)
-        return
-      }
-    }
-    owner.inject(message)
-  }
-
-  ctx.jobs.events.subscribe({ owners: 'scope' }, (event) => {
-    if (event.type === 'removed') {
-      killedByModel.delete(event.job.id)
-      pending.delete(event.job.id)
-      return
-    }
-    if (event.type !== 'settled') return
-    // The model's own kill result and a live waiter's collection both deliver
-    // this settlement; only a settlement no caller collected is held for a
-    // released read that has not committed yet. Holding an already-delivered
-    // settlement would repeat it when that read never commits.
-    if (killedByModel.delete(event.job.id) || event.awaited) return
-    if (releasedReads.has(event.job.id)) {
-      suppressedSettlements.set(event.job.id, event)
-      return
-    }
-    deliverSettlement(event)
-  })
+  ctx.jobs.events.subscribe({ owners: 'scope' }, notices.onEvent)
 
   ctx.tools.register(defineTool({
     name: 'job_output',
@@ -489,7 +273,7 @@ export function apply(ctx: Context, config: Config): void {
             // the next step instead of interrupting a wait the user did not.
             if (agent === undefined || !agent.inbox.nextStep.some(message => message.source.kind === 'user')) return
             if (endReleasedRead === undefined) {
-              endReleasedRead = beginReleasedRead(id)
+              endReleasedRead = notices.beginReleasedRead(id)
               releasedBy = 'user steered'
             }
             input.abort()
@@ -523,16 +307,7 @@ export function apply(ctx: Context, config: Config): void {
             unsubscribe()
           }
         }
-        const body = readBody(jobs.read(id, exec.agent?.id))
-        // This result carries any settlement the released wait suppressed.
-        if (releasedBy !== undefined) suppressedSettlements.delete(id)
-        const notice = pending.get(id)
-        if (notice !== undefined) {
-          pending.delete(id)
-          // This result covers everything the pending notice reports.
-          ctx.get('agents')?.get(notice.owner)?.inbox.remove(notice.messageId)
-          body.text = `${notice.held ?? ''}${body.text}`
-        }
+        const body = notices.collect(jobs.read(id, exec.agent?.id))
         // The result, not the schema, explains an interruption: the model sees
         // why a running job came back early beside its unchanged progress line.
         if (releasedBy !== undefined && (body.job.status === 'running' || body.job.status === 'stopping')) {
@@ -544,7 +319,7 @@ export function apply(ctx: Context, config: Config): void {
       }
     },
     presentCall: args => presentJobCall(`Read output from background job ${args.job_id}`, 'read', args.job_id),
-  }))
+  }), 'tool-jobs:tool:job_output')
 
   ctx.tools.register(defineTool({
     name: 'job_list',
@@ -566,7 +341,7 @@ export function apply(ctx: Context, config: Config): void {
       return Promise.resolve(jobs.map(publicJob))
     },
     presentCall: () => presentJobCall('List background jobs', 'read'),
-  }))
+  }), 'tool-jobs:tool:job_list')
 
   ctx.tools.register(defineTool({
     name: 'job_kill',
@@ -602,7 +377,7 @@ export function apply(ctx: Context, config: Config): void {
       const result = jobs.kill(id, exec.agent?.id, args.reason)
       // The model's own kill is its delivery: the settlement notice would only
       // repeat what this tool result already said.
-      if (result === 'requested') killedByModel.add(id)
+      if (result === 'requested') notices.acknowledgeKill(id)
       // A projection describes current state without consuming pending output.
       const job = publicJob(jobs.get(id, exec.agent?.id))
       return Promise.resolve({
@@ -611,5 +386,5 @@ export function apply(ctx: Context, config: Config): void {
       })
     },
     presentCall: args => presentJobCall(`Kill background job ${args.job_id}`, 'execute', args.job_id),
-  }))
+  }), 'tool-jobs:tool:job_kill')
 }

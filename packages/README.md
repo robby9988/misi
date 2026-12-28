@@ -25,6 +25,8 @@ The [agent loop](core/agent-loop/README.md#model-io) coordinates model requests 
 <a id="model-io"></a>
 ## Model input and output
 
+[Plugin scope and lifetime](../docs/agent-lifecycle.md#composition) · [Contribution graph](../docs/subsystems/core.md#contributions) · [Architecture checks](../docs/subsystems/core.md#contribution-checks)
+
 For plugins handling both directions, start at `index.ts` for wiring. Plugin instances or sessions own shared state.
 
 | Responsibility | Input | Output and feedback |

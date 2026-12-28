@@ -79,6 +79,9 @@ function createProductApi(): DshDesktopProductApi {
       getStatus: () => ipcRenderer.invoke(DESKTOP_IPC.multimodalGetStatus) as Promise<DesktopMultimodalStatus>,
       updatePreferences: (patch: Partial<DesktopMultimodalPreferences>) =>
         ipcRenderer.invoke(DESKTOP_IPC.multimodalUpdatePreferences, patch) as Promise<DesktopMultimodalStatus>,
+      setVoiceConsumerActive: (active: boolean) => {
+        ipcRenderer.send(DESKTOP_IPC.multimodalSetVoiceConsumer, active)
+      },
       startSnap: () => ipcRenderer.invoke(DESKTOP_IPC.multimodalStartSnap) as Promise<boolean>,
       updateVoiceCapsule: (state: DesktopVoiceCapsuleState) => {
         ipcRenderer.send(DESKTOP_IPC.multimodalUpdateVoiceCapsule, state)

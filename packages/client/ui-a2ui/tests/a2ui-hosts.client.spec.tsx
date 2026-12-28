@@ -3,6 +3,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { PartialArguments } from '@deepseek-ai/dsh-util-values'
+import { A2UIStreamPreview } from '../src/client/A2UIStreamPreview.tsx'
 import {
   compileA2UISurface, type A2UISurfaceCompileInput, type A2UISurfaceId, type A2UITreeComponentInput,
 } from '@deepseek-ai/dsh-util-a2ui-protocol'
@@ -46,6 +48,50 @@ const t = ((key: string, params?: Record<string, string | number>) =>
   )) as A2UITranslate
 
 type SurfaceInstance = ReturnType<A2UISurfaceStore['create']>
+
+describe('streaming tool preview', () => {
+  function preview(args: PartialArguments) {
+    const block = { phase: 'preparing' as const, name: 'render_ui', args, callId: 'render', turn: 1, step: 1, time: 1, subCalls: [] }
+    const props = { block, t } as Parameters<typeof A2UIStreamPreview>[0]
+    return <A2UIStreamPreview {...props} />
+  }
+
+  it('shows completed children before the root closes and keeps actions inert', () => {
+    const args = new PartialArguments()
+    const view = render(preview(args))
+    expect(view.container.textContent).toBe('')
+    args.append('{"tree":{"type":"Column","children":[{"type":"Text","props":{"text":"Ready"}},')
+    expect(args.refresh()).toBe(true)
+    view.rerender(preview(args))
+    expect(screen.getByText('Ready')).toBeTruthy()
+    args.append('{"type":"Button","props":{"label":"Submit"},"action":{"kind":"event","name":"submit"}}')
+    expect(args.refresh()).toBe(true)
+    view.rerender(preview(args))
+    expect(view.container.querySelector('[data-a2ui-preview][inert] button:disabled')).not.toBeNull()
+    args.append(']}}')
+    view.rerender(preview(args))
+    expect(screen.getByText('Ready')).toBeTruthy()
+    view.rerender(preview(PartialArguments.fromText('{}')))
+    expect(view.container.textContent).toBe('')
+  })
+
+  it('renders flat references with their data model and clears an invalid branch', () => {
+    const args = new PartialArguments()
+    args.append('{"root":"a","dataModel":{"msg":"Hello"},"components":[{"id":"a","type":"Text","props":{"text":{"path":"/msg"}}}')
+    const view = render(preview(args))
+    expect(screen.getByText('Hello')).toBeTruthy()
+    args.append(',{"id":"a","type":"Text"}]}')
+    view.rerender(preview(args))
+    expect(view.container.textContent).toBe('')
+  })
+
+  it.each(['{"tree":{"type":"Modal","props":{"open":true}}}', '{"tree":{"type":"Table","props":{"headers":[]}}}',
+    '{"tree":{"type":"Text"},"catalogId":"incomplete', '{"tree":{"type":"Text"}}!'])('suppresses unsafe or incomplete previews %s', (source) => {
+    const args = new PartialArguments()
+    args.append(source)
+    expect(render(preview(args)).container.firstChild).toBeNull()
+  })
+})
 
 function surfaceData(
   tree: A2UITreeComponentInput,

@@ -24,7 +24,7 @@ export type A2UIFenceLayerProps =
   & InjectFace<A2UIFenceInjected>
 
 /** Keep a runtime render fault inside one fence preview from taking down the surrounding Chat transcript. */
-class FenceErrorBoundary extends Component<
+export class PreviewErrorBoundary extends Component<
   { readonly fallback: ReactNode; readonly children: ReactNode },
   { readonly failed: boolean }
 > {
@@ -66,7 +66,7 @@ export function A2UIFenceLayer({
   const presentationMode = usePresentationMode(value => value)
   if (surface === null) return children
   return (
-    <FenceErrorBoundary fallback={children}>
+    <PreviewErrorBoundary fallback={children}>
       <A2UISurfaceView
         data={surface}
         local={local}
@@ -84,6 +84,6 @@ export function A2UIFenceLayer({
         onActiveTab={(componentId, tabKey) => { actions.setActiveTab(key, componentId, tabKey) }}
         onTableView={(componentId, view) => { actions.setTableView(key, componentId, view) }}
       />
-    </FenceErrorBoundary>
+    </PreviewErrorBoundary>
   )
 }

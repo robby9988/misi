@@ -8,7 +8,6 @@ import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { inject, mountConnectors } from '../src/client/mount.ts'
 import { AddServerAction } from '../src/client/AddServerAction.tsx'
-import type { ConnectorsFace } from '../src/client/connectors-store.ts'
 import type { CustomServersFace } from '../src/client/custom-servers-store.ts'
 import { CustomServersSection } from '../src/client/CustomServersSection.tsx'
 import type { CustomServersList } from '../src/types.ts'
@@ -26,7 +25,7 @@ class MountingRemote extends TestRemote {
   }
 }
 
-async function bench(namespaces: Readonly<Record<string, object>> = { pluginManager: { listBundles: vi.fn() } }) {
+async function bench(namespaces: Readonly<Record<string, object>> = {}) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await ctx.plugin(SlotRegistry).await()
@@ -40,23 +39,11 @@ async function bench(namespaces: Readonly<Record<string, object>> = { pluginMana
   return { ctx, locale, remote, slots, fiber }
 }
 
-it('contributes the Connectors tab, follows Host changes, and withdraws the tab with its fiber', async () => {
-  const listBundles = vi.fn(() => Promise.resolve({ ok: true as const, value: [] }))
-  const { ctx, locale, remote, slots, fiber } = await bench({ pluginManager: { listBundles } })
+it('contributes the Connectors tab and withdraws it with its fiber', async () => {
+  const { locale, remote, slots, fiber } = await bench()
   const [entry] = slots.entries('plugins.tab')
   expect(entry?.options.id).toBe('connectors')
   expect(resolveSlotLabel(entry?.options.label)).toBe('Connectors')
-  remote.emit('plugin-manager/changed', [{ reason: 'install' }])
-  ctx.emit('connection/reset')
-  expect(listBundles).not.toHaveBeenCalled()
-  const injected: object = entry!.inject!()
-  const face = injected as ConnectorsFace
-  expect(face.version).toBe(process.env.DSH_CLIENT_VERSION)
-  face.ensure()
-  await vi.waitFor(() => { expect(face.hooks.connectors.getSnapshot().status).toBe('ready') })
-  remote.emit('plugin-manager/changed', [{ reason: 'install' }])
-  ctx.emit('connection/reset')
-  await vi.waitFor(() => { expect(listBundles).toHaveBeenCalledTimes(3) })
   expect(remote.mounted).toHaveBeenCalledWith(contribution)
   await fiber.dispose()
   expect(slots.entries('plugins.tab')).toEqual([])
@@ -116,7 +103,7 @@ it('loads the browser entry through its generated Remote contribution', async ()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await ctx.plugin(SlotRegistry).await()
   ctx.provide('locale', new LocaleRuntime(ctx))
-  const remote = new MountingRemote(ctx, { pluginManager: { listBundles: vi.fn() } })
+  const remote = new MountingRemote(ctx, {})
   const fiber = ctx.plugin({ inject: [...browser.inject], apply: browser.apply })
   await fiber.await()
   expect(remote.mounted).toHaveBeenCalledWith(contribution)

@@ -146,5 +146,5 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController, withE
         ?? [{ path: pathFromMeta(result.meta) ?? args.file_path, oldText: null, newText: args.content }]
       return { card: 'diff', title: `Write ${args.file_path}`, diffs }
     },
-  }))
+  }), 'tool-fs:tool:write')
 }

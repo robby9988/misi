@@ -25,6 +25,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { Volatile, VolatileSnapshot } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { parseCredentialKey } from '@deepseek-ai/dsh-credentials'
 import { McpClientHost } from '@deepseek-ai/dsh-mcp-client'
 import type { McpCloseResult, McpOAuthAuthorization, McpProbeOptions, McpProbeResult, McpServerInstance } from '@deepseek-ai/dsh-mcp-client'
@@ -40,14 +41,23 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 export type { McpManagedServerEntry, McpServerRegistration } from './entry.ts'
 export type { McpManagedServerStatus, McpManagedServerView } from './types.ts'
 
-/** Manager configuration with live server entries. */
+/** Manager configuration with live server entries and fleet-wide entry defaults. */
 export interface Config {
   /** Managed servers keyed by `serverName`. */
   servers: Volatile<Record<string, McpManagedServerEntry>>
+  /** Default connection mode when an entry omits `connectionMode`. */
+  defaultConnectionMode: 'eager' | 'on-demand'
+  /** Default tool-loading mode when an entry omits `toolLoading`. */
+  defaultToolLoading: 'eager' | 'on-demand' | 'search'
+  /** Default reconnect metadata cache TTL in milliseconds when an entry omits `toolMetadataCacheTtlMs`. */
+  defaultToolMetadataCacheTtlMs?: number
 }
 
 interface ConfigInput {
   servers?: Record<string, McpServerRegistration & Partial<Pick<McpManagedServerEntry, 'enabled'>>>
+  defaultConnectionMode?: 'eager' | 'on-demand'
+  defaultToolLoading?: 'eager' | 'on-demand' | 'search'
+  defaultToolMetadataCacheTtlMs?: number
 }
 
 type ResolvedEntry = VolatileSnapshot<McpManagedServerEntry>
@@ -85,6 +95,9 @@ export default class McpServerManager extends TypertRemoteService {
   /** Schema for {@link Config}; Settings exposes its volatile fields. */
   static Config = z.object({
     servers: z.dict(ServerEntrySchema).default({}).volatile(),
+    defaultConnectionMode: z.union(['eager', 'on-demand']).default('eager'),
+    defaultToolLoading: z.union(['eager', 'on-demand', 'search']).default('eager'),
+    defaultToolMetadataCacheTtlMs: z.natural().max(MAX_TIMER_DELAY_MS),
   }) as z<ConfigInput, Config>
 
   static inject = ['tools']
@@ -631,6 +644,9 @@ export default class McpServerManager extends TypertRemoteService {
    * connection failures through status; the manager schema supplies its startup budget.
    */
   private clientConfig(name: string, entry: ResolvedEntry): McpClientConfig {
+    const connectionMode = entry.connectionMode ?? this.config.defaultConnectionMode
+    const toolLoading = entry.toolLoading ?? this.config.defaultToolLoading
+    const toolMetadataCacheTtlMs = entry.toolMetadataCacheTtlMs ?? this.config.defaultToolMetadataCacheTtlMs
     const shared = {
       serverName: name,
       failOnStartupError: false as const,
@@ -639,11 +655,11 @@ export default class McpServerManager extends TypertRemoteService {
       ...entry.toolCallTimeoutMs === undefined ? {} : { toolCallTimeoutMs: entry.toolCallTimeoutMs },
       startupTimeoutMs: entry.startupTimeoutMs,
       ...entry.reconnect === undefined ? {} : { reconnect: entry.reconnect },
-      connectionMode: entry.connectionMode,
-      toolLoading: entry.toolLoading,
+      connectionMode,
+      toolLoading,
       ...entry.toolSearchPageSize === undefined ? {} : { toolSearchPageSize: entry.toolSearchPageSize },
       ...entry.toolSearchMaxBytes === undefined ? {} : { toolSearchMaxBytes: entry.toolSearchMaxBytes },
-      ...entry.toolMetadataCacheTtlMs === undefined ? {} : { toolMetadataCacheTtlMs: entry.toolMetadataCacheTtlMs },
+      ...toolMetadataCacheTtlMs === undefined ? {} : { toolMetadataCacheTtlMs },
       ...entry.toolMetadataCacheMaxBytes === undefined ? {} : { toolMetadataCacheMaxBytes: entry.toolMetadataCacheMaxBytes },
     }
     const path = ['servers', name]

@@ -28,7 +28,8 @@ Use the core packages to build or extend an agent that records durable session h
 | [`session/`](session/README.md) | The append-only session event log every agent's history derives from | `ctx.sessions` |
 | [`system-prompt/`](system-prompt/README.md) | System-prompt assembly from ordered sections, tool schemas, and variables | `ctx.systemPrompt` |
 | [`tools/`](tools/README.md) | The tool registry and guarded execution pipeline the loop dispatches through | `ctx.tools` |
-| [`agent-tool-presentation/`](agent-tool-presentation/README.md) | Per-agent tool-presentation selector for presets | no ctx key |
+| [`tool-registry-native/`](tool-registry-native/README.md) | Native tool-call root: offers scoped tools as directly callable entries with parallel-safe batching and exclusive barriers | injects `ctx.tools` |
+| [`tool-registry-ptc/`](tool-registry-ptc/README.md) | PTC tool-call root: exposes tools through `run_code` programs with generated SDK prompts and nested-call limits | injects `ctx.tools`, `ctx.ptcRuntime`, `ctx.systemPrompt` |
 | [`agent/`](agent/README.md) | The `Agent` handle plugins program against, plus its live registry and events | `ctx.agents` |
 | [`agent-default-model/`](agent-default-model/README.md) | The deployment default model selection entry points apply to fresh agents | `ctx.agentDefaultModel` |
 | [`agent-loop/`](agent-loop/README.md) | The default agent driver: creates agents and runs the turn and step lifecycle | `ctx.agentLoop` |

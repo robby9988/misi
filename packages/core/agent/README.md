@@ -117,7 +117,7 @@ The package is built on one separation: the public `Agent` surface and registry 
 | [`src/runtime-types.ts`](src/runtime-types.ts) | `Agent`, structural `Inbox`, `AgentStatus`, and the `agent/*` event declarations |
 | [`src/types.ts`](src/types.ts) | `AgentOptions`, cancellation causes, and inbox projection vocabulary |
 | [`src/dispatch.ts`](src/dispatch.ts) | `agentEvents` fused dispatcher and `assembleContextFor(agent)` |
-| [`src/model-selection.ts`](src/model-selection.ts) | `AgentModel`, its durable projection, and `installModelSelection` switch notices |
+| [`src/model-selection.ts`](src/model-selection.ts) | `AgentModel`, its durable projection, and `installModelSelection` switch notices built with `@deepseek-ai/dsh-llm/message` |
 | [`src/consumed-work.ts`](src/consumed-work.ts) | `foldConsumedWork(events)` reports the outcome of consumed work. Its incremental form `foldConsumedWorkForEvent(state, event)` retains turn numbers only until those turns close |
 | [`src/archive-admission.ts`](src/archive-admission.ts) | The `turn` family of the Workspace registry's archive admission: a running turn and its user-cause cancel |
 

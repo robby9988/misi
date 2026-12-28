@@ -388,7 +388,7 @@ export function apply(ctx: Context, config: Config): void {
         registeredFacts = facts
         return
       }
-      registration = ctx.llm.registerAdapter(routes, adapter)
+      registration = ctx.llm.registerAdapter(routes, adapter, 'llm-pi-ai:provider:llm')
     } else {
       registration.replace(routes)
     }

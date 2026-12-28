@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/mcp-pwsh.md
 /discover-mcp-tools-in-windows-powershell:
-  en: b9747272b05b19c5
-  zh: 0c9613ac25262428
-/discover-mcp-tools-in-windows-powershell/enable-the-adapter:
-  en: 4b040d89fa98ced8
-  zh: 776f0709e79e3382
+  en: 3d9f472772e77af3
+  zh: 1d93dc866dcad1da
+/discover-mcp-tools-in-windows-powershell/add-persistent-powershell-optional-overlay:
+  en: 2d3e350ba4a1e506
+  zh: 4c320157bbc25e24
 /discover-mcp-tools-in-windows-powershell/discover-a-tool:
   en: 778c3895fdade61a
   zh: 5acacfda0a8bd206

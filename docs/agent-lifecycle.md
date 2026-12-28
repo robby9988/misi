@@ -5,6 +5,42 @@
 
 This sequence is the visual companion to [architecture.md](architecture.md#turn-flow). It keeps durable replay facts on `session/event` and live control/status on `agent/*`.
 
+<a id="composition"></a>
+
+## Plugin scope and lifetime
+
+Follow a contribution from its owner to the step that consumes it. The [package map](../packages/README.md#model-io) locates implementations. The [listener index](event-producer-consumer.md#model-listeners) groups Host subscriptions by package.
+
+### Who shares the plugin?
+
+| Owner | What it controls | When it ends |
+|---|---|---|
+| [Cordis fiber](cordis-primer.md) | The plugin owns its registrations. Service lookup follows the isolation group. | Disposal removes effects and listeners. |
+| [Preset revision](../packages/preset/agent-preset-registry/README.md#understand-the-implementation) | Agents can share a plugin tree. `composeFrom` joins the revision held by the parent. | A retired revision survives until its last reference is released. |
+| [Agent scope](../packages/core/scope/src/index.ts) | A child sees ancestor contributions. Ancestor listeners can receive scoped events from descendants. | The Agent releases its scope on teardown. |
+| [Session](subsystems/core.md) | Committed messages, tool results and pending inbox operations support replay. | History survives Agent disposal when persisted. |
+
+Two Agents sharing a preset can have different tool declarations. Check `inspectCompositions(agent.ctx)` for the retained revision, then inspect the [step declarations](../packages/core/tools/src/step.ts) for the caller. Service isolation, registration visibility and permission to execute are separate checks.
+
+### When does a change reach the model?
+
+| Timing | Input, output or feedback | Source |
+|---|---|---|
+| Before capture | A synchronous `agent/inbox/claimed` listener can select tools for this step from direct user text. | [Native registry](../packages/core/tool-registry-native/src/on-demand.ts) |
+| Step preparation | The driver captures model selection and `ToolStep`, assembles the prompt, then calls `agent/pre-step`. That hook can change messages. New declarations wait for the next capture. | [Input](../packages/core/agent-loop/src/input/index.ts) |
+| Request retry | Each attempt prepares a call and derives history again. It retains the step selection, declarations and rendered assembly. | [Driver](../packages/core/agent-loop/src/agent.ts) |
+| Tool dispatch | A structured call must still resolve to the captured definition. Replacing a tool under the same name invalidates a pending call. | [Execution](../packages/core/tools/src/pipeline.ts), [program bindings](../packages/core/tool-registry-ptc/src/index.ts) |
+| Batch settlement | Results enter history. `additionalContexts` enter the next-step inbox in model order. Tool continuation can start a fresh step even with an empty inbox. | [Tool feedback](../packages/core/agent-loop/src/output/tool-calls.ts) |
+| Asynchronous delivery | `inject` queues context without waking. `steer` requests a wake for the next step and `followup` for the next turn. Waking input during cancellation targets the next turn. | [Inbox routing](../packages/core/agent-loop/src/agent.ts) |
+
+### Trace a result back to input
+
+A successful `read` can discover nested instructions. The [file tracker](../packages/context/agent-instructions/src/output/file-touches.ts) waits for the outer call and any open step to finish. The [instruction inbox](../packages/context/agent-instructions/src/input/inbox.ts) serializes refreshes per Agent. Its next `agent/pre-step` awaits pending refreshes and reconciles instructions with claimed messages.
+
+A [background job](../packages/jobs/tool-jobs/src/index.ts) can finish after its launching step. The owner’s status and delivery policy determine whether the notice wakes it. A successful `job_output` read can consume the pending notice before another request sees it.
+
+## Turn and step sequence
+
 ```mermaid
 sequenceDiagram
   participant User
@@ -17,19 +53,21 @@ sequenceDiagram
   participant Session
   participant SDK as UI or SDK listener
   User->>Agent: followup(content)
-  Agent-->>SDK: <code>agent/inbox/spliced</code>
+  Agent->>Session: <code>agent/inbox/spliced</code>
   Agent-->>SDK: <code>agent/inbox/inserted</code> { message }
   Agent->>Driver: queued work wakes driver
   Driver-->>SDK: <code>agent/status</code> running
   Driver->>Session: <code>turn/start</code>
   Note over Agent,Driver: claim pending next-step input plus one queued prompt
-  Driver-->>SDK: <code>agent/inbox/spliced</code> pure deletion
+  Driver->>Session: <code>agent/inbox/spliced</code> pure deletion
   Driver-->>SDK: <code>agent/inbox/claimed</code> { message, turn } per message
-  Driver->>Tools: capture the root's entries as the step's ToolStep
+  Driver->>Tools: capture visible declarations as ToolStep
   Driver->>Prompt: <code>system-prompt/assemble</code> waterfall with the ToolStep
   Driver->>Hooks: <code>agent/pre-step</code> waterfall
   Hooks-->>Driver: authoritative reject or enter(messages)
-  alt proposed step rejected, first batch empty, or pre-step failed
+  alt exception or cancellation thrown before step/start
+    Driver->>Session: return unsettled claims to next-turn front unless cleared
+  else rejected or first batch empty
     Driver-->>Driver: claimed batch stays removed, the open turn spends no step
   else enter proposed step
   Driver->>Session: <code>step/start</code>
@@ -65,19 +103,23 @@ sequenceDiagram
       Driver->>Session: <code>tool/result</code>
     end
   end
-  Driver->>Session: <code>step/end</code>
+  opt additional contexts
+    Driver->>Session: enqueue next-step input in model order
+  end
+  end
+  Driver->>Session: <code>step/end</code> on settlement including failure
   opt natural stop and next-step inbox empty
     Driver->>Hooks: <code>agent/turn-stopping</code> serial terminal checkpoint
   end
-  opt next-step input is pending
-    Driver-->>Driver: claim pending next-step input
-    Driver-->>SDK: <code>agent/inbox/claimed</code> { message, turn } per message
+  opt tool continuation or pending next-step input after checkpoint
+    Driver-->>Driver: claim next-step input if any
+    Driver->>Tools: capture a new ToolStep
+    Driver->>Prompt: <code>system-prompt/assemble</code> with the new ToolStep
     Driver->>Hooks: <code>agent/pre-step</code> waterfall
-    Hooks-->>Driver: authoritative reject or enter(messages)
-  end
   end
   end
   Driver->>Session: <code>turn/end</code>
+  Note over Agent,Driver: process queued turns before going idle
   Driver-->>SDK: <code>agent/status</code> idle
 ```
 

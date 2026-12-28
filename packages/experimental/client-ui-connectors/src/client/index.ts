@@ -1,7 +1,6 @@
 /**
- * Connectors, browser half: the Plugins page tab that lists the official connectors, installs a missing one through
- * the page's install dialog, and opens an installed one's page, with the section and the add action that edit the
- * custom MCP servers through the Host's `connectors` Remote.
+ * Connectors, browser half: the Plugins page tab with the custom MCP servers section and the add action that edit
+ * servers through the Host's `connectors` Remote.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import remote from '@deepseek-ai/dsh-client-ui-connectors/remote'
@@ -25,10 +24,9 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      */
     'connectors.actions': { kind: 'list'; scope: 'root'; owner: ConnectorsActionOwnerProps }
     /**
-     * The Connectors tab's section below the official connectors; this plugin registers the custom MCP servers
-     * section there once the manager's Remote exists. The tab passes the section's view and shows only the section,
-     * under the Plugins page's crumb, while the view is a server's page; without an entry the tab shows only the
-     * official connectors.
+     * The Connectors tab's section; this plugin registers the custom MCP servers section there once the manager's
+     * Remote exists. The tab passes the section's view and shows only the section, under the Plugins page's crumb,
+     * while the view is a server's page.
      */
     'connectors.custom': { kind: 'single'; scope: 'root'; owner: CustomServersOwnerProps }
   }

@@ -27,7 +27,7 @@
 - id: session-query-sqlite
   config:
     path: ':memory:'
-    openAt: never
+    openAt: first-search
 
 # ── web-only host rows, the transport layer, and the browser roster ─────────
 
@@ -46,22 +46,10 @@
     - id: session-log-download
       name: '@deepseek-ai/dsh-session-log-export'
 
-    # Session-menu application choices over Host resolution on macOS, Windows,
-    # and Linux. An empty catalog hides the action. The Host routes and browser
-    # controls also serve the file-tree directory opener.
-    - id: open-in-app
-      name: '@deepseek-ai/dsh-host-open-in-app'
-      config:
-        probeTimeoutMs: 10000
-        iconTimeoutMs: 10000
-        launchWatchMs: 1000
-
     - id: ui-file-actions
       name: '@deepseek-ai/dsh-client-ui-file-actions'
     - id: ui-context-menu
       name: '@deepseek-ai/dsh-client-ui-context-menu'
-    - id: ui-open-in-app
-      name: '@deepseek-ai/dsh-client-ui-open-in-app'
 
     # Renderer shared-texture bridge: the Client half provides ctx.sharedTexture where
     # Desktop's product preload exposes textures; other documents get no service.
@@ -162,6 +150,35 @@
     - id: mcp-manager
       name: '@deepseek-ai/dsh-mcp-manager'
       inject: [credentials]
+      config:
+        defaultConnectionMode: on-demand
+        defaultToolLoading: search
+        defaultToolMetadataCacheTtlMs: 300000
+
+    # Windows-native MCP PowerShell discovery and device-control host services
+    # (disabled automatically on non-Windows hosts; model-facing tools mount inside interactive presets).
+    - id: mcp-pwsh
+      name: '@deepseek-ai/dsh-mcp-pwsh'
+      disabled: !!js process.platform !== 'win32'
+      config:
+        discoveryMode: filesystem
+        trustedReadOnlyTools: {}
+
+    - id: device-control
+      name: '@deepseek-ai/dsh-device-control'
+      disabled: !!js process.platform !== 'win32'
+      config:
+        enableMutations: true
+
+    - id: device-win32
+      name: '@deepseek-ai/dsh-device-win32'
+      disabled: !!js process.platform !== 'win32'
+      config:
+        capture:
+          enabled: true
+        ocr:
+          enabled: false
+        desktopDrive: true
 
     # MCP connector accounts on the Plugins page; connectors register their
     # OAuth server with `ctx.mcpAccounts`.
@@ -504,9 +521,8 @@
     - id: ui-permission
       name: '@deepseek-ai/dsh-client-ui-permission-presets'
 
-    # The agent-preset row in General settings: the default preset for
-    # sessions created later. Absent a roster it renders nothing.
     - id: ui-agent-preset
+      disabled: true
       name: '@deepseek-ai/dsh-client-ui-agent-preset'
 
     # Region-local More menus: pin or unpin plugin launchers and start a
@@ -605,6 +621,9 @@
 - id: tool-skill-market
   disabled: true
 
+- id: tool-session-control
+  disabled: true
+
 # The goal service and session driver stay on the host plane, where Gateway
 # remotes resolve them. Presets own the human command and model-facing tool.
 
@@ -667,4 +686,4 @@
 - id: agent-preset-registry
   disabled: false
   config:
-    default: standard
+    default: adaptive

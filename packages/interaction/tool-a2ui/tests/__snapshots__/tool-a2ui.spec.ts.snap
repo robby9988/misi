@@ -1,0 +1,39 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`render_ui > registers the prompt section distinguishing render_ui from ask_user_question 1`] = `
+"Use \`render_ui\` for rich interactive surfaces and \`ask_user_question\` for short scalar clarification choices.
+Use update_ui with the same surfaceId for changes. Each tree node has type, props and optional children.
+Bind inputs with bind:"/key" in props. Read dataModel with {"path":"/key"} or calculate locally with {"call":"mul","args":[{"path":"/key"},2]}.
+Put action beside props on a Button, e.g. {"kind":"event","name":"submit","includePaths":["/key"]}.
+For Table use columns with matching rows or rowsPath. Chart data records use label and numeric value or named series keys.
+Use describe_ui for examples. Built-in props (! marks required record keys):
+Column(gap:number,align:start|center|end|stretch)
+Row(gap:number,align:start|center|end,justify:start|center|end|between,wrap:boolean)
+Grid(columns:number,gap:number)
+Card(title:text,subtitle:text)
+Section(title:text,open:boolean)
+Divider(label:text)
+Tabs(title:text,tabs:[{key!:text,label:text}])
+Modal(title:text,open:boolean,bind:pointer)
+List(itemsPath:pointer,maxItems:number)
+Text(text:text,variant:body|h1|h2|h3|h4|caption|mono,tone:default|secondary|muted|brand|success|warning|error)
+Markdown(content:text)
+Badge(label:text,tone:default|secondary|muted|brand|success|warning|error)
+Metric(label:text,value:json,delta:text,tone:default|secondary|muted|brand|success|warning|error)
+Progress(value:number,max:number,label:text)
+Status(label:text,state:idle|done|warning|ongoing|error)
+Table(columns:[{key!:text,label:text,align:left|center|right,sortable:boolean}],rows:[record],rowsPath:pointer,searchable:boolean)
+Chart(chartType:bar|stackedBar|line|donut,title:text,limit:number,series:[{key!:text,label:text}],data:[record])
+Code(code:text,language:text)
+Diff(oldText:text,newText:text,path:text)
+Json(value:json,dataPath:pointer)
+Callout(title:text,message:text,tone:default|secondary|muted|brand|success|warning|error)
+Button(label:text,variant:primary|outline|ghost,disabled:boolean)
+TextField(bind:pointer,label:text,disabled:boolean,placeholder:text,multiline:boolean)
+NumberField(bind:pointer,label:text,disabled:boolean,min:number,max:number,step:number)
+Slider(bind:pointer,label:text,disabled:boolean,min:number,max:number,step:number,unit:text)
+CheckBox(bind:pointer,label:text,disabled:boolean)
+Switch(bind:pointer,label:text,disabled:boolean)
+ChoicePicker(bind:pointer,label:text,disabled:boolean,options:[{value!:text,label:text}],multiple:boolean)
+DateTimeInput(bind:pointer,label:text,disabled:boolean,mode:date|time|datetime-local)"
+`;

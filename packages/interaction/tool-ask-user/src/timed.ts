@@ -207,6 +207,6 @@ export function registerTimedAskUser(ctx: Context, timeout = 120): void {
       const result = await ctx.userQuestions.ask({ ...request, wait: { callId: exec.callId } })
       return answerResult(result)
     },
-  }))
+  }), 'tool-ask-user:tool:ask_user_question')
   /* jscpd:ignore-end */
 }

@@ -43,10 +43,10 @@ export interface McpManagedServerEntry {
   closeTimeoutMs?: number
   /** Reconnect policy; the MCP client host validates it, and omission uses the mcp-client defaults. */
   reconnect?: ReconnectConfig
-  /** Start transport immediately (`eager`) or wait for the explicit connect tool (`on-demand`, default `eager`). */
-  connectionMode: 'eager' | 'on-demand'
-  /** `on-demand` publishes a prompt catalog; `search` discovers bounded pages before loading; default `eager`. */
-  toolLoading: 'eager' | 'on-demand' | 'search'
+  /** Start transport immediately (`eager`) or wait for the explicit connect tool (`on-demand`); omission inherits manager default. */
+  connectionMode?: 'eager' | 'on-demand'
+  /** `on-demand` publishes a prompt catalog; `search` discovers bounded pages before loading; omission inherits manager default. */
+  toolLoading?: 'eager' | 'on-demand' | 'search'
   /** Search page item limit; omission uses the MCP client default of 20. */
   toolSearchPageSize?: number
   /** Search page UTF-8 byte limit; omission uses the MCP client default of 16384. */
@@ -58,7 +58,7 @@ export interface McpManagedServerEntry {
 }
 
 /** Entry fields the schema defaults. */
-type DefaultedField = 'connectionMode' | 'command' | 'url' | 'args' | 'env' | 'cwd' | 'headers' | 'enabled' | 'startupTimeoutMs' | 'toolLoading'
+type DefaultedField = 'command' | 'url' | 'args' | 'env' | 'cwd' | 'headers' | 'enabled' | 'startupTimeoutMs'
 
 type EntryInput = Omit<McpManagedServerEntry, DefaultedField> & Partial<Pick<McpManagedServerEntry, DefaultedField>>
 
@@ -83,8 +83,8 @@ export const ServerEntrySchema = z.object({
   startupTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS).default(30_000),
   closeTimeoutMs: z.number().min(1).max(MAX_TIMER_DELAY_MS),
   reconnect: z.any(),
-  connectionMode: z.union(['eager', 'on-demand']).default('eager'),
-  toolLoading: z.union(['eager', 'on-demand', 'search']).default('eager'),
+  connectionMode: z.union(['eager', 'on-demand']),
+  toolLoading: z.union(['eager', 'on-demand', 'search']),
   toolSearchPageSize: z.natural().min(1).max(100),
   toolSearchMaxBytes: z.natural().min(256).max(1_048_576),
   toolMetadataCacheTtlMs: z.natural().max(MAX_TIMER_DELAY_MS),

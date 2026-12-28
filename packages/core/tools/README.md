@@ -25,6 +25,14 @@ Use `dsh-tools` to expose typed capabilities to models, validate calls, enforce 
 <a id="use-this-package"></a>
 ## Use this package
 
+The host can mount `ctx.tools` independently of the loop implementation. Registry tests use `dsh-agent-loop` as a development dependency.
+
+`ctx.tools.inspectContributions(agent, step)` collects tool paths and visible plugin effects in one batch. See [effect observations](../../../docs/subsystems/core.md#participation).
+
+Use `ctx.tools.register(tool, definitionId, providerName?)` to identify the definition and optional backend. `ctx.tools.inspectProvisionPaths(agent, step)` traces direct, included and program root offers in one observation for the viewer and step. See [path semantics](../../../docs/subsystems/core.md#provision-paths).
+
+`ctx.tools.inspectRegistrations(agent)` lists direct registrations along the scope chain. Included registries affect visibility. The selected root, step declarations and execution checks decide subsequent access. See [registration lifetimes](../../../docs/subsystems/core.md#registrations).
+
 `ctx.tools.execute()` runs a complete raw call batch against the entries of the Agent's selected root registry; every call record carries the `definition` it resolved. `agent` is absent for standalone service calls; `log` is absent for programmatic calls outside a model step, including initialization hooks. An Agent without `log` still supplies tool scope but does not produce root call/result events.
 
 Mount `dsh-tools` and one root registry wherever agents call tools: `ctx.tools` routes every registration to the root the scope selects. Registering a tool is enough to make it visible: the root declares it to the model directly or binds it in programs. Describe a tool to the model in its description and parameter descriptions.
@@ -61,7 +69,7 @@ ctx.tools.register(defineTool({
 }))
 ```
 
-A definition's `guidance` is a system prompt section that existing tools show only while the tool is available: `ctx.tools.register()` registers it in the same effect as the tool and renders it, literally, only while the viewing scope's registrations resolve that definition, which under the shipped Native and PTC roots means while the scope can call the tool directly or in programs, so a restriction or a nearer same-name definition hides it. Tools that name the same `section` share one section, whose text receives the names of the tools the scope resolves; they must declare the same guidance, because the latest registration in the nearest registering scope decides it. Adding new guidance is discouraged ([rationale](../../../.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.md)); guidance may mention another plugin's tool without checking for it.
+A definition's `guidance` is a system prompt section that existing tools show only while the tool is available: `ctx.tools.register()` registers it in the same effect as the tool and renders it, literally, only while the viewing scope's registrations resolve that definition, which under the shipped Native and PTC roots means while the scope can call the tool directly or in programs, so a restriction or a nearer same-name definition hides it. Tools that name the same `section` share one section, whose text receives the names of the tools the scope resolves; they must declare the same guidance, because the latest registration in the nearest registering scope decides it. Adding new guidance is discouraged ([rationale](../../../.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.md)); guidance may mention another plugin's tool without checking for it. Under a root with selective declarations, the model step must also declare the exact definition for its guidance to appear.
 
 The unified schema DSL supports `string`, `number`, `integer`, `boolean`, `null`, `array`, `object`, author-only `json`, and exact-one `oneOf`; `InferValue` preserves exact types through 16 container levels before widening to `JsonValue`. A raw JSON Schema (`JsonSchemaNode`) is the wire-level counterpart shared with subagents, workflows, and MCP.
 

@@ -52,7 +52,7 @@ kind: "package-reference"
 |---|---|
 | [`src/index.ts`](src/index.ts) | 注册投影，把工具写入与基线版本检查连接起来 |
 | [`src/projection.ts`](src/projection.ts) | 基线注入和后台提取共用的会话投影 |
-| [`src/input/baseline.ts`](src/input/baseline.ts) | 静态 `tool:memory` 指引与 `agent/pre-step` 注入的冻结基线 |
+| [`src/input/baseline.ts`](src/input/baseline.ts) | 静态 `tool:memory` 指引与 `agent/pre-step` 注入的冻结基线，基线通过 `dsh-llm/message` 构造，可独立于提取模型使用 |
 | [`src/output/tools.ts`](src/output/tools.ts) | 声明并执行 `memory_search`、`memory_read`、`memory_write`、`memory_delete` |
 | [`src/output/extractor.ts`](src/output/extractor.ts) | 从压缩摘要或空闲会话提取候选记忆，校验 JSON，每个会话串行处理，卸载时取消 |
 

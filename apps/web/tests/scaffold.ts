@@ -418,6 +418,8 @@ export interface LaunchOptions {
   }
   /** Node PTC execution mode for recordings whose programs use another syntax than the provider default. */
   ptcExecutionMode?: 'per-call' | 'persistent-in-memory' | 'vm-script'
+  /** Exercise the shipped single-preset composition instead of the legacy replay roster. */
+  adaptive?: boolean
   /** Preset selection default and additional declarative definitions for this scenario. */
   agentPresets?: {
     default: string
@@ -587,7 +589,12 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
       ? []
       : [{ id: 'agent-default-model', config: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } }],
     ...extraOverlayPatches,
-    { id: 'agent-preset-registry', config: { default: 'standard' } },
+    // Recorded sessions use the historical selectable preset roster.
+    ...options.adaptive ? [] : [
+      { id: 'preset-adaptive', disabled: true },
+      { id: 'ui-agent-preset', disabled: false },
+      { id: 'agent-preset-registry', config: { default: 'standard' } },
+    ],
     { id: 'session-persistence-jsonl', config: { root: persistenceRoot } },
     // Content search is enabled here although the shipped bundles default it
     // off (`openAt: never`, pinned by apps/cli/tests/lazy-search-startup):
@@ -658,8 +665,6 @@ export async function launchWebScaffold(options: LaunchOptions = {}): Promise<We
     ] },
     // Ordinary scenarios exclude host-dependent application discovery. The
     // Open In scenario supplies launch facts that suppress every native probe.
-    { id: 'open-in-app', disabled: options.openInAppEnvironment === undefined },
-    { id: 'ui-open-in-app', disabled: options.openInAppEnvironment === undefined },
     ...options.ptcExecutionMode === undefined ? [] : [{ id: 'ptc-runtime', config: { executionMode: options.ptcExecutionMode } }],
     ...options.agentPresets === undefined ? [] : [
       { id: 'agent-preset-registry', config: { default: options.agentPresets.default } },

@@ -1,7 +1,7 @@
 /** Static memory guidance and frozen session context for accepted model requests. */
 
 import type { Context } from '@deepseek-ai/cordis'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type { MemoryBaselineProjectionState } from '../projection.ts'

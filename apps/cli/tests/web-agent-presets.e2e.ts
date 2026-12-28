@@ -71,8 +71,12 @@ class MinimalCompactionAdapter extends LlmAdapter {
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
-/** Emits one image read, then retains the request carrying its settled result. */
-class MinimalImageAdapter extends LlmAdapter {
+/** Emits one tool call, then retains the request carrying its settled result. */
+class SingleToolAdapter extends LlmAdapter {
+  constructor(private readonly call: { id: ToolCallId; name: string; arguments: string }) {
+    super()
+  }
+
   readonly requests: GenerateOptions[] = []
 
   override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
@@ -83,7 +87,7 @@ class MinimalImageAdapter extends LlmAdapter {
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     if (options.purpose !== undefined) {
       yield { type: 'block-start', index: 0, blockType: 'text' }
-      yield { type: 'block-end', index: 0, block: { type: 'text', text: 'Image inspection' } }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: 'Tool inspection' } }
       yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
@@ -91,8 +95,8 @@ class MinimalImageAdapter extends LlmAdapter {
     const first = this.requests.length === 1
     yield { type: 'block-start', index: 0, blockType: first ? 'tool-call' : 'text' }
     yield { type: 'block-end', index: 0, block: first
-      ? { type: 'tool-call', id: brandString<ToolCallId>('minimal-image-read'), name: 'read_image', arguments: '{"file_path":"red.png"}' }
-      : { type: 'text', text: 'Image inspected.' } }
+      ? { type: 'tool-call', ...this.call }
+      : { type: 'text', text: 'Tool inspected.' } }
     yield { type: 'finish', reason: { kind: first ? 'tool-calls' : 'stop' } }
   }
 }
@@ -157,9 +161,6 @@ async function bootWeb(
     // Export owns a Connection Fetch route, so this Host-only composition
     // disables it with the transport service above.
     { id: 'session-log-download', disabled: true },
-    // The open-in-app host routes wait for the webserver and connection
-    // rows disabled above (connection's trust fence guards every route).
-    { id: 'open-in-app', disabled: true },
     // The always-on reload chain waits for the browser roster and bound port
     // disabled above.
     { id: 'client-hmr', disabled: true },
@@ -171,7 +172,11 @@ async function bootWeb(
       { id: 'directory-picker-browse', name: '@deepseek-ai/dsh-host-directory-picker-browse' },
       { id: 'ui-directory-picker-browse', name: '@deepseek-ai/dsh-client-ui-directory-picker-browse' },
     ] },
-    { id: 'agent-preset-registry', config: { default: 'standard' } },
+    // Legacy fixtures exercise the configurable multi-preset deployment.
+    ...surface === 'spec' ? [
+      { id: 'preset-adaptive', disabled: true },
+      { id: 'agent-preset-registry', config: { default: 'standard' } },
+    ] : [],
     ...extra,
   ]
   const home = profileHome
@@ -363,11 +368,19 @@ describe('the shipped Web composition', () => {
       // the Web tools are added when its creation finds the route ready.
       expect((await toolNames(ctx, handle.agent)).filter(name => name !== 'glob' && name !== 'grep')).toEqual([
         'apply_patch', 'ask_user_question', process.platform === 'win32' ? 'pwsh' : 'bash', 'cordis_inspect', 'create_goal', 'edit',
+        'describe_ui', 'file_history',
+        ...(process.platform === 'win32'
+          ? [
+            'device_act', 'device_capture', 'device_inspect', 'device_list', 'file_metadata',
+            'windows_clipboard_write', 'windows_desktop_query', 'windows_excel_read',
+            'windows_excel_write', 'windows_office_list', 'windows_outlook_draft', 'windows_word_outline',
+          ]
+          : []),
         'get_goal', 'history_read', 'history_search', 'job_kill', 'job_list', 'job_output',
         'list_agents', 'list_subagent_models', 'memory_delete', 'memory_read', 'memory_search',
         'memory_write', 'plugin_manager', 'present', 'read', 'read_image', 'render_ui',
         'schedule_create', 'schedule_edit', 'schedule_list', 'schedule_view',
-        'send_message', 'skill',
+        'send_message', 'session_send_message', 'skill', 'skill_market',
         'subagent', 'subagent_fork', 'todo_write', 'update_goal', 'update_ui', 'wait_agent', 'web_fetch', 'web_search',
         'workflow', 'write',
       ].sort())
@@ -547,7 +560,9 @@ describe('the shipped Web composition', () => {
     const cwd = await mkdtemp(join(tmpdir(), 'dsh-minimal-image-'))
     onTestFinished(() => rm(cwd, { recursive: true, force: true }))
     await writeFile(join(cwd, 'red.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64'))
-    const adapter = new MinimalImageAdapter()
+    const adapter = new SingleToolAdapter({
+      id: brandString<ToolCallId>('minimal-image-read'), name: 'read_image', arguments: '{"file_path":"red.png"}',
+    })
     const unregister = ctx.llm.registerAdapter(['minimal-image-test'], adapter)
     onTestFinished(unregister)
     const handle = await ctx.agents.create({
@@ -567,7 +582,7 @@ describe('the shipped Web composition', () => {
       if (image?.type !== 'image') throw new Error('minimal image read produced no durable image')
       expect((await ctx.attachments.readImage(image.attachment)).data.byteLength).toBe(image.attachment.bytes)
       expect(JSON.stringify(adapter.requests[1]?.messages)).toContain(image.attachment.attachmentId)
-      expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toEqual(['bash', 'read_image'])
+      expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toEqual([process.platform === 'win32' ? 'pwsh' : 'bash', 'read_image'])
       expect(result?.data.meta).toMatchObject({ path: await realpath(join(cwd, 'red.png')) })
     } finally {
       await handle.dispose()
@@ -715,7 +730,7 @@ describe('the shipped Web composition', () => {
         expect(codePointLength(text) - codePointLength(path) + 256, file).toBeLessThan(8192)
       }
 
-      // Creator shares the coding identity and adds its own DSH customization intent.
+      // Creator shares the coding identity and adds its own Misi customization intent.
       const standard = await ctx.agents.create({
         sessionId: brandString<SessionId>('preset-cordis-standard-persona'),
         setup: agentCtx => ctx.agentPresets.mount(agentCtx, 'standard').then(() => undefined),
@@ -729,7 +744,7 @@ describe('the shipped Web composition', () => {
         const standardPrefix = standardPersona.find(section => section.name === 'deployment:persona-prefix')
         expect(standardPrefix?.text.trimEnd()).toBe(CODING_PERSONA)
         expect(cordisPersona).toEqual(standardPersona.map(section => section.name === 'deployment:persona-prefix'
-          ? { ...section, text: `${CODING_IDENTITY} You help the user customize DeepSeek Harness itself.` }
+          ? { ...section, text: `${CODING_IDENTITY} You help the user customize Misi itself.` }
           : section))
         expect(await toolNames(ctx, handle.agent)).toContain('apply_patch')
         const definition = composeEntries([webPatches('Creator persona')])
@@ -937,6 +952,53 @@ describe('preset-selected delegation through the Web Loader', () => {
 })
 
 describe.each(['web', 'desktop'] as const)('%s native subagent bundles', (surface) => {
+  it('starts adaptive sessions with a small catalog and loads a native program on the next step', async () => {
+    const product = await bootSelected([])
+    try {
+      await product.settings.update(SETTINGS_NAMESPACE, { selectedDefault: 'minimal' })
+      expect(product.agentPresets.defaultId).toBe('adaptive')
+      expect(await product.agentPresets.remoteExportList()).toEqual({ presets: [{ id: 'adaptive', isDefault: true }] })
+      const created = await product.sessionController.create({ cwd: process.cwd(), agentPreset: 'cordis' })
+      expect(created.agentPreset).toBe('adaptive')
+      const reused = await product.sessionController.create({ cwd: process.cwd(), sessionId: created.sessionId, agentPreset: 'minimal' })
+      expect(reused).toEqual(created)
+      const resolved = await product.sessionController.resolveAgent(created.sessionId)
+      if ('error' in resolved) throw resolved.error
+      const { agent } = resolved
+      await expect(product.agentPresets.select(agent, 'ptc')).rejects.toThrow('unavailable')
+      const assemble = () => product.systemPrompt.assemble({ scope: agent, agent, toolStep: ToolStep.capture(product.tools, agent) })
+      const first = await assemble()
+      expect(first.tools.map(tool => tool.name).sort()).toEqual([
+        process.platform === 'win32' ? 'pwsh' : 'bash', 'load_tools', 'read', 'read_image', 'skill',
+      ].sort())
+      const catalog = first.tools.find(tool => tool.name === 'load_tools')?.description
+      expect(catalog).toContain('cordis_inspect')
+      expect(catalog).not.toContain('plugin_manager')
+      expect((await product.skills.list({ scope: agent })).map(skill => skill.name)).toContain('dsh-doc')
+      expect(first.sections.find(section => section.name === 'tools:sdk')?.text ?? '').toBe('')
+      const adapter = new SingleToolAdapter({
+        id: brandString<ToolCallId>('adaptive-load'), name: 'load_tools',
+        arguments: JSON.stringify({ tools: ['run_program', 'write', 'cordis_inspect'] }),
+      })
+      product.llm.registerAdapter(['adaptive-test'], adapter)
+      agent.model.select({ provider: 'adaptive-test', model: 'adaptive-test' })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Prepare a batch.' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+      expect(adapter.requests).toHaveLength(2)
+      expect(adapter.requests[0]?.tools?.map(tool => tool.name)).toEqual(first.tools.map(tool => tool.name))
+      expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain('Writing code for run_program')
+      expect(JSON.stringify(adapter.requests[1]?.messages)).toContain('Writing code for run_program')
+      const next = await assemble()
+      expect(next.tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['run_program', 'read', 'write', 'cordis_inspect']))
+      const sdk = next.sections.find(section => section.name === 'tools:sdk')?.text
+      expect(sdk).toContain('Writing code for run_program')
+      expect(sdk).toContain('write:')
+      expect(sdk).not.toMatch(/web_fetch:|cordis_inspect:|run_program:|load_tools:/)
+    } finally {
+      await product.fiber.dispose()
+    }
+  })
+
   const products = ['codex', 'claude-code'] as const
   type Product = typeof products[number]
   const packageDir = (product: Product): string => (product === 'codex' ? CODEX_PACKAGE_DIR : CLAUDE_CODE_PACKAGE_DIR)

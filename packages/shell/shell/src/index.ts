@@ -9,6 +9,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { ShellExecRequest, ShellExecSpec, ShellExecution } from './types.ts'
 
+export { candidatePwshPaths, resolvePwshPath, ENCODING_PREAMBLE } from './pwsh.ts'
 export { DSH_ENV_PREFIX } from './types.ts'
 export type {
   ShellExecRequest,

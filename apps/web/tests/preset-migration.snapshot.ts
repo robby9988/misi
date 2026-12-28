@@ -19,8 +19,16 @@ const fixturePath = fileURLToPath(new URL('../../../snapshots/web/preset-migrati
 
 describe.skipIf(webSnapshotMode() === 'record')('historical preset restoration through the Web Host', () => {
   it.each([false, true])('resumes code as PTC (selection events=%s)', async (withSelections) => {
-    const scaffold = await launchWebScaffold()
+    const scaffold = await launchWebScaffold({ adaptive: true })
     try {
+      const created = await scaffold.ctx.sessionController.create({ cwd: scaffold.workspaceCwd, agentPreset: 'ptc' })
+      expect(created.agentPreset).toBe('adaptive')
+      const fresh = await scaffold.ctx.sessionController.resolveAgent(created.sessionId)
+      if ('error' in fresh) throw fresh.error
+      expect(fresh.agent.session.header.agentPreset).toBe('adaptive')
+      expect(scaffold.ctx.tools.getDeclarations(fresh.agent).map(tool => tool.name).sort()).toEqual([
+        process.platform === 'win32' ? 'pwsh' : 'bash', 'load_tools', 'read', 'read_image', 'skill',
+      ].sort())
       const id = brandString<SessionId>('preset-migration')
       const fixture = await readFile(fixturePath, 'utf8')
       const [fixtureHeader, ...fixtureEvents] = fixture.trimEnd().split('\n')

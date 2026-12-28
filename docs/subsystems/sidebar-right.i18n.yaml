@@ -6,17 +6,17 @@
   en: e84f3719f0a99a63
   zh: 387656d860d3c2c4
 /right-sidebar/position-and-ownership:
-  en: 35e347438a6ea22f
-  zh: a33a57edd698a6ec
+  en: a54a2d7c9637da7a
+  zh: 8032678f11f043a8
 /right-sidebar/addresses:
   en: a10f9069c5fbbf3a
   zh: 15541153ce38c8df
 /right-sidebar/tab-type-registration:
-  en: b7b8a7b411aee94d
-  zh: 7298c20000945d97
+  en: 6cb71b1d9dbe8c20
+  zh: 94fe2a57ba81ace9
 /right-sidebar/navigation-ctx-sidebarright:
-  en: 9f0903576b0caab9
-  zh: 701c39c66f004f2d
+  en: 42efe9accda5086a
+  zh: 515b60f05fa4a2ee
 /right-sidebar/slots-and-owner-props:
   en: 6b5faaed58ab5fb1
   zh: 2118439d3403a735
@@ -27,11 +27,14 @@
   en: 2916306e6cb9282c
   zh: cdec047989860202
 /right-sidebar/workspace-files:
-  en: 4478ec11bf1e87f6
-  zh: 297be8c6d3b16659
+  en: 31a70830e7b4d233
+  zh: 5f7f5fb6c476b7f1
+/right-sidebar/vertical-split-inspector:
+  en: 496971555ca6e3ea
+  zh: 1804971d20868e38
 /right-sidebar/shipped-types:
-  en: f8f0e368701f6669
-  zh: de364aaf3345d70c
+  en: aa1c41ba483c8c24
+  zh: 5d12b82009a42721
 /right-sidebar/not-built:
   en: 5cf5ab52c8007897
   zh: 346490f01e318d95

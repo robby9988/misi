@@ -57,6 +57,33 @@ export function apply(ctx: Context): void {
       try {
         const cwd = await ctx.workingDirectory.ensure(agent, signal)
 
+        if (subcommand === 'entries' || subcommand === 'detail' || subcommand === 'revise') {
+          const entries = await ctx.memory.list({ cwd, state: 'all' }, signal)
+          if (subcommand === 'entries') {
+            const rows = entries.map(({ id, title, summary, state, pinned, scope }) => ({ id, title, summary, state, pinned, scope }))
+            return { kind: 'success', text: JSON.stringify(rows) }
+          }
+          const entry = entries.find(row => row.id === arg)
+          if (entry === undefined) return { kind: 'error', text: 'Memory not found in this workspace.' }
+          const { id, updatedAt, title, summary, content, kind, scope } = entry
+          if (subcommand === 'detail') {
+            return { kind: 'success', text: JSON.stringify({ id, updatedAt, title, summary, content }) }
+          }
+          const draft: unknown = JSON.parse(rawInput.trim().replace(/^\S+\s+\S+\s+/, ''))
+          if (draft === null || typeof draft !== 'object' ||
+            !('updatedAt' in draft) || draft.updatedAt !== updatedAt ||
+            !('title' in draft) || typeof draft.title !== 'string' || !draft.title.trim() || /[\r\n]/.test(draft.title) ||
+            !('summary' in draft) || typeof draft.summary !== 'string' || !draft.summary.trim() || /[\r\n]/.test(draft.summary) ||
+            !('content' in draft) || typeof draft.content !== 'string' || !draft.content.trim()) {
+            return { kind: 'error', text: 'Invalid or stale memory edit. Reload and check the fields.' }
+          }
+          await ctx.memory.write({
+            id, cwd, scope, kind, expectedUpdatedAt: updatedAt,
+            title: draft.title, summary: draft.summary, content: draft.content,
+          }, signal)
+          return { kind: 'success', text: 'Memory updated.' }
+        }
+
         if (subcommand === 'status') {
           const snap = await ctx.memory.dashboard(cwd, signal)
           const lines = [

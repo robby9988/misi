@@ -66,19 +66,8 @@ import {
 } from '@deepseek-ai/dsh-sdk-client'
 import { SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import { deriveReplayScript, parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
-import { startHttpMcpFixture } from '../../packages/mcp/mcp-client/tests/http-fixture.ts'
 
 const corpusRoot = fileURLToPath(new URL('../', import.meta.url))
-
-const MINIMAL_SYSTEM_PROMPT = 'You are the environment-selected minimal software engineer.'
-const MINIMAL_BASH_DESCRIPTION = `Run commands in a bash shell
-* When invoking this tool, the contents of the "command" parameter does NOT need to be XML-escaped.
-* You don't have access to the internet via this tool.
-* You do have access to a mirror of common linux and python packages via apt and pip.
-* State is persistent across command calls and discussions with the user.
-* To inspect a particular line range of a file, e.g. lines 10-25, try 'sed -n 10,25p /path/to/the/file'.
-* Please avoid commands that may produce a very large amount of output.
-* Please run long lived commands in the background, e.g. 'sleep 10 &' or start a server in the background.`
 
 const mode = process.env.DSH_SNAPSHOT ?? 'replay'
 /** Every input reports one fixed zone, so recorded prompts and their time context do not follow the host zone. */
@@ -138,13 +127,6 @@ interface SdkAssertions {
   expectedToolDescriptions?: Readonly<Record<string, string>>
   /** Expected runtime-context state in the real assembled request. */
   runtimeContext?: false | { includes: readonly string[]; excludes: readonly string[] }
-  /** An HTTP MCP fixture at `DSH_MCP_DEMO_URL`; the first prompt follows `initialize` without waiting for it. */
-  mcpDemo?: {
-    /** OAuth credential keys whose grants for the fixture URL are saved before the runtime starts. */
-    oauthCredentialKeys: readonly string[]
-    /** Tool calls the fixture serves during the run. */
-    calls: readonly string[]
-  }
 }
 
 const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
@@ -227,15 +209,6 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'dynamic-tool-updates': {
     expectedFinalResponse: 'DONE',
   },
-  'mcp-manager': {
-    expectedFinalResponse: 'MCP_MANAGER_OK',
-    mcpDemo: { oauthCredentialKeys: ['mcp-client/linear'], calls: ['ping', 'ping'] },
-  },
-  'mcp-first-use': {
-    patches: [fileURLToPath(new URL('./mcp-first-use/runtime.cordis.yml', import.meta.url))],
-    expectedFinalResponse: 'MCP_FIRST_USE_OK',
-    mcpDemo: { oauthCredentialKeys: ['mcp-client/linear'], calls: ['ping', 'ping'] },
-  },
   'tool-scheduler-recovery': {
     patches: [fileURLToPath(new URL('./tool-scheduler-recovery/runtime.cordis.yml', import.meta.url))],
   },
@@ -281,16 +254,6 @@ const SDK_ASSERTIONS: Readonly<Record<string, SdkAssertions>> = {
   'subagent-dsh-sdk-diagnostic': {
     expectedFinalResponse: 'PARENT_OBSERVED_DSH_SDK_DIAGNOSTIC',
     environment: { DSH_TEST_CHILD_PATCH: dshSdkDiagnosticChildPatch },
-  },
-  'persistent-tools': {
-    environment: { DSH_SYSTEM_PROMPT: MINIMAL_SYSTEM_PROMPT },
-    expectedTools: { bash: ['command'], str_replace_editor: ['command', 'path'] },
-    expectedSystem: MINIMAL_SYSTEM_PROMPT,
-    expectedToolDescriptions: { bash: MINIMAL_BASH_DESCRIPTION },
-    runtimeContext: {
-      includes: ['Current working directory:', 'Current DSH file policy: danger-full-access', 'Approval prompts are disabled in this session'],
-      excludes: ['workspace-write'],
-    },
   },
   'subagent-dsh-sdk-dynamic-route': {
     environment: { DSH_TEST_PARENT_PROVIDER: 'deepseek-official' },
@@ -708,22 +671,6 @@ async function waitForRootEvent(
   }
 }
 
-/**
- * Save an OAuth grant for each credential key in the managed credential document of one DSH home.
- * @param dshHome - the runtime's DSH home.
- * @param url - the MCP server URL each grant is bound to.
- * @param keys - the OAuth credential keys to grant.
- */
-async function seedMcpGrants(dshHome: string, url: string, keys: readonly string[]): Promise<void> {
-  await mkdir(dshHome, { recursive: true })
-  const records = Object.fromEntries(keys.map((key, index) => [key, { kind: 'grant', payload: {
-    version: 1, type: 'mcp-oauth-grant', id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
-    serverUrl: url, issuer: new URL(url).origin, clientKey: `${key}-client`, clientId: 'snapshot-client',
-    tokens: { access_token: 'snapshot-mcp-access-token', token_type: 'Bearer' },
-  } }]))
-  await writeFile(join(dshHome, '.credentials.yaml'), JSON.stringify({ version: 1, records }) + '\n', { mode: 0o600 })
-}
-
 /** Command lifecycle notifications precede the RPC result on the same ordered transport. */
 function collectCommandNotifications(
   subscription: NotificationSubscription,
@@ -879,8 +826,6 @@ async function runScenario(scenario: CorpusScenario): Promise<{
   }
   const firstTurn = actions.find(action => action.kind === 'turn')
   if (firstTurn !== undefined) await prepareTurnReplay(firstTurn.turn)
-  const mcpDemo = assertions.mcpDemo === undefined ? undefined : await startHttpMcpFixture()
-  if (mcpDemo !== undefined) await seedMcpGrants(dshHome, mcpDemo.url, assertions.mcpDemo!.oauthCredentialKeys)
   const env: Record<string, string> = {
     ...Object.fromEntries(Object.entries(process.env).filter(([, value]) => value !== undefined)) as Record<string, string>,
     ...recording ? {} : REPLAY_CREDENTIAL_ENV,
@@ -902,7 +847,6 @@ async function runScenario(scenario: CorpusScenario): Promise<{
     ...scenario.manifest.environment,
     ...assertions.environment,
     ...childEnvironment,
-    ...mcpDemo === undefined ? {} : { DSH_MCP_DEMO_URL: mcpDemo.url },
     ...resumeReplayFile === undefined ? {} : { DSH_SNAPSHOT_OVERRIDE: resumeReplayFile },
   }
 
@@ -1104,11 +1048,9 @@ async function runScenario(scenario: CorpusScenario): Promise<{
       ? records(await readFile(join(dshHome, assertions.modelRequestsFile), 'utf8'))
       : []
     if (planReviews !== undefined) expect(planReviews).toEqual([])
-    if (mcpDemo !== undefined) expect(mcpDemo.calls).toEqual(assertions.mcpDemo!.calls)
     return { results, notifications, observedMethods, logs, initialWorkspace, finalWorkspace, cwd, modelRequests }
   } finally {
     await harness.close()
-    await mcpDemo?.close()
     await rm(cwd, { recursive: true, force: true })
   }
 }
@@ -1664,12 +1606,6 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
         expect(events.filter(event => event.type === 'tool/result').at(-1)).toMatchObject({ data: { message: {
           toolCallId: 'call_dynamic_ping', isError: false, content: [{ type: 'text', text: 'pong' }],
         } } })
-      }
-      if (scenario.name === 'mcp-manager') {
-        // The configured server and the Linear connector's registered server both reach the first request.
-        const header = records(ordered[0]!.content).find(event => event.type === 'request/header')
-        const names = ((header?.data as { header: { tools: LoggedTool[] } } | undefined)?.header.tools ?? []).map(tool => tool.name)
-        expect(names).toEqual(expect.arrayContaining(['mcp__configured__ping', 'mcp__linear__ping']))
       }
       if (scenario.name === 'tool-scheduler-recovery') {
         expect(results).toHaveLength(2)

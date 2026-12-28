@@ -1,5 +1,5 @@
 ---
-description: "Package map for shared utilities: atomic file writes, branded ids, deques, JSON values, harness home paths, launch environment, native commands, packaged ripgrep, output retention, in-memory search filtering, time and zone vocabulary, timeouts, and official package lists."
+description: "Package map for shared utilities: atomic file writes, branded ids, deques, JSON values, Misi home paths, launch environment, shared file-drag names and native transfers, native commands, packaged ripgrep, output retention, in-memory search filtering, time and zone vocabulary, timeouts, and official package lists."
 kind: "package-group"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The `util/` group gives capability packages shared mechanical primitives instead of duplicate implementations. It covers atomic writes, branded ids, deques, lossless JSON values, UUIDs, Harness-home paths, launch environments, outbound proxy policy, native commands, packaged ripgrep execution, output retention, in-memory search filtering, time-zone, instant, and span vocabulary, and timeout handling. Every root entry here is a library: it registers no product service or event, and the consuming capability retains the business semantics. The exception is `official-bundles`: instead of a mechanical primitive, it holds the installation's and the plugin manager's official package lists as data their consumers apply.
+The `util/` group gives capability packages shared mechanical primitives instead of duplication. It covers atomic writes, branded ids, deques, lossless JSON values, UUIDs, Misi-home paths, launch environments, file-drag names and native transfers, outbound proxy policy, native commands, packaged ripgrep execution, output retention, in-memory search filtering, time-zone, instant, and span vocabulary, and timeout handling. Every root entry here is a library: it registers no product service or event, and the consuming capability retains the business semantics. The exception is `official-bundles`: instead of a mechanical primitive, it holds the installation's and the plugin manager's official package lists as data their consumers apply.
 
 ## Table of Contents
 
@@ -33,9 +33,8 @@ Each package provides one primitive or one data set; open a package page for how
 | [`plugin-market-index/`](plugin-market-index/README.md) | Validates plugin market index format 1 and builds pinned install arguments |
 | [`official-bundles/`](official-bundles/README.md) | Lists the official bundle and plugin packages the installation ships, offers, installs on demand, retires, and the plugin manager protects or presents |
 | [`crypto/`](crypto/README.md) | Mints RFC 9562 v4 UUIDs from the cross-runtime `crypto.getRandomValues` primitive |
-| [`deque/`](deque/README.md) | Maintains the published compatibility import for the shared Deque |
 | [`values/`](values/README.md) | Owns the shared Deque and validates, snapshots, compares, and freezes lossless JSON-compatible values |
-| [`home-paths/`](home-paths/README.md) | Resolves the single Harness home and joins shared user-data paths |
+| [`home-paths/`](home-paths/README.md) | Resolves the single Misi home and joins shared user-data paths |
 | [`http-proxy/`](http-proxy/README.md) | Resolves one outbound proxy policy and installs it for `fetch`, SDK agents, and spawned children |
 | [`launch-environment/`](launch-environment/README.md) | Frozen launch environment that remembers which layer supplied each value |
 | [`memory-profile/`](memory-profile/README.md) | Derives heap, PTC worker and disk cache limits from host memory and available parallelism |
@@ -44,6 +43,7 @@ Each package provides one primitive or one data set; open a package page for how
 | [`native-command/`](native-command/README.md) | Runs host-native commands directly, never through a shell string |
 | [`ripgrep/`](ripgrep/README.md) | Resolves the packaged ripgrep binary, spawns it through the caller's subprocess service, and streams its output records |
 | [`workspace-path/`](workspace-path/README.md) | Provides browser-safe Workspace path and display helpers |
+| [`file-drag/`](file-drag/README.md) | Shared safe export filenames, MIME suffix completion, and native file-drag transfer requests for Web and Desktop |
 | [`text-search/`](text-search/README.md) | Filters and ranks in-memory search lists: names fuzzily, longer text as substrings, in every language a value carries |
 | [`code-language/`](code-language/README.md) | Maps a filename suffix to the syntax-highlighting language that the Code preview, diff review, and the read card render |
 | [`a2ui-protocol/`](a2ui-protocol/README.md) | Compiles and validates declarative surfaces, resolves their expressions, and reduces JSON Pointer patches against their data model |

@@ -1,5 +1,5 @@
 ---
-description: "Prebuilt system primitives for Linux confinement, POSIX Session locks, Windows UI Automation, window capture, controlled input, and capture-excluded overlays."
+description: "Prebuilt system primitives for Linux confinement, POSIX Session locks, Windows UI Automation, window capture, CPU OCR, notification reads, controlled input, capture-excluded overlays, and the physical push-to-talk hook."
 kind: "package-library"
 ---
 # @deepseek-ai/node-addon-system
@@ -8,7 +8,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use the Linux `landlock-run` executable to confine subprocesses, `./flock` to acquire a POSIX write lock, `./uia` for bounded Windows control inspection and explicit actions, or `./capture` for a targeted window image. Platform packages contain the precompiled binaries; consumer installation never builds native code. Landlock policy and Session lifecycle remain with callers.
+Use the Linux `landlock-run` executable to confine subprocesses, `./flock` to acquire a POSIX write lock, `./uia` for bounded Windows control inspection and explicit actions, `./capture` for a targeted window image, `./ocr` and `./notifications` for CPU text recognition and permission-aware notification subscriptions, `./input` for controlled input, `./overlay` for a click-through capture-excluded HUD, or `./ptt` for the physical push-to-talk keyboard hook. Platform packages contain the precompiled binaries; consumer installation never builds native code. Landlock policy and Session lifecycle remain with callers.
 
 ## Table of Contents
 
@@ -35,6 +35,10 @@ The independent `./ocr` and `./notifications` entries provide CPU text recogniti
 The independent `@deepseek-ai/node-addon-system/input` entry provides fail-closed UIPI integrity inspection (`queryIntegrityLevel`), bounded Tier-2 `postClick`, and foreground Tier-3 `SendInput` operations coupled to physical `WH_MOUSE_LL`/`WH_KEYBOARD_LL` kill-switch hooks and `interruptInput`.
 
 The independent `@deepseek-ai/node-addon-system/overlay` entry provides a click-through dual-theme (`day` Klein Blue / `night` Mecha Red) layered HUD that fails closed unless Windows accepts `WDA_EXCLUDEFROMCAPTURE`.
+
+The independent `@deepseek-ai/node-addon-system/ptt` entry exposes the Windows low-level physical push-to-talk keyboard hook: `pttSupported()`, `startPttHook({ key })` for `right_alt` (default) or `right_ctrl`, `pollPttEvents()` draining FIFO `down`, `up` (with `durationMs`), and `cancelled` (`altgr` or `combo`) transitions, and `stopPttHook()`, which also discards queued events. It lazily loads the Windows `uia.node` payload; expected failures throw `PttError` with a `PttErrorCode`, and off Windows support is false and polling returns an empty list.
+
+The three package-owned Rust Node-API accelerators are indexed in [native/README.md](../README.md#rust-accelerators); this workspace builds the Windows `uia.node` binding itself.
 
 ## Support
 

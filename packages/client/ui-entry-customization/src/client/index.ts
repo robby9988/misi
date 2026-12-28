@@ -44,7 +44,7 @@ export function apply(ctx: Context): void {
     },
     createPlugin: () => {
       ctx.uiWorkspace.startSession(undefined, {
-        agentPreset: 'cordis', prompt: t(`createPrompt.${region}`), whenDraftExists: 'append',
+        prompt: t(`createPrompt.${region}`), whenDraftExists: 'append',
       })
     },
   })

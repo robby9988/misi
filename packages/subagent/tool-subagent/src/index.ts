@@ -357,7 +357,7 @@ export function apply(ctx: Context, config: Config): void {
         return { kind: 'activation' as const, name: started.name }
       },
     })
-    const disposeTool = ctx.effect(() => ctx.tools.register(definition))
+    const disposeTool = ctx.effect(() => ctx.tools.register(definition, 'tool-subagent:tool:subagent', config.provider))
     // oxlint-disable-next-line typescript/no-misused-promises -- Tool and guidance disposal are synchronous.
     mounted = { subagentProvider, definition, disposeTool }
   }

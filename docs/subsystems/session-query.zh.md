@@ -364,6 +364,38 @@ type SessionQueryErrorCode =
   | 'SESSION_QUERY_SOURCE_CONFLICT'
 ```
 
+## Session Insights
+
+[session-insights 包](../../packages/session-query/session-insights)提供 `ctx.sessionInsights`，用于部署级用量与成本概览、UTC 日会话列表、单会话上下文检查、agent 集群谱系与有效定价目录；[insights-controller](../../packages/api/insights-controller)把这些读取暴露给浏览器调用方，并执行线上输入校验与逐会话访问检查，[ui-insights](../../packages/client/ui-insights)负责渲染。该服务注入 `sessions`、`sessionProjections` 与 `sessionQuery`，只有三者都可用时 `ctx.sessionInsights` 键才会出现。
+
+### sessionUsageLedger 投影
+
+激活时服务向 `ctx.sessionProjections` 注册 `sessionUsageLedgerProjectionDefinition`，投影键为 `sessionUsageLedger`，类型为 `SessionProjectionSummaryExcluded<SessionUsageLedgerProjection>`。该投影把最近一次 `request/header` 或 `request/context` 路由折叠为 `(provider, model)`（在任何路由记录之前回退为 `'unknown'`），从 `assistant/message` 与 `assistant/attempt` 结算用量（取其 `data.usage` 或最后一条流式 usage chunk），同一 `(turn, step)` 的新结算替换旧结算，而 `llm/retry-started` 会关闭该槽位使重试累加；它从 `compaction/summary` 与 `compaction/prune` 记录逐日压缩计数（`compactionCount`、`pruneCount`）与被遮蔽 token 数，并为每个报告 usage 的 `compaction/summary` 以其自身 `provider` 与 `model` 追加一次一次性路由调用。`UsageLedgerBucket` 单元按 UTC 日 `YYYY-MM-DD`、路由、模型、工作日 `peak` 或 `offpeak` 时段以及提示词分档（`le100k`、`100k_200k`、`200k_272k`、`272k_512k`、`gt512k`，提示词 token 按未缓存输入 + 缓存读取 + 缓存写入计算）聚合。由于该投影被排除在 Session 摘要载荷之外，它在派生索引关闭时仍持续累积，并由投影缓存检查点化，供零 I/O 的 `cachedSnapshot(meta, ['sessionUsageLedger'])` 读取。
+
+### 派生 SQLite 索引
+
+服务在配置的 `path` 拥有一个可丢弃的派生 SQLite 索引（`:memory:` 将其保留在进程内）。每次概览与日列表都会先把持久化读模型表及连接本地实时镜像与持久化列表和 `ctx.sessions` 对账，再按读取时生效的定价聚合；逐会话用量、统计和最新标题取自成本最低的可用来源——实时投影快照、已持久化的投影缓存检查点，或完整日志的冷折叠。索引可丢弃，因为权威数据仍是规范 Session 数据。
+
+| 字段 | 默认值 | 含义 |
+|---|---|---|
+| `path` | 必填 | 专用派生索引 SQLite 路径，或 `:memory:` |
+| `openAt` | `startup` | `startup` 在激活时打开；`first-query` 推迟到首次概览或日查询；`never` 以 `INSIGHTS_SQLITE_DISABLED` 禁用这两项查询 |
+| `journalMode` | `wal` | `wal`、`delete`、`truncate` 或 `persist` |
+| `staleAfterDays` | `30` | 已验证目录日期超过多少天后计为过期；Settings 字段 |
+| `pricingOverrides` | `[]` | 优先于所有目录层应用的用户价格；Settings 字段 |
+
+### 定价来源
+
+成本在每次读取时重新计算，因此价格编辑会一次性作用于全部历史。`PricingSourceKind` 表示优先级：`user-override`（来自 `pricingOverrides` 或列表调用的额外覆盖）高于携带来源页面与验证日的 `official-verified` 一手行，后者高于 `pi-ai-catalog` 未验证回退层，均不匹配时记为 `unpriced`。`PricingFreshness` 报告 `user-override`、`fresh`、`upcoming-change`（计划变更在评估日之后生效）、`stale`（验证日早于 `staleAfterDays`）、`catalog-fallback` 或 `unpriced`。费率为每百万 token 的美元标价，覆盖输入、输出、缓存读取、缓存写入与可选的长保留期缓存写入，并针对所选日期评估提示词分档、UTC 工作日高峰/非高峰时段与计划价格变更。`listPricingCatalog(options)` 按优先级顺序返回有效目录。
+
+### 上下文检查与请求输入
+
+`inspectContext(sessionId, { topItemsLimit, requestSeq })` 报告当前上下文组成、最大条目（`topItemsLimit` 默认 10）、压缩与占用率。其 `requestInput` 字段从所选 `assistant/message` 或 `assistant/attempt` 之前的日志前缀重建工具与有序消息；`requestSeq` 选择该结算事件，默认取最近一次带请求头的结算，在首次这类事件之前为 `null`，未知序号抛出 `INSIGHTS_INVALID_REQUEST`。每个 `RequestInputItem` 记录日志 `seq`、时间、产生方 `source`、模型 `role`、`form`、内容 `blocks`、具名提示词小节、快照贡献者或工具、`reason`（`history`、`added`、`replacement`、`projection` 或 `declaration`）以及估算 token 数；不包含提示词正文或工具参数。工具声明利用记录的 `load_tools` 枚举与成功的 `loadedTools` 结果元数据区分 `eager`、`auto` 与 `model` 请求，并包含待加载工具名及相对前一次尝试的估算声明增量。
+
+### 贡献者
+
+`ctx.sessionInsights.registerContributor(contributor)` 将 `InsightsContributor` 注册为 Cordis effect 并返回幂等 disposer；重复 `id` 抛出 `INSIGHTS_DUPLICATE_CONTRIBUTOR`。`InsightsContributor` 提供可选的 `overview` 与 `context` 回调，接收计算得到的 KPI、细分或上下文检查结果，并返回 `InsightsExtensionSection` 值——贡献者作用域内的 `id`、标题以及指标行（`key`、`label`、`value`、可选 `detail` 与 `tone`）。小节按注册顺序追加到概览与上下文结果的 `extensions` 字段。抛错的回调会被记录日志并跳过其小节，而不会使结果失败。
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>

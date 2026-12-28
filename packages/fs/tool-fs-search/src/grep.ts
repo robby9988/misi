@@ -374,7 +374,7 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
     presentCall: presentGrepCall,
     presentResult: presentGrepResult,
   })
-  ctx.tools.register(tool)
+  ctx.tools.register(tool, 'tool-fs-search:tool:grep')
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()

@@ -89,7 +89,7 @@ Web 和桌面端的对话框都向 Host 轮询登录状态。Host 直接从 Rela
 | 两档均可 | 管理源会话的目标：创建、编辑、暂停、恢复、完成或清除 | 档位之外没有额外限制：目标是会话数据，不是工作区内容 |
 | `write` | 还可修改该工作区内的文件 | 有上限的可写沙箱：读取与检索面加上有界 `edit` 与 `write`，同样作用于查看者发起的轮次 |
 
-两档都会驱动共享会话，区别在于能否写入。沙箱挂在会话上，只要该会话还有分享活跃就会安装，但它只约束分享查看者发起的轮次：所有者自己发起的轮次保留会话原生工具，包括 `bash` 与不受限的文件工具；所有者在查看者轮次中追加的输入仍留在该受限轮次内。该判定只存在于 Host 内存、按轮次重算，不写入会话日志；所有分享停止或全部过期后执行层被释放，会话恢复自己的工具。分叉会话不是一个档位：分享自带独立开关，与档位无关；被允许的查看者可从已完成的源前缀分叉出会话，分叉会话运行在只读上限下；分享处于 `write` 档时改为受约束的写上限。与档位无关，读者还可以列出并跟随该会话的后台任务、管理其目标、列出 `@` 会话候选、用自己的录音调用宿主的语音识别、回答会话中待处理的问题，并上报自己的产品分析事件。设置、凭据、提供方配置与后台任务的停止控件仍仅限所有者：`job/kill` 不会授予读者。
+两档都会驱动共享会话，区别在于能否写入。沙箱挂在会话上，只要该会话还有分享活跃就会安装，但它只约束分享查看者发起的轮次：所有者自己发起的轮次保留会话原生工具，包括 `bash` 与不受限的文件工具；所有者在查看者轮次中追加的输入仍留在该受限轮次内。该判定只存在于 Host 内存、按轮次重算，不写入会话日志；所有分享停止或全部过期后执行层被释放，会话恢复自己的工具。分叉会话不是一个档位：分享自带独立开关，与档位无关；被允许的查看者可从已完成的源前缀分叉出会话，分叉会话运行在只读上限下；分享处于 `write` 档时改为受约束的写上限。与档位无关，读者还可以列出并跟随该会话的后台任务、管理其目标、列出 `@` 会话候选、用自己的录音调用宿主的语音识别，并回答会话中待处理的问题。设置、凭据、提供方配置与后台任务的停止控件仍仅限所有者：`job/kill` 不会授予读者。
 
 携带多个源会话的分享仍以第一个源会话作为 Relay 注册与页面目标。新增的源会话由 `share-viewer` 策略绑定，读者的会话列表因此会提供它们；页面刷新后仍打开第一个源会话。停止该分享会结束全部源会话，并撤销它们授权过的 fork。
 
@@ -137,11 +137,11 @@ Host 最多等待一次事件循环，将同一连接上已获准、状态相同
 
 Windows 实验使用 `new GoTunnelWorker({ command: { executable, args: [] }, secure: true })`，其中 `executable` 为本地构建产物的绝对路径。Windows 默认使用 `GOMAXPROCS=2`，可用 `parallelism` 覆盖。此模式要求 HTTPS Relay，按 Host 默认 CA 集合验证 WSS，并拒绝重定向。额外 CA 通过 `NODE_EXTRA_CA_CERTS` 在 Host 启动时加载。构造工作进程前先安装启动器的代理策略，启动配置快照与进程环境的传输设置必须一致。工作进程按每个 Relay 源地址解析 CONNECT 和 `NO_PROXY`。代理认证要求使用域名作为地址的 HTTPS 代理。策略改变后需重启 Host。省略 `secure` 时使用独立的 `127.0.0.1` 明文测试模式。
 
-使用 Go 1.26 或更高版本及已构建的 Host 和协议产物，在仓库根目录运行[跨进程测试](tests/go-gateway.test.mjs)。Windows 上需在输出文件名末尾加上 `.exe`。
+使用 Go 1.26 或更高版本及已构建的 Host 和协议产物，在仓库根目录运行[跨进程测试](tests/go-gateway.test.mjs)。Windows 上需在输出文件名末尾加上 `.exe`。构建时设置 `GOFIPS140=v1.0.0`，并保留 [main.go](gateway-go/main.go) 中的 `//go:debug fips140=off` 默认值：该已认证快照不含 Go 1.26 的 32 MiB DRBG 熵临时缓冲区，同时保持非 FIPS 的运行时行为。
 
 ```sh
 go -C packages/experimental/liveshare/gateway-go test -p=2 .
-go -C packages/experimental/liveshare/gateway-go build -mod=readonly -p=2 -trimpath -buildvcs=false -ldflags='-s -w' -o ../.dsh-build/gateway-go/gateway .
+GOFIPS140=v1.0.0 go -C packages/experimental/liveshare/gateway-go build -mod=readonly -p=2 -trimpath -buildvcs=false -ldflags='-s -w' -o ../.dsh-build/gateway-go/gateway .
 node --test --test-concurrency=1 packages/experimental/liveshare/tests/go-gateway.test.mjs
 ```
 

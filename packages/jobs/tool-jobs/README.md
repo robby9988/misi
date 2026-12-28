@@ -85,8 +85,12 @@ This section explains the design decisions behind the tools and points at the co
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: tool registrations, the settlement subscription, model-kill set, and held settlement reads, prompt section, output capping |
+| [`src/index.ts`](src/index.ts) | Controller and tool registrations, scoped subscription, wait interruption, prompt and output limits |
+| [`src/delivery.ts`](src/delivery.ts) | Per-controller notice ownership, released reads, cancellation acknowledgements and per-Agent wake budgets |
+| [`src/notice.ts`](src/notice.ts) | Completion message, summary and UTF-8 limits for inline output |
 | [`src/render.ts`](src/render.ts) | Model-facing rendering: the public projection, status lines, and the consuming delta (stdout, `[stderr]` section, dropped-output notice) |
+
+When user input interrupts parallel waits, the controller holds a settlement until a read collects it or the last released reader exits. A successful read consumes that notification. If every reader exits without collecting, the controller delivers the notice once. Removing the job discards the withheld settlement before a late reader can announce it.
 
 ### Output capping
 

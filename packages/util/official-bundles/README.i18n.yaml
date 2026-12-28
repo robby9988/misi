@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/util/official-bundles/README.md
 /:
-  en: 3055a574de353a82
-  zh: 026b9a73b70f5118
+  en: 6ef5705aaf6fee34
+  zh: e587b9572fc644bf
 /deepseek-ai-dsh-official-bundles:
   en: 9095133679593012
   zh: ac6b05dc3eff68b6
 /deepseek-ai-dsh-official-bundles/summary:
-  en: d642a2f41b8a0f73
-  zh: 808baed92ed6a47d
+  en: 8ed3bfc5d364e2ee
+  zh: 6ab2abb75f1365b4
 /deepseek-ai-dsh-official-bundles/table-of-contents:
   en: 80b31a934611cb4a
   zh: 05f3f7f9cb2fd881
@@ -27,11 +27,8 @@
   en: 78644a11c2de7614
   zh: 8fe7cff365c8c0f5
 /deepseek-ai-dsh-official-bundles/use-this-package/on-demand-bundles:
-  en: 63156f2fcae2e089
-  zh: 64b8618197508282
-/deepseek-ai-dsh-official-bundles/use-this-package/connector-bundles:
-  en: d2f05536fb7c5883
-  zh: 3c890de1f6217099
+  en: 6ba39ba5bfefec79
+  zh: 788a71b5b6f75404
 /deepseek-ai-dsh-official-bundles/understand-the-implementation:
   en: 7799e9dfe2a83cbe
   zh: 46064459a23d458d

@@ -246,7 +246,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       })
     },
     presentCall: args => ({ card: 'generic', title: 'Update todo list', kind: 'other', rawInput: args.todos }),
-  }))
+  }), 'tool-todo:tool:todo_write')
 
   const reminder = config.reminder as Required<ReminderConfig>
   if (reminder.enabled) {

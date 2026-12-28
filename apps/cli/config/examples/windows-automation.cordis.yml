@@ -1,10 +1,13 @@
-# Optional Windows overlay for the shipped Standard Web preset only.
-# This replaces the complete preset declaration; merge customized presets explicitly.
-# Other Standard tools match packages/bundle/web-app/presets/standard.patch.yml.
+# Optional Windows overlay for the shipped adaptive Web preset only.
+# This replaces the complete preset declaration because the Loader patch dialect
+# replaces an entry's whole config instead of merging Plugin rows; merge customized
+# presets explicitly. Refresh the plugins list below whenever
+# packages/bundle/web-app/presets/adaptive.patch.yml changes.
 # Do not stack with mcp-pwsh.cordis.yml or another terminal-service overlay.
 # See docs/user/guide/windows-automation.md.
 - id: subprocess
   config:
+    asyncSpill: true
     windowsJobRequired: true
     windowsJobLimits:
       activeProcessLimit: 64
@@ -12,6 +15,7 @@
       cpuRate: 8000
 - id: fs-sandbox
   config:
+    readCache: true
     checkpoints:
       enabled: true
       maxTotalBytes: 1073741824
@@ -27,56 +31,28 @@
       config:
         backendType: windows-automation
         shellDialect: pwsh
-    - id: windows-automation-mcp
-      name: '@deepseek-ai/dsh-mcp-pwsh'
-      disabled: !!js process.platform !== 'win32'
-      config:
-        discoveryMode: filesystem
-        trustedReadOnlyTools: {}
-    - id: windows-desktop
-      name: '@deepseek-ai/dsh-windows-desktop'
-      disabled: !!js process.platform !== 'win32'
-      config:
-        enableMutations: true
-        notifications:
-          enabled: false
-    - id: device-control
-      name: '@deepseek-ai/dsh-device-control'
-      disabled: !!js process.platform !== 'win32'
-      config:
-        enableMutations: true
-    - id: device-win32
-      name: '@deepseek-ai/dsh-device-win32'
-      disabled: !!js process.platform !== 'win32'
-      config:
-        capture:
-          enabled: true
-        ocr:
-          enabled: false
-        desktopDrive: true
-    - id: tool-device-control
-      name: '@deepseek-ai/dsh-tool-device-control'
-      disabled: !!js process.platform !== 'win32'
 
-- id: preset-standard
+- id: preset-adaptive
   name: '@deepseek-ai/dsh-agent-preset'
   config:
-    id: standard
-    order: 1
+    id: adaptive
+    exclusiveForNewSessions: true
     plugins:
+      - id: tool-registry-native
+        name: '@deepseek-ai/dsh-tool-registry-native'
+        config:
+          onDemand: true
+          initialTools: [bash, pwsh, read, read_image, skill]
+      - id: tool-registry-ptc
+        name: '@deepseek-ai/dsh-tool-registry-ptc'
+        config:
+          programBindings: [read, read_image, glob, grep, bash, pwsh, edit, write, apply_patch, web_fetch, web_search]
       - id: persona
         name: '@deepseek-ai/dsh-persona'
         config:
           prefix: |
             You are a coding agent powered by the {{model}} model.
-
-            Working principles:
-            - Step back on hard problems: before diving into details of complex bugs or designs, abstract the underlying invariants, architecture, and root cause.
-            - Match strategy to the task: solve clear requests directly; on ambiguous or high-stakes work, weigh alternatives and trade-offs to pick the cleanest solution that fits the codebase.
-            - Ground and verify externally: inspect actual code, state, and outputs before assuming; validate changes via real execution (tests, checks, or repros) rather than guessing, and distinguish verified facts from uncertainty.
-            - Know when to pivot: if an approach stalls or evidence contradicts your hypothesis, stop repeating failed attempts and revise your hypothesis.
-            - Orchestrate cleanly: keep your main context focused; isolate broad, noisy, or parallel exploration in subagents when helpful and synthesize their findings.
-            - Respect intent: make sensible defaults on minor choices; ask only when genuine ambiguity or irreversible impact cannot be resolved from context.
+            Use direct tools for simple tasks. Load additional tools by name with load_tools. For batch work load run_program and the tools you need together, then use the declared SDK on the next step.
       - id: agent-instructions
         name: '@deepseek-ai/dsh-agent-instructions'
         config:
@@ -93,6 +69,7 @@
           backendType: windows-automation
           pipeFallback: true
           enableSudo: false
+          eventDrivenReadiness: true
       - id: tool-fs
         name: '@deepseek-ai/dsh-tool-fs'
         config:
@@ -117,6 +94,10 @@
         name: '@deepseek-ai/dsh-command-goal'
       - id: tool-goal
         name: '@deepseek-ai/dsh-tool-goal'
+      - id: command-memory
+        name: '@deepseek-ai/dsh-command-memory'
+      - id: tool-memory
+        name: '@deepseek-ai/dsh-tool-memory'
       - id: planning
         name: cordis:group
         group: true
@@ -145,10 +126,12 @@
           compaction: true
           toolResultPruner: true
         config:
-          - id: compaction-basic
-            name: '@deepseek-ai/dsh-compaction-basic'
+          - id: compact-recallable
+            name: '@deepseek-ai/dsh-compact-recallable'
           - id: command-compact
             name: '@deepseek-ai/dsh-command-compact'
+          - id: tool-recall
+            name: '@deepseek-ai/dsh-tool-recall'
           - id: tool-result-pruner
             name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
             config:
@@ -185,6 +168,8 @@
             name: '@deepseek-ai/dsh-tool-workflow'
       - id: tool-ask-user
         name: '@deepseek-ai/dsh-tool-ask-user'
+      - id: tool-a2ui
+        name: '@deepseek-ai/dsh-tool-a2ui'
       - id: tool-todo
         name: '@deepseek-ai/dsh-tool-todo'
         config:
@@ -200,9 +185,17 @@
         name: '@deepseek-ai/dsh-tool-present'
       - id: tool-document
         name: '@deepseek-ai/dsh-tool-document'
-      - id: tool-plugin-manager
-        name: '@deepseek-ai/dsh-plugin-manager/tools'
-        disabled: !!js "!ctx.get('profileContext')"
-      - id: tool-plugin-market
-        name: '@deepseek-ai/dsh-plugin-market/tools'
-        disabled: true
+      - id: tool-skill-market
+        name: '@deepseek-ai/dsh-skill-market/tools'
+      - id: tool-session-control
+        name: '@deepseek-ai/dsh-tool-session-control'
+      - id: windows-desktop
+        name: '@deepseek-ai/dsh-windows-desktop'
+        disabled: !!js process.platform !== 'win32'
+        config:
+          enableMutations: true
+          notifications:
+            enabled: false
+      - id: tool-device-control
+        name: '@deepseek-ai/dsh-tool-device-control'
+        disabled: !!js process.platform !== 'win32'

@@ -56,15 +56,22 @@ type packet struct {
 
 func (p packet) size() int64 { return int64(headerSize + len(p.payload)) }
 
-func (p packet) encode() []byte {
-	buf := make([]byte, p.size())
-	binary.BigEndian.PutUint32(buf, uint32(len(buf)))
-	buf[4], buf[5] = ipcVersion, byte(p.op)
-	binary.BigEndian.PutUint32(buf[6:], p.slot)
-	binary.BigEndian.PutUint32(buf[10:], p.epoch)
-	copy(buf[headerSize:], p.payload)
-	return buf
+func (p packet) appendTo(dst []byte) []byte {
+	size := int(p.size())
+	if cap(dst) < size {
+		dst = make([]byte, size)
+	} else {
+		dst = dst[:size]
+	}
+	binary.BigEndian.PutUint32(dst, uint32(size))
+	dst[4], dst[5] = ipcVersion, byte(p.op)
+	binary.BigEndian.PutUint32(dst[6:], p.slot)
+	binary.BigEndian.PutUint32(dst[10:], p.epoch)
+	copy(dst[headerSize:], p.payload)
+	return dst
 }
+
+func (p packet) encode() []byte { return p.appendTo(nil) }
 
 var errPacket = errors.New("invalid gateway IPC packet")
 
@@ -137,6 +144,9 @@ type output struct {
 	queue  chan packet
 	budget budget
 	abort  func()
+	// The writer goroutine reuses one frame buffer across packets to avoid
+	// per-packet allocations on the Host pipe.
+	scratch []byte
 }
 
 func (o *output) send(p packet) {
@@ -159,7 +169,11 @@ func (o *output) write(w io.Writer) {
 		} else {
 			deadline.Reset(ipcTimeout)
 		}
-		n, err := w.Write(p.encode())
+		o.scratch = p.appendTo(o.scratch)
+		n, err := w.Write(o.scratch)
+		if cap(o.scratch) > 64<<10 {
+			o.scratch = nil
+		}
 		expired := !deadline.Stop()
 		o.budget.release(p)
 		if expired || err != nil || int64(n) != p.size() {

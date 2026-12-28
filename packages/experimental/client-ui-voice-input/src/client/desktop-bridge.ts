@@ -19,7 +19,9 @@ export interface DesktopMultimodalStatus {
   readonly preferences: DesktopMultimodalPreferences
   readonly voiceShortcut: DesktopShortcutStatus
   readonly snapShortcut: DesktopShortcutStatus
-  readonly win32Ptt: 'active' | 'disabled' | 'unavailable'
+  readonly win32Ptt: 'active' | 'inactive' | 'disabled' | 'unavailable'
+  /** Whether the renderer currently reports a subscribed voice-input consumer. */
+  readonly voiceConsumerActive: boolean
 }
 
 /** Commands forwarded from Desktop global shortcuts and the floating capsule. */
@@ -60,6 +62,8 @@ export interface DesktopSnapTranscriptPayload {
 export interface DesktopMultimodalApi {
   getStatus(): Promise<DesktopMultimodalStatus>
   updatePreferences(patch: Partial<DesktopMultimodalPreferences>): Promise<DesktopMultimodalStatus>
+  /** Optional on older Desktop shells; reports whether voice commands have a renderer consumer. */
+  setVoiceConsumerActive?(active: boolean): void
   startSnap(): Promise<boolean>
   updateVoiceCapsule(state: DesktopVoiceCapsuleState): void
   onVoiceCommand(listener: (command: DesktopVoiceCommand) => void): () => void

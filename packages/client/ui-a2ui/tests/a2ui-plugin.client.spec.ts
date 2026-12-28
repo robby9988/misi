@@ -8,6 +8,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { A2UISurfaceId } from '@deepseek-ai/dsh-util-a2ui-protocol'
 import { A2UIChatNode, type A2UIChatNodeInjected } from '../src/client/A2UIChatNode.tsx'
 import { A2UIFenceLayer, type A2UIFenceInjected } from '../src/client/A2UIFenceLayer.tsx'
+import { A2UIStreamPreview } from '../src/client/A2UIStreamPreview.tsx'
 import { A2UIWorkbenchTab, A2UIWorkbenchTitle, type A2UITabInjected } from '../src/client/A2UIWorkbenchTab.tsx'
 import { PresentationModeRow, type PresentationModeRowInjected } from '../src/client/PresentationModeRow.tsx'
 import { a2uiSurfaceDefinition } from '../src/client/conversation-node.ts'
@@ -152,6 +153,7 @@ describe('browser plugin', () => {
       ['sidebar.right.pane.tab', '@deepseek-ai/dsh-client-ui-a2ui', undefined, A2UIWorkbenchTab],
       ['sidebar.right.pane.tab.title', '@deepseek-ai/dsh-client-ui-a2ui', undefined, A2UIWorkbenchTitle],
       ['conversation.chat.markdown.fence', 'a2ui', '@deepseek-ai/dsh-client-ui-a2ui/fence/a2ui', A2UIFenceLayer],
+      ['tool.call.preview', 'render_ui', undefined, A2UIStreamPreview],
       ['settings.general.group.display.item', undefined, 'a2ui-presentation', PresentationModeRow],
     ])
     expect(bench.entries.every(entry => entry.locale === 'a2ui')).toBe(true)

@@ -15,6 +15,8 @@ import type { ToolStep } from './step.ts'
  * owns no batch execution of its entries.
  */
 export interface ToolRegistry {
+  /** Stable identity shared by service proxies when capturing a step. */
+  readonly observationKey?: object
   /**
    * Add one tool. A registry without scopes ignores the caller's scope.
    * @param tool - validated definition; duplicate names in the same place fail.
@@ -52,6 +54,23 @@ export interface ToolRegistry {
    * @returns exact entries also available to dispatch through `get()`.
    */
   getDeclarations?(scope: ScopeKey): readonly ToolDefinition[]
+  /** Program entry offered by a program registry, including before SDK capture. */
+  readonly programEntry?: ToolDefinition
+  /** Catalog identity of the program when installed as a root. */
+  readonly programDefinitionId?: `${string}:tool:${string}`
+  /**
+   * Match a scope-specific declaration projected from a registered entry.
+   * @param tool - original registration.
+   * @param step - step that captured the projection.
+   * @returns whether the step contains the projected declaration.
+   */
+  declaresProjection?(tool: ToolDefinition, step: ToolStep): boolean
+  /**
+   * Read an already captured program SDK without creating a binding snapshot.
+   * @param step - the original model step.
+   * @returns the declared program and its pinned tools, or undefined before capture.
+   */
+  capturedProgram?(step: ToolStep): { entry: ToolDefinition; bindings: readonly ToolDefinition[] } | undefined
 }
 
 /** Raw model calls, with optional Agent ownership and model-step logging. */

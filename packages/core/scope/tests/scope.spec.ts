@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { bindScopeParent, carrierKeyOf, createScope, isScopeCarrier, scopeChainOf, scopeOf, scopeParentOf, scopeTarget } from '@deepseek-ai/dsh-scope'
+import { inspectParticipations, registerParticipation, bindScopeParent, carrierKeyOf, createScope, isScopeCarrier, scopeChainOf, scopeOf, scopeParentOf, scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { Scope, Scoped } from '@deepseek-ai/dsh-scope'
 
 declare module '@deepseek-ai/cordis' {
@@ -22,6 +22,30 @@ async function mintScope(ctx: Context, key: object): Promise<Scope> {
 }
 
 describe('createScope', () => {
+  it('routes effect observations by parent scope and primary service, then releases them', async () => {
+    const ctx = new Context()
+    const parent = {}
+    const child = {}
+    const scope = await mintScope(ctx, parent)
+    bindScopeParent(child, parent)
+    try {
+      const remove = registerParticipation(scope.ctx, 'demo:context:rules', 'agent')
+      registerParticipation(scope.ctx, 'demo:policy:timeout', 'tools')
+      const rows = inspectParticipations(ctx, child, {})
+      expect(rows.map(row => row.surface)).toEqual(['agent', 'tools'])
+      expect(inspectParticipations(ctx, {}, {})).toEqual([])
+      expect(inspectParticipations(ctx, child, { [Context.filter]: () => false })).toEqual([rows[0]])
+      await remove()
+      expect(rows[0]?.registration.state).toBe('disposed')
+      expect(inspectParticipations(ctx, child, {})).toEqual([rows[1]])
+      await scope.dispose()
+      expect(rows[1]?.registration.state).toBe('disposed')
+      expect(inspectParticipations(ctx, child, {})).toEqual([])
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('tags contexts and derived contexts, with the nearest tag winning', async () => {
     const ctx = new Context()
     const outerKey = { name: 'outer' }

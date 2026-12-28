@@ -301,6 +301,8 @@ interface ToolRestriction {
  * owns no batch execution of its entries.
  */
 interface ToolRegistry {
+  /** Stable identity shared by service proxies when capturing a step. */
+  readonly observationKey?: object
   /**
    * Add one tool. A registry without scopes ignores the caller's scope.
    * @param tool - validated definition; duplicate names in the same place fail.
@@ -338,6 +340,23 @@ interface ToolRegistry {
    * @returns exact entries also available to dispatch through `get()`.
    */
   getDeclarations?(scope: ScopeKey): readonly ToolDefinition[]
+  /** Program entry offered by a program registry, including before SDK capture. */
+  readonly programEntry?: ToolDefinition
+  /** Catalog identity of the program when installed as a root. */
+  readonly programDefinitionId?: `${string}:tool:${string}`
+  /**
+   * Match a scope-specific declaration projected from a registered entry.
+   * @param tool - original registration.
+   * @param step - step that captured the projection.
+   * @returns whether the step contains the projected declaration.
+   */
+  declaresProjection?(tool: ToolDefinition, step: ToolStep): boolean
+  /**
+   * Read an already captured program SDK without creating a binding snapshot.
+   * @param step - the original model step.
+   * @returns the declared program and its pinned tools, or undefined before capture.
+   */
+  capturedProgram?(step: ToolStep): { entry: ToolDefinition; bindings: readonly ToolDefinition[] } | undefined
 }
 ```
 
@@ -783,10 +802,12 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
  * `guidance` registers its system prompt section in the same effect; the
  * section renders while the viewing scope's registrations resolve the tool.
  * @param tool - tool schema, execution, and optional finalization, presentation, or guidance.
+ * @param providerName - configured backend for a named exposure.
+ * @param definitionId - optional catalog definition or dynamic factory responsible for this tool.
  * @returns the exact disposer that unregisters the tool and its guidance.
  * @throws ToolCompositionError when the scope's inclusions already offer another definition with the name.
  */
-register(tool: ToolDefinition): () => void
+register(tool: ToolDefinition, definitionId?: ToolRegistrationView['definitionId'], providerName?: string): () => void
 
 /**
  * Include another registry's entries in the calling scope; they reach roots
@@ -794,11 +815,12 @@ register(tool: ToolDefinition): () => void
  * Descendant scopes inherit the entries, so their restrictions apply; the
  * including scope's own restrictions do not.
  * @param registry - source that keeps ownership of its definitions.
+ * @param owner - optional package short name when all entries use their public names as catalog keys.
  * @returns the exact disposer that removes this inclusion.
  * @throws ToolCompositionError when the scope already offers another definition under one of the source's names,
  * when the source itself offers several definitions under one of them, or when the source includes this service.
  */
-include(registry: Pick<ToolRegistry, 'get' | 'getAll'>): () => void
+include(registry: Pick<ToolRegistry, 'get' | 'getAll'>, owner?: string): () => void
 
 /**
  * Restrict inherited tools for the calling scope. Restrictions intersect;
@@ -812,6 +834,29 @@ include(registry: Pick<ToolRegistry, 'get' | 'getAll'>): () => void
  * @throws Error when the context is unscoped, the filter is empty, a name is `run_code`, or an `allow` name is not inherited.
  */
 restrict(filter: ToolRestriction): () => void
+
+/**
+ * Inspect direct registrations on the current chain, including hidden entries.
+ * @param scope - viewer, defaulting to the calling context's scope.
+ * @returns placement and visibility snapshots with live registration lifetimes.
+ */
+inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): ToolRegistrationView[]
+
+/**
+ * Observe scoped plugin effects and tool paths together for one resolver request.
+ * @param agent - viewing Agent.
+ * @param step - optional declarations captured by that Agent.
+ * @returns one batch of installed effects and current offers.
+ */
+inspectContributions(agent: ScopeKey, step?: ToolStep): { toolPaths: ToolProvisionPath[] participation: { observation: ToolProvisionPath['observation']; entries: Participation[] } }
+
+/**
+ * Trace direct and included offers and the selected program root, retaining parallel paths.
+ * @param scope - viewer, defaulting to the step's Agent or the calling context's scope.
+ * @param step - optional captured declarations and program bindings for this same Agent.
+ * @returns current scoped paths with registration or inclusion lifetimes and step evidence.
+ */
+inspectProvisionPaths(scope?: ScopeKey, step?: ToolStep): ToolProvisionPath[]
 
 /**
  * Resolve one entry of the root a scope selects: a native root resolves the
@@ -904,7 +949,7 @@ guard(guard: ToolGuard): () => void
 checkGuards(exec: ToolExecution): ToolGuardDenial | undefined
 ```
 
-Types: [ScopeKey](scope.zh.md)
+Types: [Participation](core.zh.md) · [ScopeKey](scope.zh.md) · [ToolProvisionPath](core.zh.md) · [ToolRegistrationView](core.zh.md)
 
 Source: [`packages/core/tools/src/index.ts`](../../packages/core/tools/src/index.ts)
 

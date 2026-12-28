@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, uti
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { CONNECTOR_BUNDLES, ON_DEMAND_BUNDLES } from '../packages/util/official-bundles/src/index.ts'
+import { ON_DEMAND_BUNDLES } from '../packages/util/official-bundles/src/index.ts'
 import { generateOfficialBundleCatalog, renderOfficialBundleCatalog, syncOfficialBundleCatalog } from './gen-official-bundle-catalog.ts'
 
 import { SHIPPED_LOCALE_IDS } from './shipped-locales.ts'
@@ -23,7 +23,7 @@ function fixture(): string {
   const root = mkdtempSync(join(tmpdir(), 'dsh-official-catalog-'))
   roots.push(root)
   write(root, 'apps/cli/package.json', { name: '@deepseek-ai/dsh' })
-  for (const name of [...ON_DEMAND_BUNDLES, ...CONNECTOR_BUNDLES]) {
+  for (const name of ON_DEMAND_BUNDLES) {
     const dir = directory(name)
     write(root, `${dir}/package.json`, {
       name, type: 'module', version: '1.2.3', icon: './icon.svg', dsh: { bundle: { patch: './cordis.patch.yml' } },
@@ -58,17 +58,15 @@ describe('Official bundle catalog generation', () => {
       description: { en: 'Delegate a task.', zh: '委派任务。', ja: 'タスクを委派します。', ...Object.fromEntries(['es', 'fr', 'de', 'ru', 'pt'].map(id => [id, 'Delegate a task.'])) },
       icon: `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>').toString('base64')}`,
     })
-    expect(renderOfficialBundleCatalog(entries, generateOfficialBundleCatalog(root, CONNECTOR_BUNDLES))).not.toContain('1.2.3')
+    expect(renderOfficialBundleCatalog(entries)).not.toContain('1.2.3')
   })
 
-  it('generates the connector catalog after the on-demand catalog, each in its own list order', () => {
+  it('generates the on-demand catalog in its own list order', () => {
     const root = fixture()
     syncOfficialBundleCatalog(root, false)
     const source = readFileSync(join(root, output), 'utf8')
-    const [onDemand, connectors] = source.split('export const OFFICIAL_CONNECTOR_CATALOG')
-    const names = (section = '') => [...section.matchAll(/packageName: '([^']+)'/g)].map(([, name]) => name)
-    expect(names(onDemand)).toEqual(ON_DEMAND_BUNDLES)
-    expect(names(connectors)).toEqual(CONNECTOR_BUNDLES)
+    const names = [...source.matchAll(/packageName: '([^']+)'/g)].map(([, name]) => name)
+    expect(names).toEqual(ON_DEMAND_BUNDLES)
   })
 
   it.each(['private', 'not-bundle', 'missing', 'duplicate'])('rejects %s catalog membership', (kind) => {
@@ -125,7 +123,7 @@ describe('Official bundle catalog generation', () => {
     expect(() => generateOfficialBundleCatalog(root)).toThrow(`explicit ${language} title and description`)
   })
 
-  it.each([ON_DEMAND_BUNDLES[0]!, CONNECTOR_BUNDLES[0]!])('rejects stale output when the display text of %s changes', (name) => {
+  it.each([ON_DEMAND_BUNDLES[0]!])('rejects stale output when the display text of %s changes', (name) => {
     const root = fixture()
     rmSync(join(root, output))
     syncOfficialBundleCatalog(root, false)

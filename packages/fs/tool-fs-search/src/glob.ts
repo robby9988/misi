@@ -400,7 +400,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     presentCall: presentGlobCall,
     presentResult: presentGlobResult,
   })
-  ctx.tools.register(tool)
+  ctx.tools.register(tool, 'tool-fs-search:tool:glob')
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()

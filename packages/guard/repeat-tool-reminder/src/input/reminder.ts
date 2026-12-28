@@ -1,6 +1,6 @@
 /** Format a repeat notice for the next request, limiting only the displayed arguments. */
 
-import { createUserMessage, type MessageSource } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type MessageSource } from '@deepseek-ai/dsh-llm/message'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import type { Repeat } from '../output/repeats.ts'
 

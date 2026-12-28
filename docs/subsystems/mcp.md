@@ -107,6 +107,16 @@ The optional `McpToolDirectory` service exposes `servers(agent)`, bounded `searc
 
 The [PowerShell adapter](../../packages/mcp/mcp-pwsh/README.md) projects those metadata into a read-only Provider. It uses the persistent command's Agent and model step for nested tool/resource execution, retains the ordinary policy pipeline, and additionally requires one-shot approval. Native tool admission remains authoritative: loading becomes callable on the next model step, and PTC-hidden definitions stay hidden. Its pipe, command lease, and fallback are owned by the adapter.
 
+<a id="windows-on-device-agent-registry"></a>
+## Windows On-device Agent Registry
+
+The optional [dsh-mcp-windows-registry](../../packages/mcp/mcp-windows-registry) plugin discovers explicitly selected Windows On-device Agent Registry (ODR) entries and registers their reviewed stdio commands with `ctx.mcpManager`. It injects `subprocess` and `mcpManager`, runs the bounded registry listing (`odr mcp list` by default, or `odr list` with explicit `dialect: legacy`), accepts only resolved `manifest.server.mcp_config` stdio commands, and rejects duplicate names, unresolved variables, nonempty environment dictionaries, and platform overrides. Listing metadata alone never launches a server: an installed entry grants nothing until its exact `registryName`, `serverName`, `command`, and `args` are pinned in the plugin configuration, and a missing entry, changed executable or arguments, or occupied local server name rejects activation. Omitting `server` or setting it to `null` keeps discovery inactive; use one Loader row per selected server with `toolLoading` of `search`, `on-demand`, or `eager` (default `search`). Other configuration fields are `command` (`odr.exe`), required `cwd`, `dialect` (`mcp`), `timeoutMs` (10,000), `shutdownTimeoutMs` (5,000), `graceMs` (1,000), `maxBytes` (262,144), and `maxServers` (256).
+
+<a id="reconnect-metadata-cache"></a>
+## Reconnect metadata cache
+
+Reconnect metadata reuse in [dsh-mcp-client](../../packages/mcp/mcp-client) is opt-in and disabled by default. `toolMetadataCacheTtlMs` defaults to `0` (disabled); setting a positive age lets a reconnect reuse the last successfully published tool list without another `tools/list` request, keeping the original expiry and rebuilding execution closures for the new connection. `toolMetadataCacheMaxBytes` defaults to `1,048,576` (1 MiB) and bounds the serialized UTF-8 metadata retained by each connection instance; it is a retained-bytes limit, not a JavaScript heap limit. A cache hit keeps its original expiry and never schedules a later refresh of already published tools. Changes to credential bindings, OAuth grant identity, server identity, or advertised capabilities invalidate the snapshot; a `tools/list_changed` notification invalidates it immediately, including list requests already in flight, and authorization failures, permanent stops, and disposal clear it. Snapshots belong to one connection instance and are neither shared nor persisted.
+
 <a id="limits"></a>
 ## Limits
 

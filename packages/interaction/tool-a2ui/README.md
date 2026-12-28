@@ -46,7 +46,7 @@ This is a plugin row, not a top-level `--patch` entry. `maxWaitTimeoutSeconds` b
 <a id="understand-the-implementation/source-map"></a>
 ### Source map
 
-`src/index.ts` holds the Cordis row, the two `defineTool` definitions, and the two factories that build them. `src/model-input.ts` reads the model-submitted surface JSON into the compile input the seam accepts.
+`src/index.ts` registers the tools and prompt. Use `describe_ui` to retrieve signatures and examples for selected components. [describe.ts](src/describe.ts) supplies examples on request. `src/model-input.ts` checks submitted components.
 
 <a id="understand-the-implementation/consumer-role"></a>
 ### Consumer role
@@ -57,6 +57,10 @@ This package is the Consumer of the `ctx.a2ui` capability seam. It owns the mode
 ### Result rendering
 
 Each tool declares a canonical output schema, one-line Native rendering, and bounded presentation metadata. A waiting `render_ui` call returns the dispatched action, a pending result, or the rendered surface.
+
+The [offline cases](tests/quality-cases.ts) exercise synthetic tool calls, Session projections and expression results. Run `pnpm exec vitest run packages/interaction/tool-a2ui -t "offline surface quality"` to check these cases. Model success rates require separate provider runs.
+
+Run `pnpm exec vitest run packages/interaction/tool-a2ui/tests/generation.spec.ts` to check tool results and Session replay for 30 scripted tasks offline. With `DEEPSEEK_API_KEY` and `DSH_A2UI_EVAL=1`, `pnpm run test:e2e packages/interaction/tool-a2ui/tests/generation.e2e.ts` calls the paid provider. Each task reports elapsed time, calls, failures, first-pass and one-repair outcomes and provider token counts. Scoring checks requested component and data fields. Browser interactions have separate tests.
 
 -----
 
@@ -80,7 +84,7 @@ The tool catalog records the [`render_ui` and `update_ui` schemas](../../../docs
 
 #### Token effect
 
-Fixed schema cost on every request where the tools are visible.
+The prompt includes [built-in component signatures](../../util/a2ui-protocol/src/component-props.ts) alongside the tool schemas. New built-in nodes use the same definitions to check property names, literal numbers, booleans, enumerations, pointer syntax and record arrays. The first mismatch returns `INVALID_ARGS` with the field path before the Session write. Custom catalogs supply their own component vocabulary.
 
 #### KV Cache effect
 
@@ -110,4 +114,4 @@ Append-only: the call and its result enter the history once. A surface rendered 
 <a id="dev-note"></a>
 ### Dev Note
 
-Run `pnpm run test packages/interaction/tool-a2ui` after changing the schemas or the argument bounds; the package's own specs cover both tools end to end against the real registry.
+Run `pnpm run test packages/interaction/tool-a2ui` after changing the schemas or the argument bounds; the package's own specs cover all three tools end to end against the real registry.

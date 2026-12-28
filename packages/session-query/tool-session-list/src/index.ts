@@ -46,7 +46,7 @@ export function apply(ctx: Context): void {
     isConcurrencySafe: () => true,
     execute: (args, exec) => Promise.resolve(listWorkspaces(ctx, args, exec.signal)),
     presentCall: args => ({ card: 'generic', title: 'List workspaces', kind: 'read', rawInput: args }),
-  }))
+  }), 'tool-session-list:tool:list_workspace')
   ctx.tools.register(defineTool({
     name: 'list_session',
     description: 'List non-subagent sessions by latest human prompt time, newest first, then by ID. Returns IDs, available titles, and ISO creation and update times. Missing activity metadata uses creation time; unavailable titles are null.',
@@ -74,5 +74,5 @@ export function apply(ctx: Context): void {
     isConcurrencySafe: () => true,
     execute: (args, exec) => listSessions(ctx, args, exec.signal),
     presentCall: args => ({ card: 'generic', title: 'List sessions', kind: 'read', rawInput: args }),
-  }))
+  }), 'tool-session-list:tool:list_session')
 }

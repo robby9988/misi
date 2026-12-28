@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import ts from 'typescript'
 import { afterAll, describe, expect, it } from 'vitest'
-import { collectPackageSources, EventRelationCollector, withMemoizedFileSystemProbes } from './gen-doc-graphs.ts'
+import { collectPackageSources, EventRelationCollector, modelListenerRows, withMemoizedFileSystemProbes } from './gen-doc-graphs.ts'
 import { TypeScriptProject } from './ts-project.ts'
 
 const FIXTURE: Record<string, string> = {
@@ -112,6 +112,30 @@ function dispatchersOf(pkgs: readonly string[], event: string): string[] {
   const relations = new EventRelationCollector(project, subset).collect()
   return [...(relations.get(event)?.dispatchers.keys() ?? [])]
 }
+
+describe('model listener index', () => {
+  it('keeps one ordered row per package and excludes unrelated observers', () => {
+    const hooks = [
+      'agent/created', 'agent/status', 'agent/retain-idle', 'agent/disposed',
+      'agent/inbox/claimed', 'system-prompt/assemble', 'agent/pre-step', 'agent/request',
+      'llm/stream', 'agent/assistant-stream', 'tools/pre-execute', 'tools/execute', 'tools/post-execute', 'tools/result',
+      'agent/request-error', 'agent/turn-stopping', 'agent/inbox/inserted', 'agent/inbox/discarded', 'agent/error',
+      'session/event',
+    ]
+    const relations = new Map(hooks.map(hook => [hook, { listeners: new Set<string>() }]))
+    relations.set('agent/pre-step', { listeners: new Set(['skills', 'instructions']) })
+    relations.set('tools/result', { listeners: new Set(['instructions']) })
+    relations.set('session/event', { listeners: new Set(['observer']) })
+    expect([...modelListenerRows(relations)]).toEqual([
+      ['instructions', [[], ['agent/pre-step'], ['tools/result'], []]],
+      ['skills', [[], ['agent/pre-step'], [], []]],
+    ])
+  })
+
+  it('reports a missing hook instead of publishing an incomplete index', () => {
+    expect(() => modelListenerRows(new Map())).toThrow('no event relation for agent/created')
+  })
+})
 
 describe('event relation call-site indexing', () => {
   it('recovers a proven-local helper through the single-file fast path', () => {

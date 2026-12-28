@@ -2,15 +2,23 @@
 
 English | [中文](voice-input.zh.md)
 
-Experimental speech recognition has three roles: the [Service Definition](../../packages/experimental/speech-to-text/README.md) routes named providers, the [SenseVoice provider](../../packages/experimental/speech-to-text-sensevoice/README.md) owns local inference, and the [Remote consumer](../../packages/experimental/api-speech-to-text/README.md) serves the browser. The [optional bundle](../../packages/experimental/voice-input-bundle/README.md) composes them with the microphone UI.
+Experimental speech recognition has three roles: the [Service Definition](../../packages/experimental/speech-to-text/README.md) routes named providers, the [SenseVoice provider](../../packages/experimental/speech-to-text-sensevoice/README.md) owns local inference for the SenseVoice, Qwen3-ASR and Fun-ASR-Nano model families, and the [Remote consumer](../../packages/experimental/api-speech-to-text/README.md) serves the browser. The [optional bundle](../../packages/experimental/voice-input-bundle/README.md) composes them with the microphone UI.
 
 ## Provider selection
 
 `SpeechProviderId` brands the registration identity. `SpeechProviderInfo` carries a display name, accepted `languages` hints and `host-local` or `cloud` processing location. `SpeechRequest` contains WAV bytes and optional provider/language selection; `resolve()` produces `SpeechSpec` with one captured provider instance. A missing provider or unsupported language fails; replacement or withdrawal invalidates resolved work. Audio never falls back to a different provider.
 
-`defaultProvider: auto` selects, before recording, the first registered `autoOrder` provider that records without preparation, otherwise the first that is neither `unavailable` nor `failed`. The bundle orders the [DeepSeek cloud provider](../../packages/experimental/speech-to-text-deepseek/README.md) before SenseVoice, so a signed-in DeepSeek account or a configured DeepSeek API key uses cloud recognition. The cloud provider sends recordings to `/v1/tools/asr` with the credential `ctx.deepseekAuth` releases, the account sign-in before the API key, and stays `unavailable` with `sign-in-required` while neither is configured. The service detects the language itself, so the cloud provider lists only `auto`; a provider that does not list the saved language receives `auto`. Expected failures carry a `SpeechFailureCode` through the Remote for localized recovery.
+`defaultProvider: auto` selects, before recording, the first registered `autoOrder` provider that records without preparation, otherwise the first that is neither `unavailable` nor `failed`. The bundle orders the [DeepSeek cloud provider](../../packages/experimental/speech-to-text-deepseek/README.md) before the local SenseVoice, Qwen3-ASR and Fun-ASR-Nano providers (`deepseek-asr`, `sensevoice-local`, `qwen3-asr-local`, `funasr-nano-local`), so a signed-in DeepSeek account or a configured DeepSeek API key uses cloud recognition. The cloud provider sends recordings to `/v1/tools/asr` with the credential `ctx.deepseekAuth` releases, the account sign-in before the API key, and stays `unavailable` with `sign-in-required` while neither is configured. The service detects the language itself, so the cloud provider lists only `auto`; a provider that does not list the saved language receives `auto`. Expected failures carry a `SpeechFailureCode` through the Remote for localized recovery.
 
 `SpeechProvider.transcribe()` accepts one complete `SpeechInput` and an `AbortSignal`. `Transcript` returns plain `text`, `audioSeconds` and `inferenceSeconds`. Providers honor cancellation and settle their work before deregistration completes. The local provider serializes calls, bounds its queue and manages its worker lifetime independently of Sessions.
+
+## Local models and recognition behavior
+
+The local rows register `sensevoice-local`, `qwen3-asr-local` and `funasr-nano-local`; `modelFamily` selects `sensevoice`, `qwen3-asr` or `funasr-nano`, with each family owning its language set, model assets and worker threads. Fun-ASR-Nano caps audio at 20 seconds per segment. The local rows share `dataRoot` from `dshHomePath('speech-to-text', 'sensevoice')`.
+
+The startup CPU and VNNI probe evaluates the CPU audio model once and caches the outcome in `dataRoot/models/funasr-nano/cpu-probe-cache.json`, keyed by model key, sherpa version, CPU model, platform and architecture. `cpuProbeEnabled` defaults to true; an `unsupported` probe leaves the provider `unavailable` with `cpu-unsupported`.
+
+Recognition accepts bounded hotwords: `maxHotwords` defaults to 24 and caps at 64, with sanitization, case-insensitive deduplication and canonical casing for whole-word ASCII identifiers. Preview requests pass `preview=1` and the Host's `x-dsh-hotwords` header; previews coalesce so only one runs, newer unfinished previews supersede pending ones, the final transcript pre-empts queued previews without interrupting a running preview, and `maxPending` bounds the wait queue.
 
 ## Browser and Host ownership
 
@@ -26,7 +34,13 @@ The Host provider owns one preparation task across page and Session changes. The
 
 Failed preparation can include `SpeechDownloadFailure` with the asset, source origin, classified reason and optional diagnostic code or HTTP status. The Client localizes recovery advice; raw download causes remain on the Host.
 
-The microphone occupies `conversation.input.activity`, between the model selector and Send. Clicking starts capture and expands the toolbar; Stop transcribes and inserts into the draft. The activity preserves the editor and submit action, owns local feedback, and releases expansion on unmount. Cancel, Escape or hiding the page discards capture. Waveform history displays measured microphone amplitude. Bundle details contain recognition preferences, preparation state and progress. Explicit enablement uses `plugins.bundle.activation` to guide users with missing models to setup; the list shows only the bundle description and switch.
+The microphone occupies `conversation.input.activity`, between the model selector and Send. Clicking starts capture and expands the toolbar; Stop transcribes and inserts into the draft. The activity preserves the editor and submit action, owns local feedback, and releases expansion on unmount. Cancel or Escape discards capture; blur and visibility changes during permission or recording do not cancel capture. Waveform history displays measured microphone amplitude. Bundle details contain recognition preferences, preparation state and progress. Explicit enablement uses `plugins.bundle.activation` to guide users with missing models to setup; the list shows only the bundle description and switch.
+
+## Desktop push-to-talk and shortcuts
+
+The Desktop voice bridge offers push-to-talk only on Windows. `userData/multimodal.json` stores `win32PttEnabled`, default true, and `win32PttKey`, default `right_alt`, along with `voiceToggleAccelerator` defaulting to `Alt+Space` and `snapAccelerator` defaulting to `Alt+Shift+A`. The bridge reports `win32Ptt` as `unavailable` off Windows, `disabled` while voice is off, suspended or disposed, `inactive` without a voice consumer, and `active` only for a fully open gate; only then does it lazily import `@deepseek-ai/node-addon-system/ptt`. It polls every 25 milliseconds by default and resets its voice consumer on main-frame navigation that is not in-place, destruction and render-process loss.
+
+General Settings exposes Desktop global shortcuts through the `ui-shortcuts` settings entry under Interaction and shortcuts. Shortcut state is one of `registered`, `conflict`, `disabled` or `unsupported`; the push-to-talk state is `active`, `inactive`, `disabled` or `unavailable`, and an empty accelerator disables that shortcut.
 
 ## Design rationale
 

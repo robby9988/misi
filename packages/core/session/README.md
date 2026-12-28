@@ -29,6 +29,8 @@ Mount `dsh-session` wherever a session must exist. It creates and holds event-so
 
 ### Create and inspect sessions
 
+Import `SessionId`, `SessionSeq`, `SessionLogOffset` and `SESSION_FORMAT_VERSION` from `@deepseek-ai/dsh-session/types` for standalone identifiers, positions and writer version. Import the live `Session` type from the package root.
+
 `SessionId` is a type exported by the package root and `/types`. Apply it to an admitted string with `brandString<SessionId>(value)` from `dsh-brand`; branding does not validate or generate an id.
 
 `ctx.sessions.create()` builds a live session bound to the calling fiber; `get(id)` and `list()` find sessions, and `fork()` creates an independent session from a stable prefix of a live one. It copies history, `cwd`, `isSeeded`, and the inherited event count without recording a source relationship. `parentSession` records a subagent’s direct creator and a side conversation’s source; historical ordinary forks may retain their source there, so classification uses `origin`: `subagent` for a subagent child, `side` for a side conversation, and absence for an ordinary Session.
@@ -125,7 +127,7 @@ The package is built on event sourcing: a `Session` is an append-only log of typ
 | [`src/validation.ts`](src/validation.ts) | Session log validation shared by Session construction and `validateSessionLog`; header construction |
 | [`src/types.ts`](src/types.ts) | `SessionEventMap`, `SessionEvent`, `UserMessage`, `SessionHeader`, `TurnEndReasonMap` |
 | [`src/surface.ts`](src/surface.ts) | Ordered surface projection, replacement validation, `deriveEventMessage` |
-| [`src/request-header.ts`](src/request-header.ts) | `request/header` folding and reconstruction |
+| [`src/request-header.ts`](src/request-header.ts) | Folds `request/header` snapshots and compares model settings through `@deepseek-ai/dsh-llm/call-config-equals`. |
 | [`dsh-util-values`](../../util/values/README.md) | Shared lossless JSON validation and detached snapshots |
 | [`src/repair.ts`](src/repair.ts) | Shared tool-result recovery for failed steps, interrupted logs, and fork seeds |
 

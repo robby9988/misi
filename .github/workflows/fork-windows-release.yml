@@ -349,7 +349,7 @@ jobs:
             printf '%s\n' \
               '- Unsigned fork-branded installer; Windows may show an unverified-publisher warning.' \
               '- Standalone mode has no mandatory-update policy or automatic updater; install updates manually.' \
-              '- Shares the existing DSH_HOME / Desktop profile and dsh:// protocol with existing installations.' \
+              '- Shares the existing ~/.misi home (or MISI_HOME) / Desktop profile and misi:// protocol with existing installations.' \
               '- The complete packaging entrypoint passed its payload, Host, and Office smoke checks.' \
               '- Interactive installation and upgrade acceptance have not been performed by this workflow.' \
               '- SHA256SUMS covers the installer and build-info.json; the source and workflow commits are recorded there.'
@@ -360,7 +360,7 @@ jobs:
           jq --exit-status --arg sha "$SOURCE_SHA" '.object.type == "commit" and .object.sha == $sha' \
             "$RUNNER_TEMP/fork-release-ref.json"
           jq --null-input --arg tag "$RELEASE_TAG" --arg sha "$SOURCE_SHA" \
-            --arg title "DeepSeek Harness fork $BUILD_VERSION · Windows x64 standalone" \
+            --arg title "Misi $BUILD_VERSION · Windows x64 standalone" \
             --rawfile notes "$RUNNER_TEMP/fork-release-notes.md" \
             '{tag_name: $tag, target_commitish: $sha, name: $title, body: $notes,
               draft: true, prerelease: true, make_latest: "false"}' > "$RUNNER_TEMP/fork-release-request.json"

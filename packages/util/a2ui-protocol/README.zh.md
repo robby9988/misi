@@ -24,6 +24,8 @@ kind: "package-library"
 
 `compileA2UISurface(input, options)` 按已注册目录与配置的上限校验一份作者提交的界面，返回编译后的界面或按被拒绝属性逐条返回的问题。`applyA2UISurfaceUpdate(surface, update, options)` 用同样的校验把一次局部变更——替换树或扁平列表、数据模型指针补丁、替换数据模型——归约为下一修订版。两者都是纯函数：持久日志、投影与传输由调用方拥有。
 
+`builtinComponentSignature` 和 `validateBuiltinProps` 共享[内置属性定义](src/component-props.ts)。模型工具和实时预览检查新提交的属性。历史 Session 回放沿用原有编译规则。
+
 `applyA2UIDataPatches` 是两条路径共用的指针归约器：每个补丁写入或移除一个值，拒绝越出文档或跨越标量的指针，并在任一补丁失败时保持输入不变。`evaluateA2UIExpression` 在调用深度受限、仅允许内置纯函数的条件下针对数据模型求值动态值。
 
 组件声明的每个指针都按绝对 RFC 6901 指针校验，只有嵌套在 `List` 内部的组件例外：在那里 `./field` 与 `.` 寻址该组件渲染的那一项，而命名 `__proto__`、`constructor` 或 `prototype` 的段在两种形式下都被拒绝。

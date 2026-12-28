@@ -106,6 +106,6 @@ export function registerListAgents(ctx: Context): ToolDefinition {
       }
     },
   })
-  ctx.tools.register(definition)
+  ctx.tools.register(definition, 'tool-subagent-control:tool:list_agents')
   return definition
 }

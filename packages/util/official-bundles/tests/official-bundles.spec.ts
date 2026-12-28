@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  CONNECTOR_BUNDLES, EXPERIMENTAL_BUNDLES, HIDDEN_BUNDLES, MORE_BUNDLES, OFFICIAL_CONNECTOR_CATALOG,
+  EXPERIMENTAL_BUNDLES, HIDDEN_BUNDLES, MORE_BUNDLES,
   OFFICIAL_ON_DEMAND_CATALOG, ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES, PROFILE_TEMPLATES,
 } from '../src/index.ts'
 
@@ -11,12 +11,9 @@ describe('Official catalogs', () => {
     expect(ON_DEMAND_BUNDLES).toEqual(['@deepseek-ai/dsh-subagent-claude-code', '@deepseek-ai/dsh-subagent-codex'])
   })
 
-  it.each([
-    ['on-demand', ON_DEMAND_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG],
-    ['connector', CONNECTOR_BUNDLES, OFFICIAL_CONNECTOR_CATALOG],
-  ] as const)('embeds offline localized metadata for each %s bundle in list order', (_list, names, catalog) => {
-    expect(catalog.map(entry => entry.packageName)).toEqual(names)
-    for (const entry of catalog) {
+  it('embeds offline localized metadata for each on-demand bundle in list order', () => {
+    expect(OFFICIAL_ON_DEMAND_CATALOG.map(entry => entry.packageName)).toEqual(ON_DEMAND_BUNDLES)
+    for (const entry of OFFICIAL_ON_DEMAND_CATALOG) {
       expect(entry.meta.icon).toMatch(/^data:image\/svg\+xml;base64,/)
       for (const text of [entry.meta.title, entry.meta.description]) {
         expect(text.en).toMatch(/\S/)

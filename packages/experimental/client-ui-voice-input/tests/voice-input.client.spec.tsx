@@ -527,10 +527,12 @@ it('handles Desktop global commands, capsule updates, and Snap dictation lifecyc
   let emitSnap!: (event: DesktopSnapLifecycleEvent) => void
   const updateVoiceCapsule = vi.fn()
   const sendSnapTranscript = vi.fn()
+  const setVoiceConsumerActive = vi.fn()
   const bridge: DesktopMultimodalApi = {
     getStatus: vi.fn(),
     updatePreferences: vi.fn(),
     startSnap: async () => true,
+    setVoiceConsumerActive,
     updateVoiceCapsule,
     onVoiceCommand: (listener) => { emitCommand = listener; return () => {} },
     onSnapLifecycle: (listener) => { emitSnap = listener; return () => {} },
@@ -539,6 +541,7 @@ it('handles Desktop global commands, capsule updates, and Snap dictation lifecyc
   Object.defineProperty(window, 'dshDesktop', { configurable: true, value: { multimodal: bridge } })
   const b = fixture()
   b.capture.amplitude.mockReturnValue(0.25)
+  expect(setVoiceConsumerActive).toHaveBeenCalledWith(true)
 
   // Toggle starts recording; quiet capsule tick; short ptt-up keeps recording; long ptt-up finishes
   b.capture.amplitude.mockReturnValue(0)
@@ -651,8 +654,25 @@ it('handles Desktop global commands, capsule updates, and Snap dictation lifecyc
   act(() => { emitSnap({ phase: 'annotating' }) })
   await act(async () => {})
   b.view.unmount()
+  expect(setVoiceConsumerActive).toHaveBeenLastCalledWith(false)
   expect(sendSnapTranscript).toHaveBeenLastCalledWith({ partialText: '', recording: false, level: 0 })
   document.documentElement.lang = ''
+})
+
+it('skips the voice-consumer signal on Desktop bridges without the method', async () => {
+  const bridge: DesktopMultimodalApi = {
+    getStatus: vi.fn(),
+    updatePreferences: vi.fn(),
+    startSnap: async () => true,
+    updateVoiceCapsule: () => {},
+    onVoiceCommand: () => () => {},
+    onSnapLifecycle: () => () => {},
+    sendSnapTranscript: () => {},
+  }
+  Object.defineProperty(window, 'dshDesktop', { configurable: true, value: { multimodal: bridge } })
+  const b = fixture()
+  expect(screen.getByRole('button', { name: zh.start })).toBeTruthy()
+  b.view.unmount()
 })
 
 it('forwards custom and draft context hotwords on preview and final transcription', async () => {

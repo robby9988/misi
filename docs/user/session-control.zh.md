@@ -8,7 +8,7 @@ description: "在 Web profile 中启用跨 Session 消息，并理解独立对�
 
 ## 概述
 
-当 Agent 需要向另一个普通 Session 发送指令或发现时，在 Web profile 中启用 `session_send_message`。接收方可以属于其他 Workspace 或目录。你需要一个包含 `@deepseek-ai/dsh-web-app` bundle 的 profile（例如 `web`），以及目标 Session 的 id。`headless`、`sdk`、`sdk-minimal` 和 `acp` profile 中没有该工具。
+`session_send_message` 已在交互式 Web 预设（`adaptive`、`standard`、`ptc` 和 `cordis`）中默认启用，让 Agent 可向另一个普通 Session 发送指令或发现。接收方可以属于其他 Workspace 或目录。你需要一个包含 `@deepseek-ai/dsh-web-app` bundle 的 profile（例如 `web`），以及目标 Session 的 id。`minimal`、`headless`、`sdk` 和 `sdk-minimal` 中没有该工具。
 
 ## 目录
 
@@ -23,21 +23,21 @@ description: "在 Web profile 中启用跨 Session 消息，并理解独立对�
 <a id="enable-messaging"></a>
 ## 启用消息
 
-该工具默认关闭。启用后，任何能看到它的 Agent（包括 subagent）都可以向 Web Session 控制器能打开的任意普通 Session 发消息，包括当前 Workspace 或 cwd 之外的 Session。
+交互式 Web 预设（`adaptive`、`standard`、`ptc` 和 `cordis`）默认挂载并启用 `tool-session-control`。这些预设中的任何 Agent（包括 subagent）都可以向 Web Session 控制器能打开的任意普通 Session 发消息，包括当前 Workspace 或 cwd 之外的 Session。
 
-将以下 patch 追加到某个 Web profile 的 `$DSH_HOME/profiles/<profile>/cordis.patch.yml`，保留已有条目。未设置 `DSH_HOME` 时使用 `~/.dsh`：
+若还需在 Host 层暴露 `tool-session-control`（或在自定义 profile patch 中切换 Host 行），将以下 patch 追加到某个 Web profile 的 `$MISI_HOME/profiles/<profile>/cordis.patch.yml`，保留已有条目。未设置 `MISI_HOME`（或 `DSH_HOME` 别名）时使用 `~/.misi`：
 
 ```yaml
 - id: tool-session-control
   disabled: false
 ```
 
-修改 patch 后重启 profile。该 patch 指向 Web bundle 中的 `tool-session-control` 行。`headless`、`sdk`、`sdk-minimal` 和 `acp` profile 没有这一行，因此 Loader 在这些 profile 中会警告找不到该条目并跳过此 patch。
+修改 patch 后重启 profile。该 patch 指向 Web bundle 的 Host 层 `tool-session-control` 行（`headless`、`sdk` 和 `sdk-minimal` profile 没有这一行，因此 Loader 会在这些 profile 中警告找不到该条目并跳过此 patch）。若需在某个预设中禁用跨 Session 消息，请在预设覆写中禁用其 `tool-session-control` 行。
 
 在源码 checkout 中，同一 patch 位于 [session-control.overlay.yml](../../apps/cli/config/examples/session-control.overlay.yml)。无需启动 Web 服务器即可检查其效果：
 
 ```sh
-pnpm dsh --profile web --patch apps/cli/config/examples/session-control.overlay.yml --dump-config
+pnpm misi --profile web --patch apps/cli/config/examples/session-control.overlay.yml --dump-config
 ```
 
 合成后的 `tool-session-control` 行具有 `disabled: false`。启动该 profile 时保留此 overlay，或将 patch 保留在上面的 profile 文件中。[Profile 参考](../../apps/cli/README.zh.md#profiles)说明 patch 优先级和配置检查方式。

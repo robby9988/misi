@@ -12,6 +12,9 @@
       "path": "../../util/text-search"
     },
     {
+      "path": "../../util/values"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {

@@ -1,5 +1,5 @@
 ---
-description: "Attachment presentation for the conversation UI: mixed draft-attachment rail, document drop target, history-image gallery, and original-image lightbox; for users and maintainers of the Web attachment experience."
+description: "Attachment presentation for the conversation UI: mixed draft-attachment rail, in-place draft image annotation, file-card action slot, document drop target, history-image gallery, and original-image lightbox; for users and maintainers of the Web attachment experience."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package renders everything the conversation UI shows about attachments: one ordered draft rail under the composer, a full-viewport drop invitation, durable images in Chat, Trajectory, and Tool results, and a lightbox for the original image. Attachment data, upload state, image loading, and callbacks come from the declared slot owners. Choose it for the DeepSeek Chat-style attachment experience.
+This package renders everything the conversation UI shows about attachments: one ordered draft rail under the composer, an in-place annotator and cropper for draft images, plugin actions on ready draft file cards, a full-viewport drop invitation, durable images in Chat, Trajectory, and Tool results, and a lightbox for the original image. Attachment data, upload state, image loading, and callbacks come from the declared slot owners. Choose it for the DeepSeek Chat-style attachment experience.
 
 ## Table of Contents
 
@@ -32,6 +32,10 @@ Mount this plugin alongside [`ui-conversation`](../ui-conversation/README.md) an
 ### Draft attachments
 
 Images and generic files retain pick order in one non-wrapping horizontal rail. Every item is 64px high: an image is a 64px square thumbnail, while a generic file is a 240px-wide DeepSeek Web card with a 16px radius, blue gradient document glyph, filename, and uppercase extension plus byte size. Edge arrows page hidden overflow, the scrollbar stays hidden, and a newly added item is revealed at the rail's end. Uploading replaces a file glyph with a spinner and shows byte progress when the carrier reports it, with an indeterminate bar before the first report; failure shows retry, and removal controls appear on hover or keyboard focus while remaining visible on touch devices. An uploading image shows the same progress bar along its thumbnail's bottom edge, and a failed image upload turns the thumbnail into its retry control, except an image the Host refused, whose thumbnail explains the refusal in a tooltip that a tap or click also pins and leaves removal as the way out. Clicking an image opens the original.
+
+A ready generic file card renders the optional `conversation.input.file.action` list slot with its `file`, `attachmentId`, `sessionId`, `inputActions`, and `locked` owner props so a plugin can attach compact actions that insert derived text or update the draft; the slot has no entries unless a plugin registers one, uploading and failed cards omit it, and fixed overlays opened from an action portal to the document body.
+
+Draft image thumbnails show an edit control when the input owner supplies `onReplaceImage`; it is disabled while the composer is locked and hidden when the image upload failed. The control opens [`ImageAnnotateModal`](src/ImageAnnotateModal.tsx), a document-body dialog with pen, rectangle, and arrow tools in Mecha Red (`#E62E2D`, the initial color), Klein Blue (`#002FA7`), or Amber (`#D97706`), crop with Apply crop, undo (also Ctrl/Cmd+Z), reset, save, and cancel. Saving composites the active crop and strokes into a PNG at natural resolution and hands it to the owner's `onSave`; a load failure keeps the original draft image, an export failure or a rejected replacement keeps the dialog open with the localized message, and Escape, a backdrop press, or cancel closes it without changing the draft.
 
 ### Message images and the lightbox
 

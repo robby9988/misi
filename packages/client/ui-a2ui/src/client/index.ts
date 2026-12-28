@@ -30,6 +30,7 @@ import type { A2UIDataPatch, A2UISurfaceId } from '@deepseek-ai/dsh-util-a2ui-pr
 import { A2UI_SETTINGS_NAMESPACE, type A2UISettings } from '../a2ui-settings.ts'
 import { A2UIChatNode, type A2UIChatNodeInjected } from './A2UIChatNode.tsx'
 import { A2UIFenceLayer, type A2UIFenceInjected } from './A2UIFenceLayer.tsx'
+import { A2UIStreamPreview } from './A2UIStreamPreview.tsx'
 import { A2UIWorkbenchTab, A2UIWorkbenchTitle, type A2UITabInjected } from './A2UIWorkbenchTab.tsx'
 import {
   createA2UIActionDispatcher, type A2UIDispatchOutcome, type A2UIDispatchRequest,
@@ -182,6 +183,12 @@ export function apply(ctx: ClientContext): void {
     store: surfaceStore,
     inject: (): A2UIFenceInjected => ({ hooks: { presentationMode: policy.mode } }),
   }, A2UIFenceLayer))
+
+  ctx.slots.inject('tool.call.preview', () => ctx.slots.register({
+    name: 'tool.call.preview',
+    key: 'render_ui',
+    locale: NS,
+  }, A2UIStreamPreview))
 
   ctx.slots.inject('settings.general.group.display.item', () => ctx.slots.register({
     name: 'settings.general.group.display.item',

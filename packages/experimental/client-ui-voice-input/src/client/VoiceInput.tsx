@@ -390,6 +390,7 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange, cr
   useEffect(() => {
     const bridge = getDesktopMultimodal()
     if (!bridge) return
+    bridge.setVoiceConsumerActive?.(true)
     const offCommand = bridge.onVoiceCommand((command) => {
       switch (command.kind) {
         case 'toggle':
@@ -426,7 +427,7 @@ export function VoiceInput({ sessionId, inputActions, locked, onActiveChange, cr
         handlersRef.current.cancel()
       }
     })
-    return () => { offCommand(); offSnap() }
+    return () => { offCommand(); offSnap(); bridge.setVoiceConsumerActive?.(false) }
   }, [])
 
   const guidance = voiceGuidance(catalog, readiness.connected)

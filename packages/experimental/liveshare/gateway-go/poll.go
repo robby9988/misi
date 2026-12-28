@@ -83,14 +83,20 @@ func (c *relaySocket) sendPolls(ctx context.Context, batch pollBatch) error {
 	ctx, cancel := context.WithTimeout(ctx, writeWait)
 	defer cancel()
 	body := batch.body()
-	buf := make([]byte, 0, len(body)+80)
+	buf := c.pollBuf[:0]
+	if cap(buf) < len(body)+80 {
+		buf = make([]byte, 0, len(body)+80)
+	}
+	c.pollBuf = buf
 	for i := range batch.count() {
 		buf = batch.prefix(buf[:0], batch.id(i))
 		buf = append(buf, body...)
 		buf = append(buf, '}')
 		if err := c.Write(ctx, websocket.MessageText, buf); err != nil {
+			c.pollBuf = buf
 			return err
 		}
 	}
+	c.pollBuf = buf
 	return nil
 }

@@ -2,23 +2,23 @@
 
 English | [中文](windows-automation.zh.md)
 
-This guide combines the optional Windows desktop, PowerShell discovery, filesystem recovery and terminal adapters. The standard profile remains unchanged until you select the overlay. Use a Windows checkout or distribution containing the matching signed native artifacts; a Linux cross-check does not produce a runnable Windows installer.
+The shipped Windows Web and Desktop profile now enables the Windows device-control gateway (`device-control`, `device-win32`, `tool-device-control`), Windows desktop connector (`windows-desktop`), PowerShell MCP discovery (`mcp-pwsh`), filesystem checkpoints (`file_history`), NTFS companion metadata (`file_metadata`), and native Windows Job enforcement out of the box (all Windows-only rows disable automatically on non-Windows hosts). Use the optional overlay below when you also want a persistent PowerShell terminal backend with explicit Job memory, process, and CPU quotas. Use a Windows checkout or distribution containing the matching signed native artifacts; a Linux cross-check does not produce a runnable Windows installer.
 
-## Start with the optional composition
+## Add persistent PowerShell and Job quotas (optional overlay)
 
-From a Windows checkout, select the standard Web profile and its [Windows overlay](../../../apps/cli/config/examples/windows-automation.cordis.yml):
+From a Windows checkout, pass the [Windows overlay](../../../apps/cli/config/examples/windows-automation.cordis.yml) on top of the Web profile to switch `adaptive` to persistent PowerShell and apply explicit Job quotas:
 
 ```powershell
-dsh web --patch "$PWD/apps/cli/config/examples/windows-automation.cordis.yml"
+misi web --patch "$PWD/apps/cli/config/examples/windows-automation.cordis.yml"
 ```
 
-Select **Standard** for the session. This example replaces the complete shipped Standard preset declaration, preserving its other tools and changing its PowerShell row; Creator, PTC and Minimal retain their own definitions. The patch format does not merge nested `config.plugins` lists. If you have customized Standard, merge the changed rows into your own complete declaration before using the example. Do not stack the MCP-only and Windows automation overlays: each mounts one terminal service.
+Start a new session. This example replaces the complete `adaptive` declaration and selects a persistent PowerShell tool with `eventDrivenReadiness: true`. Merge any custom rows into the full `config.plugins` list before starting. Use one overlay at a time because each mounts its own terminal service.
 
-The overlay enables Office discovery, approval-gated desktop writes, bounded UI Automation with PowerShell fallback, the read-only `desktop:` and `mcp:` PowerShell providers, scoped file checkpoints and optional NTFS companion metadata. It selects the existing terminal backend's PowerShell dialect; the local subprocess provider creates its ConPTY relay inside the native Job before the shell starts. The example requires that native Job owner and caps its aggregate memory at 4 GiB, processes at 64 and CPU rate at 8000/10000. Tune these deployment budgets for the workspace.
+The default Windows Web profile already mounts Office discovery, approval-gated desktop writes, bounded UI Automation with PowerShell fallback, the read-only `desktop:` and `mcp:` PowerShell providers, scoped file checkpoints, and optional NTFS companion metadata. The overlay additionally selects the terminal backend's PowerShell dialect (whose ConPTY relay runs inside the native Job before the shell starts) and caps its aggregate memory at 4 GiB, processes at 64, and CPU rate at 8000/10000. Tune these deployment budgets for the workspace.
 
 Existing session sandbox and approval policies remain in effect. If another optional overlay already mounts terminals or the persistent `pwsh` tool, combine their settings into one composition instead of mounting duplicate services. The plain-pipe fallback applies only when PTY allocation is known to be unavailable before any command executes; the retained `pwsh-sandbox` provider supplies its sandboxed `ctx.shell`. It uses fresh shell state and does not provide either virtual drive.
 
-Each MCP server still needs `toolLoading: search` to avoid eager tool schemas. The overlay does not authorize or reconfigure existing servers. Follow the [MCP PowerShell guide](mcp-pwsh.md) for discovery, explicit schema reads and later-step invocation. `trustedReadOnlyTools` is empty by default; only an administrator-reviewed exact server/raw-tool pair can skip the bridge's additional one-shot approval. Existing policy, guards and audit always remain active.
+Managed MCP servers in the shipped Web profile inherit `defaultConnectionMode: on-demand`, `defaultToolLoading: search`, and `defaultToolMetadataCacheTtlMs: 300000` from `mcp-manager` to avoid eager tool schemas; standalone `dsh-mcp-client` rows still set `toolLoading: search` explicitly. The overlay does not authorize or reconfigure existing servers. Follow the [MCP PowerShell guide](mcp-pwsh.md) for discovery, explicit schema reads and later-step invocation. `trustedReadOnlyTools` is empty by default; only an administrator-reviewed exact server/raw-tool pair can skip the bridge's additional one-shot approval. Existing policy, guards and audit always remain active.
 
 ## Read desktop structure before capturing pixels
 

@@ -228,7 +228,7 @@ export function apply(ctx: Context, config: Config): void {
       }
     },
     presentCall: presentLspCall,
-  }))
+  }), 'tool-lsp:tool:lsp')
 }
 
 /** Reject a non-positive-integer config value at load, so misconfiguration fails loud. */

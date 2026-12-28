@@ -49,5 +49,5 @@ export function applyApplyPatchTool(ctx: Context, sandbox: FsSandboxController):
     },
     presentCall: args => presentPatchCall(args.input),
     presentResult: (_args, result) => presentPatchResult(result),
-  }))
+  }), 'tool-fs:tool:apply_patch')
 }

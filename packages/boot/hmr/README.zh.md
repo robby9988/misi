@@ -58,7 +58,7 @@ HMR 的 profile 监听和 Plugin Manager 执行的 profile 重新组合，还会
 
 `watchConfig()` 注册会被等待的配置处理器，仅监听目标路径及必要的父目录；同级文件（包括临时写锁）在创建原生 watcher 前即被排除。`runExclusive()` 将配置变更、Loader 更新与自动重载串行化，并拒绝嵌套事务。包安装和删除在该队列之外执行。HMR 不获取包操作写锁；manifest 通知仅在有序的 `dsh.profile.bundles` 列表变化时触发重载。profile、home 与 `--patch` overlay 文件的变化也会触发重新组合。配置事务期间收到的文件事件在事务结束后处理。 Include 刷新和 profile 重载都通过普通的 Loader 条目更新到达插件；仅 volatile 变化由 Loader 就地提交。
 
-App-boot 负责 profile 解析和 patch 优先级规则。HMR 读取启动器提供的纯数据 `profileContext`，在初始化时注册 profile manifest、两份用户 patch 与每个 `--patch` overlay 的监听，以不同写法指向同一文件的路径只监听一次，并等待应用就绪后处理更改。销毁 HMR 时会关闭监听器并取消等待启动的重载。配置监听器在当前事务上下文之外启动，使后续通知可以进入队列。
+App-boot 负责 profile 解析和 patch 优先级规则。HMR 读取启动器提供的纯数据 `profileContext`，在初始化时注册 profile manifest、两份用户 patch 与每个 `--patch` overlay 的监听，以不同写法指向同一文件的路径只监听一次，并等待应用就绪后处理更改。销毁 HMR 时会关闭监听器并取消等待启动的重载。只有组合包列表和组合后的 patch 都与启动输入一致，且比对期间监听文件内容稳定时，HMR 才会跳过首次文件通知。配置监听器在当前事务上下文之外启动，使后续通知可以进入队列。
 
 `reconcileProfile()` 由 HMR 的 profile 监听和 Plugin Manager 共用；调用方持有 `runExclusive()`。Config Editor 通过 app-boot 重新组合，不替换模块。app-boot 在缓存或运行中条目发生变化前准备新一代组合并执行预检。成功的显式重载仅确认已经应用的输入，因此延迟到达的文件事件不会重复更新。仅应用 patch 的重载只在当前文件的 patch 与已应用输入相同、且组合包列表未变化时确认这些文件；激活期间发生的编辑仍待处理。
 

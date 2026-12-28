@@ -172,6 +172,25 @@ it('withdraws its Remote, localized slot and microphone captures on disposal', a
   } finally { await b.ctx.fiber.dispose() }
 })
 
+it('releases the Desktop voice-consumer signal when the plugin is disposed', async () => {
+  hostApply()
+  const setVoiceConsumerActive = vi.fn()
+  vi.stubGlobal('window', {
+    matchMedia: () => ({ matches: false }),
+    dshDesktop: { multimodal: { setVoiceConsumerActive } },
+  })
+  const b = await fixture()
+  try {
+    const fiber = b.ctx.plugin({ inject: [...inject], apply: ctx => mountVoiceInput(ctx, REMOTE) })
+    await fiber
+    await fiber.dispose()
+    expect(setVoiceConsumerActive).toHaveBeenCalledWith(false)
+  } finally {
+    await b.ctx.fiber.dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('rolls back the Remote contribution when the slot registration fails', async () => {
   const b = await fixture(true)
   try {

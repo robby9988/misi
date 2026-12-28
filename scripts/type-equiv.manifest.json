@@ -2,6 +2,41 @@
   "comment": "Maps each primary ` ```ts type-equiv ` or ` ```ts public-api ` block (by doc + declared symbol + projection) to the source declaration and original JSDoc it must match. Paired `.zh.md` blocks are byte-identical derivatives checked through their unsuffixed sibling and have no duplicate entry. Omit projection for the complete declaration; use public-api with a ` ```ts public-api ` block for a body-stripped public class declaration. verify-type-equiv.ts enforces a 1:1 correspondence between primary blocks and entries. Add an entry when you add a primary source-equivalence block; remove it when you remove the block.",
   "entries": [
     {
+      "doc": "docs/subsystems/a2ui.md",
+      "symbol": "A2UISurfaceStatus",
+      "source": "packages/interaction/a2ui/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/a2ui.md",
+      "symbol": "A2UIActionRecord",
+      "source": "packages/interaction/a2ui/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/a2ui.md",
+      "symbol": "A2UIProjectedSurface",
+      "source": "packages/interaction/a2ui/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/a2ui.md",
+      "symbol": "A2UISurfaceProjectionView",
+      "source": "packages/interaction/a2ui/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/a2ui.md",
+      "symbol": "A2UISurfaceCreateEvent",
+      "source": "packages/interaction/a2ui/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/a2ui.md",
+      "symbol": "A2UISurfaceUpdateEvent",
+      "source": "packages/interaction/a2ui/src/types.ts"
+    },
+    {
+      "doc": "docs/subsystems/a2ui.md",
+      "symbol": "A2UISurfaceDeleteEvent",
+      "source": "packages/interaction/a2ui/src/types.ts"
+    },
+    {
       "doc": "docs/subsystems/compaction.md",
       "symbol": "ImageOffloadTarget",
       "source": "packages/compaction/compaction-image-offload/src/projection.ts"

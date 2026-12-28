@@ -990,6 +990,25 @@ describe('same-session goal driving', () => {
     expect(requestText(test.adapter.requests[1]!)).toContain('<goal_round>')
   })
 
+  it('does not queue a stale round when continuation is disarmed while descendants progress', async () => {
+    const test = await harness([])
+    const descendants = provideDescendants(test.ctx)
+    const queued = vi.spyOn(test.agent, 'followup')
+    const goal = test.ctx.goals.create(test.agent, { objective: 'withdraw automatic continuation' })
+    await vi.waitFor(() => { expect(descendants.waitForTreeWork).toHaveBeenCalled() })
+
+    test.ctx.goals.disarm(test.agent)
+    descendants.settle()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    await test.agent.whenIdle()
+
+    expect(queued).not.toHaveBeenCalled()
+    expect(test.ctx.goals.get(test.agent)).toMatchObject({
+      phase: 'active', revision: goal.revision, activation: 'disarmed', roundsStarted: 0,
+    })
+    expect(test.adapter.requests).toHaveLength(0)
+  })
+
   it('reserves no round for a goal paused while descendants progress', async () => {
     const test = await harness([])
     const descendants = provideDescendants(test.ctx)

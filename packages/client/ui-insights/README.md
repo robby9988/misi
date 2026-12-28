@@ -117,7 +117,7 @@ No effect. The package never constructs a model request and never mutates a prom
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The package evolved from the experimental `client-ui-stats` performance table into the unified native `ui-insights` surface covering Session context, performance, fleet lineage, and global usage analytics with editable reference pricing.
+The package evolved from an experimental performance table into the unified native `ui-insights` surface covering Session context, performance, fleet lineage, and global usage analytics with editable reference pricing.
 
 </details>
 

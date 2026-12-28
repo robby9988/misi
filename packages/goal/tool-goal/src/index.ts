@@ -203,7 +203,7 @@ export function apply(ctx: Context, config: Config): void {
       return Promise.resolve(goalValue(ctx.goals.get(execution.agent)))
     },
     presentCall: () => present('Read current goal', 'read'),
-  }))
+  }), 'tool-goal:tool:get_goal')
 
   ctx.tools.register(defineTool({
     name: 'create_goal',
@@ -230,7 +230,7 @@ export function apply(ctx: Context, config: Config): void {
       return Promise.resolve(goalValue(goal))
     },
     presentCall: args => present('Create goal', 'other', args.objective),
-  }))
+  }), 'tool-goal:tool:create_goal')
 
   ctx.tools.register(defineTool({
     name: 'update_goal',
@@ -321,5 +321,5 @@ export function apply(ctx: Context, config: Config): void {
           ? args.objective
           : args.action === 'edit' && hasRoundCap(args.max_goal_rounds) ? args.max_goal_rounds : args.goal_id,
     ),
-  }))
+  }), 'tool-goal:tool:update_goal')
 }

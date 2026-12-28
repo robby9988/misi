@@ -117,7 +117,7 @@ kind: "package-reference"
 <details>
 <summary>维护者的工作上下文——点击展开</summary>
 
-本包由实验性 `client-ui-stats` 性能表演进而来，现作为原生的统一 `ui-insights` 模块提供会话上下文、性能、舰队血缘及带可编辑参考定价的全局用量分析。
+本包由实验性性能表演进而来，现作为原生的统一 `ui-insights` 模块提供会话上下文、性能、舰队血缘及带可编辑参考定价的全局用量分析。
 
 </details>
 

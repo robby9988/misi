@@ -10,9 +10,9 @@ IM 平面曾在宿主之外附带五个可选插件：按聊天划分的会话�
 
 ## Decision
 
-IM 是实验性能力，不再拥有自己的 profile。[IM 组合包](../../../../packages/experimental/im-bundle/README.zh.md) 向已有的常驻 profile 插入 Host 条目，只挂载宿主（[`dsh-experimental-im`](../../../../packages/experimental/im/README.zh.md)）、平台适配器和 [`dsh-experimental-im-session-commands`](../../../../packages/experimental/im-session-commands/README.zh.md)。它既不在 `OPTIONAL_BUNDLES` 中，也不在按需目录中，因为它会增加运行时依赖，并且需要凭据和补丁才能工作；运维人员通过 `dsh plugin add` 安装。路由由宿主的 `defaultDispatch` 完成：一个会话（`im:dispatcher`）服务所有已接纳的聊天，每条投递的消息都带有标明其聊天的 `<im-chat …/>` 头部。`session-commands` 默认重置 `dispatcher` owner 的会话。由于没有挂载渲染器且 `output` 默认为 `none`，会话只通过 `im_send`、`im_reply` 和 `im_send_file` 发布消息。
+IM 是实验性能力，不再拥有自己的 profile。[IM 组合包](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/experimental/im-bundle/README.md) 向已有的常驻 profile 插入 Host 条目，只挂载宿主（[`dsh-experimental-im`](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/experimental/im/README.md)）、平台适配器和 [`dsh-experimental-im-session-commands`](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/experimental/im-session-commands/README.md)。它既不在 `OPTIONAL_BUNDLES` 中，也不在按需目录中，因为它会增加运行时依赖，并且需要凭据和补丁才能工作；运维人员通过 `dsh plugin add` 安装。路由由宿主的 `defaultDispatch` 完成：一个会话（`im:dispatcher`）服务所有已接纳的聊天，每条投递的消息都带有标明其聊天的 `<im-chat …/>` 头部。`session-commands` 默认重置 `dispatcher` owner 的会话。由于没有挂载渲染器且 `output` 默认为 `none`，会话只通过 `im_send`、`im_reply` 和 `im_send_file` 发布消息。
 
-宿主写在投递用户消息上的 `im` 消息来源只携带 `kind: 'im'` 与 `relay` 上下文形式（[记录](../../../../docs/persistence-changes/2026-10-28-im-message-source.zh.md)）。它仍是独立的来源类型，因为读取方把 `kind: 'user'` 视为所有者输入：技能触发和若干上下文插件只接受该类型，外部聊天文本不得携带它。此前的 `delivery` 与 `trigger` 字段没有任何读取方使用；投递去重依赖确定性的收件箱消息 ID。
+宿主写在投递用户消息上的 `im` 消息来源只携带 `kind: 'im'` 与 `relay` 上下文形式（[记录](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/docs/persistence-changes/2026-10-28-im-message-source.md)）。它仍是独立的来源类型，因为读取方把 `kind: 'user'` 视为所有者输入：技能触发和若干上下文插件只接受该类型，外部聊天文本不得携带它。此前的 `delivery` 与 `trigger` 字段没有任何读取方使用；投递去重依赖确定性的收件箱消息 ID。
 
 `im/message` 事件链与 `ctx.im.outputs` 仍是宿主的扩展点，部署仍可挂载自己的路由插件或渲染器。
 

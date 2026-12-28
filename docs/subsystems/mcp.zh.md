@@ -107,6 +107,16 @@ interface McpResourceProvider {
 
 [PowerShell 适配器](../../packages/mcp/mcp-pwsh/README.zh.md)将这些元数据投影到只读 Provider。嵌套工具／资源执行采用持久化命令的 Agent 和模型步骤，保留正常策略流程，并额外要求一次性审批。原生工具准入仍具有约束力：加载在下一模型步骤才可调用，PTC 隐藏的定义继续保持隐藏。管道、命令租期和回退均由适配器拥有。
 
+<a id="windows-on-device-agent-registry"></a>
+## Windows On-device Agent Registry
+
+可选的 [dsh-mcp-windows-registry](../../packages/mcp/mcp-windows-registry) 插件发现显式选中的 Windows On-device Agent Registry（ODR）条目，并把经人工审阅的 stdio 命令注册到 `ctx.mcpManager`。它注入 `subprocess` 与 `mcpManager`，运行有界的注册表列表命令（默认 `odr mcp list`，显式 `dialect: legacy` 时为 `odr list`），只接受已解析的 `manifest.server.mcp_config` stdio 命令，并拒绝重名、未解析变量、非空环境变量字典与平台覆盖。仅凭列表元数据绝不会启动服务器：已安装条目在插件配置中精确钉住其 `registryName`、`serverName`、`command` 与 `args` 之前不授予任何启动权限；条目缺失、可执行文件或参数变化、或本地服务器名称已被占用都会拒绝激活。省略 `server` 或设为 `null` 时发现保持不活跃；每个选中服务器使用一行 Loader，`toolLoading` 可选 `search`、`on-demand` 或 `eager`（默认 `search`）。其他配置字段为 `command`（`odr.exe`）、必填的 `cwd`、`dialect`（`mcp`）、`timeoutMs`（10,000）、`shutdownTimeoutMs`（5,000）、`graceMs`（1,000）、`maxBytes`（262,144）与 `maxServers`（256）。
+
+<a id="reconnect-metadata-cache"></a>
+## 重连元数据缓存
+
+[dsh-mcp-client](../../packages/mcp/mcp-client) 的重连元数据复用为 opt-in 且默认关闭。`toolMetadataCacheTtlMs` 默认 `0`（禁用）；设为正时长后，重连可复用最近一次成功发布的工具列表而不再次发起 `tools/list` 请求，并保留原过期时间且为新连接重建执行闭包。`toolMetadataCacheMaxBytes` 默认 `1,048,576`（1 MiB），限制每个连接实例保留的序列化 UTF-8 元数据字节数；这是保留字节上限，而非 JavaScript 堆上限。缓存命中保持原过期时间，且不会为已发布的工具安排后续刷新。凭据绑定、OAuth 授权身份、服务器身份或声明能力发生变化都会使快照失效；`tools/list_changed` 通知会立即使其失效（包括已在进行中的列表请求），授权失败、永久停止与 dispose 也会清除它。快照属于单个连接实例，既不共享也不持久化。
+
 <a id="limits"></a>
 ## 限制
 

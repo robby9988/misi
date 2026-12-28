@@ -80,7 +80,7 @@ The package is built on two ideas. First, the catalog is a durable projection, d
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Registration order, shared exclusions and durable catalog source |
-| [`src/input/catalog.ts`](src/input/catalog.ts) | Publish the catalog, compare visible entries and render updates |
+| [`src/input/catalog.ts`](src/input/catalog.ts) | Compare visible skills using positions from `dsh-session/types` and build catalog updates with `dsh-llm/message` |
 | [`src/input/invocation.ts`](src/input/invocation.ts) | Append the bodies of skills named by the user after the catalog |
 | [`src/output/skill.ts`](src/output/skill.ts) | Declare and execute the model’s `skill` call in its scope |
 

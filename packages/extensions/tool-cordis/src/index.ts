@@ -56,5 +56,5 @@ export function apply(ctx: Context): void {
       return { platform: query.platform, provider: query.provider, method: query.method, data }
     },
     presentCall: presentInspectCall,
-  }))
+  }), 'tool-cordis:tool:cordis_inspect')
 }

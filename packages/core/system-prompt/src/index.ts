@@ -6,9 +6,9 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { AnonymousEntries, NamedEntries, ScopedLayers, scopeTarget } from '@deepseek-ai/dsh-scope'
-import type { ScopeKey, ScopeLayer, Scoped } from '@deepseek-ai/dsh-scope'
-import { createMessage } from '@deepseek-ai/dsh-llm'
+import { AnonymousEntries, NamedEntries, ScopedLayers, scopeOf, scopeTarget } from '@deepseek-ai/dsh-scope'
+import type { ScopeKey, ScopeLayer, Scoped, ScopedRegistration } from '@deepseek-ai/dsh-scope'
+import { createMessage } from '@deepseek-ai/dsh-llm/message'
 import type { ContextSnapshotSection, SystemMessage, ToolSchema } from '@deepseek-ai/dsh-llm'
 import type { Session, SurfaceIntent } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
@@ -453,6 +453,12 @@ type ToolProvider = (context: AssembleContext) => ToolProviderResult
 /** One prompt-variable provider stored in a prompt layer. */
 type VariableProvider = (context: AssembleContext) => string | undefined
 
+/** Prompt contribution metadata available before assembly. */
+export interface PromptRegistrationView extends ScopedRegistration {
+  readonly kind: 'section' | 'context' | 'suppressor' | 'tools' | 'variable'
+  readonly name?: string
+}
+
 /** All prompt registrations owned by one global or scoped layer. */
 class PromptLayer implements ScopeLayer {
   /** Same-name registrations in insertion order; disposal removes the exact entry. */
@@ -497,7 +503,7 @@ export class SystemPrompt extends Service {
     toolOrder: z.array(z.string()).default(undefined as unknown as string[]),
   })
 
-  private readonly layers = new ScopedLayers(
+  private readonly layers = new ScopedLayers<PromptLayer, Pick<PromptRegistrationView, 'kind' | 'name'>>(
     scope => new PromptLayer(scope),
     () => { this.ctx.emit('system-prompt/change') },
   )
@@ -539,6 +545,15 @@ export class SystemPrompt extends Service {
   }
 
   /**
+   * Inspect contributions without rendering sections or invoking providers.
+   * @param scope - viewer, defaulting to the calling context's scope.
+   * @returns live registrations on the selected scope chain.
+   */
+  inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): PromptRegistrationView[] {
+    return this.layers.inspect(scope, row => row)
+  }
+
+  /**
    * Register a section; the nearest scope wins, then the latest registration
    * within that scope. Disposal reveals the next live definition. Retirement
    * is admitted only after no registration remains in the visible scope chain.
@@ -563,7 +578,7 @@ export class SystemPrompt extends Service {
         registrations.splice(registrations.indexOf(registration), 1)
         if (registrations.length === 0) layer.sections.delete(section.name)
       }
-    }, { label: 'systemPrompt.section()' })
+    }, { label: 'systemPrompt.section()', descriptor: { kind: 'section', name: section.name } })
   }
 
   /**
@@ -597,7 +612,7 @@ export class SystemPrompt extends Service {
     return this.layers.effect(
       this.ctx,
       layer => layer.contexts.insert(context.name, context),
-      { label: 'systemPrompt.context()' },
+      { label: 'systemPrompt.context()', descriptor: { kind: 'context', name: context.name } },
     )
   }
 
@@ -611,7 +626,7 @@ export class SystemPrompt extends Service {
     return this.layers.effect(
       this.ctx,
       layer => layer.runtimeContextSuppressors.append(true),
-      { label: 'systemPrompt.suppressRuntimeContext()' },
+      { label: 'systemPrompt.suppressRuntimeContext()', descriptor: { kind: 'suppressor' } },
     )
   }
 
@@ -626,7 +641,7 @@ export class SystemPrompt extends Service {
     return this.layers.effect(
       this.ctx,
       layer => layer.toolProviders.append(provider),
-      { label: 'systemPrompt.tools()' },
+      { label: 'systemPrompt.tools()', descriptor: { kind: 'tools' } },
     )
   }
 
@@ -645,7 +660,7 @@ export class SystemPrompt extends Service {
     return this.layers.effect(
       this.ctx,
       layer => layer.variables.insert(name, provider),
-      { label: 'systemPrompt.variable()' },
+      { label: 'systemPrompt.variable()', descriptor: { kind: 'variable', name } },
     )
   }
 

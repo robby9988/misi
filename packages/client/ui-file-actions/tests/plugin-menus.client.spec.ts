@@ -10,7 +10,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
-it('contributes file and image operations without open-in-app and withdraws them on unload', async () => {
+it('contributes file and image operations without an application opener and withdraws them on unload', async () => {
   const runtime = await SlotTestRuntime.create()
   onTestFinished(() => runtime.dispose())
   const { ctx } = runtime

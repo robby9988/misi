@@ -2,23 +2,23 @@
 
 [English](windows-automation.md) | 中文
 
-本指南组合可选的 Windows 桌面、PowerShell 发现、文件恢复与终端适配器。只有选择覆盖配置后才会改变标准 profile。请使用包含对应已签名原生产物的 Windows 工作副本或发行包；Linux 交叉检查不会生成可运行的 Windows 安装程序。
+内置的 Windows Web 与 Desktop 配置已默认启用 Windows 设备控制网关（`device-control`、`device-win32`、`tool-device-control`）、Windows 桌面连接器（`windows-desktop`）、PowerShell MCP 发现（`mcp-pwsh`）、文件检查点（`file_history`）、NTFS 伴生元数据（`file_metadata`）以及原生 Windows Job 强约束（所有 Windows 专属行在非 Windows 宿主上自动停用）。如需同时切换持久化 PowerShell 终端并设置显式 Job 内存、进程与 CPU 配额，再套用下面的可选覆盖配置。请使用包含对应已签名原生产物的 Windows 工作副本或发行包；Linux 交叉检查不会生成可运行的 Windows 安装程序。
 
-## 从可选组合开始
+## 追加持久化 PowerShell 与 Job 配额（可选覆盖配置）
 
-在 Windows 工作副本中，为标准 Web profile 选择 [Windows 覆盖配置](../../../apps/cli/config/examples/windows-automation.cordis.yml)：
+在 Windows 工作副本中，在 Web 配置之上套用 [Windows 覆盖配置](../../../apps/cli/config/examples/windows-automation.cordis.yml) 即可将 `adaptive` 切换到持久化 PowerShell 并应用显式 Job 配额：
 
 ```powershell
-dsh web --patch "$PWD/apps/cli/config/examples/windows-automation.cordis.yml"
+misi web --patch "$PWD/apps/cli/config/examples/windows-automation.cordis.yml"
 ```
 
-请为会话选择 **Standard**。本示例整体替换发行包中的 Standard preset 声明，保留其其他工具并替换 PowerShell 行；Creator、PTC 和 Minimal 继续使用各自定义。补丁格式不会递归合并 `config.plugins` 列表。若已自定义 Standard，请先将修改的行合入自己的完整声明。MCP 专用覆盖配置与 Windows 自动化覆盖配置各自挂载一个终端服务，请勿叠加使用。
+新建会话即可使用。本示例整体替换 `adaptive` 声明并启用带 `eventDrivenReadiness: true` 的持久化 PowerShell 工具。启动前请将自定义行合入完整的 `config.plugins` 列表。每份覆盖配置都会挂载自己的终端服务，每次只选一份。
 
-覆盖配置启用 Office 发现、需审批的桌面写入、有界 UI Automation 及 PowerShell 回退、只读的 `desktop:` 和 `mcp:` PowerShell provider、按所有者隔离的文件检查点及可选 NTFS 伴生元数据。它选择既有终端后端的 PowerShell 方言；本地 subprocess provider 在 Shell 启动前，把 ConPTY 中继放入原生 Job。示例要求该原生 Job owner 可用，限制总内存为 4 GiB、进程数为 64、CPU rate 为 8000/10000。请按工作区调整部署预算。
+默认 Windows Web 配置已挂载 Office 发现、需审批的桌面写入、有界 UI Automation 及 PowerShell 回退、只读的 `desktop:` 和 `mcp:` PowerShell provider、按所有者隔离的文件检查点及可选 NTFS 伴生元数据。该覆盖配置额外选择终端后端的 PowerShell 方言（其 ConPTY 中继在 Shell 启动前进入原生 Job），并将总内存限制为 4 GiB、进程数限制为 64、CPU rate 限制为 8000/10000。请按工作区调整部署预算。
 
 已有会话的沙箱和审批策略继续生效。如果其他可选覆盖配置已挂载终端或持久化 `pwsh`，请合并为同一组合，避免重复服务。普通管道回退只适用于尚未执行命令、且已明确确认 PTY 分配不可用的情况；保留的 `pwsh-sandbox` provider 为其提供遵守沙箱策略的 `ctx.shell`。回退使用全新 Shell 状态，不提供两个虚拟驱动器。
 
-每个 MCP 服务器仍需设置 `toolLoading: search` 才能避免提前注入全部 schema。覆盖配置不会授权或重新配置现有服务器。请按 [MCP PowerShell 指南](mcp-pwsh.zh.md)进行发现、显式 schema 读取和后续步骤调用。`trustedReadOnlyTools` 默认为空；只有管理员审核过的精确“服务器／工具原名”条目才能免除桥接器额外的一次性审批。正常策略、guard 与审计始终保留。
+内置 Web 配置中的受管 MCP 服务器已从 `mcp-manager` 继承 `defaultConnectionMode: on-demand`、`defaultToolLoading: search` 与 `defaultToolMetadataCacheTtlMs: 300000`，避免提前注入全部 schema；独立挂载的 `dsh-mcp-client` 行仍需显式设置 `toolLoading: search`。覆盖配置不会授权或重新配置现有服务器。请按 [MCP PowerShell 指南](mcp-pwsh.zh.md)进行发现、显式 schema 读取和后续步骤调用。`trustedReadOnlyTools` 默认为空；只有管理员审核过的精确“服务器／工具原名”条目才能免除桥接器额外的一次性审批。正常策略、guard 与审计始终保留。
 
 ## 先读取桌面结构，再捕获画面
 

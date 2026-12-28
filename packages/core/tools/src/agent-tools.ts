@@ -3,6 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import type { ToolDefinition } from './contracts.ts'
 import { NativeToolRegistry } from './native-registry.ts'
+import { traceEntries, type EntryPath } from './entries.ts'
 
 /**
  * Registry whose tools each Agent sees only after the provider adds them for
@@ -30,6 +31,14 @@ export class AgentToolRegistry extends NativeToolRegistry {
     if (scope === undefined) return all
     const names = this.added.get(scope)
     return names === undefined ? [] : all.filter(tool => names.has(tool.name))
+  }
+
+  override [traceEntries](scope?: ScopeKey): EntryPath[] | undefined {
+    if (this.getAll !== AgentToolRegistry.prototype.getAll) return undefined
+    const paths = this.nativePaths(scope)
+    if (scope === undefined) return paths
+    const names = this.added.get(scope)
+    return paths.filter(path => names?.has(path.tool.name))
   }
 
   /**

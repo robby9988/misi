@@ -71,5 +71,5 @@ export function applyFileMetadataTool(ctx: Context, sandbox: FsSandboxController
       return { path: target.displayPath, state: args.action === 'clear' ? 'cleared' as const : 'written' as const }
     },
     presentCall: args => ({ card: 'generic', title: `File metadata ${args.action}: ${args.file_path}`, kind: args.action === 'read' ? 'read' : 'edit', rawInput: args.file_path }),
-  }))
+  }), 'tool-fs:tool:file_metadata')
 }

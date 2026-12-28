@@ -203,7 +203,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       const parsed = args
       return { card: 'generic', title: `Open terminal ${parsed.name ?? parsed.type}`, kind: 'execute' }
     },
-  }))
+  }), 'tool-terminal:tool:terminal_open')
 
   ctx.tools.register(defineTool({
     name: 'terminal_send',
@@ -307,7 +307,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       const raw = rawContentText(result.content)
       return raw === undefined ? undefined : { card: 'terminal', output: raw }
     },
-  }))
+  }), 'tool-terminal:tool:terminal_send')
 
   ctx.tools.register(defineTool({
     name: 'terminal_read',
@@ -340,7 +340,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       return Promise.resolve(result)
     },
     presentCall: args => ({ card: 'generic', title: `Read terminal ${(args).sessionId}`, kind: 'read', rawInput: args }),
-  }))
+  }), 'tool-terminal:tool:terminal_read')
 
   ctx.tools.register(defineTool({
     name: 'terminal_signal',
@@ -365,7 +365,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       return ctx.terminals.signal(requireAgent(exec.agent), sessionId(args), args.signal)
     },
     presentCall: args => ({ card: 'generic', title: `Signal terminal ${args.sessionId}`, kind: 'execute', rawInput: args }),
-  }))
+  }), 'tool-terminal:tool:terminal_signal')
 
   ctx.tools.register(defineTool({
     name: 'terminal_close',
@@ -396,7 +396,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       return { sessionId: id, outcome: closed ? 'closed' as const : 'already-closing' as const }
     },
     presentCall: args => ({ card: 'generic', title: `Close terminal ${(args).sessionId}`, kind: 'delete' }),
-  }))
+  }), 'tool-terminal:tool:terminal_close')
 
   ctx.tools.register(defineTool({
     name: 'terminal_list',
@@ -411,5 +411,5 @@ export function apply(ctx: Context, config: Config = {}): void {
       return Promise.resolve(ctx.terminals.list(requireAgent(exec.agent)))
     },
     presentCall: () => ({ card: 'generic', title: 'List terminal sessions', kind: 'read' }),
-  }))
+  }), 'tool-terminal:tool:terminal_list')
 }

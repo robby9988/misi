@@ -213,6 +213,17 @@ export function compileFenceSurface(
     void error
     return null
   }
+  return compilePreviewSurface(parsed, t, fallbackSurfaceId)
+}
+
+/**
+ * Compile a parsed preview through the same input readers as a Markdown fence.
+ * @param parsed - Untrusted surface fields.
+ * @param t - Locale for the fallback title.
+ * @param fallbackSurfaceId - Local preview identity.
+ * @returns A renderable surface or null for incomplete or invalid input.
+ */
+export function compilePreviewSurface(parsed: unknown, t: A2UITranslate, fallbackSurfaceId: string): A2UIChatNodeData | null {
   if (!isRecord(parsed)) return null
   const hasTree = parsed['tree'] !== undefined
   const hasFlat = parsed['root'] !== undefined || parsed['components'] !== undefined

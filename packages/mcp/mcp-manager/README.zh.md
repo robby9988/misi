@@ -65,6 +65,9 @@ profile 的 `cordis.patch.yml` 会替换条目的完整 `servers` 映射。需�
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
+| `defaultConnectionMode` | `eager` | 服务器省略 `connectionMode` 时的管理器级回退值；[`dsh-web-app`](../../bundle/web-app/README.zh.md) 设为 `on-demand` |
+| `defaultToolLoading` | `eager` | 服务器省略 `toolLoading` 时的管理器级回退值；[`dsh-web-app`](../../bundle/web-app/README.zh.md) 设为 `search` |
+| `defaultToolMetadataCacheTtlMs` | 未设置（`0`） | 服务器省略 `toolMetadataCacheTtlMs` 时的管理器级重连元数据缓存 TTL；[`dsh-web-app`](../../bundle/web-app/README.zh.md) 设为 `300,000` |
 | `servers.<name>` | `{}` | 每个键一台受管服务器；键即实例的 `serverName`（`[A-Za-z0-9_-]{1,32}`） |
 | `transport` | 必填 | `stdio` 或 `streamable-http` |
 | `command` / `args` / `env` / `cwd` | — | stdio：可执行文件、参数、附加子进程环境、工作目录 |
@@ -72,10 +75,10 @@ profile 的 `cordis.patch.yml` 会替换条目的完整 `servers` 映射。需�
 | `enabled` | `true` | 持久意图：`false` 卸载实例但保留条目 |
 | `startupTimeoutMs` | `30,000` | 模板解析、协商、连接与初次工具发现的预算 |
 | `toolCallTimeoutMs` / `closeTimeoutMs` / `reconnect` | mcp-client 默认值 | 逐服务器覆盖调用、关闭与重连预算 |
-| `connectionMode` | `eager` | `eager` 在启动时连接；`on-demand` 将连接推迟到调用 `mcp__<serverName>__connect` |
-| `toolLoading` | `eager` | `on-demand` 提供提示词目录；`search` 在加载前使用[有界工具搜索](../mcp-client/README.zh.md#search-tool-discovery) |
+| `connectionMode` | `defaultConnectionMode` | `eager` 在启动时连接；`on-demand` 将连接推迟到调用 `mcp__<serverName>__connect` |
+| `toolLoading` | `defaultToolLoading` | `on-demand` 提供提示词目录；`search` 在加载前使用[有界工具搜索](../mcp-client/README.zh.md#search-tool-discovery) |
 | `toolSearchPageSize` / `toolSearchMaxBytes` | `20` / `16,384` | 每台服务器搜索结果的数量与完整 JSON 字节上限；[客户端](../mcp-client/README.zh.md#search-tool-discovery)定义其行为 |
-| `toolMetadataCacheTtlMs` / `toolMetadataCacheMaxBytes` | `0` / `1,048,576` | 显式启用的重连元数据年龄与序列化字节上限；失效与新鲜度规则见[客户端](../mcp-client/README.zh.md#startup-updates-and-reconnection) |
+| `toolMetadataCacheTtlMs` / `toolMetadataCacheMaxBytes` | `defaultToolMetadataCacheTtlMs` / `1,048,576` | 显式启用的重连元数据年龄与序列化字节上限；失效与新鲜度规则见[客户端](../mcp-client/README.zh.md#startup-updates-and-reconnection) |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-mcp-manager)是每个可接受字段的详尽出处。
 

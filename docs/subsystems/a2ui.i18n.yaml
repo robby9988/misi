@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for a2ui.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/subsystems/a2ui.md
+/a2ui:
+  en: f32f4c84a2b63053
+  zh: cd9a88837464f898
+/a2ui/durable-events-and-projection:
+  en: 51dac148a95d0ee4
+  zh: 8fc968310435e635
+/a2ui/the-surface-service:
+  en: c33e4f69a481384a
+  zh: 968983a34fe36a36
+/a2ui/browser-presentations:
+  en: 9e54e2b5772435da
+  zh: 1f9bee819eda6d3d
+/a2ui/model-facing-tools:
+  en: ea907f0973d56318
+  zh: 526f94c16fd21d72

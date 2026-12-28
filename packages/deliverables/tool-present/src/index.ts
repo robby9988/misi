@@ -97,7 +97,7 @@ export function apply(ctx: Context, config: Config): void {
       pending.set(exec, { session: exec.agent.session, turn: boundary.lastTurn, files })
       return { turn: boundary.lastTurn, files }
     },
-  }))
+  }), 'tool-present:tool:present')
   ctx.on('tools/result', (exec, result) => {
     const delivery = pending.get(exec)
     pending.delete(exec)

@@ -6,7 +6,7 @@
 
 import { z } from 'zod'
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session/types'
 import { MemoryId, MemoryWorkspaceKey, type MemoryEntry } from '@deepseek-ai/dsh-memory'
 
 const verifiedPathDigestSchema = z.object({

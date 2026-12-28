@@ -1,5 +1,8 @@
 // Command gateway is the opt-in LiveShare transport.
 // A single process owns all registrations supplied by its Host over stdio.
+
+//go:debug fips140=off
+
 package main
 
 import (

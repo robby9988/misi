@@ -25,6 +25,14 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+宿主可以独立装配 `ctx.tools`。注册表测试通过开发依赖 `dsh-agent-loop` 验证实际循环。
+
+`ctx.tools.inspectContributions(agent, step)` 在一次采样中返回工具路径和可见的插件贡献。参见[贡献项观察](../../../docs/subsystems/core.zh.md#participation)。
+
+用 `ctx.tools.register(tool, definitionId, providerName?)` 标记定义及可选后端。`ctx.tools.inspectProvisionPaths(agent, step)` 一次返回同一查看者和步骤的直接注册、纳入项及程序根入口。参见[路径语义](../../../docs/subsystems/core.zh.md#provision-paths)。
+
+`ctx.tools.inspectRegistrations(agent)` 列出作用域链上的直接注册。纳入的其他注册表会影响可见性。后续访问还取决于根注册表、步骤声明和执行检查。参见[注册实例](../../../docs/subsystems/core.zh.md#registrations)。
+
 `ctx.tools.execute()` 针对 Agent 选中的根注册表的条目运行完整的原始调用批次；每条调用记录都携带其解析出的 `definition`。独立服务调用没有 `agent`；模型步骤之外的程序调用（包括初始化钩子）没有 `log`。没有 `log` 的 Agent 仍提供工具作用域，但不会产生根调用／结果事件。
 
 在任何 agent 调用工具的地方挂载 `dsh-tools` 和一个根注册表：`ctx.tools` 把每个注册送达作用域选中的根注册表。注册一个工具就足以让它可见：根注册表会把它直接声明给模型，或在程序中绑定它。用工具的描述与参数描述向模型说明该工具。
@@ -62,7 +70,7 @@ ctx.tools.register(defineTool({
 }))
 ```
 
-定义中的 `guidance` 是既有工具只在该工具可用时显示的系统提示词段：`ctx.tools.register()` 在注册工具的同一个 effect 中注册该段，并且只有当查看方作用域的注册项解析出该定义时才原样渲染它；在随附的 Native 与 PTC 根注册表下，这意味着该作用域可以直接或在程序中调用该工具，因此限制或更近的同名定义会隐藏该段。以同一 `section` 命名的多个工具共享一个段，该段的文本会带上该作用域解析出的工具名称；这些工具必须声明相同的使用指引，因为由最近的注册作用域中最新的注册决定它。新增使用指引不被鼓励（[理由](../../../.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.zh.md)）；使用指引可以提及另一个插件的工具，而无需检查该工具是否存在。
+定义中的 `guidance` 是既有工具只在该工具可用时显示的系统提示词段：`ctx.tools.register()` 在注册工具的同一个 effect 中注册该段，并且只有当查看方作用域的注册项解析出该定义时才原样渲染它；在随附的 Native 与 PTC 根注册表下，这意味着该作用域可以直接或在程序中调用该工具，因此限制或更近的同名定义会隐藏该段。以同一 `section` 命名的多个工具共享一个段，该段的文本会带上该作用域解析出的工具名称；这些工具必须声明相同的使用指引，因为由最近的注册作用域中最新的注册决定它。新增使用指引不被鼓励（[理由](../../../.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.zh.md)）；使用指引可以提及另一个插件的工具，而无需检查该工具是否存在。 根注册表启用选择性声明时，只有当前模型步骤声明了同一工具定义，才显示该工具的指引。
 
 统一 schema DSL 支持 `string`、`number`、`integer`、`boolean`、`null`、`array`、`object`、仅供作者使用的 `json` 与恰好匹配一个分支的 `oneOf`；`InferValue` 在 16 层容器内保留精确类型，之后加宽为 `JsonValue`。原始 JSON Schema（`JsonSchemaNode`）是与 subagent、工作流和 MCP 共享的协议级对应类型。
 

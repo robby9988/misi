@@ -157,6 +157,18 @@ it('exposes constrained shortcut operations and releases configuration subscript
   off(); expect(electron.ipcRenderer.off).toHaveBeenCalledWith(DESKTOP_IPC.shortcutsChanged, handler)
 })
 
+it('reports Desktop voice-consumer subscriptions through the multimodal bridge', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktop')?.[1] as DshDesktopProductApi
+  api.multimodal.setVoiceConsumerActive(true)
+  api.multimodal.setVoiceConsumerActive(false)
+  expect(electron.ipcRenderer.send.mock.calls).toEqual([
+    [DESKTOP_IPC.multimodalSetVoiceConsumer, true],
+    [DESKTOP_IPC.multimodalSetVoiceConsumer, false],
+  ])
+})
+
 it('withholds the product API from same-origin child frames', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/'))
   vi.stubGlobal('process', { ...process, isMainFrame: false })

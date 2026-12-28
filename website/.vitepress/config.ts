@@ -15,6 +15,17 @@ projectDocs()
 
 const websiteRequire = createRequire(import.meta.url)
 
+const GITHUB_REPOSITORY = 'https://github.com/robby9988/deepseek-harness'
+
+function editLinkPattern({ frontmatter }: PageData): string {
+  // VitePress serializes `editLink.pattern` with Function.prototype.toString() and
+  // re-evaluates it in the client bundle, so this body must stay self-contained.
+  const data: unknown = frontmatter
+  const editSource: unknown = typeof data === 'object' && data !== null ? Reflect.get(data, 'editSource') : undefined
+  if (typeof editSource !== 'string') throw new Error('Projected documentation page has no editSource frontmatter.')
+  return `https://github.com/robby9988/deepseek-harness/edit/master/${editSource}`
+}
+
 function sidebar(locale: DocsLocale, collection: NonNullable<DocsPage['sidebar']>): DefaultTheme.SidebarItem[] {
   // `orderedPages` already sorts by section placement, so insertion order
   // carries the group order and each group keeps its pages in sequence.
@@ -161,15 +172,10 @@ const sharedTheme: Pick<DefaultTheme.Config, 'search' | 'socialLinks' | 'editLin
     },
   },
   socialLinks: [
-    { icon: 'github', link: 'https://github.com/deepseek-ai/deepseek-harness' },
+    { icon: 'github', link: GITHUB_REPOSITORY },
   ],
   editLink: {
-    pattern: ({ frontmatter }: PageData) => {
-      const data: unknown = frontmatter
-      const editSource: unknown = typeof data === 'object' && data !== null ? Reflect.get(data, 'editSource') : undefined
-      if (typeof editSource !== 'string') throw new Error('Projected documentation page has no editSource frontmatter.')
-      return `https://github.com/deepseek-ai/deepseek-harness/edit/master/${editSource}`
-    },
+    pattern: editLinkPattern,
     text: '在 GitHub 上编辑此页',
   },
 }
@@ -272,7 +278,7 @@ const scrollbarScript = `
 `
 
 /**
- * Navigation-bar title: the DeepSeek wordmark and the release-stage tag.
+ * Navigation-bar title: the Misi wordmark and the release-stage tag.
  * VitePress renders `siteTitle` as HTML.
  *
  * @param previewTag - Localized release-stage label.
@@ -344,12 +350,7 @@ export default withMermaid({
           '/en/reference/': sidebar('en', 'en-reference'),
         },
         editLink: {
-          pattern: ({ frontmatter }: PageData) => {
-            const data: unknown = frontmatter
-            const editSource: unknown = typeof data === 'object' && data !== null ? Reflect.get(data, 'editSource') : undefined
-            if (typeof editSource !== 'string') throw new Error('Projected documentation page has no editSource frontmatter.')
-            return `https://github.com/deepseek-ai/deepseek-harness/edit/master/${editSource}`
-          },
+          pattern: editLinkPattern,
           text: 'Edit this page on GitHub',
         },
         outline: { label: 'On this page' },

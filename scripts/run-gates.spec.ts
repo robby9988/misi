@@ -351,6 +351,16 @@ describe('gate graph validation', () => {
     expect(gates.find(gate => gate.id === 'cli-help')).toMatchObject({ env: { DSH_CLI_HELP_CONCURRENCY: raw } })
   })
 
+  it('checks contribution architecture in the local and CI documentation lanes', () => {
+    for (const mode of ['doc-sync', 'ci-static'] as const) {
+      const gates = withPnpmEntrypoint(() => gatesForMode(mode))
+      expect(gates.filter(gate => gate.id === 'contributions').map(gate => gate.displayCommand))
+        .toEqual(['pnpm run verify-contribution-architecture'])
+      expect(gates.filter(gate => gate.id === 'task-observation').map(gate => gate.displayCommand))
+        .toEqual(['pnpm run verify-task-observation'])
+    }
+  })
+
   it('keeps the concrete terminology policy in the documentation gate', () => {
     const ids = withPnpmEntrypoint(() => gatesForMode('doc-sync').map(subject => subject.id))
 

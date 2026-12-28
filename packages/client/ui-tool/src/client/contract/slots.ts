@@ -14,6 +14,12 @@ import type { ToolFileInjected } from '../tool/file-menu.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
+    /** Optional read-only content below a preparing root tool call, keyed by wire name. */
+    'tool.call.preview': {
+      kind: 'keyed'
+      scope: 'session'
+      owner: { block: PreparingToolCall }
+    }
     /**
      * Key by wire name, including custom tools; a typo never renders. Unclaimed keys use the generic row.
      * Use `key: '<tool name>'` to replace the view; phase data has `name` and lazy, possibly partial `args`.
@@ -147,6 +153,6 @@ export type ToolHostInfoInjected = {
 
 /** Full props of the Tool call-tree renderer registered as a tool-call Chat Node. */
 export type ToolTreeProps = PropsRuntime<'conversation.chat.node', 'tool-call'>
-  & PropsRenderSlots<'tool.call.toolview'>
+  & PropsRenderSlots<'tool.call.toolview' | 'tool.call.preview'>
   & PropsLocale<'conversation'>
   & InjectFace<ToolHostInfoInjected & ToolFileInjected>

@@ -12,6 +12,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { registerParticipation } from '@deepseek-ai/dsh-scope'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 
@@ -78,4 +79,5 @@ export function apply(ctx: Context): void {
       exec.signal = upstream
     }
   })
+  registerParticipation(ctx, 'tool-call-timeout-policy:policy:deadline', 'tools')
 }

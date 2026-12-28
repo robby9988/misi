@@ -31,6 +31,7 @@ kind: "package-reference"
 
 - `/memory` 或 `/memory status`——显示工作区键、各状态计数、基线字节数及主要活跃/候选条目。
 - `/memory list [active|candidate|stale|archived|all]`——按生命周期状态列出可见记忆。
+- 原生编辑器用 `/memory entries` 获取可见摘要，用 `/memory detail <id>` 获取可编辑字段。使用 `/memory revise <id> <json>` 提交原始 `updatedAt` 和更新的 `title`、`summary`、`content`。遇到冲突时重新加载。命令输入和结果会进入任务历史。
 - `/memory show <id>`——使用 `recordHit: false` 显示完整元数据与正文，确保人类查看不会推高 `hitCount`。
 - `/memory pin <id>` / `/memory unpin <id>`——切换 `MEMORY.md` 置顶与衰减豁免状态。
 - `/memory promote <id>`——将 `candidate`、`stale` 或 `archived` 条目晋升回 `active`。

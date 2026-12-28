@@ -25,6 +25,8 @@ This package helps a model escape loops in which it calls the same tool with ide
 <a id="use-this-package"></a>
 ## Use this package
 
+`repeat-tool-reminder:feedback:repeat` delivers reminders to the next step when the threshold is reached. See [effect observations](../../../docs/subsystems/core.md#participation).
+
 Mount this plugin when the model should catch itself looping on identical tool calls. There is nothing to learn or wire: the `dsh` base bundle already runs it, and the defaults work for most sessions — tune the thresholds and tool scope below when you want the nudge sooner, later, or on fewer tools.
 
 ### When to choose it

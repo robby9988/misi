@@ -47,9 +47,9 @@ it.each(['headless', 'sdk-app'] as const)('retains the harness identity and runt
   }
 })
 
-it('keeps the PTC and Creator personas scoped to their existing roles', () => {
-  expect(preset('ptc').plugins.find(row => row.id === 'persona')?.config).toEqual({ prefix: CODING_IDENTITY })
+it('keeps the PTC working principles aligned and Creator scoped to its role', () => {
+  expect(preset('ptc').plugins.find(row => row.id === 'persona')?.config).toEqual({ prefix: `${CODING_PERSONA}\n` })
   expect(preset('cordis').plugins.find(row => row.id === 'persona')?.config).toEqual({
-    prefix: `${CODING_IDENTITY} You help the user customize DeepSeek Harness itself.`,
+    prefix: `${CODING_IDENTITY} You help the user customize Misi itself.`,
   })
 })

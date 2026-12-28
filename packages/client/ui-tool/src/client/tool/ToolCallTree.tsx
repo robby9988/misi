@@ -268,18 +268,23 @@ export function ToolCallTree({
   const renderFallback = useCallback((owner: ToolCallOwnerProps) =>
     <GenericToolCard {...owner} t={t} getFileTriggerProps={getFileTriggerProps} />, [t, getFileTriggerProps])
   const home = useHostInfo(info => info.home)
+  const root = node.data.root
   return (
-    <ToolCallBranch
-      renderSlot={renderSlot}
-      block={node.data.root}
-      cwd={cwd}
-      home={home}
-      openFile={openFile}
-      renderFallback={renderFallback}
-      inspectCall={inspectCall}
-      useDisclosure={useDisclosure}
-      loadImage={loadImage}
-      t={t}
-    />
+    <>
+      <ToolCallBranch
+        renderSlot={renderSlot}
+        block={root}
+        cwd={cwd}
+        home={home}
+        openFile={openFile}
+        renderFallback={renderFallback}
+        inspectCall={inspectCall}
+        useDisclosure={useDisclosure}
+        loadImage={loadImage}
+        t={t}
+      />
+      {!('kind' in root) && root.phase === 'preparing'
+        && renderSlot('tool.call.preview', { block: root }, { entryKey: root.name, fallback: null })}
+    </>
   )
 }

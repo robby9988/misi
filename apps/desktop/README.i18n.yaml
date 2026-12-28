@@ -5,66 +5,66 @@
 /:
   en: e5099e3caa0c817a
   zh: 127429c5a1d534b9
-/deepseek-harness-desktop:
-  en: 69a6e0c6712e463b
-  zh: 84e1d0b09c803704
-/deepseek-harness-desktop/summary:
+/misi-desktop:
+  en: 8dfc5159d73226d3
+  zh: a9208ad71c7cd6ac
+/misi-desktop/summary:
   en: 8564326d52c810f6
   zh: 9a9fcf8ddb860a5d
-/deepseek-harness-desktop/table-of-contents:
+/misi-desktop/table-of-contents:
   en: 127ea90553cb6af7
   zh: 7b1c5aec8558c684
-/deepseek-harness-desktop/application-overview:
-  en: 94f16cc744e2c45e
-  zh: 536d4137cb770261
-/deepseek-harness-desktop/terminal-command:
-  en: 247d1bfcc6cdb4f5
-  zh: a98588d613233fd8
-/deepseek-harness-desktop/closing-the-window-and-quitting:
-  en: 4aa21b4abc2f1b3e
-  zh: 7670c7972e9dadb4
-/deepseek-harness-desktop/key-technical-decisions:
-  en: 57c994778e176e02
-  zh: 197b00799ed1fe3c
-/deepseek-harness-desktop/key-technical-decisions/bundled-workspace-dependencies:
-  en: 4af2fea59182438f
-  zh: a3f1e6f1c5106ab8
-/deepseek-harness-desktop/bundled-command-runtime:
-  en: 372297005b57a08b
-  zh: 074a635ac17e4362
-/deepseek-harness-desktop/installation-ownership:
-  en: 3ef6c2a181a1d887
-  zh: 66e81f320407fe01
-/deepseek-harness-desktop/installation-ownership/runtime-and-plugin-activation:
+/misi-desktop/application-overview:
+  en: 8f8ecb576b3fb57d
+  zh: e008fd1ecdcc47c8
+/misi-desktop/terminal-command:
+  en: f056cb720ed48c3b
+  zh: 69c642254b91977b
+/misi-desktop/closing-the-window-and-quitting:
+  en: 5b45f7d8deabe409
+  zh: 934c1af20b9082ae
+/misi-desktop/key-technical-decisions:
+  en: 837e33c35f6d4b68
+  zh: 0ccf98f2b18b6736
+/misi-desktop/key-technical-decisions/bundled-workspace-dependencies:
+  en: b23f22ac1ef51caa
+  zh: 2efaa7bbfa35c4fd
+/misi-desktop/bundled-command-runtime:
+  en: fdddbefaf479ce4e
+  zh: f82232d7271dbbf7
+/misi-desktop/installation-ownership:
+  en: 6cde254132db8454
+  zh: 71ddf186d27454c4
+/misi-desktop/installation-ownership/runtime-and-plugin-activation:
   en: 4951cd3ee659eb33
   zh: 96bdd6358dad587a
-/deepseek-harness-desktop/installation-ownership/host-environment:
+/misi-desktop/installation-ownership/host-environment:
   en: 98cf848762482d48
   zh: 74f9100a39ec8c2f
-/deepseek-harness-desktop/develop:
-  en: fa412c05c1541188
-  zh: 8139ff27c4032b15
-/deepseek-harness-desktop/develop/startup-onboarding:
-  en: 67dc7ef3e293236a
-  zh: 1b224db684a2d1d7
-/deepseek-harness-desktop/develop/welcome-window-appearance:
+/misi-desktop/develop:
+  en: 5d49edcddecd767c
+  zh: 0a94e2083b4e94d1
+/misi-desktop/develop/startup-onboarding:
+  en: f540c0bf99f27b00
+  zh: 5e01b9d73cc4b0a1
+/misi-desktop/develop/welcome-window-appearance:
   en: 617a89aeb28131b9
   zh: 4d84bd5d86501c86
-/deepseek-harness-desktop/package:
+/misi-desktop/package:
   en: 646ff64e9bef7155
   zh: bc9006631032c970
-/deepseek-harness-desktop/windows-installer-interface:
-  en: 46874a0c5823cedf
-  zh: 2132417d4f9defdf
-/deepseek-harness-desktop/updates:
+/misi-desktop/windows-installer-interface:
+  en: 705e3dbfc2f6fbe0
+  zh: c1e37ec7a923b1f3
+/misi-desktop/updates:
   en: ffc76dc1ddb28815
   zh: 90422fb0fddea5fc
-/deepseek-harness-desktop/low-level-development-overrides:
+/misi-desktop/low-level-development-overrides:
   en: e025898e5b0cc479
   zh: dabfa1a463f079c1
-/deepseek-harness-desktop/known-limitations:
-  en: 2323ebc8fb044cbf
-  zh: b204c972aa11e2ed
-/deepseek-harness-desktop/dev-note:
+/misi-desktop/known-limitations:
+  en: 7e721a40d683b18f
+  zh: c41e2649e9d5d1a7
+/misi-desktop/dev-note:
   en: 785c7ad4d3db61a7
   zh: e191c77497ff6850

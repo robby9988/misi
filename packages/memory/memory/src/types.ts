@@ -105,6 +105,8 @@ export interface MemoryResolvedWorkspace {
 
 /** Caller input for creating or updating a memory entry. */
 export interface MemoryWriteInput {
+  /** When supplied, update only the existing id at this timestamp. */
+  readonly expectedUpdatedAt?: number
   /** Existing or requested entry id; when omitted, deduplicates by scope/workspace/title. */
   readonly id?: MemoryId
   /** Target visibility scope. */

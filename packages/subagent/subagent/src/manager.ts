@@ -15,7 +15,7 @@ import type { Agent, AgentOptions, CreateAgentOptions, ModelSelection } from '@d
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { contentHasImage, createUserMessage, errorChain } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
-import { SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { SessionLogOffset } from '@deepseek-ai/dsh-session/types'
 import type { Session, SessionId, SessionEvent, UserMessage } from '@deepseek-ai/dsh-session'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionObservation, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
@@ -29,11 +29,12 @@ import {
   createAgentMessage, createSettlementMessage, withResultDeliveryGuidance,
 } from './continuation-messages.ts'
 import { installSubagentArchiveAdmission } from './archive-admission.ts'
-import { foldSubagentDescriptor, snapshotSubagentDescriptor } from './descriptor.ts'
+import { snapshotSubagentDescriptor } from './descriptor.ts'
+import { continuationComposition, continuationDescriptor, continuationOptions } from './restoration.ts'
 import type { SubagentDescriptorData } from './descriptor.ts'
 import { catalogNames, establishCatalogChild, establishExternalCatalogChild } from './catalog.ts'
 import { SubagentError } from './error.ts'
-import { requireInitialModel, restorationOptions } from './model-selection.ts'
+import { assertImageCapable, requireInitialModel, validateModelSelection } from './model-selection.ts'
 import type { LifecycleEmitter } from './lifecycle.ts'
 import { ROOT_AGENT_NAME, SiblingNameReservations, agentAddress, joinAgentPath, parentAgentPath } from './names.ts'
 import type { SiblingNameReservation } from './names.ts'
@@ -47,9 +48,9 @@ import type {
 import { attachStructuredRuntime } from './structured.ts'
 import type { StructuredAttachment } from './structured.ts'
 import type { SubagentDelivery } from './control-types.ts'
-import { ActivationPool, ChildLock, activationAgent, captureLocalResult, foldLocalResult, observeLocalFailure, requireLocalActivation } from './activation.ts'
+import { ActivationPool, ChildLock, activationAgent, captureLocalResult, foldLocalResult, observeLocalFailure, requireLocalActivation, settlementState } from './activation.ts'
 import { AssistantOutputFold } from './assistant-output.ts'
-import type { Activation, ActivationResource, LocalActivation } from './activation.ts'
+import type { Activation, ActivationResource, LocalActivation, SettlementState } from './activation.ts'
 
 /** Inputs shared by model steering and human prompt delivery. */
 type ChildDeliveryOptions = {
@@ -128,9 +129,6 @@ interface Materialization {
   readonly settled: Promise<void>
   readonly controller: AbortController
 }
-
-/** Residency state observed by the natural-settlement watcher. */
-type SettlementState = 'closed' | 'retry' | 'wait' | 'ready'
 
 /** Result of the final child-lock settlement decision. */
 type SettlementAttempt =
@@ -370,7 +368,7 @@ export class SubagentManager {
 
       if (spec.agentOptions?.provider !== undefined || spec.agentOptions?.model !== undefined
         || spec.agentOptions?.reasoningEffort !== undefined) {
-        await this.validateModelSelection(parent.ctx, initialModel, signal)
+        await validateModelSelection(parent.ctx, initialModel, signal)
       }
       const cwd = await this.resolveDirectory(spec, signal)
       const prepared = await prepare({
@@ -696,14 +694,14 @@ export class SubagentManager {
           this.authorizeSelection(childId, root, ancestors, authority)
           const activation = this.resident.get(childId)
           if (activation === undefined) {
-            await this.validateModelSelection(this.ctx, selected, signal)
+            await validateModelSelection(this.ctx, selected, signal)
             const restored = await this.restoreTarget(root, childId, signal, selected)
             await this.selectWhileMaintained(restored, selected, root, authority)
             return { selected }
           }
           if (activation.root !== root) throw new SubagentError('target belongs to another subagent tree', 'UNAUTHORIZED')
           const { handle } = requireLocalActivation(activation)
-          await this.validateModelSelection(this.ctx, selected, signal)
+          await validateModelSelection(this.ctx, selected, signal)
           signal.throwIfAborted()
           this.authorizeSelection(childId, root, activation.ancestors, authority)
           if (activation.closing !== undefined) return { closing: activation.closing }
@@ -727,20 +725,6 @@ export class SubagentManager {
       throw new SubagentError(`subagent "${childId}" is not a descendant of the selecting agent`, 'UNAUTHORIZED')
     }
     this.assertAdmitting(caller)
-  }
-
-  /** Validate a choice without persisting adapter-defaulted controls; LLM failures keep their class and code. */
-  private async validateModelSelection(ctx: Context, selection: ModelSelection, signal: AbortSignal): Promise<void> {
-    const llm = ctx.get('llm')
-    if (llm === undefined) {
-      throw new SubagentError('cannot validate the selected subagent model because the LLM service is unavailable', 'MODEL_UNAVAILABLE')
-    }
-    try {
-      await llm.resolveCallConfig(selection, signal)
-    } catch (error: unknown) {
-      signal.throwIfAborted()
-      throw error
-    }
   }
 
   /**
@@ -1177,7 +1161,7 @@ export class SubagentManager {
         await activation.handle.agent.whenIdle()
         if (activation.closing !== undefined) return
         const readiness = await this.locks.run(activation.childId, () => Promise.resolve(
-          this.settlementState(activation, idleObservation),
+          settlementState(activation, idleObservation),
         ))
         if (readiness === 'closed') return
         if (readiness === 'retry') continue
@@ -1189,7 +1173,7 @@ export class SubagentManager {
         const finalSeq = activation.handle.agent.session.seq
         await this.flushFinalState(activation)
         const attempt = await this.locks.run<SettlementAttempt>(activation.childId, () => {
-          const state = this.settlementState(activation, idleObservation)
+          const state = settlementState(activation, idleObservation)
           if (state !== 'ready') return Promise.resolve(state)
           if (activation.handle.agent.session.seq !== finalSeq) {
             return Promise.resolve('retry')
@@ -1224,18 +1208,6 @@ export class SubagentManager {
   /** Report disposal failure once after the natural settlement observer finishes. */
   private reportTeardownFailure(activation: Activation, error: unknown): void {
     this.ctx.logger.warn(`subagent "${activation.childId}" activation teardown failed: ${failureMessage(error)}`)
-  }
-
-  /** Check pending input before closing admission. */
-  private settlementState(
-    activation: LocalActivation,
-    observation: PromiseWithResolvers<void>,
-  ): SettlementState {
-    if (activation.closing !== undefined) return 'closed'
-    if (activation.poke !== observation) return 'retry'
-    const inbox = activation.handle.agent.inbox
-    if (activation.failureAt === undefined && (inbox.nextTurn.length > 0 || inbox.nextStep.length > 0)) return 'wait'
-    return 'ready'
   }
 
   /** Stop and release one instance without affecting its creation descendants. */
@@ -1376,7 +1348,7 @@ export class SubagentManager {
       options.signal.throwIfAborted()
       const result = await this.locks.run(childId, async () => {
         if (childId === root.id) {
-          if (contentHasImage(content)) await this.assertImageCapable(root, options.signal)
+          if (contentHasImage(content)) await assertImageCapable(this.ctx, root.model.current(), options.signal)
           options.signal.throwIfAborted()
           options.authorize?.()
           this.assertAdmitting(root)
@@ -1393,7 +1365,7 @@ export class SubagentManager {
         if (activation.root !== root) throw new SubagentError('target belongs to another subagent tree', 'UNAUTHORIZED')
         requireLocalActivation(activation)
         if (activation.closing === undefined && contentHasImage(content)) {
-          await this.assertImageCapable(requireLocalActivation(activation).handle.agent, options.signal)
+          await assertImageCapable(this.ctx, requireLocalActivation(activation).handle.agent.model.current(), options.signal)
         }
         if (activation.closing !== undefined) return { closing: activation.closing }
         const messageId = this.submitAdmitted(activation, content, options, root)
@@ -1430,41 +1402,12 @@ export class SubagentManager {
     return this.trackStartup(root, signal, async (signal) => {
       using source = await this.observeContinuation(childId, signal)
       this.assertAdmitting(root)
-      const ownEvents = source.events.slice(source.inheritedEventCount)
-      let descriptor: ReturnType<typeof foldSubagentDescriptor>
-      try {
-        descriptor = foldSubagentDescriptor(ownEvents)
-      } catch (error: unknown) {
-        throw new SubagentError(
-          `subagent "${childId}" has a corrupt continuation descriptor and cannot be resumed; choose a different target`,
-          'NOT_RESUMABLE',
-          { cause: error },
-        )
-      }
-      if (descriptor === undefined || descriptor.mode !== 'continuable') {
-        throw new SubagentError(
-          `subagent "${childId}" has no supported continuation state and cannot be resumed; choose a different target`,
-          'NOT_RESUMABLE',
-        )
-      }
+      const descriptor = continuationDescriptor(childId, source)
       const { ancestors, path } = await this.resolveCreationAncestry(source, signal, root)
-      // Releasing a maintenance restoration cancels queued input, so leave pending input to an execution.
-      const pending = source.projections?.values.inbox
-      if (maintenanceSelection !== undefined && pending !== undefined
-        && pending['next-turn'].length + pending['next-step'].length > 0) {
-        throw new SubagentError(
-          `subagent "${childId}" has pending input; continue it before changing its model`,
-          'CONTINUATION_UNAVAILABLE',
-        )
-      }
-      const agentOptions = restorationOptions(descriptor, source.projections?.values.modelSelection?.next, maintenanceSelection)
+      const agentOptions = continuationOptions(childId, source, descriptor, maintenanceSelection)
       let activation: Activation
       try {
-        const projectedPreset = source.projections?.values.agentPreset
-        if (projectedPreset === undefined && source.events.some(event => event.type === 'agent-preset/selected')) {
-          throw new SubagentError(`subagent "${childId}" has no agent preset projection for restoration`, 'NOT_RESUMABLE')
-        }
-        const agentPreset = projectedPreset ?? source.header.agentPreset
+        const composition = continuationComposition(childId, source, descriptor)
         activation = await this.materialize({
           kind: 'local',
           childId,
@@ -1473,11 +1416,7 @@ export class SubagentManager {
           ancestors,
           path,
           agentOptions,
-          composition: {
-            agentPreset: agentPreset ?? undefined,
-            persona: descriptor.persona,
-            toolFilter: descriptor.toolFilter,
-          },
+          composition,
           signal,
           maintenance: maintenanceSelection !== undefined,
         })
@@ -1500,7 +1439,7 @@ export class SubagentManager {
   ): Promise<MessageId> {
     try {
       if (contentHasImage(content)) {
-        await this.assertImageCapable(requireLocalActivation(activation).handle.agent, options.signal)
+        await assertImageCapable(this.ctx, requireLocalActivation(activation).handle.agent.model.current(), options.signal)
         if (activation.closing !== undefined) {
           throw new SubagentError(`subagent "${activation.childId}" is closing`, 'ACTIVATION_CLOSING')
         }
@@ -1539,26 +1478,6 @@ export class SubagentManager {
     }
     options.onAccepted?.()
     return message.id
-  }
-
-  /** Refuse image content for the selection held through inbox admission. */
-  private async assertImageCapable(
-    agent: Agent,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const selection = agent.model.current()
-    if (selection === undefined) return
-    const { provider, model } = selection
-    const llm = this.ctx.get('llm')
-    /* v8 ignore next -- without an LLM registry, delivery defers to projection. */
-    if (llm === undefined) return
-    const info = await llm.resolveModelInfo(provider, model, signal)
-    if (info.inputModalities !== undefined && !info.inputModalities.includes('image')) {
-      throw new SubagentError(
-        `Model "${model}" does not support image input.`,
-        'MODEL_DOES_NOT_SUPPORT_IMAGES',
-      )
-    }
   }
 
   /** Resolve the persistence service continuable children require, or fail loud. */

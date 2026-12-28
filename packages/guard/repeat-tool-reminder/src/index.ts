@@ -7,6 +7,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { registerParticipation } from '@deepseek-ai/dsh-scope'
 import z from '@deepseek-ai/schemastery'
 import type { PreStepDecision } from '@deepseek-ai/dsh-agent'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
@@ -112,4 +113,5 @@ export function apply(ctx: Context, config: Config): void {
     if (messages.some(message => message.source.kind === 'user')) tracker.reset(agent)
     return next()
   })
+  registerParticipation(ctx, 'repeat-tool-reminder:feedback:repeat', 'tools')
 }

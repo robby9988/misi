@@ -69,29 +69,6 @@ interface PendingModule {
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
-<a id="ctxcliaccounts--cliaccounts"></a>
-
-### `ctx.cliAccounts` — `CliAccounts`
-
-Holds what CLI app plugins register: for each plugin, the CLI path the model reads in runtime context, the account operations that run one at a time, and the account the Plugins page shows.
-
-```ts cordis-catalog
-/**
- * Register the calling plugin's CLI and account: add the CLI's absolute path to required runtime context, run the
- * plugin's account operations one at a time, and show the account on the Plugins page while `connectorAccounts` is
- * loaded. With a `prepare` step, the path stays out of runtime context while the step reports that something is
- * missing, and each check first runs the step; a check that starts with nothing missing replaces an account the
- * step left `unprepared` with the registration's first account. The registration belongs to the calling plugin:
- * unloading that plugin withdraws it, after the active operation and the CLI processes it started have stopped.
- * @param registration - the plugin's CLI, account operations, and Plugins page text.
- * @returns the handle for the plugin's own reads and updates of the account.
- * @throws when the runtime-context name `<name>:cli` is already registered.
- */
-register<Account, Kind extends string, Phase extends string, Command extends string, Key extends string>( registration: CliAccountRegistration<Account, Kind, Phase, Command, Key>, ): CliAccountHandle<Account, Kind, Phase, Command>
-```
-
-Source: [`packages/connector/cli-account/src/index.ts`](../../packages/connector/cli-account/src/index.ts)
-
 <a id="ctxconfigeditor--configeditor"></a>
 
 ### `ctx.configEditor` — `ConfigEditor`

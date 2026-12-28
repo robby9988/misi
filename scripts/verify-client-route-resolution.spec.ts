@@ -24,7 +24,7 @@ describe('browser app-route guard', () => {
       const CHANNEL = '/api'
       export async function load(id: string) {
         const bundle = 'plugins/local.js'
-        const icon = \`open-in-app/icon/\${id}\`
+        const icon = \`plugins/icon/\${id}\`
         const file = new URL(\`api/file?path=\${id}\`, document.baseURI)
         await customFetch('api/session.export?sessionId=s1')
         await connection.rpc.call('/api', 'goals/create', {})
@@ -63,7 +63,7 @@ describe('browser app-route guard', () => {
           <img src="/api/file?path=x" />
           <img src={\`\${window.location.origin}/api/file?path=\${id}\`} />
           <img src={\`/plugins/\${id}/preview.png\`} />
-          <a href="open-in-app/apps">apps</a>
+          <a href="plugins/apps">apps</a>
           <a href="https://cdn.example/app.js">cdn</a>
         </div>
       }
@@ -106,7 +106,7 @@ describe('browser-reference producers', () => {
       const bootstrap = { phase: 'bootstrap', url: \`/plugins/??\${resources}&rev=\${rev}\`, rev, entries }
       const row = { id, url: 'plugins/boot.js', initialUrl: '/plugins/all.js', rev }
       const map = { src: 'https://harness.example/plugins/??a/client.js.map&rev=r' }
-      const link = { href: '/open-in-app/apps' }
+      const link = { href: '/plugins/apps' }
       const script = { src: '//harness.example/plugins/a.js' }
       const key = \`/plugins/\${comboSearch(ids, rev)}\`
       return [bootstrap, row, map, link, script, key]

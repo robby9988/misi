@@ -53,28 +53,20 @@ function waitForLine(
 
 describe('CLI SDK profile keyless smoke', () => {
   it.each([
-    { label: 'reports max-token turns with the default mapping config', envValue: undefined, editorEnabled: false },
-    { label: 'reports max-token turns with mapping enabled through env', envValue: 'true', editorEnabled: false },
-    { label: 'reports max-token turns with mapping disabled through env', envValue: 'false', editorEnabled: false },
-    { label: 'allows an explicit patch to enable str_replace_editor', envValue: undefined, editorEnabled: true },
-    { label: 'uses the PTC executor overlay despite the retired environment selector', envValue: undefined, editorEnabled: false, ptc: true },
+    { label: 'reports max-token turns with the default mapping config', envValue: undefined },
+    { label: 'reports max-token turns with mapping enabled through env', envValue: 'true' },
+    { label: 'reports max-token turns with mapping disabled through env', envValue: 'false' },
+    { label: 'uses the PTC executor overlay despite the retired environment selector', envValue: undefined, ptc: true },
     // The shipped sdk profile mounts no observation policy: an edit of a file the model never read lands on disk.
-    { label: 'edits a file the model never read through the shipped profile', envValue: undefined, editorEnabled: false, unreadEdit: true },
+    { label: 'edits a file the model never read through the shipped profile', envValue: undefined, unreadEdit: true },
   ])('$label', async (scenario) => {
-    const { envValue, editorEnabled } = scenario
+    const { envValue } = scenario
     const ptc = 'ptc' in scenario && scenario.ptc
     const unreadEdit = 'unreadEdit' in scenario && scenario.unreadEdit
 
     const root = await mkdtemp(join(tmpdir(), 'dsh-sdk-runtime-smoke-'))
     const unreadFile = join(root, 'notes.txt')
     if (unreadEdit) await writeFile(unreadFile, 'alpha\n')
-    const editorPatch = join(root, 'editor.patch.yml')
-    if (editorEnabled) await writeFile(editorPatch, [
-      '- insert:',
-      '    - id: tool-str-replace-editor',
-      "      name: '@deepseek-ai/dsh-tool-str-replace-editor'",
-      '',
-    ].join('\n'))
     const modelRequests: Record<string, unknown>[] = []
     const modelServer = createServer((request, response) => {
       let body = ''
@@ -102,7 +94,6 @@ describe('CLI SDK profile keyless smoke', () => {
       ...launch.args,
       '--profile',
       'sdk',
-      ...(editorEnabled ? ['--patch', editorPatch] : []),
       ...(ptc ? ['--patch', join(repoRoot, 'apps/cli/config/examples/ptc.yml')] : []),
     ], {
       cwd: repoRoot,
@@ -197,7 +188,7 @@ describe('CLI SDK profile keyless smoke', () => {
         for (const tool of expectedTools) expect(requestText.includes(`${tool}:`), tool).toBe(true)
       } else {
         expect(toolNames).toEqual(expect.arrayContaining(expectedTools))
-        expect(toolNames.includes('str_replace_editor')).toBe(editorEnabled)
+        expect(toolNames).not.toContain('str_replace_editor')
         expect(toolNames).not.toContain('list_subagent_models')
       }
       for (const text of ['Tokens prefixed with @', 'Prefer showing the primary results',
@@ -248,28 +239,21 @@ describe('CLI SDK profile keyless smoke', () => {
   }, 40_000)
 
   it.each([
-    { label: 'boots the standalone minimal profile through its generated manifest', editorEnabled: false, imageEnabled: false, optOut: false, offloadEnabled: false },
-    { label: 'executes an editor opt-in patch with sdk-minimal', editorEnabled: true, imageEnabled: false, optOut: false, offloadEnabled: false },
-    { label: 'sends a read_image result to the model with sdk-minimal', editorEnabled: false, imageEnabled: true, optOut: false, offloadEnabled: false },
-    { label: 'offloads an over-budget image and continues with sdk-minimal', editorEnabled: false, imageEnabled: true, optOut: false, offloadEnabled: true },
-    { label: 'retains the previous tools through the documented opt-out patch', editorEnabled: false, imageEnabled: false, optOut: true, offloadEnabled: false },
-  ])('$label', async ({ editorEnabled, imageEnabled, optOut, offloadEnabled }) => {
+    { label: 'boots the standalone minimal profile through its generated manifest', imageEnabled: false, optOut: false, offloadEnabled: false },
+    { label: 'sends a read_image result to the model with sdk-minimal', imageEnabled: true, optOut: false, offloadEnabled: false },
+    { label: 'offloads an over-budget image and continues with sdk-minimal', imageEnabled: true, optOut: false, offloadEnabled: true },
+    { label: 'retains the previous tools through the documented opt-out patch', imageEnabled: false, optOut: true, offloadEnabled: false },
+  ])('$label', async ({ imageEnabled, optOut, offloadEnabled }) => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-sdk-minimal-'))
     onTestFinished(() => rm(root, { recursive: true, force: true }))
-    const editorPatch = join(root, 'editor.patch.yml')
-    if (editorEnabled) await writeFile(editorPatch, [
-      '- insert:',
-      '    - id: tool-str-replace-editor',
-      "      name: '@deepseek-ai/dsh-tool-str-replace-editor'",
-      '',
-    ].join('\n'))
+    const patch = join(root, 'minimal.patch.yml')
     if (optOut) {
       const guide = await readFile(join(repoRoot, 'docs/upgrade-guide/v0.2.1-alpha.2/sdk-minimal-image-compaction/guide.md'), 'utf8')
       const yaml = guide.match(/```yaml\n([\s\S]*?)```/)?.[1]
       expect(yaml).toBeDefined()
-      await writeFile(editorPatch, yaml!)
+      await writeFile(patch, yaml!)
     }
-    if (offloadEnabled) await writeFile(editorPatch, [
+    if (offloadEnabled) await writeFile(patch, [
       '- id: llm-deepseek',
       '  config:',
       '    apiKeyEnv: DEEPSEEK_API_KEY',
@@ -277,15 +261,9 @@ describe('CLI SDK profile keyless smoke', () => {
       '    imageOffloadByteQuantum: 1',
       '',
     ].join('\n'))
-    const editorFile = join(root, 'editor.txt')
     if (imageEnabled) await writeFile(join(root, 'red.png'), Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC', 'base64',
     ))
-    const editorContent = 'sdk-minimal editor opt-in\n'
-    const editorCalls = editorEnabled ? [
-      { command: 'create', path: editorFile, file_text: editorContent },
-      { command: 'view', path: editorFile },
-    ] : []
     const modelRequests: Record<string, unknown>[] = []
     const modelServer = createServer((request, response) => {
       if (imageEnabled && request.url?.endsWith('/files')) {
@@ -304,15 +282,13 @@ describe('CLI SDK profile keyless smoke', () => {
       request.on('end', () => {
         modelRequests.push(JSON.parse(body) as Record<string, unknown>)
         response.writeHead(200, { 'content-type': 'text/event-stream' })
-        const toolCall = imageEnabled && modelRequests.length === 1
-          ? { file_path: 'red.png' }
-          : editorCalls[modelRequests.length - 1]
-        response.end(messagesResponse(toolCall ? {
+        const toolCall = imageEnabled && modelRequests.length === 1 ? { file_path: 'red.png' } : undefined
+        response.end(messagesResponse(toolCall === undefined ? { type: 'text', text: 'done' } : {
           type: 'tool_use',
-          id: imageEnabled ? 'minimal-image-read' : `editor-${editorCalls[modelRequests.length - 1]?.command}`,
-          name: imageEnabled ? 'read_image' : 'str_replace_editor',
+          id: 'minimal-image-read',
+          name: 'read_image',
           input: toolCall,
-        } : { type: 'text', text: 'done' }, toolCall ? 'tool_use' : 'end_turn'))
+        }, toolCall === undefined ? 'end_turn' : 'tool_use'))
       })
     })
     await new Promise<void>(resolve => modelServer.listen(0, '127.0.0.1', resolve))
@@ -322,7 +298,7 @@ describe('CLI SDK profile keyless smoke', () => {
       ...launch.args,
       '--profile',
       'sdk-minimal',
-      ...(editorEnabled || optOut || offloadEnabled ? ['--patch', editorPatch] : []),
+      ...(optOut || offloadEnabled ? ['--patch', patch] : []),
     ], {
       cwd: repoRoot,
       env: {
@@ -383,9 +359,8 @@ describe('CLI SDK profile keyless smoke', () => {
       expect(tools.map(tool => tool.name)).toEqual([
         process.platform === 'win32' ? 'pwsh' : 'bash',
         ...(optOut ? [] : ['read_image']),
-        ...(editorEnabled ? ['str_replace_editor'] : []),
       ])
-      expect(modelRequests).toHaveLength(editorEnabled ? 3 : imageEnabled ? 2 : 1)
+      expect(modelRequests).toHaveLength(imageEnabled ? 2 : 1)
       if (imageEnabled) {
         const messages = modelRequests[1]?.messages as {
           content: { type: string; tool_use_id?: string; content?: { type: string; source?: { type: string; file_id: string } }[] }[]
@@ -406,24 +381,6 @@ describe('CLI SDK profile keyless smoke', () => {
         const stored = await readdir(join(root, '.dsh', 'attachments', 'v1', 'objects'), { recursive: true })
         expect(stored.some(file => /[a-f0-9]{64}$/u.test(file))).toBe(true)
       }
-      if (editorEnabled) {
-        expect(await readFile(editorFile, 'utf8')).toBe(editorContent)
-        expect(modelRequests[2]?.messages).toEqual(expect.arrayContaining([
-          expect.objectContaining({
-            role: 'user',
-            content: expect.arrayContaining([
-              expect.objectContaining({
-                type: 'tool_result',
-                tool_use_id: 'editor-view',
-                content: expect.arrayContaining([
-                  { type: 'text', text: expect.stringContaining(editorContent.trim()) as unknown },
-                ]) as unknown,
-              }),
-            ]) as unknown,
-          }),
-        ]))
-      }
-
       child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'shutdown' })}\n`)
       await waitForLine(lines, value => value.id === 3, () => stderr)
       const exit = await child

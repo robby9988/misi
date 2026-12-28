@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`spill-policy:policy:retention` 标识工具结果与程序调用日志的保留策略。参见[贡献项观察](../../../docs/subsystems/core.zh.md#participation)。
+
 将策略与 spill 后端一起挂载。执行后策略接受结果之后，文字和图片共享配置的预算。
 
 ### 最小配置

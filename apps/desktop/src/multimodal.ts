@@ -87,6 +87,8 @@ const snapTranscriptSchema = z.object({
   level: z.number().finite().min(0).max(1),
 })
 
+const voiceConsumerActiveSchema = z.boolean()
+
 /** Default lazy loader importing `@deepseek-ai/node-addon-system/ptt` without failing startup off Windows. */
 async function defaultLoadPttAdapter(): Promise<Win32PttAdapter> {
   const mod = await import('@deepseek-ai/node-addon-system/ptt')
@@ -106,7 +108,8 @@ export class DesktopMultimodalController {
   private preferences: DesktopMultimodalPreferences
   private voiceShortcut: DesktopShortcutState = 'disabled'
   private snapShortcut: DesktopShortcutState = 'disabled'
-  private win32Ptt: 'active' | 'disabled' | 'unavailable' = 'disabled'
+  private win32Ptt: 'active' | 'inactive' | 'disabled' | 'unavailable' = 'disabled'
+  private voiceConsumerActive = false
   private registeredVoiceAccelerator: string | undefined
   private registeredSnapAccelerator: string | undefined
   private pttAdapter: Win32PttAdapter | undefined
@@ -120,6 +123,7 @@ export class DesktopMultimodalController {
     voiceShortcut: 'disabled',
     snapShortcut: 'disabled',
     win32Ptt: 'disabled',
+    voiceConsumerActive: false,
   })
   private readonly onSuspend = (): void => { this.handleSuspend() }
   private readonly onResume = (): void => { this.handleResume() }
@@ -160,7 +164,28 @@ export class DesktopMultimodalController {
       voiceShortcut: this.voiceShortcut,
       snapShortcut: this.snapShortcut,
       win32Ptt: this.win32Ptt,
+      voiceConsumerActive: this.voiceConsumerActive,
     }
+  }
+
+  /**
+   * Record whether the renderer currently consumes Desktop voice commands.
+   * The Win32 PTT hook loads and starts only while a consumer is active.
+   * @param active - true while a renderer voice-input bridge is subscribed.
+   */
+  setVoiceConsumerActive(active: boolean): void {
+    if (this.disposed || this.voiceConsumerActive === active) return
+    this.voiceConsumerActive = active
+    if (!active) this.stopPttPollingAndHook()
+    void this.enqueuePttSync()
+  }
+
+  /** Reset the renderer consumer after main-window navigation, renderer exit, or destruction. */
+  resetVoiceConsumer(): void {
+    if (this.disposed) return
+    this.voiceConsumerActive = false
+    this.stopPttPollingAndHook()
+    void this.enqueuePttSync()
   }
 
   /**
@@ -238,6 +263,7 @@ export class DesktopMultimodalController {
     ipcMain.removeHandler(DESKTOP_IPC.multimodalStartSnap)
     ipcMain.removeListener(DESKTOP_IPC.multimodalUpdateVoiceCapsule, this.onCapsuleUpdate)
     ipcMain.removeListener(DESKTOP_IPC.multimodalSnapTranscript, this.onSnapTranscript)
+    ipcMain.removeListener(DESKTOP_IPC.multimodalSetVoiceConsumer, this.onVoiceConsumer)
     this.options.voiceCapsule.dispose()
     this.options.snapOverlay.dispose()
   }
@@ -269,6 +295,13 @@ export class DesktopMultimodalController {
     })
   }
 
+  private readonly onVoiceConsumer = (event: IpcMainEvent, raw: unknown): void => {
+    if (!this.isOwnedMainEvent(event)) return
+    const parsed = voiceConsumerActiveSchema.safeParse(raw)
+    if (!parsed.success) return
+    this.setVoiceConsumerActive(parsed.data)
+  }
+
   private isOwnedMainEvent(event: IpcMainEvent): boolean {
     const mainWindow = this.options.getMainWindow()
     if (mainWindow === undefined || mainWindow.isDestroyed()) return false
@@ -293,6 +326,7 @@ export class DesktopMultimodalController {
     })
     ipcMain.on(DESKTOP_IPC.multimodalUpdateVoiceCapsule, this.onCapsuleUpdate)
     ipcMain.on(DESKTOP_IPC.multimodalSnapTranscript, this.onSnapTranscript)
+    ipcMain.on(DESKTOP_IPC.multimodalSetVoiceConsumer, this.onVoiceConsumer)
   }
 
   private unregisterGlobalShortcuts(): void {
@@ -373,14 +407,18 @@ export class DesktopMultimodalController {
     }
   }
 
+  private pttGate(): 'unavailable' | 'disabled' | 'inactive' | undefined {
+    if (this.platform !== 'win32') return 'unavailable'
+    if (!this.preferences.win32PttEnabled || this.suspended || this.disposed) return 'disabled'
+    if (!this.voiceConsumerActive) return 'inactive'
+    return undefined
+  }
+
   private async applyPttState(): Promise<void> {
     this.stopPttPollingAndHook()
-    if (this.platform !== 'win32') {
-      this.win32Ptt = 'unavailable'
-      return
-    }
-    if (!this.preferences.win32PttEnabled || this.suspended || this.disposed) {
-      this.win32Ptt = 'disabled'
+    const gate = this.pttGate()
+    if (gate !== undefined) {
+      this.win32Ptt = gate
       return
     }
     let adapter = this.pttAdapter
@@ -394,8 +432,9 @@ export class DesktopMultimodalController {
         return
       }
     }
-    if (this.disposed || this.suspended || !this.preferences.win32PttEnabled) {
-      this.win32Ptt = 'disabled'
+    const afterLoad = this.pttGate()
+    if (afterLoad !== undefined) {
+      this.win32Ptt = afterLoad
       return
     }
     if (!adapter.isSupported()) {
@@ -421,7 +460,7 @@ export class DesktopMultimodalController {
   }
 
   private pollPttOnce(): void {
-    if (this.disposed || this.suspended || this.pttAdapter === undefined) return
+    if (this.disposed || this.suspended || !this.voiceConsumerActive || this.pttAdapter === undefined) return
     let events: Win32PttAdapterEvent[]
     try {
       events = this.pttAdapter.poll()

@@ -1542,6 +1542,23 @@ describe('released waits crossed by a settlement', () => {
     } finally { await ctx.fiber.dispose() }
   })
 
+  it('drops a withheld notice when the job is removed before a released read commits', async () => {
+    const { ctx } = await setup({ completionDelivery: 'quiet', inlineOutputBytes: 0 })
+    try {
+      const inject = vi.fn()
+      const owner = await fakeAgent(ctx, 'sess-1', { inject })
+      const { p, id, pending } = await awaitingRead(ctx, owner)
+      ctx.jobs.events.subscribe({ owners: 'scope' }, (event) => {
+        if (event.type === 'settled' && event.job.id === id) ctx.jobs.remove(id, owner.id)
+      })
+      p.settle({ status: 'completed', result: 'final output' })
+      insertNextStep(ctx, owner, 'RELEASE_INPUT')
+      expect((await pending).isError).toBe(true)
+      expect(ctx.jobs.list(owner.id)).toHaveLength(0)
+      expect(inject).not.toHaveBeenCalled()
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('still notifies a settlement that follows a released read reporting running', async () => {
     const { ctx, owner, inject } = await releaseSetup()
     try {

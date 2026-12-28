@@ -25,6 +25,8 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+`ctx.tools.inspectProvisionPaths(agent)` links this plugin’s Agent-specific offers to the `tool-web` catalog entries.
+
 Load the package in a composition that already mounts the web service and at least one search or fetch backend; it adds `web_search` and `web_fetch` to the model's toolset and their guidance to the system prompt.
 
 ### When to choose it

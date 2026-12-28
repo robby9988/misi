@@ -1,4 +1,4 @@
-/** Optional Windows overlays must reach the active Standard preset in the real Web layer stack. */
+/** Optional Windows overlays must reach the active adaptive preset in the real Web layer stack. */
 import { fileURLToPath } from 'node:url'
 import type { EntryOptions, JsExpr } from '@deepseek-ai/cordis-plugin-loader'
 import { evaluate } from '@deepseek-ai/cordis-plugin-loader'
@@ -10,14 +10,14 @@ const root = new URL('../../../../../../', import.meta.url)
 const load = (path: string) => loadOverlayPatches('Windows overlay composition', fileURLToPath(new URL(path, root)))
 const base = load('packages/bundle/base/cordis.patch.yml')
 const web = [
-  'cordis.patch.yml', 'presets/standard.patch.yml', 'presets/ptc.patch.yml',
+  'cordis.patch.yml', 'presets/adaptive.patch.yml', 'presets/standard.patch.yml', 'presets/ptc.patch.yml',
   'presets/minimal.patch.yml', 'presets/cordis.patch.yml',
 ].map(path => load(`packages/bundle/web-app/${path}`))
 const defaults = composeEntries([base, ...web])
 
-function standard(rows: EntryOptions[]): PresetDefinition {
-  const row = rows.find(entry => entry.id === 'preset-standard')
-  if (row === undefined) throw new Error('The shipped Web profile must declare Standard')
+function adaptive(rows: EntryOptions[]): PresetDefinition {
+  const row = rows.find(entry => entry.id === 'preset-adaptive')
+  if (row === undefined) throw new Error('The shipped Web profile must declare adaptive')
   return row.config as PresetDefinition
 }
 
@@ -28,30 +28,39 @@ function enabled(row: { disabled?: EntryOptions['disabled'] | JsExpr }, platform
     : disabled)
 }
 
+/** Plugin ids in declaration order, including group children. */
+function pluginIds(rows: PresetDefinition['plugins']): string[] {
+  return rows.flatMap(row => [
+    row.id ?? '',
+    ...(row.group === true && Array.isArray(row.config)
+      ? pluginIds(row.config as PresetDefinition['plugins'])
+      : []),
+  ])
+}
+
 describe('Windows overlays over the shipped Web profile', () => {
-  it.each(['windows-automation', 'mcp-pwsh'])('%s replaces the active pwsh tool and preserves every other Standard row', (name) => {
+  it.each(['windows-automation', 'mcp-pwsh'])('%s replaces the active pwsh tool and preserves every other adaptive row', (name) => {
     const warnings: string[] = []
     const rows = composeEntries([
       base, ...web, load(`apps/cli/config/examples/${name}.cordis.yml`),
     ], warning => warnings.push(warning))
     expect(warnings).toEqual([])
 
-    const preset = standard(rows)
-    const expected = structuredClone(standard(defaults))
+    const preset = adaptive(rows)
+    const expected = structuredClone(adaptive(defaults))
     const pwsh = expected.plugins.find(row => row.id === 'tool-pwsh')!
     pwsh.name = '@deepseek-ai/dsh-tool-pwsh-persistent'
     pwsh.config = {
       backendType: name,
       ...name === 'windows-automation' ? { pipeFallback: true, enableSudo: false } : {},
+      eventDrivenReadiness: true,
     }
-    if (name === 'windows-automation') {
-      expected.plugins.find(row => row.id === 'tool-fs')!.config = { checkpoints: true, metadata: true }
-    }
-    // A changed upstream Standard definition requires refreshing the explicit
+    // A changed upstream adaptive definition requires refreshing the explicit
     // complete override; the Include dialect has no nested config merge.
+    expect(pluginIds(preset.plugins)).toEqual(pluginIds(adaptive(defaults).plugins))
     expect(preset).toEqual(expected)
-    expect(rows.filter(row => row.id?.startsWith('preset-') && row.id !== 'preset-standard'))
-      .toEqual(defaults.filter(row => row.id?.startsWith('preset-') && row.id !== 'preset-standard'))
+    expect(rows.filter(row => row.id?.startsWith('preset-') && row.id !== 'preset-adaptive'))
+      .toEqual(defaults.filter(row => row.id?.startsWith('preset-') && row.id !== 'preset-adaptive'))
 
     const shellTools = preset.plugins.filter(row => /dsh-tool-(?:pwsh|bash)(?:-persistent)?$/.test(row.name))
     expect(shellTools.filter(row => enabled(row, 'win32')))
@@ -77,16 +86,31 @@ describe('Windows overlays over the shipped Web profile', () => {
 
     if (name === 'windows-automation') {
       expect(rows.find(row => row.id === 'fs-sandbox')?.config).toEqual({
-        checkpoints: { enabled: true, maxTotalBytes: 1_073_741_824, maxFiles: 512 }, metadataEnabled: true,
+        readCache: true, checkpoints: { enabled: true, maxTotalBytes: 1_073_741_824, maxFiles: 512 }, metadataEnabled: true,
       })
       expect(preset.plugins.find(row => row.id === 'tool-fs')?.config).toEqual({ checkpoints: true, metadata: true })
     }
   })
 
-  it('does not change the default Web profile without an overlay', () => {
-    expect(standard(defaults).plugins.find(row => row.id === 'tool-pwsh')?.name).toBe('@deepseek-ai/dsh-tool-pwsh')
-    expect(standard(defaults).plugins.find(row => row.id === 'tool-fs')?.config).toBeUndefined()
-    expect(defaults.find(row => row.id === 'fs-sandbox')?.config).toBeUndefined()
+  it('ships Windows device-control and filesystem acceleration defaults without an overlay', () => {
+    expect(adaptive(defaults).plugins.find(row => row.id === 'tool-pwsh')?.name).toBe('@deepseek-ai/dsh-tool-pwsh')
+    expect(adaptive(defaults).plugins.find(row => row.id === 'tool-fs')?.config).toEqual({ checkpoints: true, metadata: true })
+    expect(defaults.find(row => row.id === 'fs-sandbox')?.config).toEqual({
+      readCache: true, checkpoints: { enabled: true, maxTotalBytes: 1_073_741_824, maxFiles: 512 }, metadataEnabled: true,
+    })
     expect(defaults.filter(row => row.name === '@deepseek-ai/dsh-terminal')).toEqual([])
+    for (const id of ['mcp-pwsh', 'device-control', 'device-win32']) {
+      const row = defaults.find(entry => entry.id === id)
+      expect(row, id).toBeDefined()
+      expect(enabled(row!, 'win32'), `${id} on win32`).toBe(true)
+      expect(enabled(row!, 'linux'), `${id} on linux`).toBe(false)
+    }
+    for (const id of ['windows-desktop', 'tool-device-control']) {
+      const row = adaptive(defaults).plugins.find(entry => entry.id === id)
+      expect(row, id).toBeDefined()
+      expect(enabled(row!, 'win32'), `${id} on win32`).toBe(true)
+      expect(enabled(row!, 'linux'), `${id} on linux`).toBe(false)
+    }
+    expect(adaptive(defaults).plugins.find(entry => entry.id === 'tool-session-control')).toBeDefined()
   })
 })

@@ -258,6 +258,8 @@ export interface RunProfileOptions {
   args: readonly string[]
   /** Application-owned package runtime, scoped to plugin package operations. */
   packageManager?: ProfileContext['packageManager']
+  /** Optional launcher hook run on the root context before config-tree entries mount. */
+  beforeMount?: (ctx: Context) => void | Promise<void>
 }
 
 /**
@@ -332,9 +334,13 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
       cwd: process.cwd(), home: resolveDshHome(),
       overlayPaths: composed.overlayPaths,
     }
-    const ctx = await boot(NAME, rootConfig, readProfilePatches(NAME, profileContext, composed.profile), async (hostCtx) => {
+    const patches = readProfilePatches(NAME, profileContext, composed.profile)
+    const launchContext: typeof profileContext & { startupPatches?: typeof patches } = {
+      ...profileContext, startupPatches: patches,
+    }
+    const ctx = await boot(NAME, rootConfig, patches, async (hostCtx) => {
       app.current = hostCtx
-      hostCtx.provide('profileContext', profileContext)
+      hostCtx.provide('profileContext', launchContext)
       // Before any config-tree entry mounts, so plugins resolve all launch-time
       // environment values from the same immutable launch snapshot.
       hostCtx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, options.environment)
@@ -348,7 +354,8 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
         exit: code => void shutdown.shutdown(code),
         ready: appReady.service,
       })
-    })
+      await options.beforeMount?.(hostCtx)
+    }).finally(() => { delete launchContext.startupPatches })
     app.current = ctx
     if (!signalShutdown.signal.aborted
       && ctx.fiber.state === FiberState.ACTIVE

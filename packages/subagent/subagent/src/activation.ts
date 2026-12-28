@@ -113,6 +113,26 @@ export type Activation = ActivationBase & ActivationResource
 /** Local residency with input admission and Session-backed result capture. */
 export type LocalActivation = Extract<Activation, { kind: 'local' }>
 
+/** Residency state observed by the natural-settlement watcher. */
+export type SettlementState = 'closed' | 'retry' | 'wait' | 'ready'
+
+/**
+ * Classify the idle observation under the child lock before and after flushing.
+ * @param activation - Current local residency.
+ * @param observation - Wake signal captured before awaiting idle.
+ * @returns Whether to exit, retry, await inbox progress or proceed to the next settlement check.
+ */
+export function settlementState(
+  activation: Readonly<LocalActivation>,
+  observation: PromiseWithResolvers<void>,
+): SettlementState {
+  if (activation.closing !== undefined) return 'closed'
+  if (activation.poke !== observation) return 'retry'
+  const inbox = activation.handle.agent.inbox
+  if (activation.failureAt === undefined && (inbox.nextTurn.length > 0 || inbox.nextStep.length > 0)) return 'wait'
+  return 'ready'
+}
+
 /**
  * Read the live Agent retained by local execution.
  * @param activation - the managed local or external execution.

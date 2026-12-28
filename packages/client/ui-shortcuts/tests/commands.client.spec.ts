@@ -42,6 +42,7 @@ describe('assembled shortcut command owners', () => {
     expect(shortcuts.fixedCatalog.getSnapshot().find(row => row.id === 'response.stop'))
       .toMatchObject({ group: 'input', keys: ['Esc', 'Esc'] })
     await client.unload('@deepseek-ai/dsh-client-ui-shortcuts')
+    expect(client.ctx.slots.entries('settings.general.group.interaction.item').some(row => row.options.id === 'desktop-shortcuts')).toBe(false)
     expect(fixedIds()).toEqual(expect.arrayContaining(conversationIds))
     expect(fixedIds()).not.toContain('fixed.move')
     await client.unload('@deepseek-ai/dsh-client-ui-conversation')

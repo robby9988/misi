@@ -13,6 +13,12 @@ import type { PromptContextOrderName, PromptPresentation, PromptSectionOrderName
  * their own sections; the built-ins' behavior is pinned by its own describe.
  */
 const BUILT_IN = ['harness:identity', 'deployment:persona-prefix', 'deployment:persona-suffix']
+
+function expectChangeRollback(ctx: Context, install: () => void): void {
+  const before = ctx.systemPrompt.inspectRegistrations()
+  expect(install).toThrow(expect.objectContaining({ errors: [new Error('boom change listener')] }))
+  expect(ctx.systemPrompt.inspectRegistrations()).toEqual(before)
+}
 const IDENTITY = 'You are an AI agent powered by DeepSeek Harness.'
 const SECTION_ORDER_NAMES = [
   'HARNESS_IDENTITY', 'DEPLOYMENT_PERSONA_PREFIX',
@@ -291,6 +297,25 @@ describe('SystemPrompt', () => {
     })
   })
 
+  it('inspects stacked section lifetimes without evaluating either renderer', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SystemPrompt)
+    const section = { name: 'stacked', order: 1, text: () => { throw new Error('unexpected render') } }
+    const first = ctx.systemPrompt.section(section)
+    const second = ctx.systemPrompt.section(section)
+    const read = () => ctx.systemPrompt.inspectRegistrations().filter(row => row.name === 'stacked')
+    const rows = read()
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.registration.instanceId).not.toBe(rows[1]!.registration.instanceId)
+    second()
+    expect(rows[1]!.registration.state).toBe('disposed')
+    expect(read()).toEqual([rows[0]])
+    first()
+    expect(read()).toEqual([])
+    await ctx.fiber.dispose()
+  })
+
   it('assembles sections in order with context-resolved text and collected tools', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionProjectionRegistry)
@@ -415,9 +440,7 @@ describe('SystemPrompt', () => {
       if (!threw) { threw = true; throw new Error('boom change listener') }
     })
 
-    expect(() => ctx.systemPrompt.section({ name: 'p', order: 0, text: 'persona' })).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') })]),
-    }))
+    expectChangeRollback(ctx, () => ctx.systemPrompt.section({ name: 'p', order: 0, text: 'persona' }))
     expect(contributed(await ctx.systemPrompt.assemble())).toHaveLength(0) // nothing leaked
 
     // Subsequent listener-free register contributes exactly once.
@@ -436,9 +459,7 @@ describe('SystemPrompt', () => {
       if (!threw) { threw = true; throw new Error('boom change listener') }
     })
 
-    expect(() => ctx.systemPrompt.tools(() => ({ schemas: [{ name: 't', description: '', parameters: {} }] }))).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') })]),
-    }))
+    expectChangeRollback(ctx, () => ctx.systemPrompt.tools(() => ({ schemas: [{ name: 't', description: '', parameters: {} }] })))
     expect((await ctx.systemPrompt.assemble()).tools).toHaveLength(0) // nothing leaked
 
     off()
@@ -475,9 +496,7 @@ describe('SystemPrompt', () => {
       if (!threw) { threw = true; throw new Error('boom change listener') }
     })
 
-    expect(() => ctx.systemPrompt.variable('v', () => 'x')).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') })]),
-    }))
+    expectChangeRollback(ctx, () => ctx.systemPrompt.variable('v', () => 'x'))
     expect((await ctx.systemPrompt.assemble()).variables).toEqual({}) // nothing leaked
 
     off()

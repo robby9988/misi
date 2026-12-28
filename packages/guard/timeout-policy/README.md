@@ -25,6 +25,8 @@ Use this package to give tool calls their configured cooperative time limits and
 <a id="use-this-package"></a>
 ## Use this package
 
+`tool-call-timeout-policy:policy:deadline` identifies the execution wrapper. The resolved tool supplies the time limit. See [effect observations](../../../docs/subsystems/core.md#participation).
+
 The common path is one line: add the plugin to the composition — the `dsh` base bundle already has it. Tools that have a limit configured are protected automatically; every other tool is untouched.
 
 ### When to choose it

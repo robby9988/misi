@@ -3,8 +3,9 @@
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { SessionSeq, type UserMessage } from '@deepseek-ai/dsh-session'
+import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
+import { SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type { UserMessage } from '@deepseek-ai/dsh-session'
 import { escapeText, isModelInvocable, type SkillSummary } from '@deepseek-ai/dsh-skill'
 import type { SkillCatalogSource } from '../index.ts'
 

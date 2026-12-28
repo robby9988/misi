@@ -2,19 +2,19 @@
 
 English | [中文](mcp-pwsh.zh.md)
 
-The optional PowerShell adapter lets an agent browse MCP tools through `mcp:` and read only the schemas needed for its task. It uses the existing persistent `pwsh` tool. Enable it in a standard native-tool profile with configured MCP servers; it does not install or authorize any server for you.
+The Windows PowerShell MCP adapter (`@deepseek-ai/dsh-mcp-pwsh`) is enabled by default in the shipped Windows Web and Desktop profile so an agent using persistent `pwsh` can browse MCP tools through `mcp:` and read only the schemas needed for its task; it does not install or authorize any server for you.
 
-## Enable the adapter
+## Add persistent PowerShell (optional overlay)
 
-On Windows, pass the [optional overlay](../../../apps/cli/config/examples/mcp-pwsh.cordis.yml) when starting the Web profile:
+On Windows, pass the [persistent PowerShell overlay](../../../apps/cli/config/examples/mcp-pwsh.cordis.yml) when starting the Web profile to pair the already-mounted `mcp-pwsh` adapter with a persistent `pwsh` terminal:
 
 ```powershell
-dsh web --patch "$PWD/apps/cli/config/examples/mcp-pwsh.cordis.yml"
+misi web --patch "$PWD/apps/cli/config/examples/mcp-pwsh.cordis.yml"
 ```
 
-Select **Standard** for the session. This example replaces the complete shipped Standard preset declaration, preserving its other tools and changing its PowerShell row; Creator, PTC and Minimal retain their own definitions. The patch format does not merge nested `config.plugins` lists. If you have customized Standard, merge the changed rows into your own complete declaration before using the example. Do not stack the MCP-only and Windows automation overlays: each mounts one terminal service.
+Start a new session. This example replaces the complete `adaptive` declaration and selects a persistent PowerShell tool with `eventDrivenReadiness: true`. Merge any custom rows into the full `config.plugins` list before starting. Use one overlay at a time because each mounts its own terminal service.
 
-The overlay selects a PowerShell terminal backend and the persistent tool, then enables MCP filesystem discovery. It preserves the configured file sandbox and approval policy. Set `toolLoading: search` in each relevant MCP server row or manager entry to avoid injecting all of its schemas. An `eager` server retains its original tool-definition cost.
+The overlay selects a PowerShell terminal backend and the persistent tool over the Web profile's default `mcp-pwsh` filesystem discovery, preserving the configured file sandbox and approval policy. Managed servers in the Web profile inherit `defaultConnectionMode: on-demand`, `defaultToolLoading: search`, and `defaultToolMetadataCacheTtlMs: 300000` from `mcp-manager` to avoid injecting all schemas up front; servers explicitly set to `eager` retain their original tool-definition cost.
 
 The selected shell must permit `FullLanguage`, `Add-Type`, and the local pipe. ConstrainedLanguage, missing components, or failed initialization produces an explicit fallback message; use the server's existing `search_tools` and `load_tools` tools in that environment. Windows PowerShell 5.1 and native restricted-token pipe behavior need validation on the target Windows machine before enabling this adapter for unattended work.
 

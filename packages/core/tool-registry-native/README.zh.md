@@ -33,7 +33,7 @@ kind: "package-reference"
 
 Agent 步骤使用 [agent-loop 并发配置](../agent-loop/README.zh.md)，循环在每个批次开始时读取一次上限；对于未设上限的批次，`ctx.tools.execute()` 按 `DEFAULT_MAX_PARALLEL_TOOL_CALLS`（10）运行。上限必须是正整数；`1` 表示串行执行。自行安装原生根注册表的插件构造 `NativeToolRegistry`（其唯一参数是用于诊断信息的标签），再把它传给 `ctx.tools.setRoot()`，由后者把注册项交给它。根注册表不得引入 `ctx.tools`：这一引入会回读该根注册表自身，因此 `setRoot()` 以 `INVALID_TOOL_COMPOSITION` 拒绝这样的根注册表。
 
-`onDemand` 默认为 `false`。设为 `true` 后，`load_tools` 列出当前 Agent 可见且声明了 `auto` 或 `on-demand` 的工具。模型可以一次请求多个名称，例如 `{"tools":["schedule_create","schedule_edit"]}`。整个列表通过校验后，下一步才可调用新增工具。列表由名称和用途组成，已加载的名称也保留在目录里。
+`onDemand` 默认为 `false`。设为 `true` 后，`load_tools` 列出当前 Agent 可见且声明了 `auto` 或 `on-demand` 的工具。模型可以一次请求多个名称，例如 `{"tools":["schedule_create","schedule_edit"]}`。整个列表通过校验后，下一步才可调用新增工具。列表由名称和用途组成，已加载的名称也保留在目录里。 非空的 `initialTools` 需要启用 `onDemand: true`，用于指定没有加载策略的工具中哪些在首步声明。目录取其他工具描述的首行作为摘要。工具显式指定的策略优先。
 
 `auto` 工具在 `agent/inbox/claimed` 同步匹配用户文本，命中后进入当前步骤。每个 Agent 单独保存加载过的定义，恢复会话和派生子 Agent 时重新选择。撤回、替换及作用域过滤始终生效。若作用域仅允许某个目标工具并过滤了加载器，根注册表直接声明获准工具。
 
@@ -41,6 +41,8 @@ Agent 步骤使用 [agent-loop 并发配置](../agent-loop/README.zh.md)，循�
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
+
+`load_tools` 使用固定贡献 ID。路径观察按 Agent 匹配步骤中的加载器对象。
 
 <details>
 <summary>实现细节——点击展开</summary>

@@ -351,5 +351,5 @@ export function apply(ctx: Context, config: Config): void {
       return preparation
     },
     presentCall: () => ({ card: 'generic', title: 'Load workspace dependencies', kind: 'read' }),
-  }))
+  }), 'tool-workspace-dependencies:tool:load_workspace_dependencies')
 }

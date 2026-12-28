@@ -481,6 +481,7 @@ const EXPECTED_TOOLS = [
   SHELL_TOOL,
   'cordis_inspect',
   'create_goal',
+  'describe_ui',
   'edit',
   'get_goal',
   'history_read',
