@@ -29,18 +29,18 @@ function baseline(): { input: WalkPartitionInput; maps: WalkPartitionMaps } {
       renderedEventNames: new Set(['llm/request']),
       declaredKeys: new Map([
         ['llm', 'packages/llm/llm/src/index.ts'],
-        ['theme', 'packages/client/ui-theme/src/client/index.ts'],
+        ['theme', 'packages/host/theme/src/index.ts'],
       ]),
       declaredEvents: new Map([
         ['llm/request', 'packages/llm/llm/src/index.ts'],
-        ['theme/change', 'packages/client/ui-theme/src/client/index.ts'],
+        ['theme/change', 'packages/host/theme/src/index.ts'],
       ]),
     },
     maps: {
       servicePage: { llm: 'llm-streaming.md' },
-      serviceWalkExemptions: { theme: 'client-side — packages/client/ui-theme/README.md owns the surface' },
+      serviceWalkExemptions: { theme: 'client-side — packages/host/theme/README.md owns the surface' },
       eventScopePage: { llm: 'llm-streaming.md' },
-      eventWalkExemptions: { 'theme/change': 'client-face — packages/client/ui-theme/README.md owns the surface' },
+      eventWalkExemptions: { 'theme/change': 'client-face — packages/host/theme/README.md owns the surface' },
     },
   }
 }
@@ -55,7 +55,7 @@ describe('walkPartitionProblems', () => {
     const { input, maps } = baseline()
     const problems = walkPartitionProblems(input, { ...maps, eventWalkExemptions: {} })
     expect(problems).toEqual([
-      expect.stringContaining("event 'theme/change' (packages/client/ui-theme/src/client/index.ts) is declared in an Events merge but invisible"),
+      expect.stringContaining("event 'theme/change' (packages/host/theme/src/index.ts) is declared in an Events merge but invisible"),
     ])
   })
 
@@ -79,8 +79,8 @@ describe('walkPartitionProblems', () => {
     const { input, maps } = baseline()
     const blind = {
       ...input,
-      declaredKeys: new Map([['theme', 'packages/client/ui-theme/src/client/index.ts']]),
-      declaredEvents: new Map([['theme/change', 'packages/client/ui-theme/src/client/index.ts']]),
+      declaredKeys: new Map([['theme', 'packages/host/theme/src/index.ts']]),
+      declaredEvents: new Map([['theme/change', 'packages/host/theme/src/index.ts']]),
     }
     expect(walkPartitionProblems(blind, maps)).toEqual([
       expect.stringContaining('ctx.llm is rendered by the projection but the independent scan finds no Context merge declaring it'),
@@ -100,7 +100,7 @@ describe('walkPartitionProblems', () => {
     const { input, maps } = baseline()
     const problems = walkPartitionProblems(input, { ...maps, serviceWalkExemptions: {} })
     expect(problems).toEqual([
-      expect.stringContaining('ctx.theme (packages/client/ui-theme/src/client/index.ts) is declared in a Context merge but invisible'),
+      expect.stringContaining('ctx.theme (packages/host/theme/src/index.ts) is declared in a Context merge but invisible'),
     ])
   })
 
@@ -125,7 +125,7 @@ describe('cordis-walk scan reach', () => {
   it('finds Context keys and Events names in nested Events-only merge files', () => {
     const root = mkdtempSync(join(tmpdir(), 'cordis-walk-'))
     roots.push(root)
-    const dir = join(root, 'packages/client/ui-x/src/client')
+    const dir = join(root, 'packages/host/ui-x/src/nested')
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'index.ts'), [
       "declare module '@deepseek-ai/cordis' {",
@@ -137,7 +137,7 @@ describe('cordis-walk scan reach', () => {
       '',
     ].join('\n'))
     const merges = contextMergeFiles(root, 'packages/*/*/src/**/*.ts')
-    expect(merges.map(m => m.rel)).toEqual(['packages/client/ui-x/src/client/index.ts'])
+    expect(merges.map(m => m.rel)).toEqual(['packages/host/ui-x/src/nested/index.ts'])
     const only = merges[0]
     if (!only) throw new Error('scan returned no merge')
     expect(eventNameList(only.body, only.sf)).toEqual(['x/changed'])
@@ -147,7 +147,7 @@ describe('cordis-walk scan reach', () => {
   it('yields every merge block of a multi-block file, double-quoted heads, and .tsx sources', () => {
     const root = mkdtempSync(join(tmpdir(), 'cordis-walk-'))
     roots.push(root)
-    const dir = join(root, 'packages/client/ui-x/src')
+    const dir = join(root, 'packages/host/ui-x/src')
     mkdirSync(dir, { recursive: true })
     // The Typert analyzer reads every cordis module block in a file; the
     // backstop must not stop at the first one, skip the double-quoted legal
@@ -177,9 +177,9 @@ describe('cordis-walk scan reach', () => {
     ].join('\n'))
     const merges = contextMergeFiles(root, ['packages/*/*/src/**/*.ts', 'packages/*/*/src/**/*.tsx'])
     expect(merges.map(m => m.rel)).toEqual([
-      'packages/client/ui-x/src/split.ts',
-      'packages/client/ui-x/src/split.ts',
-      'packages/client/ui-x/src/view.tsx',
+      'packages/host/ui-x/src/split.ts',
+      'packages/host/ui-x/src/split.ts',
+      'packages/host/ui-x/src/view.tsx',
     ])
     const keys = merges.flatMap(m => [...contextKeyMap(m.body, m.sf).keys()])
     const events = merges.flatMap(m => eventNameList(m.body, m.sf))

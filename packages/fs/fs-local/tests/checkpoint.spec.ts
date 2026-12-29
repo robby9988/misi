@@ -432,7 +432,7 @@ describe('backup and recovery failures', () => {
     const saved = checkpoint(await t.fs.captureChanges(t.owner, () => t.fs.writeText(target, 'after')))
     const directory = (await readdir(t.root)).find(name => name.startsWith('.dsh-checkpoint-'))
     if (!directory) throw new Error('Expected a retained private backup')
-    await writeFile(join(t.root, directory, 'contents'), 'tampered')
+    await writeFile(join(t.root, directory, 'contents'), 'tampered-backup')
     await expect(t.fs.rollbackCheckpoint(t.owner, saved.id)).rejects.toMatchObject({ code: 'FS_CHECKPOINT_CONFLICT' })
     expect(await t.text('a.txt')).toBe('after')
   })
@@ -443,7 +443,7 @@ describe('backup and recovery failures', () => {
     const other = await t.file('b.txt', 'before')
     const failure = new Error('unexpected publication defect')
     t.fs.internals.inspectTemp = async () => {
-      await writeFile(join(t.root, 'a.txt'), 'external')
+      await writeFile(join(t.root, 'a.txt'), 'external-edit')
       throw failure
     }
     await t.fs.captureChanges(t.owner, async () => {
@@ -451,7 +451,7 @@ describe('backup and recovery failures', () => {
       delete t.fs.internals.inspectTemp
       await expect(t.fs.writeText(other, 'second')).rejects.toMatchObject({ code: 'FS_CHECKPOINT_CONFLICT' })
     })
-    expect(await t.text('a.txt')).toBe('external')
+    expect(await t.text('a.txt')).toBe('external-edit')
     expect(await t.text('b.txt')).toBe('before')
     expect((await t.fs.listCheckpoints(t.owner))[0]?.state).toBe('unknown')
   })

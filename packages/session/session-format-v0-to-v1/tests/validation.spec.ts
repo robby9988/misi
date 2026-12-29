@@ -217,6 +217,9 @@ describe('released event and payload inventory', () => {
     expect(RELEASED_V0_EVENT_TYPES).toHaveLength(51)
     expect(RELEASED_V0_EVENT_TYPES.filter(type => !KNOWN_SESSION_EVENT_TYPES.has(type))).toEqual([
       'assistant/chunk',
+      // The hook packages were removed; their released events stay readable only when marked ignorable.
+      'hook/invoked',
+      'hook/result',
       'tool/code-dispatch',
       'tool/code-dispatch-start',
     ])

@@ -6,7 +6,7 @@
 
 English | [中文](README.zh.md)
 
-Misi (`misi`, 迷思) is an independent Windows-first, plugin-native agent workbench created by Ye Zhe (叶喆), built on the kernel of the open-source [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) project under the MIT License (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
+Misi (`misi`, 迷思) is an independent Windows-first, plugin-native agent workbench, built on the kernel of the open-source [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) project under the MIT License (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 
 It is built on an **everything-is-a-plugin** architecture powered by [Cordis](https://github.com/cordiverse/cordis), whose design is described in [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512), and features a Windows 11 dual-theme workbench, native multimodal voice and screen-snap workflows, declarative A2UI surfaces, and first-class Windows desktop/PowerShell tooling.
 
@@ -27,10 +27,10 @@ git clone https://github.com/robby9988/misi.git
 cd misi
 pnpm install
 pnpm run build
-pnpm misi web
+dotnet build apps/desktop-winui/Misi.Native.sln -c Release -p:Platform=x64
 ```
 
-`pnpm run build` prepares the repository artifacts. `pnpm misi web` starts the Web UI at `http://127.0.0.1:3080` and opens it in the default browser for a local launch (pass `--no-open` to skip opening a browser). User data lives under `~/.misi` (overridable via `MISI_HOME`). See [Web UI guide](docs/user/guide/index.md).
+The desktop client is the native WinUI 3 application, which runs on Windows x64 and needs the .NET 8 SDK plus Node.js on `PATH`. `pnpm run build` prepares the repository artifacts, including the Desktop Host entry `apps/desktop-host/lib/index.js` that the client launches through `apps/desktop-winui/host-bridge/launcher.mjs`. After the `dotnet build`, start the `Misi.Native.App.exe` it produced and pass `--repo-root` followed by the absolute repository path, so the client uses the repository's Desktop Host. User data lives under `~/.misi` (overridable via `MISI_HOME`). See the [native desktop client README](apps/desktop-winui/README.md) and the [installer guide](apps/desktop-winui/packaging/README.md).
 
 ## Brand assets
 
@@ -44,7 +44,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Start with the [development guide](docs/development.md) and [architecture documentation](docs/architecture.md).
 
-`pnpm run dev:web` builds, serves, and rebuilds client bundles on source edits in one terminal, and `make help` lists the matching Make targets for Web and Desktop; the guide's application commands section owns the full table.
+`make help` lists the short Make targets for the repository build and clean commands; the development guide documents the underlying package scripts.
 
 For agents, follow [AGENTS.md](AGENTS.md).
 
