@@ -1,5 +1,6 @@
 /** Native chrome and navigation policy for the Desktop product window. */
 import { BrowserWindow, Menu, nativeTheme, shell, type MenuItemConstructorOptions } from 'electron'
+import { parseSafeExternalHttpUrl } from './external-url.ts'
 import { DESKTOP_IPC, SCHEME } from './ipc.ts'
 import type { DesktopMessages } from './locale.ts'
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
@@ -57,7 +58,8 @@ export function createMainApplicationWindow(preload: string, messages: () => Des
     },
   })
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (['http:', 'https:'].includes(new URL(url).protocol)) void shell.openExternal(url)
+    const safeUrl = parseSafeExternalHttpUrl(url)
+    if (safeUrl !== undefined) void shell.openExternal(safeUrl).catch(() => undefined)
     return { action: 'deny' }
   })
   if (process.platform === 'darwin' || process.platform === 'win32') {
@@ -128,12 +130,20 @@ export function createMainApplicationWindow(preload: string, messages: () => Des
     }
   })
   window.webContents.on('will-navigate', (event, url) => {
-    const destination = new URL(url)
-    const current = new URL(window.webContents.getURL())
+    let destination: URL
+    let current: URL
+    try {
+      destination = new URL(url)
+      current = new URL(window.webContents.getURL())
+    } catch {
+      event.preventDefault()
+      return
+    }
     if (destination.protocol !== `${SCHEME}:`
       && !(destination.protocol === 'http:' && destination.origin === current.origin)) {
       event.preventDefault()
-      if (['http:', 'https:'].includes(destination.protocol)) void shell.openExternal(url)
+      const safeUrl = parseSafeExternalHttpUrl(url)
+      if (safeUrl !== undefined) void shell.openExternal(safeUrl).catch(() => undefined)
     }
   })
   return window

@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.AccountControls;
 using Misi.Native.Core.Protocol;
+using Misi.Native.Core.Security;
 using System.Text.Json;
 using Windows.System;
 
@@ -99,8 +100,11 @@ internal sealed partial class ManagementPage
         var links = state.GetProperty("links");
         void Link(string title, string field)
         {
-            if (Uri.TryCreate(links.GetProperty(field).GetString(), UriKind.Absolute, out var url) &&
-                url.Scheme == Uri.UriSchemeHttps && url.UserInfo.Length == 0)
+            var validated = DesktopBoundarySecurity.ValidateExternalOpenUri(
+                links.GetProperty(field).GetString(),
+                requireHttps: true,
+                allowLoopbackHttp: false);
+            if (validated.IsValid && validated.Value is { } url)
                 panel.Children.Add(Command(title, async () =>
                 {
                     if (!ct.IsCancellationRequested && !await Launcher.LaunchUriAsync(url)) Notice("无法打开账户页面");
