@@ -298,8 +298,8 @@ export class RemoteBrowserAuth {
   private write(row: Login): Promise<boolean> {
     const task = this.writes.then(async () => {
       if (row.expiresAt <= Date.now()) return false
-      let changed = false
-      const stored = await this.credentials.modifyRecord(RECORD_KEY, async (current) => {
+      const outcome = { changed: false }
+      const stored = await this.credentials.modifyRecord(RECORD_KEY, (current) => {
         const grant = readGrant(current)
         if (grant === undefined || !grant.secret.equals(this.secret)) {
           throw new RemoteAuthenticationError('Reload Remote login after restoring its credentials.', 'REMOTE_AUTH_CREDENTIAL_UNAVAILABLE')
@@ -308,18 +308,18 @@ export class RemoteBrowserAuth {
         const sessions = grant.sessions.filter(item => item.expiresAt > now)
         const previous = sessions.find(item => item.id === row.id)
         if (row.expiresAt <= now || previous?.revoked || (previous && !row.revoked)) return undefined
-        changed = true
+        outcome.changed = true
         const next = sessions.filter(item => item.id !== row.id)
         next.push(row)
         return { kind: 'grant', payload: { version: VERSION, secret: encode(this.secret), sessions: next } }
       })
-      if (!changed && row.expiresAt <= Date.now()) return false
+      if (!outcome.changed && row.expiresAt <= Date.now()) return false
       const saved = readGrant(stored)?.sessions.find(item => item.id === row.id)
       if (saved === undefined || (row.revoked && !saved.revoked)) {
         throw new RemoteAuthenticationError('Check Remote login storage and retry.', 'REMOTE_AUTH_CREDENTIAL_FAILED')
       }
       this.sessions.set(row.id, saved)
-      return row.revoked ? changed : !saved.revoked && saved.expiresAt > Date.now()
+      return row.revoked ? outcome.changed : !saved.revoked && saved.expiresAt > Date.now()
     }).catch((error: unknown) => {
       if (error instanceof RemoteAuthenticationError) throw error
       throw new RemoteAuthenticationError('Check Remote login storage and retry.', 'REMOTE_AUTH_CREDENTIAL_FAILED', { cause: error })

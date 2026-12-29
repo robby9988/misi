@@ -159,7 +159,7 @@ describe('Remote browser credentials', () => {
     expect(setCookie).toContain(`Expires=${new Date(now + DAY).toUTCString()}`)
     const body = pair.split('.')[1]!
     expect(JSON.parse(Buffer.from(body, 'base64url').toString('utf8'))).toEqual({
-      version: 1, authority: 'http://remote.example', issuedAt: now, expiresAt: now + DAY, nonce: expect.any(String),
+      version: 1, authority: 'http://remote.example', issuedAt: now, expiresAt: now + DAY, nonce: expect.any(String) as string,
     })
     vi.setSystemTime(now + DAY / 2)
     const restarted = await RemoteBrowserAuth.create(store, 1)

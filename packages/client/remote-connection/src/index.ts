@@ -125,7 +125,7 @@ export default class RemoteConnection extends TypertRemoteService {
               timer = setTimeout(expire, Math.min(remaining, 2_147_483_647))
               return
             }
-            void peer.dispose().catch(error => ctx.logger.warn('Failed to close an expired Remote browser connection', error))
+            void peer.dispose().catch((error: unknown) => { ctx.logger.warn('Failed to close an expired Remote browser connection', error) })
           }
           peer.signal.addEventListener('abort', () => {
             clearTimeout(timer)

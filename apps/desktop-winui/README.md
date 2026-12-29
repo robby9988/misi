@@ -20,7 +20,7 @@ Open or pin "Task goals", "Skill market", and "Remote devices" from "More". Narr
 
 "Skill market" searches skills by source and previews files, diffs, and review findings before installation. When choosing workspace scope, enter a registered path. You can update invocation permissions and roll back installed files to a saved snapshot. Check the matching file digest after rollback. The lock version may still refer to the newer installation.
 
-"Remote devices" displays Host endpoint reachability and pending pairings. Pending requests refresh at the Host polling interval. Compare the codes on both devices before approving or rejecting. Reachable, trusted endpoints support creating one-time invites; revoking an invite affects only unused links. The Host cannot revoke individual signed-in browsers. Sign out on that browser or clear its site data.
+"Remote devices" displays Host endpoint reachability and pending pairings. Pending requests refresh at the Host polling interval. Compare the codes on both devices before approving or rejecting. Reachable, trusted endpoints support creating one-time invites; revoking an invite affects only unused links. "Remote devices" also lists signed-in browsers, and the Host can revoke an individual browser session; after revocation, that browser must pair again.
 
 "Scheduled tasks" configures execution time, task prompt, and delivery target. Selecting "Weekday evenings" preselects Monday through Friday at 17:30, and individual days can be toggled. Verify the time zone and delivery target before saving.
 
