@@ -25,6 +25,8 @@ import type {
   A2UISurfaceUpdateInput,
 } from '@deepseek-ai/dsh-util-a2ui-protocol'
 import { readComponents, readDataPatches, readTree } from './model-input.ts'
+import { BUILTIN_A2UI_COMPONENTS, builtinComponentSignature, DEFAULT_A2UI_CATALOG_ID } from '@deepseek-ai/dsh-util-a2ui-protocol'
+import { describeUiTool } from './describe.ts'
 
 /** Cordis row selecting the foreground-wait bound and the placement a call gets without one. */
 export interface Config {
@@ -43,7 +45,15 @@ export const name = 'tool-a2ui'
 export const inject = ['tools', 'a2ui']
 
 /** Prompt guidance distinguishing `render_ui` from `ask_user_question`. */
-const A2UI_PROMPT_TEXT = 'Use `render_ui` for rich interactive surfaces (calculators, dashboards, tables, charts, live parameter forms, or multi-field workflows). Use `ask_user_question` for short scalar clarification choices.'
+const A2UI_PROMPT_TEXT = [
+  'Use `render_ui` for rich interactive surfaces and `ask_user_question` for short scalar clarification choices.',
+  'Use update_ui with the same surfaceId for changes. Each tree node has type, props and optional children.',
+  'Bind inputs with bind:"/key" in props. Read dataModel with {"path":"/key"} or calculate locally with {"call":"mul","args":[{"path":"/key"},2]}.',
+  'Put action beside props on a Button, e.g. {"kind":"event","name":"submit","includePaths":["/key"]}.',
+  'For Table use columns with matching rows or rowsPath. Chart data records use label and numeric value or named series keys.',
+  'Use describe_ui for examples and expressions:true for local functions, conditional fields, checks and list edits. Built-in props (! marks required record keys):',
+  ...BUILTIN_A2UI_COMPONENTS.map(builtinComponentSignature),
+].join('\n')
 
 /** Order placed right after `TOOL_REPORT` (2900) and before `MCP_SERVERS` (3100). */
 const A2UI_PROMPT_ORDER = 2950
@@ -130,14 +140,15 @@ export function renderUiTool(ctx: Context, maxWaitTimeoutSeconds: number, defaul
         throw new ToolArgsError([`timeoutSeconds must be an integer between 1 and ${maxWaitTimeoutSeconds}`])
       }
       const placement = args.placement === undefined ? defaultPlacement : args.placement as A2UIPlacement
+      const builtin = args.catalogId === undefined || args.catalogId === DEFAULT_A2UI_CATALOG_ID
       const input: A2UISurfaceCompileInput = {
         surfaceId: args.surfaceId,
         title: args.title,
         placement,
         ...args.catalogId === undefined ? {} : { catalogId: args.catalogId },
-        ...args.tree === undefined ? {} : { tree: readTree(args.tree, 'tree') },
+        ...args.tree === undefined ? {} : { tree: readTree(args.tree, 'tree', builtin) },
         ...args.root === undefined ? {} : { root: args.root },
-        ...args.components === undefined ? {} : { components: readComponents(args.components, 'components') },
+        ...args.components === undefined ? {} : { components: readComponents(args.components, 'components', builtin) },
         ...args.dataModel === undefined ? {} : { dataModel: args.dataModel },
       }
       let surface
@@ -240,12 +251,14 @@ export function updateUiTool(ctx: Context): ToolDefinition {
         return Promise.resolve({ status: 'closed', surfaceId: args.surfaceId })
       }
       if (!changes) throw new ToolArgsError(['update_ui requires at least one change or close'])
+      const builtin = (args.tree !== undefined || args.components !== undefined)
+        && ctx.a2ui.getSurface(agent.session, surfaceId)?.catalogId === DEFAULT_A2UI_CATALOG_ID
       const update: A2UISurfaceUpdateInput = {
         ...args.title === undefined ? {} : { title: args.title },
         ...args.placement === undefined ? {} : { placement: args.placement as A2UIPlacement },
-        ...args.tree === undefined ? {} : { tree: readTree(args.tree, 'tree') },
+        ...args.tree === undefined ? {} : { tree: readTree(args.tree, 'tree', builtin) },
         ...args.root === undefined ? {} : { root: args.root },
-        ...args.components === undefined ? {} : { components: readComponents(args.components, 'components') },
+        ...args.components === undefined ? {} : { components: readComponents(args.components, 'components', builtin) },
         ...args.dataPatches === undefined ? {} : { dataPatches: readDataPatches(args.dataPatches, 'dataPatches') },
         ...args.replaceDataModel === undefined ? {} : { replaceDataModel: args.replaceDataModel },
       }
@@ -271,14 +284,15 @@ export function updateUiTool(ctx: Context): ToolDefinition {
  * @param config - foreground-wait bound and default placement.
  */
 export function apply(ctx: Context, config: Config = {}): void {
-  ctx.tools.register(renderUiTool(ctx, config.maxWaitTimeoutSeconds ?? 300, config.defaultPlacement ?? 'inline'))
-  ctx.tools.register(updateUiTool(ctx))
+  ctx.tools.register(renderUiTool(ctx, config.maxWaitTimeoutSeconds ?? 300, config.defaultPlacement ?? 'inline'), 'tool-a2ui:tool:render_ui')
+  ctx.tools.register(updateUiTool(ctx), 'tool-a2ui:tool:update_ui')
+  ctx.tools.register(describeUiTool, 'tool-a2ui:tool:describe_ui')
   ctx.inject(['systemPrompt'], (scope) => {
     scope.systemPrompt.section({
       name: 'tool:a2ui',
       order: A2UI_PROMPT_ORDER,
       text: A2UI_PROMPT_TEXT,
-      retirement: 'The render_ui and update_ui tools are no longer available. Their guidance no longer applies.',
+      retirement: 'The render_ui, update_ui and describe_ui tools are no longer available. Their guidance no longer applies.',
     })
   })
 }

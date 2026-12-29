@@ -10,6 +10,10 @@ import { Context as CordisContext } from '@deepseek-ai/cordis'
 
 export { AnonymousEntries, NamedEntries, ScopedLayers } from './store.ts'
 export type { ScopeLayer } from './store.ts'
+export { registerParticipation, inspectParticipations } from './participation.ts'
+export type { Participation } from './participation.ts'
+export { beginRegistration, observationContext } from './registration.ts'
+export type { ContributionRegistration, ObservationContext, ScopedRegistration } from './registration.ts'
 
 /** An opaque, identity-compared scope key. */
 export type ScopeKey = object

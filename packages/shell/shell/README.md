@@ -25,6 +25,8 @@ Use `ctx.shell` to run shell commands with bounded output or keep them running a
 <a id="use-this-package"></a>
 ## Use this package
 
+The local executor, terminal backend and elevated persistent calls share [PowerShell discovery and encoding](src/pwsh.ts). Use `resolvePwshPath()` to select the executable and `ENCODING_PREAMBLE` to prepare command text.
+
 Use `ctx.shell` when an agent or an in-process plugin needs to run a shell command and read its output, keep a process running and poll it, or hand a foreground command a way to outlive its deadline. There is one execution method — `execute(spec)` resolves with the prepared handle — and "foreground" is a property of what the caller awaits, not of the spawn. It is the contract every shell executor and the model-facing `bash`/`pwsh` tools build on, so code written against it works over any executor implementation.
 
 ### Foreground commands

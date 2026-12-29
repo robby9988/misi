@@ -2,7 +2,6 @@
 
 import { Context } from '@deepseek-ai/cordis'
 import { SESSION_FORMAT_VERSION, Session, type SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
-import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
 import { createSessionFormatCatalog } from '@deepseek-ai/dsh-session-format'
 import { releasedV0SessionFormatCodec, releasedV1SessionFormatCodec, sessionFormatV0ToV1 } from '@deepseek-ai/dsh-session-format-v0-to-v1'
 import {
@@ -137,11 +136,11 @@ function visible(role: 'system' | 'user' | 'assistant', text: string) {
   return { role, content: [{ type: 'text', text }] }
 }
 
-function assertRequests(events: readonly SessionEvent[], header: SessionHeader) {
+function assertRequests({ events, header, cut }: Awaited<ReturnType<typeof readSession>>) {
   const requests = events.filter(event => event.type === 'request/header')
   expect(requests.map(event => event.data.header)).toEqual([{ config }, { config }, { config }])
   expect(requests.map(event => Session.fromRestore(
-    id, events.slice(0, event.seq + 1), header, SessionLogOffset(0), 'shared-frozen',
+    id, events.slice(0, event.seq + 1), header, SessionLogOffset(Math.min(cut, event.seq + 1)), 'shared-frozen',
   ).deriveMessages().map(({ role, content }) => ({ role, content })))).toEqual([
     [visible('system', 'seed prompt'), visible('user', 'question')],
     [visible('system', 'changed prompt'), visible('user', 'question'), visible('assistant', 'hello'), visible('user', 'follow-up')],
@@ -185,7 +184,7 @@ function assertMigrated(result: Awaited<ReturnType<typeof readSession>>) {
   expect(session.deriveMessages().map(({ role, content }) => ({ role, content }))).toEqual([
     visible('system', 'changed prompt'), visible('user', 'summary'), visible('user', 'follow-up'),
   ])
-  assertRequests(events, header)
+  assertRequests(result)
 }
 
 async function publishedRows(path: string, compression: JsonlCompression) {
@@ -263,7 +262,7 @@ describe.each([0, 1] as const)('V%s multi-edge durable publication', (version) =
     const expected = [...prepared.events, { ...tail, seq: 23 }]
     expect(retried.events).toEqual(expected)
     expect(retried.cut).toBe(prepared.cut)
-    assertRequests(retried.events, retried.header)
+    assertRequests(retried)
     const successor = generationLogPath(root, undefined, id, SESSION_FORMAT_VERSION, compression)
     expect(await publishedRows(successor, compression)).toEqual([{ type: 'session', ...prepared.header }, ...expected])
     expect((await readdir(dirname(path))).filter(name => name !== 'session.lock').sort())
@@ -274,7 +273,7 @@ describe.each([0, 1] as const)('V%s multi-edge durable publication', (version) =
     const native = await readSession(reopened, 'read')
     expect(native.events).toEqual(expected)
     expect(native.cut).toBe(prepared.cut)
-    assertRequests(native.events, native.header)
+    assertRequests(native)
     expect(await observe(path)).toEqual(changed)
   })
 

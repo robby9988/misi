@@ -204,7 +204,7 @@ describe('typertPlugin', () => {
       name: '@deepseek-ai/dsh-tools',
       exports: { './typert': './lib/typert.host.js' },
     })
-    writeFileSync(join(root, 'packages/api/gateway/tsconfig.host.json'), '{}\n')
+    writeFileSync(join(output, '..', 'tsconfig.host.json'), '{}\n')
 
     await typertPlugin().writeBundle({ dir: output })
     const workspacePlugin = typertPlugin({ mode: 'workspace' })

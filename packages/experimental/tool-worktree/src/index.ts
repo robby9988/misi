@@ -68,7 +68,7 @@ export function apply(ctx: Context): void {
       return { ...await ctx.worktrees.create(exec.agent, request, exec.signal), created: true }
     },
     presentCall: args => ({ card: 'generic', title: 'enter_worktree', rawInput: args }),
-  }))
+  }), 'experimental-tool-worktree:tool:enter_worktree')
   ctx.tools.register(defineTool({
     name: 'exit_worktree',
     description: 'Change this session\'s working directory from the worktree it is in back to the checkout it entered that worktree from, and report the worktree left. The worktree and its branch remain.',
@@ -82,5 +82,5 @@ export function apply(ctx: Context): void {
       return ctx.worktrees.exit(exec.agent, exec.signal)
     },
     presentCall: args => ({ card: 'generic', title: 'exit_worktree', rawInput: args }),
-  }))
+  }), 'experimental-tool-worktree:tool:exit_worktree')
 }

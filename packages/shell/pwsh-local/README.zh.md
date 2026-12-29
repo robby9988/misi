@@ -93,7 +93,7 @@ if (result.timedOut) console.log('timed out after', result.timeoutMs)
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：`PwshLocalExecutor`、`Config`、设置接线、argv seam |
-| [`src/resolve.ts`](src/resolve.ts) | 纯函数 `resolvePwshPath`/`candidatePwshPaths` 可执行文件解析 |
+| [`src/resolve.ts`](src/resolve.ts) | 兼容导出 [Shell 包的 PowerShell 路径解析函数](../shell/src/pwsh.ts) |
 | `tests/` | 已演练的行为：预算、分类、解析、后台句柄 |
 
 ### 主要流程

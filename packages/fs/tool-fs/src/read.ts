@@ -203,5 +203,5 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
         locations: [{ path: args.file_path, line: offset ?? 1 }],
       }
     },
-  }))
+  }), 'tool-fs:tool:read')
 }

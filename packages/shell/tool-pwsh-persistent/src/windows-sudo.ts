@@ -7,7 +7,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-user-approval'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-subprocess'
-import { ENCODING_PREAMBLE, resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local'
+import { ENCODING_PREAMBLE, resolvePwshPath } from '@deepseek-ai/dsh-shell'
 import { deadline } from '@deepseek-ai/dsh-timeout'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -127,7 +127,7 @@ export function registerWindowsSudo(
   ctx.inject(['approval', 'subprocess', 'sandboxPolicy'], (scope) => {
     const lifetime = new AbortController()
     scope.effect(() => () => { lifetime.abort(new Error('Windows sudo services were disposed')) }, 'Windows sudo command lifetime')
-    scope.tools.register(createWindowsSudoTool(scope, run, serialize, lifetime.signal))
+    scope.tools.register(createWindowsSudoTool(scope, run, serialize, lifetime.signal), 'tool-pwsh-persistent:tool:pwsh_sudo')
   })
 }
 

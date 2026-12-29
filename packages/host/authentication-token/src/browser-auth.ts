@@ -2,7 +2,7 @@
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { PeerId } from '@deepseek-ai/dsh-typert-protocol'
-import { CONNECT_PATH } from '@deepseek-ai/dsh-client-connection'
+import { CONNECT_PATH } from '@deepseek-ai/dsh-host-connection'
 import type { ConnectionInteractions } from './types.ts'
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import type { CredentialProvider, CredentialRecord } from '@deepseek-ai/dsh-credentials'

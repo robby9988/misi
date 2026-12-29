@@ -8,7 +8,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type {
   ConnectorAccountButton, ConnectorAccountCopy, ConnectorAccountDisplay, ConnectorAccountSource, ConnectorAccountView,
   ConnectorOperationId, ConnectorOperationResult,
-} from '@deepseek-ai/dsh-client-ui-connector-account/types'
+} from '@deepseek-ai/dsh-connector-accounts/types'
 import type { McpAuthorizationReason, McpOAuthAttemptId, McpOAuthAttemptView } from '@deepseek-ai/dsh-mcp-client/types'
 import type {} from '@deepseek-ai/dsh-mcp-manager'
 import type { McpManagedServerView } from '@deepseek-ai/dsh-mcp-manager/types'

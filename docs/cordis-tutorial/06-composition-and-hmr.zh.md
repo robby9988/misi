@@ -27,8 +27,6 @@ Cordis 配置项除了 `name` 和 `config`，还接受其他元数据：
 在 `tmp/cordis-tutorial` 中编写 `cordis.yml`：
 
 ```yaml
-- id: logger
-  name: '@deepseek-ai/cordis-plugin-logger-console'
 - id: timer
   name: '@deepseek-ai/cordis-plugin-timer'
 - id: hmr
@@ -39,7 +37,7 @@ Cordis 配置项除了 `name` 和 `config`，还接受其他元数据：
   name: './hello.ts'
 ```
 
-列表中增加了两个辅助插件：HMR 通过 Cordis logger 服务记录日志，因此没有控制台导出器时看不到其消息；它还会 `inject` `timer` 服务来实现去抖，如果没有 `@deepseek-ai/cordis-plugin-timer`，它就会永远停在 PENDING，而且不发出任何提示。下一节就讨论这种静默状态。
+HMR 注入 `timer` 服务来实现去抖。缺少 `@deepseek-ai/cordis-plugin-timer` 时，HMR 会一直处于 PENDING 状态。下一节介绍如何排查。
 
 HMR 通过 Loader 的原生辅助工具读取 Node 的 loader 内部结构。请在 tsx 下运行 Cordis：
 
@@ -51,8 +49,6 @@ node --import tsx ../../vendor/cordis/bin.js
 
 ```
 hello from my first plugin
-2026-07-22 15:44:36 [I] hmr watching [ '.' ]
-2026-07-22 15:44:39 [I] hmr reload plugin at hello.ts
 hello from my EDITED plugin
 ```
 

@@ -46,8 +46,18 @@ interface PreparedToolRead {
 ```
 
 ```ts type-equiv
+/** Native declaration policy. Only an on-demand root uses the summary and the synchronous user-text matcher. */
+type ToolLoading =
+  | { readonly mode: 'eager' }
+  | { readonly mode: 'on-demand'; readonly summary: string }
+  | { readonly mode: 'auto'; readonly summary: string; readonly matches: (text: string) => boolean }
+```
+
+```ts type-equiv
 /** A registered tool: its schema plus the execution function. */
 interface ToolDefinition extends ToolSchema {
+  /** Host-only loading policy. Omission declares the tool eagerly. */
+  readonly loading?: ToolLoading
   /** Mandatory canonical output declaration. */
   readonly output: ToolOutputDefinition
   /**
@@ -291,6 +301,8 @@ interface ToolRestriction {
  * owns no batch execution of its entries.
  */
 interface ToolRegistry {
+  /** Stable identity shared by service proxies when capturing a step. */
+  readonly observationKey?: object
   /**
    * Add one tool. A registry without scopes ignores the caller's scope.
    * @param tool - validated definition; duplicate names in the same place fail.
@@ -322,6 +334,29 @@ interface ToolRegistry {
    * @throws ToolCompositionError when an inclusion cycles, or, for `ctx.tools`, when a name has several definitions.
    */
   getAll(scope?: ScopeKey): readonly ToolDefinition[]
+  /**
+   * Select entries for a model step from the scope's current tools. Omission declares every entry.
+   * @param scope - scope assembling the request.
+   * @returns exact entries also available to dispatch through `get()`.
+   */
+  getDeclarations?(scope: ScopeKey): readonly ToolDefinition[]
+  /** Program entry offered by a program registry, including before SDK capture. */
+  readonly programEntry?: ToolDefinition
+  /** Catalog identity of the program when installed as a root. */
+  readonly programDefinitionId?: `${string}:tool:${string}`
+  /**
+   * Match a scope-specific declaration projected from a registered entry.
+   * @param tool - original registration.
+   * @param step - step that captured the projection.
+   * @returns whether the step contains the projected declaration.
+   */
+  declaresProjection?(tool: ToolDefinition, step: ToolStep): boolean
+  /**
+   * Read an already captured program SDK without creating a binding snapshot.
+   * @param step - the original model step.
+   * @returns the declared program and its pinned tools, or undefined before capture.
+   */
+  capturedProgram?(step: ToolStep): { entry: ToolDefinition; bindings: readonly ToolDefinition[] } | undefined
 }
 ```
 
@@ -329,7 +364,9 @@ interface ToolRegistry {
 
 只在工具可用时显示的工具段就是其定义中的 `guidance`；文件系统、搜索、`apply_patch`、schedule、按需加载 MCP 目录与委派段都是如此。`ctx.tools.register()` 在注册工具的同一个 effect 中注册该段，并且只有当查看方作用域的注册项解析出该定义时才渲染它；在随附的 Native 与 PTC 根注册表下，这意味着该作用域可以直接或在程序中调用该工具，因此限制或更近的同名定义会隐藏它。以同一 `section` 命名的多个工具共享该段，并且必须声明相同的使用指引，因为由最近的注册作用域中最新的注册决定它。其他工具段（例如 `tool:bash`）在其工具受限时仍会保留（[限制](../../packages/core/tools/README.zh.md#known-limitations-and-deferred-work)）。新增使用指引不被鼓励；工具在自身的 schema 中描述自己（[理由](../../.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.zh.md)）。使用指引可以提及另一个插件的工具，而无需检查该工具是否已注册。
 
-每个模型步骤之前，AgentLoop 把 `ctx.tools.getAll(agent)` 捕获为一个 `ToolStep`。该步骤的提示词声明这些条目；其批次与嵌套程序调用只执行这些条目，PTC 根注册表还会为该步骤固定它所声明的绑定。因此在下一步骤之前，对同名替换后的工具或模型响应期间添加的工具的调用都以 `UNKNOWN_TOOL` 失败；对已声明、但其提供方已将其移除或为该 Agent 撤下的工具的调用也是如此。模型直接调用根注册表只在程序中绑定的工具时，该调用会在 `tools/pre-execute`、审批、守卫和执行包装层之前以 `UNKNOWN_TOOL` 失败，其消息会列出该步骤可以调用的条目，因此模型会看到程序条目。分发恰好运行准备该调用时捕获的定义。按 Agent 提供工具的提供方引入一个 `AgentToolRegistry`，并在该 Agent 的状态变化时调用 `set(agent, names)`；步骤捕获的是它开始之前已设置的工具。Web 工具在该 Agent 的模型路由、某个凭据或 Web 提供方变化时更新；Plan、Office 与 Team 在各自的状态变化时更新。
+`ctx.tools.getDeclarations(agent)` 选择本次模型可用的工具。原生根注册表启用 `onDemand` 时，`loading.mode` 可取 `eager`（默认）、`on-demand` 或 `auto`。后两者提供简短的 `summary`，`auto` 还提供 `matches(text)`。宿主通过 `getAll()` 仍可查询作用域内的完整注册项。
+
+每个模型步骤之前，AgentLoop 把 `ctx.tools.getDeclarations(agent)` 捕获为一个 `ToolStep`。该步骤的提示词声明这些条目；其批次与嵌套程序调用只执行这些条目，PTC 根注册表还会为该步骤固定它所声明的绑定。因此在下一步骤之前，对同名替换后的工具或模型响应期间添加的工具的调用都以 `UNKNOWN_TOOL` 失败；对已声明、但其提供方已将其移除或为该 Agent 撤下的工具的调用也是如此。模型直接调用根注册表只在程序中绑定的工具时，该调用会在 `tools/pre-execute`、审批、守卫和执行包装层之前以 `UNKNOWN_TOOL` 失败，其消息会列出该步骤可以调用的条目，因此模型会看到程序条目。分发恰好运行准备该调用时捕获的定义。按 Agent 提供工具的提供方引入一个 `AgentToolRegistry`，并在该 Agent 的状态变化时调用 `set(agent, names)`；步骤捕获的是它开始之前已设置的工具。Web 工具在该 Agent 的模型路由、某个凭据或 Web 提供方变化时更新；Plan、Office 与 Team 在各自的状态变化时更新。
 
 `ctx.tools.execute()` 针对 Agent 选中的根注册表的条目运行完整的原始模型调用批次；独立调用则针对部署根注册表运行。已接纳的批次通过它开始时所用的根注册表结算，即使该根注册表随后卸载也是如此。每条执行记录都携带其调用解析出的 `definition`，因此策略直接读取该定义，无需再次按名称查找。组合失败只会让它所属的调用失败。在准备调用时遇到的组合失败会在策略之前让调用失败；派发时会再次查找，因此首次在派发时遇到的组合失败会在 `tools/pre-execute`、审批、守卫和 `tools/execute` 包装层之后让调用失败，`tools/post-execute` 也会看到这一失败。两种情况下，结果都告诉模型该工具配置错误，部署日志记录失败的消息；失败是歧义时，该消息会点名相互冲突的定义。`agent` 在独立服务调用中不存在；`log` 在模型步骤之外的程序调用（例如初始化钩子）中不存在。有 Agent 而没有 `log` 时，调用仍受该 Agent 的工具作用域约束，但不记录根调用／结果事件。工具自身的事件仍可使用 Agent 的 Session。
 
@@ -765,10 +802,12 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
  * `guidance` registers its system prompt section in the same effect; the
  * section renders while the viewing scope's registrations resolve the tool.
  * @param tool - tool schema, execution, and optional finalization, presentation, or guidance.
+ * @param providerName - configured backend for a named exposure.
+ * @param definitionId - optional catalog definition or dynamic factory responsible for this tool.
  * @returns the exact disposer that unregisters the tool and its guidance.
  * @throws ToolCompositionError when the scope's inclusions already offer another definition with the name.
  */
-register(tool: ToolDefinition): () => void
+register(tool: ToolDefinition, definitionId?: ToolRegistrationView['definitionId'], providerName?: string): () => void
 
 /**
  * Include another registry's entries in the calling scope; they reach roots
@@ -776,11 +815,12 @@ register(tool: ToolDefinition): () => void
  * Descendant scopes inherit the entries, so their restrictions apply; the
  * including scope's own restrictions do not.
  * @param registry - source that keeps ownership of its definitions.
+ * @param owner - optional package short name when all entries use their public names as catalog keys.
  * @returns the exact disposer that removes this inclusion.
  * @throws ToolCompositionError when the scope already offers another definition under one of the source's names,
  * when the source itself offers several definitions under one of them, or when the source includes this service.
  */
-include(registry: Pick<ToolRegistry, 'get' | 'getAll'>): () => void
+include(registry: Pick<ToolRegistry, 'get' | 'getAll'>, owner?: string): () => void
 
 /**
  * Restrict inherited tools for the calling scope. Restrictions intersect;
@@ -796,6 +836,37 @@ include(registry: Pick<ToolRegistry, 'get' | 'getAll'>): () => void
 restrict(filter: ToolRestriction): () => void
 
 /**
+ * Inspect direct registrations on the current chain, including hidden entries.
+ * @param scope - viewer, defaulting to the calling context's scope.
+ * @returns placement and visibility snapshots with live registration lifetimes.
+ */
+inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): ToolRegistrationView[]
+
+/**
+ * Observe scoped plugin effects and tool paths together for one resolver request.
+ * @param agent - viewing Agent.
+ * @param step - optional declarations captured by that Agent.
+ * @returns one batch of installed effects and current offers.
+ */
+inspectContributions(agent: ScopeKey, step?: ToolStep): { toolPaths: ToolProvisionPath[] participation: { observation: ToolProvisionPath['observation']; entries: Participation[] } }
+
+/**
+ * Trace direct and included offers and the selected program root, retaining parallel paths.
+ * @param scope - viewer, defaulting to the step's Agent or the calling context's scope.
+ * @param step - optional captured declarations and program bindings for this same Agent.
+ * @returns current scoped paths with registration or inclusion lifetimes and step evidence.
+ */
+inspectProvisionPaths(scope?: ScopeKey, step?: ToolStep): ToolProvisionPath[]
+
+/**
+ * Resolve the actual body object, including program entries and scoped inclusions.
+ * @param step - Step admitting this dispatch.
+ * @param definition - Exact definition rechecked by the pipeline.
+ * @returns Visible registration snapshots. Multiple paths remain independent.
+ */
+inspectDispatch(step: ToolStep, definition: ToolDefinition): ToolProvisionPath[]
+
+/**
  * Resolve one entry of the root a scope selects: a native root resolves the
  * scope's registrations, a PTC root only its program entry.
  * @param name - entry name.
@@ -808,8 +879,8 @@ restrict(filter: ToolRestriction): () => void
 get(name: string, scope?: ScopeKey): ToolDefinition | undefined
 
 /**
- * List the entries of the root a scope selects, which its model steps
- * declare: a native root lists the scope's registrations after shadowing and
+ * List the entries of the root a scope selects, including tools awaiting
+ * declaration. A native root lists the scope's registrations after shadowing and
  * restrictions, a PTC root only its program entry.
  * @param scope - the viewing scope (the agent); omitted reads the root the unscoped context selects.
  * @returns the root's entries.
@@ -818,6 +889,13 @@ get(name: string, scope?: ScopeKey): ToolDefinition | undefined
  * when the root or an included registry reads `ctx.tools`.
  */
 getAll(scope?: ScopeKey): readonly ToolDefinition[]
+
+/**
+ * List the exact definitions a model step can declare after applying the root's loading policy.
+ * @param scope - viewing Agent or preset. Unscoped inventory includes all entries.
+ * @returns the selected entries in registration order.
+ */
+getDeclarations(scope?: ScopeKey): readonly ToolDefinition[]
 
 /**
  * Select the root registry for the calling scope; an unscoped call selects
@@ -879,7 +957,7 @@ guard(guard: ToolGuard): () => void
 checkGuards(exec: ToolExecution): ToolGuardDenial | undefined
 ```
 
-Types: [ScopeKey](scope.zh.md)
+Types: [Participation](core.zh.md) · [ScopeKey](scope.zh.md) · [ToolProvisionPath](core.zh.md) · [ToolRegistrationView](core.zh.md)
 
 Source: [`packages/core/tools/src/index.ts`](../../packages/core/tools/src/index.ts)
 

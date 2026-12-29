@@ -377,7 +377,7 @@ export function apply(ctx: Context): void {
       return { deviceId: args.deviceId, targets: targets.map(serializeTarget) }
     },
     presentCall: args => ({ card: 'generic', title: 'List devices', kind: 'read', rawInput: args }),
-  }))
+  }), 'tool-device-control:tool:device_list')
 
   ctx.tools.register(defineTool({
     name: 'device_inspect',
@@ -431,7 +431,7 @@ export function apply(ctx: Context): void {
       }
     },
     presentCall: args => ({ card: 'generic', title: 'Inspect device target', kind: 'read', rawInput: args }),
-  }))
+  }), 'tool-device-control:tool:device_inspect')
 
   ctx.tools.register(defineTool({
     name: 'device_capture',
@@ -484,10 +484,14 @@ export function apply(ctx: Context): void {
       }
     },
     presentCall: args => ({ card: 'generic', title: 'Capture device target', kind: 'read', rawInput: args }),
-  }))
+  }), 'tool-device-control:tool:device_capture')
 
   ctx.tools.register(defineTool({
     name: 'device_act',
+    discovery: {
+      summary: 'Act on an inspected device snapshot. High-risk actions wait for host approval.',
+      keywords: ['点击', '操作设备', '鼠标', '键盘', 'click'],
+    },
     description: 'Execute one privacy-screened, risk-gated action against a previously inspected snapshotId. High-risk actions wait for host approval; returns <action_feedback> XML and L0-L3 visual segments.',
     parameters: {
       deviceId: { type: 'string', required: true, description: 'Registered device identity.' },
@@ -574,5 +578,5 @@ export function apply(ctx: Context): void {
       }
     },
     presentCall: args => ({ card: 'generic', title: 'Operate device target', rawInput: args }),
-  }))
+  }), 'tool-device-control:tool:device_act')
 }

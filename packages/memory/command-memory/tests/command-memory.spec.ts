@@ -35,6 +35,30 @@ async function mountFixture() {
 }
 
 describe('/memory slash command', () => {
+  it('edits the selected workspace entry and refuses stale or deleted entries', async () => {
+    const { dir, repoDir, ctx, run } = await mountFixture()
+    try {
+      const entry = await ctx.memory.write({
+        scope: 'project', cwd: repoDir, kind: 'feedback', title: 'Report language',
+        summary: 'Report in English', content: 'Use English for the weekly summary.', pinned: true,
+      })
+      expect((await run('/memory entries')).text).toContain(entry.id)
+      const detail = await run(`/memory detail ${entry.id}`)
+      expect(detail.text).toContain(entry.content)
+      const draft = { title: entry.title, summary: '中文周报', updatedAt: entry.updatedAt, content: '请使用简体中文撰写每周工作报告，附上本周成果。' }
+      const edit = `/memory revise ${entry.id} ${JSON.stringify(draft)}`
+      expect((await run(edit)).kind).toBe('success')
+      expect((await run(edit)).kind).toBe('error')
+      expect(await ctx.memory.get(entry.id, { recordHit: false })).toMatchObject({ content: draft.content, pinned: true, hitCount: 0 })
+      await ctx.memory.delete(entry.id)
+      expect((await run(edit)).kind).toBe('error')
+      await expect(ctx.memory.write({ ...draft, id: entry.id, expectedUpdatedAt: entry.updatedAt, scope: 'project', cwd: repoDir, kind: 'feedback' })).rejects.toThrow('Memory changed')
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it('supports dashboard, list, show (without hit inflation), pin/unpin, promote, archive, delete, maintain, and error paths', async () => {
     const { dir, repoDir, ctx, run } = await mountFixture()
     try {

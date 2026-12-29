@@ -27,6 +27,35 @@ function entry(overrides: Partial<LlmConfigurableProvider> = {}): LlmConfigurabl
 }
 
 describe('llm/adapters-updated', () => {
+  it('retains one adapter identity across atomic route swaps until its owning Fiber unloads', async () => {
+    const ctx = await setup()
+    const adapter = new NoopAdapter()
+    const observed: string[][] = []
+    ctx.on('llm/adapters-updated', () => {
+      observed.push(ctx.llm.inspectRegistrations().flatMap(row => row.routes))
+    })
+    const handle = ctx.llm.registerAdapter(['a', 'b'], adapter, 'llm-mock:provider:llm')
+    const initial = ctx.llm.inspectRegistrations()[0]!
+    expect(initial.definitionId).toBe('llm-mock:provider:llm')
+    expect(() => ctx.llm.registerAdapter(['a'], adapter)).toThrow(/already registered/)
+    expect(() => { handle.replace(['b', 'b']) }).toThrow(/already registered/)
+    expect(ctx.llm.inspectRegistrations()).toEqual([initial])
+    handle.replace([])
+    expect(ctx.llm.inspectRegistrations()).toMatchObject([{ routes: [], registration: { state: 'active' } }])
+    handle.replace(['c'])
+    expect(ctx.llm.inspectRegistrations()[0]!.registration).toBe(initial.registration)
+    expect(initial.routes).toEqual(['a', 'b'])
+    handle()
+    expect(initial.registration.state).toBe('disposed')
+    expect(ctx.llm.inspectRegistrations()).toEqual([])
+    expect(observed).toEqual([['a', 'b'], [], ['c'], []])
+    ctx.llm.registerAdapter(['c'], adapter)
+    const next = ctx.llm.inspectRegistrations()[0]!
+    expect(next.registration.instanceId).not.toBe(initial.registration.instanceId)
+    await ctx.fiber.dispose()
+    expect(next.registration.state).toBe('disposed')
+  })
+
   it('fires at both adapter registration commit points with the registry already readable', async () => {
     const ctx = await setup()
     const observed: string[][] = []

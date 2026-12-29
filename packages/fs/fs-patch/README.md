@@ -86,7 +86,9 @@ The intentional differences from Codex are ownership and result reporting: the D
 
 The [parser](src/parse.ts) builds syntax records without a Session or provider dependency. The [text updater](src/apply.ts) locates every hunk against the original text before constructing a complete result. The [types](src/types.ts) carry syntax locations and match failures; the [filesystem reference](../../../docs/subsystems/filesystem.md#patch-syntax-records) owns the public type definitions.
 
-In a source checkout with a Rust toolchain, `pnpm --filter @deepseek-ai/dsh-fs-patch build:native` builds the optional accelerator for the current platform. Node loads it when available; missing or incompatible binaries leave the TypeScript implementation active. Each call also uses TypeScript when `FAST_ANYTHING_DISABLE` is nonempty or any input contains an unpaired UTF-16 surrogate. Clearing the environment variable re-enables an already loaded accelerator. The native parity tests call the compiled addon directly and are explicitly skipped when it has not been built.
+The npm package and the Windows x64 Desktop runtime ship the accelerator as `native/dsh_fs_patch_native.node`. The loader runs at module evaluation: it tries that file, then the `.fast` cache candidate `../../../../.fast/lib/fa_packages_fs_fs_patch_lib_index_applyhunks.node`, and otherwise selects the TypeScript implementations. In a source checkout, `pnpm --filter @deepseek-ai/dsh-fs-patch build:native` builds the binary for the current platform; start a new Node process to load it. `applyHunks` calls the native function unless `FAST_ANYTHING_DISABLE` is nonempty or an input contains unpaired UTF-16 surrogates; `tryDiffHunks` returns `undefined` in those conditions, and also when an older addon lacks `diffHunks`, so the caller computes the comparison in JS. Clearing the variable re-enables a loaded accelerator.
+
+The [Rust line comparison](native/src/diff.rs) backs `tryDiffHunks`: it keeps line endings during matching, merges touching context ranges and omits one final LF from each displayed side. It returns `undefined` when JS must handle the comparison instead.
 
 The native exact-match path reads hunk strings directly, avoiding temporary pattern vectors. For a nonempty set of non-overlapping replacements, it calculates the output capacity and writes surviving ranges and replacements into the final string without an intermediate output-line vector. Overlapping replacements retain reverse-order reconstruction. Input conversion, line splitting, and search indexes can still allocate; the benefit depends on the workload.
 
@@ -113,7 +115,7 @@ Each workload warms both addons before 11 paired samples with alternating execut
 
 - Text updates implement only `NormalizeToLf`; callers own line-ending conversion.
 - The public API accepts complete strings, not streaming deltas.
-- Published packages do not include a prebuilt native accelerator; they use the TypeScript implementation.
+- The prebuilt accelerator targets Windows x64; other hosts use the TypeScript implementations.
 
 <a id="dev-note"></a>
 ### Dev Note

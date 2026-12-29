@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -17,6 +17,8 @@ import type {
 import { TypeGraphRenderer } from '../src/renderer.ts'
 import { WorkspaceTypertGenerator } from '../src/workspace.ts'
 import { copyFixture, emptyWorkspace, pristineFixture, useMemoryWorkspaces } from './type-model-workspace.ts'
+
+const clientFixture = posix.join('packages', 'client')
 
 vi.mock('node:fs', async (importOriginal) => {
   const { memoryFileSystem } = await import('./type-model-workspace.ts')
@@ -462,7 +464,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
 
   it('rejects relative imports across face boundaries', () => {
     const root = copyFixture('typert-relative-face-')
-    const sourcePath = join(root, 'packages/client', 'src/index.ts')
+    const sourcePath = join(root, clientFixture, 'src/index.ts')
     const source = readFileSync(sourcePath, 'utf8')
       .replace("from '@fixture/host'", "from '../../host/src/index.ts'")
     writeFileSync(sourcePath, source)
@@ -478,7 +480,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
       join(root, 'packages/host/src/private.ts'),
       'export interface PrivateHost { readonly value: string }\n',
     )
-    const sourcePath = join(root, 'packages/client', 'src/index.ts')
+    const sourcePath = join(root, clientFixture, 'src/index.ts')
     const source = readFileSync(sourcePath, 'utf8')
       .replace(
         "import type { HostAgent, Payload } from '@fixture/host'",
@@ -501,7 +503,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
       join(root, 'packages/host/src/private.ts'),
       'export interface PrivateHost { readonly value: string }\n',
     )
-    const sourcePath = join(root, 'packages/client', 'src/index.ts')
+    const sourcePath = join(root, clientFixture, 'src/index.ts')
     writeFileSync(sourcePath, [
       readFileSync(sourcePath, 'utf8'),
       "export type { PrivateHost } from '@fixture/host/private'",
@@ -515,7 +517,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
 
   it('rejects cross-face namespace re-exports until the model has a namespace target', () => {
     const root = copyFixture('typert-namespace-reexport-')
-    const sourcePath = join(root, 'packages/client', 'src/index.ts')
+    const sourcePath = join(root, clientFixture, 'src/index.ts')
     writeFileSync(sourcePath, [
       readFileSync(sourcePath, 'utf8'),
       "export type * as HostNamespace from '@fixture/host'",
@@ -530,10 +532,10 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
   it('ignores cross-face namespace exports that are not package exports', () => {
     const root = copyFixture('typert-private-namespace-reexport-')
     writeFileSync(
-      join(root, 'packages/client', 'src/internal.ts'),
+      join(root, clientFixture, 'src/internal.ts'),
       "export type * as HiddenHostNamespace from '@fixture/host'\n",
     )
-    const sourcePath = join(root, 'packages/client', 'src/index.ts')
+    const sourcePath = join(root, clientFixture, 'src/index.ts')
     writeFileSync(sourcePath, [
       "import './internal.ts'",
       readFileSync(sourcePath, 'utf8'),
@@ -546,7 +548,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
 
   it('records public symbols from explicit cross-face star re-exports', () => {
     const root = copyFixture('typert-star-reexport-')
-    const sourcePath = join(root, 'packages/client', 'src/index.ts')
+    const sourcePath = join(root, clientFixture, 'src/index.ts')
     writeFileSync(
       sourcePath,
       readFileSync(sourcePath, 'utf8')
@@ -803,10 +805,10 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     it('follows a forwarding module across faces', () => {
       const root = copyFixture('typert-forward-cross-face-')
       writeFileSync(
-        join(root, 'packages/client/src/forward.ts'),
+        join(root, clientFixture, 'src/forward.ts'),
         "export type { Payload as ForwardedPayload } from '@fixture/host'\n",
       )
-      const sourcePath = join(root, 'packages/client/src/index.ts')
+      const sourcePath = join(root, clientFixture, 'src/index.ts')
       writeFileSync(
         sourcePath,
         readFileSync(sourcePath, 'utf8')
@@ -818,7 +820,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
       const model = new WorkspaceAnalyzer({ root }).analyze()
       const client = model.faces.find(face => face.face === 'client')
       const payload = client?.graph.nodes.find(candidate =>
-        candidate.kind === 'reference' && candidate.name === 'Payload' && candidate.id.includes('packages/client/'))
+        candidate.kind === 'reference' && candidate.name === 'Payload' && candidate.id.includes(clientFixture + '/'))
 
       expect(payload?.kind === 'reference' ? payload.target : undefined).toEqual({
         kind: 'cross-face',
@@ -1164,7 +1166,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
     const caches = new WorkspaceCaches()
 
     expect(new WorkspaceAnalyzer({ root, caches }).discoverPackages(manifest => manifest.name !== '@fixture/host'))
-      .toEqual([{ package: '@fixture/client', root: 'packages/client', faces: ['client'] }])
+      .toEqual([{ package: '@fixture/client', root: clientFixture, faces: ['client'] }])
     expect(caches.configs.has(hostConfig)).toBe(false)
     expect(() => new WorkspaceAnalyzer({ root, caches }).analyze()).toThrow(TypertAnalysisError)
   })
@@ -1222,7 +1224,7 @@ describe('WorkspaceAnalyzer', { timeout: 60_000 }, () => {
 
     expect(new WorkspaceAnalyzer({ root }).discoverPackages()).toContainEqual({
       package: '@fixture/client',
-      root: 'packages/client',
+      root: clientFixture,
       faces: ['client', 'host'],
     })
   })
@@ -1494,7 +1496,7 @@ describe('WorkspaceTypertGenerator', { timeout: 60_000 }, () => {
 
   it('generates only contributors whose manifests declare a Typert export', () => {
     const root = copyFixture('typert-contributors-')
-    const manifestPath = join(root, 'packages/client', 'package.json')
+    const manifestPath = join(root, clientFixture, 'package.json')
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { exports: Record<string, unknown> }
     delete manifest.exports['./client/typert']
     writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
@@ -1506,7 +1508,7 @@ describe('WorkspaceTypertGenerator', { timeout: 60_000 }, () => {
 
   it('rejects a public Typert subpath that points outside the root-level face artifact', () => {
     const root = copyFixture('typert-artifact-path-')
-    const manifestPath = join(root, 'packages/client', 'package.json')
+    const manifestPath = join(root, clientFixture, 'package.json')
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
       exports: Record<string, { types: string; default: string }>
     }
@@ -1522,7 +1524,7 @@ describe('WorkspaceTypertGenerator', { timeout: 60_000 }, () => {
 
   it('rejects absent Typert exports and package file entries', () => {
     const noSubpathRoot = copyFixture('typert-missing-artifact-export-')
-    const noSubpathManifest = join(noSubpathRoot, 'packages/client', 'package.json')
+    const noSubpathManifest = join(noSubpathRoot, clientFixture, 'package.json')
     const noSubpath = JSON.parse(readFileSync(noSubpathManifest, 'utf8')) as Record<string, unknown>
     noSubpath.exports = './lib/index.js'
     writeFileSync(noSubpathManifest, `${JSON.stringify(noSubpath, null, 2)}\n`)
@@ -1531,7 +1533,7 @@ describe('WorkspaceTypertGenerator', { timeout: 60_000 }, () => {
     )
 
     const invalidSubpathRoot = copyFixture('typert-invalid-artifact-export-')
-    const invalidSubpathManifest = join(invalidSubpathRoot, 'packages/client', 'package.json')
+    const invalidSubpathManifest = join(invalidSubpathRoot, clientFixture, 'package.json')
     const invalidSubpath = JSON.parse(readFileSync(invalidSubpathManifest, 'utf8')) as {
       exports: Record<string, unknown>
     }
@@ -1542,7 +1544,7 @@ describe('WorkspaceTypertGenerator', { timeout: 60_000 }, () => {
     )
 
     const noFilesRoot = copyFixture('typert-missing-artifact-files-')
-    const noFilesManifest = join(noFilesRoot, 'packages/client', 'package.json')
+    const noFilesManifest = join(noFilesRoot, clientFixture, 'package.json')
     const noFiles = JSON.parse(readFileSync(noFilesManifest, 'utf8')) as Record<string, unknown>
     delete noFiles.files
     writeFileSync(noFilesManifest, `${JSON.stringify(noFiles, null, 2)}\n`)
@@ -1580,7 +1582,7 @@ function canonicalType(text: string): string {
 }
 
 function configureDualRuntimeClient(root: string, splitProjects: boolean): void {
-  const packageRoot = join(root, 'packages/client')
+  const packageRoot = join(root, clientFixture)
   const manifestPath = join(packageRoot, 'package.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
     dsh?: { client?: object }

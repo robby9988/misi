@@ -6,8 +6,14 @@
   en: 41d772192075e133
   zh: dda91c6c670cfd9d
 /event-producer-and-consumer-matrix:
-  en: 6b189ed151651126
-  zh: 43bfa8198da92a09
+  en: 48578e3e97d1e93a
+  zh: 6cd88bca6219e8cc
+/event-producer-and-consumer-matrix/model-hooks-by-package:
+  en: 342179199b42af86
+  zh: 042f74a38b668d74
+/event-producer-and-consumer-matrix/dispatchers-and-listeners-by-event:
+  en: 648b99a0177f550c
+  zh: 5fcbf370f9bac8a1
 /event-producer-and-consumer-matrix/non-harness-or-undeclared-event-strings-seen-in-package-source:
   en: 96dc0ff1580e5741
   zh: 96dc0ff1580e5741

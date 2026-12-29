@@ -1,9 +1,10 @@
 /** Scoped tool contributions routed to the selected root registry, which answers lookups and dispatch. @module */
+import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { Service } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { AnonymousEntries, NamedEntries, ScopedLayers, scopeOf, scopeChainOf } from '@deepseek-ai/dsh-scope'
-import type { ScopeKey, ScopeLayer } from '@deepseek-ai/dsh-scope'
+import { AnonymousEntries, NamedEntries, ScopedLayers, beginRegistration, inspectParticipations, observationContext, scopeOf, scopeChainOf } from '@deepseek-ai/dsh-scope'
+import type { Participation, ObservationContext, ScopedRegistration, ScopeKey, ScopeLayer } from '@deepseek-ai/dsh-scope'
 import type { AssembleContext } from '@deepseek-ai/dsh-system-prompt'
 import { ToolRegistryUnavailableError } from './registry.ts'
 import type { ToolRegistry, ToolBatchInput, ToolBatchResult } from './registry.ts'
@@ -12,7 +13,7 @@ import { projectToolSchema } from './schema.ts'
 import { RUN_CODE_NAME, ToolCompositionError, ToolNotFoundError } from './contracts.ts'
 import type { ToolDefinition, ToolGuidance, ToolRestriction, ToolExecution, ToolGuard, ToolGuardDenial } from './contracts.ts'
 import { assertToolDefinition, collectToolCandidates, findToolCandidate, listToolCandidates, mergeToolCandidate, resolveToolCandidate, resolveToolList } from './entries.ts'
-import type { ToolCandidate, ToolSource } from './entries.ts'
+import { traceSource, type ToolCandidate, type ToolSource } from './entries.ts'
 import type { ToolStep } from './step.ts'
 import { ToolExecutionPipeline } from './pipeline.ts'
 import { executeToolBatch } from './batch.ts'
@@ -65,6 +66,32 @@ interface ToolNames {
   readonly restrictable: ReadonlySet<string>
 }
 
+/** Direct tool registration as seen before root selection and model declaration. */
+export interface ToolRegistrationView extends ScopedRegistration {
+  readonly name: string
+  readonly definitionId: `${string}:tool:${string}` | `${string}:factory:${string}` | undefined
+  readonly providerName?: string
+  readonly visibility: 'visible' | 'restricted' | 'shadowed' | 'conflict'
+}
+
+/** A scoped registration or inclusion, its route through registries, and optional step evidence. */
+export interface ToolProvisionPath extends ToolRegistrationView {
+  readonly origin: 'direct' | 'included' | 'root'
+  readonly observation: ObservationContext & { readonly observationId: string }
+  /** A declared program still awaits its first SDK capture. */
+  readonly pendingProgram: boolean
+  readonly via: readonly string[]
+  /** Identity match against root declarations, independent of current scope visibility. */
+  readonly declared: boolean | undefined
+  /** Program entries whose already captured SDK contains this exact definition. */
+  readonly programs: readonly string[]
+}
+
+type ToolDescriptor = { tool: ToolDefinition; providerName?: string; definitionId: ToolRegistrationView['definitionId'] } | {
+  source: ToolSource
+  owner: string | undefined
+}
+
 /** One scope's complete tool contribution. */
 class ToolLayer implements ScopeLayer {
   readonly tools: NamedEntries<ToolDefinition>
@@ -109,6 +136,7 @@ class ToolLayer implements ScopeLayer {
 
 /** A root selected in one scope; an unloaded root stays selected as unavailable. */
 interface RootSelection {
+  lifetime?: ReturnType<typeof beginRegistration>
   registry: ToolRegistry | undefined
 }
 
@@ -136,11 +164,15 @@ export class ToolsService extends Service implements ToolRegistry {
 
   /** Emit `tools/change` from this service's own context, which outlives a caller that unloads. */
   private readonly notifyChange = (): void => { this.ctx.emit('tools/change') }
-  private readonly layers = new ScopedLayers(scope => new ToolLayer(scope), this.notifyChange)
+  private readonly layers = new ScopedLayers<ToolLayer, ToolDescriptor>(
+    scope => new ToolLayer(scope), this.notifyChange,
+  )
   /** Root selections by scope key; ended scopes release theirs, while an unloaded selection stays recorded. */
   private readonly roots = new WeakMap<object, RootSelection>()
   /** The `roots` key of the unscoped selection, which serves every scope without its own. */
   private readonly unscoped = {}
+  /** Stable service identity for host-side step matching. */
+  readonly observationKey: object = {}
   private readonly guards = new ScopedLayers(() => new GuardLayer(), () => {})
   private viewing = false
   /** Whether `ctx.tools` is calling into a root, which must not read `ctx.tools`. */
@@ -160,7 +192,7 @@ export class ToolsService extends Service implements ToolRegistry {
     ctx.systemPrompt.tools(({ scope, toolStep }) => {
       const declared = toolStep !== undefined && toolStep.agent === scope
         ? toolStep.declarations
-        : this.getAll(scope)
+        : this.getDeclarations(scope)
       return {
         schemas: declared.map(definition => projectToolSchema(definition, false)),
         knownNames: [...new Set([...declared.map(definition => definition.name), ...this.names(scope).known])],
@@ -177,24 +209,27 @@ export class ToolsService extends Service implements ToolRegistry {
    * `guidance` registers its system prompt section in the same effect; the
    * section renders while the viewing scope's registrations resolve the tool.
    * @param tool - tool schema, execution, and optional finalization, presentation, or guidance.
+   * @param providerName - configured backend for a named exposure.
+   * @param definitionId - optional catalog definition or dynamic factory responsible for this tool.
    * @returns the exact disposer that unregisters the tool and its guidance.
    * @throws ToolCompositionError when the scope's inclusions already offer another definition with the name.
    */
-  register(tool: ToolDefinition): () => void {
+  register(tool: ToolDefinition, definitionId?: ToolRegistrationView['definitionId'], providerName?: string): () => void {
     assertToolDefinition(tool)
     this.read(() => {
       const offered = findToolCandidate(undefined, this.ownLayer()?.includes.values() ?? [], tool.name, undefined)
       // A different definition already offered here makes the name ambiguous, which resolving reports.
       if (offered !== undefined) resolveToolCandidate(tool.name, mergeToolCandidate(offered, tool))
     })
+    const insert = () => this.layers.effect(this.ctx, layer => layer.tools.insert(tool.name, tool), {
+      label: 'tools.register()', descriptor: { tool, definitionId, ...providerName !== undefined ? { providerName } : {} },
+    })
     const guidance = tool.guidance
-    if (guidance === undefined) {
-      return this.layers.effect(this.ctx, layer => layer.tools.insert(tool.name, tool), { label: 'tools.register()' })
-    }
+    if (guidance === undefined) return insert()
     const section = guidance.section ?? `tool:${tool.name}`
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; preserve the Cordis disposer identity
     return this.ctx.effect(function* (this: ToolsService) {
-      yield this.layers.effect(this.ctx, layer => layer.tools.insert(tool.name, tool), { label: 'tools.register()' })
+      yield insert()
       const tools = this.guidanceTools.get(section) ?? []
       this.guidanceTools.set(section, tools)
       tools.push(tool)
@@ -221,7 +256,11 @@ export class ToolsService extends Service implements ToolRegistry {
    * @throws ToolCompositionError when the deciding scope offers several definitions under one of the names.
    */
   private guidanceText(tools: readonly ToolDefinition[], guidance: ToolGuidance, context: AssembleContext): string {
-    const available = new Set(tools.filter(tool => this.registered(tool.name, context.scope) === tool).map(tool => tool.name))
+    const step = context.toolStep
+    const selective = step && this.selectRoot(step.agent).getDeclarations !== undefined
+    const available = new Set(tools.filter(tool =>
+      (!selective || step.declares(tool)) && this.registered(tool.name, context.scope) === tool,
+    ).map(tool => tool.name))
     if (available.size === 0) return ''
     return typeof guidance.text === 'string' ? guidance.text : guidance.text([...available].sort())
   }
@@ -232,11 +271,12 @@ export class ToolsService extends Service implements ToolRegistry {
    * Descendant scopes inherit the entries, so their restrictions apply; the
    * including scope's own restrictions do not.
    * @param registry - source that keeps ownership of its definitions.
+   * @param owner - optional package short name when all entries use their public names as catalog keys.
    * @returns the exact disposer that removes this inclusion.
    * @throws ToolCompositionError when the scope already offers another definition under one of the source's names,
    * when the source itself offers several definitions under one of them, or when the source includes this service.
    */
-  include(registry: Pick<ToolRegistry, 'get' | 'getAll'>): () => void {
+  include(registry: Pick<ToolRegistry, 'get' | 'getAll'>, owner?: string): () => void {
     this.read(() => {
       const layer = this.ownLayer()
       const sources = [...layer?.includes.values() ?? [], registry]
@@ -244,7 +284,9 @@ export class ToolsService extends Service implements ToolRegistry {
         resolveToolCandidate(name, findToolCandidate(layer?.tools.get(name), sources, name, undefined))
       }
     })
-    return this.layers.effect(this.ctx, layer => layer.includes.append(registry), { label: 'tools.include()' })
+    return this.layers.effect(this.ctx, layer => layer.includes.append(registry), {
+      label: 'tools.include()', descriptor: { source: registry, owner },
+    })
   }
 
   /**
@@ -315,24 +357,162 @@ export class ToolsService extends Service implements ToolRegistry {
    * chain intersect over inherited tools; the viewing scope's own contributions
    * remain exempt. The nearest place offering a name decides it.
    * @param scope - the viewing scope, or undefined for the unscoped view.
+   * @param deciding - optional diagnostic index of the nearest offering layer per name.
+   * @param offers - pre-read definitions for a path inspection, including all duplicate paths.
    * @returns visible candidates by name.
    */
-  private visible(scope: ScopeKey | undefined): Map<string, ToolCandidate> {
+  private visible(
+    scope: ScopeKey | undefined, deciding?: Map<string, ToolLayer>, offers?: Map<ToolLayer, ToolDefinition[]>,
+  ): Map<string, ToolCandidate> {
     return this.read(() => {
+      const candidates = (layer: ToolLayer) => offers
+        ? collectToolCandidates(offers.get(layer) ?? [], [], scope)
+        : layer.candidates(scope)
       const layers = this.layers.chainLayers(scope)
       const own = this.layers.peek(scope)
-      const inherited = this.layers.global.candidates(scope)
+      const inherited = candidates(this.layers.global)
+      if (deciding) for (const name of inherited.keys()) deciding.set(name, this.layers.global)
       for (const layer of layers) {
         if (layer === own) continue
-        for (const [name, candidate] of layer.candidates(scope)) inherited.set(name, candidate)
+        for (const [name, candidate] of candidates(layer)) {
+          inherited.set(name, candidate)
+          deciding?.set(name, layer)
+        }
       }
       const visible = new Map<string, ToolCandidate>()
       for (const [name, candidate] of inherited) {
         if (layers.every(layer => layer.admits(name))) visible.set(name, candidate)
       }
-      for (const [name, candidate] of own?.candidates(scope) ?? []) visible.set(name, candidate)
+      if (own) {
+        for (const [name, candidate] of candidates(own)) {
+          visible.set(name, candidate)
+          deciding?.set(name, own)
+        }
+      }
       return visible
     })
+  }
+
+  /**
+   * Inspect direct registrations on the current chain, including hidden entries.
+   * @param scope - viewer, defaulting to the calling context's scope.
+   * @returns placement and visibility snapshots with live registration lifetimes.
+   */
+  inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): ToolRegistrationView[] {
+    const deciding = new Map<string, ToolLayer>()
+    const visible = this.visible(scope, deciding)
+    return this.layers.inspect(scope, (row, layer): ToolRegistrationView[] => {
+      if ('source' in row) return []
+      const { tool, ...metadata } = row
+      return [{ ...metadata, name: tool.name, visibility: visibilityOf(tool.name, layer, tool, deciding, visible) }]
+    }).flat()
+  }
+
+  /**
+   * Observe scoped plugin effects and tool paths together for one resolver request.
+   * @param agent - viewing Agent.
+   * @param step - optional declarations captured by that Agent.
+   * @returns one batch of installed effects and current offers.
+   */
+  inspectContributions(agent: ScopeKey, step?: ToolStep): {
+    toolPaths: ToolProvisionPath[]
+    participation: { observation: ToolProvisionPath['observation']; entries: Participation[] }
+  } {
+    const toolPaths = this.inspectProvisionPaths(agent, step)
+    const observation = toolPaths[0]?.observation ?? { ...step?.observation ?? observationContext(agent), observationId: randomUUID() }
+    return { toolPaths, participation: { observation, entries: inspectParticipations(this.ctx, agent, this) } }
+  }
+
+  /**
+   * Trace direct and included offers and the selected program root, retaining parallel paths.
+   * @param scope - viewer, defaulting to the step's Agent or the calling context's scope.
+   * @param step - optional captured declarations and program bindings for this same Agent.
+   * @returns current scoped paths with registration or inclusion lifetimes and step evidence.
+   */
+  inspectProvisionPaths(scope?: ScopeKey, step?: ToolStep): ToolProvisionPath[] {
+    return this.provisionPaths(scope, step)
+  }
+
+  private provisionPaths(scope?: ScopeKey, step?: ToolStep, exact?: ToolDefinition): ToolProvisionPath[] {
+    const viewer = scope ?? step?.agent ?? scopeOf(this.ctx)
+    if (step && step.agent !== viewer) throw new ToolCompositionError('tool step belongs to a different viewing scope')
+    const offers = new Map<ToolLayer, ToolDefinition[]>()
+    if (step?.observationKey && step.observationKey !== this.observationKey) {
+      throw new ToolCompositionError('tool step belongs to a different tools service')
+    }
+    const observation = { ...step?.observation ?? observationContext(viewer), observationId: randomUUID() }
+    let pendingProgram = false
+    const programs = new Map<ToolDefinition, Set<string>>()
+    function observeProgram(source: ToolSource): void {
+      if (!step) return
+      const program = source.capturedProgram?.(step)
+      if (!program) {
+        if (source.programEntry && step.declares(source.programEntry)) pendingProgram = true
+        return
+      }
+      for (const binding of program.bindings) {
+        const names = programs.get(binding) ?? new Set<string>()
+        names.add(program.entry.name)
+        programs.set(binding, names)
+      }
+    }
+    if (step) this.callRoot(() => { observeProgram(this.selectRoot(viewer)) })
+    const paths = this.read(() => this.layers.inspect(viewer, (row, layer) => {
+      const { registration, placement } = row
+      const entries = offers.get(layer) ?? []
+      offers.set(layer, entries)
+      const routes = 'source' in row
+        ? traceSource(row.source, viewer)
+        : [{ tool: row.tool, via: [] }]
+      return routes.map(({ tool, via }) => {
+        entries.push(tool)
+        const definitionId: ToolRegistrationView['definitionId'] = 'source' in row
+          ? row.owner ? `${row.owner}:tool:${tool.name}` : undefined
+          : row.definitionId
+        const backend = 'providerName' in row ? { providerName: row.providerName } : {}
+        const source = 'source' in row ? row.source : undefined
+        return { tool, layer, source, via, registration, placement, definitionId, ...backend }
+      })
+    }).flat())
+    const deciding = new Map<string, ToolLayer>()
+    const visible = this.visible(viewer, deciding, offers)
+    for (const { tool, layer, source } of paths) {
+      if (source?.capturedProgram && (!source.programEntry || source.programEntry === tool) && visibilityOf(tool.name, layer, tool, deciding, visible) === 'visible') {
+        observeProgram(source)
+      }
+    }
+    const root = this.rootSelection(viewer)
+    const matched = exact ? paths.filter(path => path.tool === exact) : paths
+    const result: ToolProvisionPath[] = matched.map(({ tool, layer, source: _source, ...row }) => ({
+      observation, pendingProgram,
+      ...row, name: tool.name, origin: row.via.length ? 'included' : 'direct',
+      visibility: visibilityOf(tool.name, layer, tool, deciding, visible),
+      declared: step && (step.declares(tool) || !!root?.registry?.declaresProjection?.(tool, step)),
+      programs: [...programs.get(tool) ?? []],
+    }))
+    const entry = root?.registry?.programEntry
+    const registration = root?.lifetime?.registration
+    if (entry && registration && (!exact || entry === exact)) {
+      result.push({
+        name: entry.name, origin: 'root', via: [], registration, observation, pendingProgram,
+        placement: registration.scopeId === null ? 'global' : registration.scopeId === observation.viewerId ? 'local' : 'ancestor',
+        definitionId: root.registry?.programDefinitionId,
+        visibility: 'visible', declared: step?.declares(entry), programs: [],
+      })
+    }
+    return result
+  }
+
+  /**
+   * Resolve the actual body object, including program entries and scoped inclusions.
+   * @param step - Step admitting this dispatch.
+   * @param definition - Exact definition rechecked by the pipeline.
+   * @returns Visible registration snapshots. Multiple paths remain independent.
+   */
+  inspectDispatch(step: ToolStep, definition: ToolDefinition): ToolProvisionPath[] {
+    return this.provisionPaths(step.agent, step, definition)
+      .filter(row => row.visibility === 'visible')
+      .map(row => ({ ...row, registration: { ...row.registration } }))
   }
 
   /**
@@ -390,8 +570,8 @@ export class ToolsService extends Service implements ToolRegistry {
   }
 
   /**
-   * List the entries of the root a scope selects, which its model steps
-   * declare: a native root lists the scope's registrations after shadowing and
+   * List the entries of the root a scope selects, including tools awaiting
+   * declaration. A native root lists the scope's registrations after shadowing and
    * restrictions, a PTC root only its program entry.
    * @param scope - the viewing scope (the agent); omitted reads the root the unscoped context selects.
    * @returns the root's entries.
@@ -401,6 +581,18 @@ export class ToolsService extends Service implements ToolRegistry {
    */
   getAll(scope?: ScopeKey): readonly ToolDefinition[] {
     return this.callRoot(() => resolveToolList(this.selectRoot(scope).getAll(scope)))
+  }
+
+  /**
+   * List the exact definitions a model step can declare after applying the root's loading policy.
+   * @param scope - viewing Agent or preset. Unscoped inventory includes all entries.
+   * @returns the selected entries in registration order.
+   */
+  getDeclarations(scope?: ScopeKey): readonly ToolDefinition[] {
+    return this.callRoot(() => {
+      const root = this.selectRoot(scope)
+      return resolveToolList(scope !== undefined && root.getDeclarations ? root.getDeclarations(scope) : root.getAll(scope))
+    })
   }
 
   /**
@@ -470,9 +662,11 @@ export class ToolsService extends Service implements ToolRegistry {
         }
         return removeInclusion
       })
+      record.lifetime = beginRegistration(this.ctx, this.layers)
       select(record)
       let committed = false
       yield () => {
+        record.lifetime?.release()
         // Keep an unloaded selection so calls cannot fall through to a different root.
         if (committed) record.registry = undefined
         else {
@@ -488,14 +682,17 @@ export class ToolsService extends Service implements ToolRegistry {
     }.bind(this), 'tools.setRoot()')
   }
 
+  private rootSelection(scope?: ScopeKey): RootSelection | undefined {
+    return [...scopeChainOf(scope), this.unscoped].map(key => this.roots.get(key)).find(found => found !== undefined)
+  }
+
   /**
    * Resolve the nearest root selected along the scope chain, ending with the unscoped selection.
    * @param scope - Agent or preset scope; omitted reads only the unscoped selection.
    * @returns the selected root; throws when it is missing or unloaded.
    */
   private selectRoot(scope?: ScopeKey): ToolRegistry {
-    const record = [...scopeChainOf(scope), this.unscoped].map(key => this.roots.get(key)).find(found => found !== undefined)
-    const registry = record?.registry
+    const registry = this.rootSelection(scope)?.registry
     if (registry === undefined) throw new ToolRegistryUnavailableError()
     return registry
   }
@@ -535,7 +732,7 @@ export class ToolsService extends Service implements ToolRegistry {
         // so a root replaced during the step cannot name the refused tool.
         const callable = exec.toolStep === undefined
           ? this.callRoot(() => root.getAll(exec.agent))
-          : exec.toolStep.declarations.filter(entry => this.callRoot(() => root.get(entry.name, exec.agent)) === entry)
+          : exec.toolStep.remaining(name => this.callRoot(() => root.get(name, exec.agent)))
         return new ToolNotFoundError(exec.name, [...new Set(callable.map(entry => entry.name))])
       },
     }, this.config)
@@ -568,6 +765,16 @@ export class ToolsService extends Service implements ToolRegistry {
 }
 
 export default ToolsService
+
+function visibilityOf(
+  name: string, layer: ToolLayer, tool: ToolDefinition,
+  deciding: Map<string, ToolLayer>, visible: Map<string, ToolCandidate>,
+): ToolRegistrationView['visibility'] {
+  if (deciding.get(name) !== layer) return 'shadowed'
+  const candidate = visible.get(name)
+  if (!candidate) return 'restricted'
+  return candidate === tool ? 'visible' : 'conflict'
+}
 
 /** The failure of a read that re-enters `ctx.tools` through an included registry. */
 function inclusionCycle(): ToolCompositionError {

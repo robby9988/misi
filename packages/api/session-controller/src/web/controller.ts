@@ -1,6 +1,7 @@
 /** Web opening aggregation over one observation and a shared transforming buffer. */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import type { HistoryController } from '../history/controller.ts'
@@ -11,6 +12,7 @@ import type { SessionFollowFrame, SessionFollowRequest } from '../types.ts'
 
 /** Combines opening data and consumes transformed listener output from one queue. */
 export class WebController {
+  private readonly followers = new Map<SessionId, Set<ListenerBuffer<SessionFollowFrame>>>()
 
   /**
    * @param ctx - Host context carrying Session queries and identity projections.
@@ -24,6 +26,16 @@ export class WebController {
   ) {}
 
   /**
+   * End active streams so followers reopen with a fresh Assistant baseline.
+   * @param sessionId - hibernated Session.
+   */
+  endFollow(sessionId: SessionId): void {
+    const followers = this.followers.get(sessionId)
+    if (followers === undefined) return
+    for (const queue of followers) queue[Symbol.dispose]()
+  }
+
+  /**
    * Open a history snapshot and follow uncovered history and assistant notifications.
    * @param request - Session identity, page budget, assistant output and optional activation (default false).
    * @param signal - cancellation for opening and streaming.
@@ -33,6 +45,13 @@ export class WebController {
     const sessionId = addressId(request.address)
     const spec = resolveHistoryRequest(request)
     using queue = new ListenerBuffer<SessionFollowFrame>(this.ctx, signal)
+    const followers = this.followers.get(sessionId) ?? new Set<ListenerBuffer<SessionFollowFrame>>()
+    this.followers.set(sessionId, followers)
+    followers.add(queue)
+    queue.own(() => {
+      followers.delete(queue)
+      if (followers.size === 0) this.followers.delete(sessionId)
+    })
     using listener = new EventListener(this.ctx, sessionId, signal, queue)
     const streams = this.historyController.streamsListener
     using assistantListener = request.assistantStream === true

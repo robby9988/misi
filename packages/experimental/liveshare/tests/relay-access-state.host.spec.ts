@@ -1,6 +1,6 @@
 /** Relay grants apply without owner UI polling; stale snapshots cannot revive denied readers. */
 import { Context } from '@deepseek-ai/cordis'
-import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { Peer } from '@deepseek-ai/dsh-host-connection'
 import { randomUUID } from 'node:crypto'
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'

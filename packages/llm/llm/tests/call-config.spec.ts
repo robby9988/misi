@@ -6,12 +6,19 @@
 
 import { describe, expect, it } from 'vitest'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
-import { callConfigEquals, isAgentLoopRequest, markAgentLoopRequest } from '../src/call-config.ts'
+import { isAgentLoopRequest, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import * as comparison from '@deepseek-ai/dsh-llm/call-config-equals'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ReasoningEffortId } from '../src/types.ts'
 import type { GenerateOptions } from '../src/types.ts'
 
+const { callConfigEquals } = comparison
+
 describe('callConfigEquals', () => {
+  it('exposes only the stateless comparator through the comparison entry', () => {
+    expect(Object.keys(comparison)).toEqual(['callConfigEquals'])
+  })
+
   it('compares every field, including the stop list element-wise', () => {
     const base = { provider: 'p', model: 'm' }
     expect(callConfigEquals(base, base)).toBe(true)

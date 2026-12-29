@@ -57,7 +57,13 @@ kind: "package-reference"
 
 `ctx.sessionInsights.getOverview(request)` 报告一个窗口：尾随预设（`'7d'`、`'30d'`、`'90d'`、`'365d'`）、`'all'`，或显式的包含式 `fromDay`/`toDay` 范围，并可按 `cwd`、`provider` 与 `model` 收窄，以 `nowMs` 为时钟。结果携带核心 KPI、52 周热力图、每日序列、按路由与按目录的分解、用量最大的十个会话，以及贡献者章节。`getDaySessions({ day })` 列出在某个 `YYYY-MM-DD` UTC 日有请求的会话。
 
-`inspectContext(sessionId, { topItemsLimit })` 返回某个会话当前上下文的启发式构成：系统提示词章节、已声明的工具 schema、最大的表面条目、压缩事件，以及最近一次请求的占用率。`getFleet(sessionId)` 返回从最外层已知祖先向下到目标会话及其后代的谱系树，并带每个节点的用量、上下文压力、耗时与费用。`listPricingCatalog(options)` 返回生效目录：先是对已配置的覆盖，再是已验证的行，最后可选地附上目录回退行；在 options 中额外传入的 `overrides` 排在已配置的覆盖之前。
+`inspectContext(sessionId, { topItemsLimit, requestSeq })` 返回当前上下文构成、最大条目、压缩记录与占用率。`requestInput` 根据所选 `assistant/message` 或 `assistant/attempt` 之前的日志，还原工具声明与有序消息。`requestSeq` 指定结算事件的序号，默认选取有请求头的最近一次结算。首次结算前该字段为 `null`，指定未知序号会触发 `INSIGHTS_INVALID_REQUEST`。 工具条目根据该请求的 `load_tools` 枚举及已成功调用的 `loadedTools` 结果元数据区分常驻、自动加载和模型加载，并给出待加载名称与相邻请求的声明估算差。
+
+成功结果中的 `releasedTools` 从下一步起结束对应工具的模型加载标记。若新用户消息立即重新激活同名自动工具，即使沿用同一请求头，下一步也显示为自动加载。
+
+清单逐项给出来源事件与估算 token 数。服务方提供用量时，`reportedTokens` 包含缓存读取与写入。清单反映 Agent 交给服务适配器的逻辑输入，省略消息正文和工具参数。
+
+`getFleet(sessionId)` 返回从最外层已知祖先向下到目标会话及其后代的谱系树，并带每个节点的用量、上下文压力、耗时与费用。`listPricingCatalog(options)` 返回生效目录：先是对已配置的覆盖，再是已验证的行，最后可选地附上目录回退行；在 options 中额外传入的 `overrides` 排在已配置的覆盖之前。
 
 ### 定价与 Settings 持久化
 
@@ -102,6 +108,7 @@ kind: "package-reference"
 | [`src/pricing-catalog.ts`](src/pricing-catalog.ts) | 已验证与目录价格行 |
 | [`src/pricing-engine.ts`](src/pricing-engine.ts) | 按层级解析价格、计划内变更、高峰调度、提示词分层与目录列表 |
 | [`src/context-inspector.ts`](src/context-inspector.ts) | 单个会话的启发式上下文构成与占用率 |
+| [`src/request-input.ts`](src/request-input.ts) | 已记录请求的输入元数据 |
 | [`src/fleet.ts`](src/fleet.ts) | 舰队谱系追踪与汇总 |
 
 ### 索引生命周期

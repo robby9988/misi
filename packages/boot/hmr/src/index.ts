@@ -416,8 +416,7 @@ class Hmr extends Service {
         if (!isDeepStrictEqual(readProfilePatches('dsh', profile), patches)) return
         return readInputs().inputs === before.inputs ? before : undefined
       }
-      const stopReloadSync = this.ownerContext.on('app-boot/config-reload', (patches) => {
-        if (this.executing.getStore() !== true) return
+      const acknowledge = (patches: readonly PatchOptions[] | undefined): void => {
         let snapshot = this.pendingProfileInputs
         try {
           snapshot ??= appliedInputs(patches)
@@ -428,6 +427,11 @@ class Hmr extends Service {
         if (snapshot === undefined) return
         lastInputs = snapshot.inputs
         lastBundles = snapshot.bundles
+      }
+      // Chokidar reports existing files as additions. Edits since launch parsing still need a reload.
+      acknowledge(profile.startupPatches)
+      const stopReloadSync = this.ownerContext.on('app-boot/config-reload', (patches) => {
+        if (this.executing.getStore() === true) acknowledge(patches)
       }, { global: true })
       yield () => {
         stopReloadSync()

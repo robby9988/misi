@@ -15,7 +15,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { AttachmentId, ImageVariantId } from '@deepseek-ai/dsh-attachment/types'
 import type { RequestImageAttachment } from '@deepseek-ai/dsh-attachment'
 import { DeepSeekFileStore } from '../src/file-store.ts'
-import { RequestFiles } from '../src/request-files.ts'
+import { RequestFiles } from '../src/input/request-files.ts'
 import { DeepSeekUploadIndex } from '../src/upload-index.ts'
 
 const IMAGE_BYTES = 2 * 1024 * 1024

@@ -118,7 +118,7 @@ Loader 结算后，app-boot 在仅 optional 条目未激活时输出警告。如
 
 上面的 required 列表包含 `modules` 与 `connection`；只要其中一个已启用条目失败，Web 就无法成功启动。Optional 提供方失败也可能使 required 消费方无法激活。现有条目的新配置在更新前被 schema 校验拒绝，并不等于对兄弟插件的变更做事务回滚。
 
-[Web 进程矩阵](../../../apps/cli/tests/profiles/web/tests/web-failure-matrix.expected.e2e.ts)和[启动验收测试](../../../apps/cli/tests/profiles/web/tests/web-best-effort-startup.expected.e2e.ts)通过随附 Web profile 验证这些结果；[app-boot 测试](tests/app-boot.spec.ts)还覆盖根 Include 失败。
+Web 进程矩阵和启动验收测试通过随附 Web profile 验证这些结果；[app-boot 测试](tests/app-boot.spec.ts)还覆盖根 Include 失败。
 
 如果你的应用持有终端，它可以在进程退出前把终端交还，你的 shell 绝不会残留在 raw 模式。交还过程有界：卡住的清理只会延迟致命退出，而不会取消它。
 
@@ -135,7 +135,7 @@ Loader 结算后，app-boot 在仅 optional 条目未激活时输出警告。如
 ### 设计说明
 
 - **运行时版本。** `getDshRuntimeVersion()` 通过文件系统路径读取本包清单，也支持可执行文件内的虚拟文件系统；版本缺失或无效时会失败，而不会绕过兼容性检查。
-- **Profile 启动数据。** `ctx.profileContext` 只包含 profile 位置、启动时组合包名称、调用级 overlay 的绝对路径。`readProfilePatches()` 组合传入的启动 profile，或读取这些位置上的当前文件，并且总是重新读取 overlay 文件；调用方负责调度和应用结果。插件管理器的列表与 Config Editor 的写入无论是否启用 HMR 都调用它，因此会读到当前 overlay 内容，并在 overlay 文件缺失或无效时失败。
+- **Profile 启动数据。** `ctx.profileContext` 包含 profile 位置、启动时组合包名称、调用级 overlay 的绝对路径。挂载 profile 期间，启动器还会按应用顺序向 HMR 提供启动 patch。`readProfilePatches()` 组合传入的启动 profile，或读取这些位置上的当前文件，并且总是重新读取 overlay 文件；调用方负责调度和应用结果。插件管理器的列表与 Config Editor 的写入无论是否启用 HMR 都调用它，因此会读到当前 overlay 内容，并在 overlay 文件缺失或无效时失败。
 - **进程内模块解析。** launcher 在挂载 profile 条目前，将 runtime resolution 安装到 Node 的 ESM 与 CommonJS 内部 resolver。exports、conditions、子路径、模块缓存和错误码仍由 Node 负责；路由后的 ESM 失败报告原始 importer。显式 CommonJS `paths` 始终保留原生查询，包括指向 profile 内的路径。
 - **链接目录。** profile 链接到树外目录时，其下的 importer 参与逐层 peer 查询，即使目标没有自身的 `package.json`。在每个 `D/node_modules` 位置，当前 `D/package.json` 的 peer 包名若存在于运行时表，就使用运行时包；其他包名查询物理候选。更近的物理包先于后续 peer 声明，peer 位置无需物理 `node_modules`。installation 作用域包目录不参与 linked 拦截，重叠 root 不改变 importer 的查询顺序（[规则](../../../.agents/notes/implemented/architecture/2026-09-19-profile-resolution-lookup-order.zh.md)）。
 - **包元数据。** `ctx.pluginPackages.packageOf` 定位所属包，不加载代码，也不要求导出 `package.json`；子路径选择其所属包，不校验该文件。安装 runtime resolution 后，即使查询未命中也以其选包规则为准。仅安装服务而不提供 runtime resolution 的底层嵌入方保留原生查询。展示元数据使用上文另述的入口感知读取器。
@@ -145,6 +145,7 @@ Loader 结算后，app-boot 在仅 optional 条目未激活时输出警告。如
 - **bundle 的插件行。** bundle 插入的插件行（包括它插入的 agent preset 里的行），当该 bundle 的 `package.json` 在 `dependencies` 或 `optionalDependencies` 下声明了这个包时，按该 bundle 自己 import 这个包的方式解析。runtime resolution 把每个这样的包名绑定到 `dsh.profile.bundles` 顺序里第一个插入并声明它的 bundle，`RuntimeResolution.bundlePlugins` 以包名和 bundle 目录列出这些绑定。绑定时每个 bundle 只读一次 manifest，不查找任何包；包在这一行被请求时才从 bundle 的真实目录解析。来自当前 profile 目录本身的请求对已绑定的包名先走这条路由，再看 profile `node_modules` 里的副本，根配置树、兼容性准入和 `packageOf` 对一行使用的 importer 都是这个目录。profile 内的文件和安装在其中的包沿用各自的查找，所以插件自己的 `import` 仍然得到它声明的副本。后面的 bundle 绑定同一包名、声明了另一个版本范围、并且够到另一份副本时，只在 `ProfileRuntimeResolution.bundlePluginWarnings` 里记一行，不改变结果；声明的版本范围相同的 bundle 不做比较（[决策](../../../.agents/notes/implemented/architecture/2026-11-23-bundle-plugin-rows-load-bundle-selected-packages.zh.md)）。
 - **bundle 不绑定的行。** bundle 把包声明在 `peerDependencies` 或 `devDependencies` 下、或者完全没有声明时，它的行不绑定，沿用 profile 目录的查找：`<profile>/node_modules` 里的同名副本（包括其他插件写死的那份）先于 `dsh` 自带的包被加载。已绑定的行不会退回这条查找：bundle 声明了一个自己够不着的依赖时，即使 profile 里有副本，这一行也加载失败。
 - **移除链接拦截。** 后继 generation 可以移除 linked root，无需重启。目录不再被任何剩余 root 覆盖时，后续请求使用原生查询，可能找到开发副本，也可能报告缺包。已有模块引用和 Node 缓存保持不变。不属于 profile 映射的链接名称可以指向其他目标，移除之后也可以；其 profile 映射先被移除的链接名称同样可以；Node 缓存的原目标真实路径会被重新定位（[generation 规则](../../../.agents/notes/implemented/architecture/2026-09-09-profile-resolution-generations.zh.md#immutable-generations)）。
+- **安装路径。** 某一代解析表存在外部 linked root 时，解析器为安装包目录的配置路径和真实路径建立索引，让安装目录内的导入方沿用原生查询。没有外部 linked root 时，解析器跳过该索引。每代发布时仍记录 profile 映射和提供插件行的安装范围内 bundle 所指向的真实目录。
 - **应用自有 profile。** 应用自有 profile 使用相同的 runtime resolution。目标位于当前 profile 目录内的链接（包括 pnpm store 链接）不算外部 root，即使 profile 位于共享 profiles 树外。解析过程不修改其 `node_modules`；已安装包由 pnpm 管理。
 - **自有 Worker。** Worker 构建 banner 会在业务 bundle 前导入 `@deepseek-ai/dsh-app-boot/worker/profile-resolution-bootstrap`。每个 Worker 在自己的 isolate 中安装结构化克隆的 runtime resolution。bootstrap bundle 不静态导入任何包。源码 Worker 入口保留自包含依赖，第三方 Worker 不接受注入。
 - **更新完成。** App boot 通过 `internal/update` waterfall 观察重启失败。实时 patch 重载在检查激活状态前等待配置树中的 fiber；单独调用 `Fiber.update()` 或 `Entry.update()` 不能确定重启成功。

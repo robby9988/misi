@@ -170,6 +170,10 @@ describe('dsh-tool-subagent', () => {
 
     const names = ctx.tools.getAll().map(s => s.name).filter(n => n.startsWith('subagent')).sort()
     expect(names).toEqual(['subagent', 'subagent_acp'])
+    expect(ctx.tools.inspectProvisionPaths()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ definitionId: 'tool-subagent:tool:subagent', name: 'subagent', providerName: 'spawn' }),
+      expect.objectContaining({ definitionId: 'tool-subagent:tool:subagent', name: 'subagent_acp', providerName: 'acp' }),
+    ]))
 
     const parent = (await ctx.agents.create({ sessionId: brandString<SessionId>('multi-provider-parent') })).agent
     const viaSpawn = await executeToolFixture(ctx, { signal: testToolSignal, callId: brandString<ToolCallId>('c-spawn'), name: 'subagent', arguments: { description: 'd', prompt: 'p' }, agent: parent })

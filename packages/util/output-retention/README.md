@@ -112,11 +112,11 @@ The library is built on one separation: it owns the mechanical question of what 
 
 ### Two retainers, two resource models
 
-`ItemRetainer` bounds ordered logical units and keeps only the first `maxItems`; the caller keeps pushing every observed unit so the omission count is exact. `TextRetainer` bounds bytes with one shared prefix/suffix accumulator: `head` is prefix-only, `tail` is suffix-only, `headTail` is both, and the accumulator holds at most `headBytes + tailBytes + one chunk` in memory, so a large stream does not accumulate unbounded.
+`ItemRetainer` returns a fresh array of the first `maxItems` entries on each `finish()`. The items retain their identities. `TextRetainer` copies incoming bytes into a buffer that grows up to `headBytes + tailBytes`, so callers can reuse each input chunk after `push()`. The prefix stays in place. A chunk that covers the entire suffix replaces it in one write. Shorter chunks wrap at the end of the buffer.
 
 ### How the budget facts stay honest
 
-`push()` returns `kept` (this unit or chunk fully retained) and `truncated` (anything dropped yet). `finish()` reports omission against the bytes actually returned, so a UTF-8 boundary trim that drops partial-codepoint bytes is counted too — a notice built from the budget alone would overstate the retained text. `describeOmitted` prints a count only for `exact`; `unknown` prints no count because the caller provided none.
+`push()` returns `kept` when the push discarded nothing, including earlier bytes, and `truncated` once any data has been discarded. `finish()` also counts partial UTF-8 sequences trimmed at either cut in the omitted byte count. `describeOmitted` prints a count only for `exact`.
 
 ### The read-render exclusion
 

@@ -119,7 +119,7 @@ function registerTool(ctx: Context): void {
       }
     },
     presentCall: args => ({ card: 'generic', title: 'Browse skill sources', kind: 'read', rawInput: args }),
-  }))
+  }), 'skill-market:tool:skill_market')
 }
 
 /**

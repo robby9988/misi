@@ -25,12 +25,17 @@
   "files": [
     "locale/*.json",
     "lib/index.js",
+    "native/dsh_terminal_native.node",
+    "native/dsh_terminal_native.json",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.d.ts.map",
     "lib/**/*.js.map",
     "src"
   ],
   "license": "MIT",
+  "scripts": {
+    "build:native": "node ../../../scripts/build-rust-addons.ts --package terminal-bash"
+  },
   "peerDependencies": {
     "@deepseek-ai/dsh-agent": "workspace:*",
     "@deepseek-ai/dsh-terminal": "workspace:*",
@@ -39,11 +44,11 @@
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-subprocess": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-working-directory": "workspace:*"
+    "@deepseek-ai/dsh-working-directory": "workspace:*",
+    "@deepseek-ai/dsh-shell": "workspace:*"
   },
   "dependencies": {
     "@deepseek-ai/dsh-lazy-require": "workspace:*",
-    "@deepseek-ai/dsh-pwsh-local": "workspace:*",
     "@deepseek-ai/schemastery": "workspace:~",
     "@xterm/headless": "^6.0.0"
   },
@@ -59,6 +64,7 @@
     "@deepseek-ai/dsh-subprocess": "workspace:*",
     "@deepseek-ai/dsh-subprocess-local": "workspace:*",
     "@deepseek-ai/cordis": "workspace:~",
-    "@deepseek-ai/dsh-working-directory": "workspace:*"
+    "@deepseek-ai/dsh-working-directory": "workspace:*",
+    "@deepseek-ai/dsh-shell": "workspace:*"
   }
 }

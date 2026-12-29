@@ -24,7 +24,7 @@
       "path": "../../util/home-paths"
     },
     {
-      "path": "../../llm/llm"
+      "path": "../../util/error"
     }
   ]
 }

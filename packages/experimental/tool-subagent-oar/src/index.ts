@@ -99,5 +99,5 @@ export function apply(ctx: Context, config: Config): void {
       return { kind: 'activation' as const, name: activation.name }
     },
     presentCall: args => ({ card: 'generic', title: args.description, rawInput: args }),
-  }))
+  }), 'experimental-tool-subagent-oar:tool:subagent_oar')
 }

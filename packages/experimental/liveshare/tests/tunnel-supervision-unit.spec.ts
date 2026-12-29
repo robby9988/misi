@@ -41,6 +41,7 @@ function share(overrides: Partial<Record<string, unknown>> = {}): Record<string,
 }
 
 interface HarnessOptions {
+  readonly gatewayWorker?: FakeTunnelWorker
   readonly shares?: readonly Record<string, unknown>[]
   readonly pending?: Map<string, { relay: string; shareId: string; gatewayToken: string }>
   readonly credential?: {
@@ -76,6 +77,7 @@ function harness(options: HarnessOptions = {}) {
   const ctx = new Context()
   const supervision = createTunnelSupervision({
     ctx,
+    gatewayWorker: options.gatewayWorker,
     ownerShares,
     pendingRemovals,
     instanceId: 'instance-1',
@@ -140,6 +142,19 @@ describe('worker command and registration helpers', () => {
     expect(h.worker().sent[0]).toMatchObject({ type: 'add-share' })
     h.worker().emit({ type: 'share-connected', registrationToken: 'r', shareId: 'share-1' })
     await expect(settled).resolves.toEqual({ ok: true })
+  })
+
+  it('gives the selected supervisor all shares and stops it on disposal', async () => {
+    const selected = new FakeTunnelWorker({ command: { executable: 'fixture', args: [] } })
+    const h = harness({ gatewayWorker: selected })
+    expect(selected.started).toBe(false)
+    h.supervision.send({ type: 'add-share', share: spec() })
+    h.supervision.send({ type: 'add-share', share: spec({ shareId: 'another' }) })
+    expect(FakeTunnelWorker.instances).toEqual([selected])
+    expect(selected.started).toBe(true)
+    expect(selected.sent).toHaveLength(2)
+    await h.supervision.dispose(() => {})
+    expect(selected.stopped).toBe(true)
   })
 
   it('reports a refused registration, an unexplained one, and a timeout', async () => {

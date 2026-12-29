@@ -144,7 +144,9 @@ Files 模式通过 `maxRequestFilesBytes` 与 `maxImagesPerRequest` 限制保留
 
 ### 源码导航
 
-[`src/index.ts`](src/index.ts) 导出协议库；[`src/host.ts`](src/host.ts) 为 provider 插件绑定共享 Host 服务。[`src/adapter.ts`](src/adapter.ts) 管理请求生命周期；[`src/serialize.ts`](src/serialize.ts) 和 [`src/translate.ts`](src/translate.ts) 映射模型输入与流式输出。[`src/file-store.ts`](src/file-store.ts) 通过 [`src/files-api.ts`](src/files-api.ts) 管理上传复用与恢复。[`src/listing.ts`](src/listing.ts)、[`src/listing-cache.ts`](src/listing-cache.ts) 和 [`src/listed-catalog.ts`](src/listed-catalog.ts) 负责 `/models` 请求与解码、列表缓存和列表目录解析。
+[`src/index.ts`](src/index.ts) 导出协议库，[`src/host.ts`](src/host.ts) 为提供方插件绑定宿主服务。[`src/adapter.ts`](src/adapter.ts) 管理请求生命周期和取消。[输入序列化](src/input/serialize.ts) 组装消息、工具和[图片](src/input/images.ts)。[输出解码](src/output/sse.ts) 读取 SSE 事件，[流转换](src/output/translate.ts) 生成有序内容块和用量信息。[回放记录](src/replay.ts) 把响应中的原生推理数据带入后续请求。
+
+[`src/file-store.ts`](src/file-store.ts) 通过 [`src/files-api.ts`](src/files-api.ts) 管理上传复用与恢复。[`src/listing.ts`](src/listing.ts)、[`src/listing-cache.ts`](src/listing-cache.ts) 和 [`src/listed-catalog.ts`](src/listed-catalog.ts) 负责 `/models` 请求与解码、列表缓存和列表目录解析。
 
 包内的 `sse-parser.ts` 跨任意传输分块解析 LF、CRLF 和 CR 分隔的流。空事件名使用 JSON 中的事件类型；最后一个事件仅在收到空行终止符后发出。
 

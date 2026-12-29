@@ -78,7 +78,7 @@ export function registerDeepSeekProvider<C extends DeepSeekConnectionOptions>(
       ?? Promise.resolve({ fields: {}, accept: () => Promise.resolve() }),
     resolveHeaders: request => ctx.get('deepseekLlmApiExtensions')?.headers(request) ?? {},
   })
-  const registration = ctx.llm.registerAdapter([provider], adapter)
+  const registration = ctx.llm.registerAdapter([provider], adapter, 'llm-deepseek:provider:llm')
   let registeredPolicy = dependencies.options().retryPolicy
   ctx.on('loader/volatile-update', () => {
     let policy: typeof registeredPolicy

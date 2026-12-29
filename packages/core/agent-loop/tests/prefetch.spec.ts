@@ -1,7 +1,7 @@
 import { setImmediate } from 'node:timers/promises'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { describe, expect, it, vi } from 'vitest'
-import { AttemptPrefetcher } from '../src/prefetch.ts'
+import { AttemptPrefetcher } from '../src/output/prefetch.ts'
 
 describe('AttemptPrefetcher', () => {
   it('limits work to three concurrent warm-ups and ignores duplicate keys', async () => {

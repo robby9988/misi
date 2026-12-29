@@ -13,8 +13,6 @@ import { dirname, resolve } from 'node:path'
 import * as yaml from 'js-yaml'
 import parseSpdx from 'spdx-expression-parse'
 import primaryRuntimeLock from './primary-runtime/lock.json' with { type: 'json' }
-import { browserBundledExternals } from './browser-bundled-externals.ts'
-import { DEVTOOLS_NPM_VERSION, DEVTOOLS_SOURCE_REVISION } from '../packages/experimental/inspector/scripts/devtools/source.ts'
 
 const root = resolve(import.meta.dirname, '..')
 const OUT = 'THIRD_PARTY_NOTICES.md'
@@ -35,7 +33,6 @@ const ALL_KINDS = ['dependencies', 'devDependencies', 'optionalDependencies', 'p
 const DEV_ONLY_AREAS = [
   'package.json',
   'packages/test-support/',
-  'packages/test-support/client-runtime/',
   'website/',
   'native/',
 ] as const
@@ -452,7 +449,7 @@ export function tierExternalDeps(
   return tiers
 }
 
-/** A vendored package row parsed out of a vendored-tree manifest table (`vendor/README.md`, `vendor/im/README.md`). */
+/** A vendored package row parsed out of the vendor manifest table. */
 export interface VendoredRow {
   npmName: string
   /** The name this package carries upstream; MIT attribution names the fork's origin, not our scope. */
@@ -478,47 +475,32 @@ export function parseVendoredRows(text: string): VendoredRow[] {
   return rows
 }
 
-/**
- * The vendored package trees: each subdirectory holding a `package.json` is one
- * package, listed in the manifest table of the tree's README. `vendor/im` has
- * no manifest of its own, so it is a tree, not a package of `vendor/`.
- */
-export const VENDORED_TREES = [
-  { directory: 'vendor', readme: 'vendor/README.md' },
-  { directory: 'vendor/im', readme: 'vendor/im/README.md' },
-] as const
-
-/**
- * Parse the vendored manifest tables and confirm they account for every
- * vendored directory. The vendored trees — not the tables — are the set that
- * must be disclosed, so a row that stops matching the table format is a hard
- * error rather than a package that quietly vanishes from the notices.
- */
+/** Check every vendored package against the manifest table and its declared license. */
 function collectVendored(): (VendoredRow & { sourceDirectory: string })[] {
-  return VENDORED_TREES.flatMap(({ directory, readme }) => {
-    const rows = parseVendoredRows(readFileSync(resolve(root, readme), 'utf8'))
-    const onDisk = new Map<string, string>()
-    for (const entry of readdirSync(resolve(root, directory), { withFileTypes: true })) {
-      // A tree directory or an ignored leftover such as `lib/` of a moved package has no manifest.
-      if (!entry.isDirectory() || !existsSync(resolve(root, directory, entry.name, 'package.json'))) continue
-      const manifest = readManifest(`${directory}/${entry.name}/package.json`)
-      if (manifest.name !== undefined) onDisk.set(manifest.name, entry.name)
-    }
+  const directory = 'vendor'
+  const readme = 'vendor/README.md'
+  const rows = parseVendoredRows(readFileSync(resolve(root, readme), 'utf8'))
+  const onDisk = new Map<string, string>()
+  for (const entry of readdirSync(resolve(root, directory), { withFileTypes: true })) {
+    // A tree directory or an ignored leftover such as `lib/` of a moved package has no manifest.
+    if (!entry.isDirectory() || !existsSync(resolve(root, directory, entry.name, 'package.json'))) continue
+    const manifest = readManifest(`${directory}/${entry.name}/package.json`)
+    if (manifest.name !== undefined) onDisk.set(manifest.name, entry.name)
+  }
 
-    const parsed = new Set(rows.map(row => row.npmName))
-    const missing = [...onDisk.keys()].filter(name => !parsed.has(name))
-    if (missing.length > 0) {
-      throw new Error(`gen-third-party-notices: ${readme} has no manifest-table row for ${missing.join(', ')}; its table format changed or the sync is incomplete.`)
+  const parsed = new Set(rows.map(row => row.npmName))
+  const missing = [...onDisk.keys()].filter(name => !parsed.has(name))
+  if (missing.length > 0) {
+    throw new Error(`gen-third-party-notices: ${readme} has no manifest-table row for ${missing.join(', ')}; its table format changed or the sync is incomplete.`)
+  }
+  return rows.map((row) => {
+    const dir = onDisk.get(row.npmName)
+    if (dir === undefined) throw new Error(`gen-third-party-notices: vendored package ${row.npmName} from ${readme} has no ${directory}/ directory.`)
+    const license = readManifest(`${directory}/${dir}/package.json`).license
+    if (license !== 'MIT') {
+      throw new Error(`gen-third-party-notices: vendored ${row.npmName} declares license ${JSON.stringify(license)}; the vendored section assumes MIT throughout.`)
     }
-    return rows.map((row) => {
-      const dir = onDisk.get(row.npmName)
-      if (dir === undefined) throw new Error(`gen-third-party-notices: vendored package ${row.npmName} from ${readme} has no ${directory}/ directory.`)
-      const license = readManifest(`${directory}/${dir}/package.json`).license
-      if (license !== 'MIT') {
-        throw new Error(`gen-third-party-notices: vendored ${row.npmName} declares license ${JSON.stringify(license)}; the vendored section assumes MIT throughout.`)
-      }
-      return { ...row, sourceDirectory: `${directory}/${dir}` }
-    })
+    return { ...row, sourceDirectory: `${directory}/${dir}` }
   })
 }
 
@@ -653,10 +635,8 @@ ${rows.join('\n')}
  * Render the complete notices document.
  * @returns The exact bytes THIRD_PARTY_NOTICES.md must hold after resolving browser inputs.
  */
-export async function render(): Promise<string> {
-  const browser = await browserBundledExternals(root)
-  // The Inspector's Host build hook compiles this standalone frontend outside the Client bundle graph.
-  browser.add('chrome-devtools-frontend')
+export function render(): string {
+  const browser = new Set<string>()
   // The linked-manifest cache is keyed by name only, so it must not outlive
   // the manifests map it was resolved from; render() owns that single load.
   workspaceLinkedManifestCache.clear()
@@ -689,9 +669,9 @@ This file lists **direct** dependencies declared by the workspace, the explicitl
 
 The complete npm transitive closure, including the Landlock launcher workspace, is recorded with exact pinned versions in [\`pnpm-lock.yaml\`](pnpm-lock.yaml) — inspect it with \`pnpm licenses list\`.
 
-## Vendored source (\`vendor/\`, \`vendor/im/\`)
+## Vendored source (\`vendor/\`)
 
-The Cordis framework and its foundation libraries are source-vendored into this repository rather than consumed from npm, and republished under the \`@deepseek-ai\` scope. All are MIT-licensed; each directory preserves its upstream \`LICENSE\` file. Exact upstream commits and local modifications are recorded in [\`vendor/README.md\`](vendor/README.md) and, for the IM packages derived from Satori, [\`vendor/im/README.md\`](vendor/im/README.md).
+The Cordis framework and its foundation libraries are source-vendored into this repository rather than consumed from npm, and republished under the \`@deepseek-ai\` scope. All are MIT-licensed; each directory preserves its upstream \`LICENSE\` file. Exact upstream commits and local modifications are recorded in [\`vendor/README.md\`](vendor/README.md).
 
 | Package | Upstream name | Source | License |
 | --- | --- | --- | --- |
@@ -706,10 +686,6 @@ ${renderNpmTable(runtimeDeps)}
 pnpm applies local patches to the following packages at install time, so shipped artifacts carry modified copies; each patch file is the complete record of the modification:
 
 ${patchedLines.join('\n')}
-
-## Chrome DevTools frontend
-
-The optional experimental Inspector distributes a locally compiled copy of [chrome-devtools-frontend ${DEVTOOLS_NPM_VERSION}](https://www.npmjs.com/package/chrome-devtools-frontend/v/${DEVTOOLS_NPM_VERSION}), from upstream revision [${DEVTOOLS_SOURCE_REVISION}](https://chromium.googlesource.com/devtools/devtools-frontend/+/${DEVTOOLS_SOURCE_REVISION}). The build includes the Chromium [BSD-3-Clause license](packages/experimental/inspector/assets/devtools/LICENSE) and the third-party license and notice files supplied by the npm source. The Chromium root license does not replace those dependencies' licenses.
 
 ${renderClaudeDistribution(claudeDistribution)}
 ${kitRuntime ? `
@@ -743,8 +719,8 @@ ${bundledPython.map(dep => `| [\`${dep.name}\`](${dep.repo}) | ${dep.version} | 
 /** CLI entry: default writes the notices, `--check` fails if the committed copy
  * is stale. Guarded behind an entry-point check so importing this module for
  * tests neither regenerates the committed file nor calls process.exit. */
-async function main(): Promise<void> {
-  const content = await render()
+function main(): void {
+  const content = render()
   if (process.argv.includes('--check')) {
     let committed: string | null = null
     try {
@@ -767,5 +743,5 @@ async function main(): Promise<void> {
 }
 
 if (process.argv[1] !== undefined && import.meta.filename === resolve(process.argv[1])) {
-  await main()
+  main()
 }

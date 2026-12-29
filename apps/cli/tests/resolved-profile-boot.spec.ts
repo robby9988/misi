@@ -82,6 +82,7 @@ describe('runProfile with an application-owned profile', () => {
       }
       expect(disposeProxy).toHaveBeenCalledOnce()
       expect(boot).toHaveBeenCalledTimes(stage === 'composition' ? 0 : 1)
+      expect(ctx.get('profileContext')?.startupPatches).toBeUndefined()
       expect(dispose).toHaveBeenCalledTimes(stage === 'composition' ? 0 : 1)
     } finally {
       await ctx.fiber.dispose()
@@ -111,8 +112,9 @@ describe('runProfile with an application-owned profile', () => {
     const dispose = vi.spyOn(ctx.fiber, 'dispose')
     const disposeProxy = vi.fn().mockResolvedValue(undefined)
     vi.mocked(installProxyFromEnvironment).mockResolvedValue(disposeProxy)
-    vi.mocked(boot).mockImplementation(async (_name, _root, _patches, setup) => {
+    vi.mocked(boot).mockImplementation(async (_name, _root, patches, setup) => {
       await setup?.(ctx)
+      expect(ctx.profileContext.startupPatches).toEqual(patches)
       return ctx
     })
     const homePatch = join(home, 'cordis.patch.yml')
@@ -154,6 +156,7 @@ describe('runProfile with an application-owned profile', () => {
       const ready = vi.fn()
       ctx.appReady!.onReady(ready)
       expect(ready).toHaveBeenCalledOnce()
+      expect(ctx.profileContext.startupPatches).toBeUndefined()
       const patches = vi.mocked(boot).mock.calls[0]![2]!
       const rows = composeEntries([patches])
       expect(patches.slice(1, 4)).toEqual([

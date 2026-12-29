@@ -98,15 +98,20 @@ After `agent/request`, `ctx.llm.prepareCall()` validates adapter-owned fields an
 
 The loop deep-freezes each derived message identity on its first request and reuses that proof only within the same agent. Restored messages keep their identity; request construction does not freeze their containing event wrappers. Each request freezes its local canonical header, fresh message array, and envelope while leaving the cancellation signal live. The [archived request-freeze decision](../../../.agents/notes/archived/simplification/2026-09-06-agent-request-freeze-evidence.md) explains ownership and measurement.
 
+<a id="model-io"></a>
 ### Source map
 
-| File | Role |
-|---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: `AgentLoop` service, config schema, declarative agent startup, factory registration |
-| [`src/factory-lifecycle.ts`](src/factory-lifecycle.ts) | Factory lifetime: stop accepting work, cancel pending acquisition, join startup and agent teardown |
-| [`src/agent.ts`](src/agent.ts) | The concrete `ReactLoopAgent` driver: inbox, turn/step machine, cancellation |
-| [`src/inbox.ts`](src/inbox.ts) | `ReactLoopInbox` and the shared projection for queues and claim settlement |
-| [`src/runtime-context.ts`](src/runtime-context.ts) | Per-step runtime-context snapshot handling |
+Start at the operation that owns the change. Input and output exchange a [`ModelAttempt`](src/step.ts) containing the committed request, its prepared adapter when available, step coordinates and the exact `ToolStep`. They share the Agent's Session and inbox. See the [plugin map](../../README.md#model-io) for context providers, adapters and tools.
+
+| Responsibility | Implementation | Behavior checks |
+|---|---|---|
+| Agent lifetime | [Factory](src/index.ts) and [teardown](src/factory-lifecycle.ts) | [Scope disposal](tests/scope-lifecycle.spec.ts) |
+| Scheduling | [Driver](src/agent.ts) opens turns and steps, repeats attempts and handles cancellation. | [Loop](tests/loop.spec.ts), [cancellation](tests/cancel.spec.ts) |
+| Input queues | [Inbox](src/input/inbox.ts) owns pending messages and unsettled claims. | [Claim settlement](tests/inbox-settlement.spec.ts) |
+| Input assembly | [ModelInput](src/input/index.ts) captures model and tool selection, admits messages and refreshes [runtime context](src/input/runtime-context.ts). | [Admission](tests/system-prompt-admission.spec.ts), [tool changes](tests/tool-updates.spec.ts) |
+| Input history | [RequestHistory](src/input/request-history.ts) records headers, tool changes and context, then freezes the request. | [Reconstruction](tests/request-reconstruction.spec.ts), [freezing](tests/request-freeze.spec.ts) |
+| Model output | [ModelOutput](src/output/index.ts) consumes the stream. [AssistantStreamAttempt](src/output/assistant-stream.ts) assembles blocks, records the outcome and publishes live frames. | [Request errors](tests/request-error.spec.ts), [interruption](tests/coverage-edges.spec.ts) |
+| Tool output | [Tool calls](src/output/tool-calls.ts) dispatch declared calls, queue additional context and recover pending results. [Prefetch](src/output/prefetch.ts) owns read-only warm-ups. | [Tool calls](tests/tool-calls.spec.ts), [prefetch](tests/prefetch.spec.ts) |
 
 ### Creation and teardown
 
@@ -122,7 +127,13 @@ The loop is the production acquisition point for Session write handles. Fresh cr
 
 ### Turn and step flow
 
-The driver owns one agent for its lifetime and runs inside `ctx.agents.withInitiator(agent, ...)`. `AgentLoop` registers the standard `inbox` projection for its service lifetime, so cold reads work before any Agent exists and after all Agents unload. It also owns `modelSelection` and constructs an `AgentModel` for each Agent, with the public [Model API](../agent/README.md#model-selection). Its package-internal `ReactLoopInbox` uses that shared projection for structural commands and loop-only claims. At a turn boundary it opens the durable turn, then atomically claims pending next-step input plus one queued prompt; between steps it claims only next-step input. The driver captures the selected root's entries as the step's `ToolStep`, assembles the prompt with that step, and runs `agent/pre-step`; the fallback projects runtime context after listeners run. A rejected decision or empty first batch opens no step. On the first attempt after acceptance, `step/start` precedes the `agent/request` waterfall and `prepareCall()`; neither async phase sees the pending system prompt or accepted users committed to history, and cancellation during either commits neither. Every attempt refreshes registered runtime facts and retains the step’s `ToolStep` and model selection. The first attempt appends the writes returned by the assembly’s `systemUpdates()` and commits the accepted `user/message` batch, with its owned context candidate replaced in place. The loop restores removed runtime context, logs the header and context as needed, and derives and freezes the request before streaming through that bound prepared call. Retries reuse committed history without capturing tools again or repeating assembly, `agent/pre-step`, or user admission. After a logged compaction summary, the next attempt, including a retry, appends the rebuild that `systemUpdates()` returns from the same captured sections. Source changes after assembly wait for the next assembly. The request is `header.config`, `deriveMessages()`, and `header.tools`; it carries no `system` field. Each model attempt emits one process-local `start`, emits every `chunk` only after the matching durable assistant-frame settlement, and emits exactly one terminal `end`; final assembly or message-append failure settles it as `aborted`, while `committed` follows the durable `assistant/message`. Each successful model call appends one message anchor, and a cancelled stream appends an `interrupted: true` anchor with the delivered prefix so the next request contains what the user saw. Within a step, exclusive calls form barriers and parallel-safe calls use the bounded rolling pool; policy, durable results, and result context remain model-ordered.
+The driver runs inside `ctx.agents.withInitiator(agent, ...)`. The factory registers the shared `inbox` and `modelSelection` projections for its lifetime, so readers can inspect queues before an Agent starts or after it unloads. Each Agent exposes its [model selection](../agent/README.md#model-selection) and inbox. The driver opens a turn and claims pending next-step messages plus one queued prompt. Later steps claim only next-step messages.
+
+**Input.** `prepareStep()` captures the selected tools and model, assembles the prompt and runs `agent/pre-step`. Its fallback projects runtime context after listeners run. Rejection or an empty initial batch closes the turn before `step/start`. For an accepted step, `prepareCall()` resolves the adapter before `commit()` writes system updates and user messages. The runtime snapshot replaces its candidate in place. The request carries system instructions in the derived messages alongside the resolved controls, tools and tool history.
+
+**Output.** `consume()` publishes a start frame and live chunks. It commits the compact stream to `assistant/message` or `assistant/attempt` before publishing a committed end frame. A failed write ends the stream as `abandoned`. Cancellation retains a visible prefix as an interrupted reply when one exists. Only structured `tool-call` blocks from a completed reply enter the execution pipeline. Exclusive calls form barriers and parallel-safe calls use the bounded pool.
+
+**Continuation.** A retry keeps the step's selection and assembly, refreshes runtime facts and rebuilds history without repeating user admission. A tool continuation starts a new step. The Session supplies tool results in model order, and the inbox carries additional context even from completed calls in a partially failed batch.
 
 System-prompt assembly belongs to the system service. It captures source text and lifecycle; the assembly’s `systemUpdates()` compares them with the Session’s committed admissions when called. The loop appends the returned writes before newly accepted users on the first attempt. The initial commitment includes a system head even without instructions; an empty head stays logged but is omitted from derived model messages. Rejection or cancellation before commitment writes no head. After compaction, the next accepted model attempt clears retained system additions and then replaces the initial system node with the full prompt from its assembly. These ordinary `system/message` replacements belong to that open step. The head reset completes the pending rebuild; rejection or cancellation before it leaves rebuilding pending across restart. Idle compaction therefore leaves the retained system display unchanged until another model attempt. The [system-prompt package](../system-prompt/README.md) owns contributor and admission semantics.
 
@@ -133,6 +144,16 @@ The runtime-context projection compares the ordered names and text in committed 
 `turn/end` declares `TurnEndCancelCause`; cancellation records a fresh `AgentCancelCause` there, retaining the caller's `kind` and the hook's `reason` text. The live `AbortSignal.reason` remains the caller's object, which a transport may extend — Node's fetch assigns a `stack` onto it — so the copy keeps that trace out of the log and keeps the ending appendable.
 
 Final adapter selection, dispatch, and iteration failures arrive as terminal finishes and enter `agent/request-error`; a handling listener returns `{ kind: 'retry' }` without calling `next()`, while an unhandled failure is terminal. Middleware, result-processing, tool, and other extension failures remain thrown and close the turn directly — plugin failure ends the turn, not the loop. Undispatched model tool calls after cancellation receive synthetic `tool/call` plus `ABORTED_BEFORE_DISPATCH` result pairs.
+
+<a id="runtime-bindings"></a>
+
+### Runtime bindings
+
+Call `const trace = observeTaskBindings(agent)` before a step. Read `trace.drain()` after the attempt settles and `await trace.dispose()` when finished. The Agent context also owns teardown. Each observer receives detached records for one Agent. Drain regularly to release buffered records. Correlate the runtime ID, viewer, captured step, attempt and committed Session sequence. Retries reuse the step and obtain distinct attempts.
+
+The model supplies inference and uses its own capability at adapter entry. `model.requests` identifies tool blocks emitted by that adapter. `requests` records the committed assistant calls after middleware. `uses` credits a direct call to the model only when both observations match one body entry by ID and name. Program dispatches remain program uses. This attribution concerns tool identity only. The driver schedules calls mechanically. Denied requests can lack a body, and middleware can produce calls without model inference.
+
+Each [record](src/bindings.ts) keeps root declarations and body-time tool identities separately. Missing evidence stays unknown. Host-only traces omit arguments, message content and results.
 
 <a id="returned-input"></a>
 

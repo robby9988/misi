@@ -8,12 +8,12 @@
 export const PROTECTED_PLUGINS: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-plugin-manager', '@deepseek-ai/cordis-plugin-loader',
   '@deepseek-ai/cordis-plugin-include', '@deepseek-ai/dsh-api-gateway',
-  '@deepseek-ai/dsh-host-webserver', '@deepseek-ai/dsh-client-modules',
-  '@deepseek-ai/dsh-client-ui-plugin-manager',
+  '@deepseek-ai/dsh-host-webserver',
   '@deepseek-ai/dsh-host-plugin-inventory', '@deepseek-ai/dsh-typert-registry',
   '@deepseek-ai/dsh-api-remotes', '@deepseek-ai/dsh-api-remote-access',
-  '@deepseek-ai/cordis-plugin-timer', '@deepseek-ai/dsh-client-connection',
-  '@deepseek-ai/dsh-host-frontend-static', '@deepseek-ai/dsh-tools',
+  '@deepseek-ai/cordis-plugin-timer',
+  '@deepseek-ai/dsh-host-connection',
+  '@deepseek-ai/dsh-tools',
   '@deepseek-ai/dsh-hmr',
 ])
 
@@ -23,7 +23,7 @@ export const PROTECTED_PLUGINS: ReadonlySet<string> = new Set([
  */
 export const HIDDEN_BUNDLES: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-base',
-  '@deepseek-ai/dsh-web-app',
+  '@deepseek-ai/dsh-desktop-app',
   '@deepseek-ai/dsh-headless',
   '@deepseek-ai/dsh-sdk-app',
   '@deepseek-ai/dsh-sdk-minimal',
@@ -31,9 +31,7 @@ export const HIDDEN_BUNDLES: ReadonlySet<string> = new Set([
 ])
 
 /** Bundles whose plugin manager cards and details require the Desktop renderer. */
-export const DESKTOP_ONLY_BUNDLES: ReadonlySet<string> = new Set([
-  '@deepseek-ai/dsh-office-frame-forwarding-bundle',
-])
+export const DESKTOP_ONLY_BUNDLES: ReadonlySet<string> = new Set([])
 
 /**
  * The optional bundles the plugin manager's main and More lists rank first, in this order. {@link MORE_BUNDLES}, not
@@ -56,7 +54,6 @@ export const MORE_BUNDLES: readonly string[] = [
   '@deepseek-ai/dsh-experimental-session-search',
   '@deepseek-ai/dsh-experimental-ralph-bundle',
   '@deepseek-ai/dsh-deepseek-chat-import',
-  '@deepseek-ai/dsh-office-frame-forwarding-bundle',
   '@deepseek-ai/dsh-subagent-codex',
   '@deepseek-ai/dsh-subagent-claude-code',
 ]
@@ -75,6 +72,5 @@ export const EXPERIMENTAL_BUNDLES: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-experimental-plugin-market-bundle',
   '@deepseek-ai/dsh-experimental-liveshare',
   '@deepseek-ai/dsh-deepseek-chat-import',
-  '@deepseek-ai/dsh-client-ui-connectors',
-  '@deepseek-ai/dsh-office-frame-forwarding-bundle',
+  '@deepseek-ai/dsh-connectors',
 ])

@@ -64,14 +64,10 @@ import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
 import { applyFileMetadataTool } from '../packages/fs/tool-fs/src/metadata.ts'
 import { FsSandboxController } from '../packages/fs/tool-fs/src/sandbox.ts'
 import * as ToolFsSearch from '@deepseek-ai/dsh-tool-fs-search'
-import * as ToolStrReplaceEditor from '@deepseek-ai/dsh-tool-str-replace-editor'
 import TerminalSessionService from '@deepseek-ai/dsh-terminal'
 import * as ToolPty from '@deepseek-ai/dsh-tool-terminal'
 import * as TerminalPanel from '@deepseek-ai/dsh-terminal-panel'
 import * as ToolGoal from '@deepseek-ai/dsh-tool-goal'
-import { Config as ImConfig } from '@deepseek-ai/dsh-im/src/config.ts'
-import type { ImToolHost } from '@deepseek-ai/dsh-im/src/tools.ts'
-import { applyTools as applyImTools } from '@deepseek-ai/dsh-im/src/tools.ts'
 import { resolveDesktopConfig } from '@deepseek-ai/dsh-windows-desktop/src/config.ts'
 import { registerDesktopTools } from '@deepseek-ai/dsh-windows-desktop/src/tools.ts'
 import DeviceControlService from '@deepseek-ai/dsh-device-control'
@@ -234,20 +230,6 @@ export interface ToolPackage {
  */
 const TOOL_PACKAGES: ToolPackage[] = [
   {
-    pkg: '@deepseek-ai/dsh-im',
-    dir: 'im',
-    source: 'packages/experimental/im/src/tools.ts',
-    requires: ['ctx.tools', 'ctx.im', 'ctx.systemPrompt', 'ctx.fs + ctx.workingDirectory (im_send_file)'],
-    writes: ['tool/call', 'IM send receipts for publication', 'tool/result'],
-    mount(ctx) {
-      // The catalog reads schemas without executing IM operations or prompt callbacks:
-      // `applyTools` is the service's own registration entry, so no ImService boot is needed.
-      applyImTools(ctx, {} as ImToolHost, ImConfig())
-      return Promise.resolve()
-    },
-    note: 'Read messages, history pages, and the media of the chats the caller may use, explicitly publish markdown messages, replies, or files, and read one image or one file of a message. `tools.readOnly` registers only the reads. Assistant output remains private unless the session streams replies; uncertain sends are never automatically repeated.',
-  },
-  {
     pkg: '@deepseek-ai/dsh-tool-session-control',
     dir: 'tool-session-control',
     source: 'packages/session/tool-session-control/src/index.ts',
@@ -259,7 +241,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       ctx.provide('workspaceRegistry', {} as Context['workspaceRegistry'])
       await ctx.plugin(ToolSessionControl)
     },
-    note: 'The dsh-web-app bundle mounts this package on a disabled row; the Web Session controller activates each target.',
+    note: 'The dsh-desktop-app bundle mounts this package on a disabled row; the Session controller activates each target.',
   },
   {
     pkg: '@deepseek-ai/dsh-plugin-manager',
@@ -307,7 +289,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     mount(ctx) {
       const config = McpClientConfig({ transport: 'stdio', serverName: 'example', command: 'catalog-only', toolLoading: 'search' })
       const loader = new McpToolLoader(ctx, 'example', config.catalogDescriptionMaxLength, {
-        register: (scope, definition) => scope.tools.register(definition),
+        register: (scope, definition) => scope.tools.register(definition, 'mcp-client:factory:remote-tools'),
       }, { pageSize: config.toolSearchPageSize, maxBytes: config.toolSearchMaxBytes })
       const definition = createMcpToolDefinition(ctx, {
         name: 'mcp__example__example_tool', rawName: 'example_tool', description: 'Example remote tool.',
@@ -494,22 +476,10 @@ const TOOL_PACKAGES: ToolPackage[] = [
       ctx.tools.register(createWindowsSudoTool(
         ctx, () => Promise.reject(new Error('Catalog sudo execution is unavailable')),
         (_owner, operation) => operation(), new AbortController().signal,
-      ))
+      ), 'tool-pwsh-persistent:tool:pwsh_sudo')
     },
     note:
       'One owner-isolated persistent pwsh tool, the Windows counterpart of the persistent bash tool; deployment composition supplies a pwsh-dialect PTY backend and may override the model-facing environment description. Optional pwsh_sudo is harvested here without a native probe; real registration requires Windows, enableSudo and live approval, subprocess and policy services. Every elevated call requires full-access session policy, native inline mode and one-shot approval; UAC remains active.',
-  },
-  {
-    pkg: '@deepseek-ai/dsh-tool-str-replace-editor',
-    dir: 'tool-str-replace-editor',
-    source: 'packages/fs/tool-str-replace-editor/src/index.ts',
-    requires: ['ctx.tools', 'ctx.fs'],
-    writes: ['tool/call', 'fs/observed after view presence/absence, edit absence, or successful mutation', 'tool/result'],
-    async mount(ctx) {
-      await ctx.plugin(ToolStrReplaceEditor)
-    },
-    note:
-      'Standalone view/create/unique literal replace/line insert tool over the filesystem seam; it composes with any shell or terminal API.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-fs',
@@ -626,7 +596,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
   {
     pkg: '@deepseek-ai/dsh-tool-memory',
     dir: 'tool-memory',
-    source: 'packages/memory/tool-memory/src/tools.ts',
+    source: 'packages/memory/tool-memory/src/output/tools.ts',
     requires: ['ctx.agents', 'ctx.memory', 'ctx.tools', 'ctx.systemPrompt', 'ctx.sessionProjections', 'ctx.workingDirectory', 'ctx.llm + ctx.sessionQuery (optional background auto-extraction)'],
     writes: ['tool/call', 'tool/result', 'user/message (memory-baseline once per session and after compaction)', 'persistent Markdown memory files and memory_ledger domain'],
     async mount(ctx) {
@@ -670,7 +640,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
   {
     pkg: '@deepseek-ai/dsh-tool-skill',
     dir: 'tool-skill',
-    source: 'packages/skill/tool-skill/src/index.ts',
+    source: 'packages/skill/tool-skill/src/output/skill.ts',
     requires: ['ctx.workingDirectory', 'ctx.tools', 'ctx.agents', 'ctx.skills'],
     writes: ['tool/call', 'tool/result', 'user/message replacement catalogs via agent.inject()'],
     async mount(ctx) {
@@ -843,7 +813,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
     pkg: '@deepseek-ai/dsh-tool-workflow',
     dir: 'tool-workflow',
     source: 'packages/workflow/tool-workflow/src/index.ts',
-    requires: ['ctx.tools', 'ctx.workflowEngine', 'ctx.systemPrompt', 'a calling Agent (exec.agent parents the script children)'],
+    requires: [...ToolWorkflow.inject.map(key => `ctx.${key}`), 'a calling Agent (exec.agent parents the script children)'],
     writes: ['tool/call', 'tool/result'],
     async mount(ctx) {
       await ctx.plugin(SubagentRuntime)
@@ -984,6 +954,27 @@ export function assertToolsHarvested(entry: ToolPackage, harvested: number): voi
 }
 
 /**
+ * Require every harvested declaration to have an observable registration source.
+ * @param pkg - contributing workspace.
+ * @param names - harvested schema names.
+ * @param paths - current offers in the harvest scope.
+ * @throws when an entry is missing or attributed to a different definition.
+ */
+export function assertToolOrigins(pkg: string, names: string[], paths: readonly {
+  name: string
+  definitionId?: string | undefined
+  visibility: string
+}[]): void {
+  const owner = pkg.replace(/^@deepseek-ai\/dsh-/u, '')
+  for (const name of names) {
+    const expected = owner === 'mcp-client' ? 'mcp-client:factory:remote-tools' : `${owner}:tool:${name}`
+    if (!paths.some(path => path.visibility === 'visible' && path.name === name && path.definitionId === expected)) {
+      throw new Error(`Missing visible tool registration for ${name}: expected ${expected}`)
+    }
+  }
+}
+
+/**
  * Boot each tool package on a fresh Context and harvest its model-facing
  * schemas. A fresh Context per package keeps attribution clean (each entry's
  * schemas come from exactly that package) and isolates a boot failure to its
@@ -1012,6 +1003,7 @@ export async function collectToolCatalog(packages: ToolPackage[] = TOOL_PACKAGES
         .map(schema => [schema.name, schema])).values()]
         .sort((a, b) => a.name.localeCompare(b.name))
       assertToolsHarvested(entry, schemas.length)
+      assertToolOrigins(entry.pkg, schemas.map(schema => schema.name), ctx.tools.inspectProvisionPaths(scope))
       catalog.push({
         pkg: entry.pkg,
         sources: Object.fromEntries(schemas.map(schema => [

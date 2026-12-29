@@ -46,7 +46,7 @@ An explicit configured path has the highest precedence, then `$MISI_HOME`, then 
 ```ts
 import { dshPath } from '@deepseek-ai/dsh-home-paths'
 
-const index = dshPath('state', 'my-plugin', 'index.json')             // $DSH_HOME/state/my-plugin/index.json
+const index = dshPath('state', 'my-plugin', 'index.json')             // $MISI_HOME/state/my-plugin/index.json
 const models = dshPath({ category: 'cache', dshHome: '~/other-dsh' }, 'my-plugin') // ~/other-dsh/cache/my-plugin
 ```
 
@@ -67,7 +67,7 @@ agentsHomeDisplay(agents)            // ~/.agents, or $DSH_AGENTS_HOME for any c
 
 ### Displaying a home
 
-For user-facing paths, render a root symbolically rather than as a machine path: the default Misi home displays as `~/.misi`, any configured Misi home as `$DSH_HOME`, the default shared agents root as `~/.agents`, and any configured shared agents root as `$DSH_AGENTS_HOME`. Neither display form leaks an absolute machine path.
+For user-facing paths, render a root symbolically rather than as a machine path: the default Misi home displays as `~/.misi`, any configured Misi home as `$MISI_HOME`, the default shared agents root as `~/.agents`, and any configured shared agents root as `$DSH_AGENTS_HOME`. Neither display form leaks an absolute machine path.
 
 ### Expanding user paths
 

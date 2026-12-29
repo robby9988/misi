@@ -31,7 +31,7 @@ kind: "package-reference"
 
 ### 何时选择
 
-当工作需要状态持续存在的交互式 shell 或 REPL 时选择此后端：在调试器中单步执行、在 Python 或 Node REPL 中探索，或中断前台命令后回到 shell。对于应当一次调用即开始并结束的有界命令，请选择单次 bash 工具。bash 方言面向 POSIX；pwsh 方言面向 `dsh-pwsh-local` 能解析出 pwsh 可执行文件的 Windows 主机。
+当工作需要状态持续存在的交互式 shell 或 REPL 时选择此后端：在调试器中单步执行、在 Python 或 Node REPL 中探索，或中断前台命令后回到 shell。对于应当一次调用即开始并结束的有界命令，请选择单次 bash 工具。bash 方言面向 POSIX；pwsh 方言面向 [共享路径解析器](../../shell/shell/src/pwsh.ts)能解析出 pwsh 可执行文件的 Windows 主机。
 
 配置 `shellDialect: pwsh` 时，本地提供方使用 Job 约束内的 ConPTY relay 和自带 OpenConsole。Windows 资源配额在 [subprocess-local](../../subprocess/subprocess-local/README.zh.md) 配置。现有终端后端继续作为唯一实现，无需新增仅改名的 `terminal-pwsh` 包。显式单次回退和经审批的 inline sudo 由[持久 PowerShell 工具](../../shell/tool-pwsh-persistent/README.zh.md)提供。
 
@@ -58,6 +58,8 @@ kind: "package-reference"
 | `shellDialect` | `bash` | 交互式 shell 栈：`bash` 或 `pwsh` |
 | `shellPath` / `shellArgs` | 按方言 | shell 可执行文件与参数；为空时选择方言默认值 |
 | `maxReadBytes` | `262144` | 一次读取或一次结算发送返回的最大 UTF-8 字节数 |
+| `emulatorBacklogBytes` | `1048576` | 触发 PTY 背压前允许排队的终端模拟器 UTF-8 字节上限（`65536`–`67108864`） |
+| `emulatorChunkBytes` | `65536` | 单次写入终端模拟器的最大 UTF-8 字节数（`1024` 至 `emulatorBacklogBytes`） |
 | `timeoutMs` | `30000` | 一次发送等待的绝对上限 |
 | `disposeGraceMs` | `3000` | 清理升级到 `SIGKILL` 前的宽限时间 |
 
@@ -91,7 +93,9 @@ shell 在整个生命周期内运行在有效的沙箱边界之下。当所有�
 
 一个后端服务两种方言：bash 与 pwsh 共享同一套会话机制——清理器、有界缓冲区、就绪轮询、取消与关闭——只在 argv、环境与提示符安装方式上不同。bash 通过 `PS1` 加 `PROMPT_COMMAND` 接收私有标记。pwsh 会写入提示符函数、固定 UTF-8 控制台编码，并只在后端报告 `stdin_read` 后发布启动；回显的设置文本不能发布 shell。一个不保留 scrollback 的 `@xterm/headless` 实例会消费原始 PTY 数据，并通过同一句柄返回终端协议响应；逐行 sanitizer 仍是唯一输出投影。
 
-Scrollback 和尚未读取的发送输出保留独立拥有的字符串，并增量维护字节数与换行符数，因此清理后的切片不会保留已丢弃的控制序列。追加与淘汰文本的摊还耗时与输入文本量成正比；读取时才拼接保留的分片。保留策略维持码点边界，并将末尾换行符之后的空行计入行数。[历史保留策略决策](../../../.agents/notes/archived/bug-fix/2026-09-11-incremental-terminal-retention.md)记录复杂度与测量依据。
+后端将过滤后的文本切片与已丢弃的控制序列分离，scrollback 和尚未读取的发送输出共享这份不可变文本。两个缓冲区各自统计字节数和换行符数，批量淘汰不含换行符的 ASCII 文本，读取时才拼接保留的分片。保留策略维持码点边界，并将末尾换行符之后的空行计入行数。[历史保留策略决策](../../../.agents/notes/archived/bug-fix/2026-09-11-incremental-terminal-retention.md)记录复杂度与测量依据。
+
+模拟器队列溢出时，如果要淘汰的整块数据中的控制序列均在块内结束，就能直接丢弃这块数据。控制序列跨越截断点时，需要检查前后字节。npm 包和 Desktop 随附 Windows x64 的 Rust 扫描器。在源码目录运行 `pnpm --filter @deepseek-ai/dsh-terminal-bash build:native` 可为当前平台构建扫描器。每个队列在首次需要检查整块控制序列时选择扫描器。原生模块缺失、与当前平台不兼容或 `FAST_ANYTHING_DISABLE` 非空时，队列使用 TypeScript。
 
 ### 源码地图
 
@@ -100,6 +104,7 @@ Scrollback 和尚未读取的发送输出保留独立拥有的字符串，并增
 | [`src/index.ts`](src/index.ts) | 后端注册、沙箱模式限制、argv 与环境组装、启动序列 |
 | [`src/config.ts`](src/config.ts) | 方言解析、默认值与每个计时字段的校验 |
 | [`src/session.ts`](src/session.ts) | `LocalPtySession`：发送生命周期、就绪轮询、scrollback、信号、关闭 |
+| [`src/emulator-buffer.ts`](src/emulator-buffer.ts) | 有界 UTF-8 写入及淘汰位置的控制序列处理 |
 | [`src/sanitize.ts`](src/sanitize.ts) | 流式控制序列清理器与行规范化 |
 
 <a id="readiness-model"></a>

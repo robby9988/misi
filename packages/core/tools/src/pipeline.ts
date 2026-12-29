@@ -12,6 +12,7 @@ import { APPROVAL_CANCELLED, APPROVAL_ERROR_NAME, APPROVAL_REJECTED, APPROVAL_UN
 import { validateJsonSchemaValue } from './json-schema.ts'
 import type { Config, ToolsService } from './index.ts'
 import type { ToolStep } from './step.ts'
+import { recordDispatch } from './binding.ts'
 import { ToolTimingSpan, type ToolExecutionMetrics } from './metrics.ts'
 import { ToolReadSingleflight } from './singleflight.ts'
 import type { ToolDefinition, ToolExecutionInput, ToolExecutionMode, ToolExecution, ToolRunContext, ToolExecutionResult, ToolExecutionSuccess, ToolErrorInfo, ToolExecutionToken, PreToolDecision, PostToolDecision } from './contracts.ts'
@@ -382,6 +383,7 @@ export class ToolExecutionPipeline {
     let sharedReadSignal: AbortSignal | undefined
     try {
       const tool = this.capturedDefinition(exec)
+      const acquisition = recordDispatch(this.tools, exec, tool)
       state.bodyInvoked = true
       let returned: unknown
       if (this.singleflight !== undefined && tool.accessMode === 'read' && tool.prepareRead !== undefined) {
@@ -394,6 +396,7 @@ export class ToolExecutionPipeline {
             tool, prepared.scope, exec.arguments as JsonValue, prepared.key, signal,
             async sharedSignal => deepFreeze(snapshotToolValue(tool.name, await prepared.run(sharedSignal))),
           )
+          acquisition?.(participation.signal, participation.hit)
           if (participation.hit) this.timings?.get(exec)?.markSingleflightHit()
           sharedReadSignal = participation.signal
           returned = await participation.value
@@ -714,6 +717,9 @@ export class ToolExecutionPipeline {
   /** Registry-normalized results and the exact dispatch that validated each value. */
   private readonly canonicalResults = new WeakMap<object, ToolExecutionToken>()
 
+  /** Only detached, recursively frozen JSON can be shared across presentation changes. */
+  private readonly frozenValues = new WeakSet<object>()
+
   /** Mark one registry-normalized result as canonical only for its owning dispatch. */
   private markCanonical<T extends ToolExecutionResult>(exec: ToolExecution, result: T): T {
     this.canonicalResults.set(result, exec.token)
@@ -734,6 +740,7 @@ export class ToolExecutionPipeline {
     const violations = validateJsonSchemaValue(tool.output.schema, detached, 'value')
     if (violations.length > 0) throw new ToolOutputError(tool.name, violations)
     const value = deepFreeze(detached)
+    if (typeof value === 'object' && value !== null) this.frozenValues.add(value)
     let rendered: ContentBlock[]
     try {
       rendered = tool.output.render(exec.arguments, value)
@@ -795,7 +802,9 @@ export class ToolExecutionPipeline {
       ...presentation,
       ...result.concludesTurn === true ? { concludesTurn: true as const } : {},
     })
-    return deepFreeze({ ...detached, value: result.value })
+    const value = result.value
+    if (typeof value === 'object' && value !== null && !this.frozenValues.has(value)) deepFreeze(value)
+    return Object.freeze({ ...detached, value })
   }
 }
 
@@ -979,5 +988,6 @@ function toolAbortedBeforeDispatchResult(prior?: ToolExecutionResult): ToolExecu
 export { DEFAULT_MAX_PARALLEL_TOOL_CALLS, executeToolBatch } from './batch.ts'
 export { ToolEntries } from './entries.ts'
 export { ToolStep } from './step.ts'
+export { traceToolBindings, type ToolBinding } from './binding.ts'
 export { NativeToolRegistry } from './native-registry.ts'
 export { AgentToolRegistry } from './agent-tools.ts'

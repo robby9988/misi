@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-此可选组合包（bundle）挂载自定义插件索引：Host 的 [`pluginMarket`](../../boot/plugin-market/README.zh.md) 服务读取用户添加的插件索引，Web 端提供插件页的[发现标签页](../../client/ui-plugin-market/README.zh.md)。随包配置默认禁用。
+此可选组合包（bundle）挂载自定义插件索引：Host 的 [`pluginMarket`](../../boot/plugin-market/README.zh.md) 服务读取用户添加的插件索引，Web 端提供插件页的发现标签页。随包配置默认禁用。
 
 ## 目录
 
@@ -24,7 +24,7 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用此包
 
-打开 Web 侧栏中的**插件**，在**实验性插件**下启用**自定义插件索引**。页面随后显示**已安装**和**发现**两个标签页。在[发现](../../client/ui-plugin-market/README.zh.md#use-this-package)中添加直接返回 JSON 的地址或 Git 仓库，包括 Host 有权访问的私有仓库，并安装索引中的组合包。禁用此组合包会移除发现标签页和 `plugin_market` 工具。已保存的索引源保留在 profile 中。
+打开 Web 侧栏中的**插件**，在**实验性插件**下启用**自定义插件索引**。页面随后显示**已安装**和**发现**两个标签页。在发现中添加直接返回 JSON 的地址或 Git 仓库，包括 Host 有权访问的私有仓库，并安装索引中的组合包。禁用此组合包会移除发现标签页和 `plugin_market` 工具。已保存的索引源保留在 profile 中。
 
 -----
 

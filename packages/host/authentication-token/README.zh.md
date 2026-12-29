@@ -62,7 +62,7 @@ kind: "package-reference"
 <a id="further-exploration"></a>
 ## 延伸阅读
 
-- [Connection](../../client/connection/README.zh.md) — ConnectionAuthentication 注册与既有 Peer 生命周期。
+- [Connection](../../host/connection/README.zh.md) — ConnectionAuthentication 注册与既有 Peer 生命周期。
 - [WebServer](../webserver/README.zh.md) — HTTP 路由与请求事件。
 - [Credentials](../../credentials/credentials/README.zh.md) — 持久签名密钥记录。
 

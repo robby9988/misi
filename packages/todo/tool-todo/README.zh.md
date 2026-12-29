@@ -100,7 +100,7 @@ agent 每次更新都发送完整列表；新列表替换旧列表，因此没�
 | [`src/index.ts`](src/index.ts) | 插件入口：`Config` schema、工具注册、`todos` 投影单元、`MessageSourceMap` 扩充 |
 | [`src/reminder.ts`](src/reminder.ts) | 仅限宿主的 `todoReminder` 投影注册、pre-step 提醒触发与有界片段渲染 |
 | [`src/types.ts`](src/types.ts) | `todos` 投影键声明及其载荷类型的唯一归属地 |
-| [`src/client.ts`](src/client.ts) | 客户端命名空间对类型出口的再导出 |
+| `src/client.ts` | 客户端命名空间对类型出口的再导出 |
 
 ### 导出形状
 

@@ -22,11 +22,10 @@ Options:
                                  or --patch overlays and exit
 
 Examples:
-  misi web                                  boot the web profile (same as: misi --profile web)
-  misi rescue --from-default-profile web
-                                            recreate rescue from the shipped web template, then boot it
   misi headless "run the tests"             answer one task, print the result, and exit
+  misi rescue --from-default-profile headless
+                                            recreate rescue from the shipped headless template, then boot it
+  misi sdk --help                           the SDK server's own flags and help
   misi tui --patch ./extra.yml              boot a custom profile with one extra overlay
   misi tui --resume <session>               arguments after the launcher flags reach the app
-  misi web --help                           the web app's own flags and help
   misi plugin --profile tui add <package>   install a plugin into the tui profile

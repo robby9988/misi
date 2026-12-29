@@ -18,6 +18,9 @@
       "path": "../../../vendor/cordis"
     },
     {
+      "path": "../../util/error"
+    },
+    {
       "path": "../../llm/llm"
     },
     {

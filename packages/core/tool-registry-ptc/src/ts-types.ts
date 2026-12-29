@@ -248,13 +248,13 @@ export function jsonSchemaToTs(schema: unknown, indent = 0): string {
 }
 
 /** Render the argument and call instructions for the selected execution syntax. */
-function renderSdkInstructions(programFormat: PtcProgramFormat): string {
+function renderSdkInstructions(programFormat: PtcProgramFormat, entry: string): string {
   const programDescription = programFormat === 'function-body'
     ? 'the body of an async TypeScript function (erasable syntax only — no `enum` or namespaces; type annotations are advisory, the code runs type-stripped)'
     : 'the program to execute'
-  return `## Writing code for run_code
+  return `## Writing code for ${entry}
 
-\`run_code\` takes two required arguments: \`code\`, ${programDescription}, and \`description\`, a short summary of what the program does. The declarations below are SDK bindings for this program. A declaration does not make its name a directly callable tool; only names supplied as separate tool schemas may be called directly.`
+\`${entry}\` takes two required arguments: \`code\`, ${programDescription}, and \`description\`, a short summary of what the program does. The declarations below are SDK bindings for this program. A declaration does not make its name a directly callable tool; only names supplied as separate tool schemas may be called directly.`
 }
 
 /** Render tool execution and output instructions for the selected execution syntax. */
@@ -304,9 +304,10 @@ function renderBashExample(schemas: ToolSdkSchema[]): string {
  * @param schemas - the tool schemas to declare (the caller excludes
  *   `run_code` itself).
  * @param programFormat - Runtime syntax selecting function-body, REPL, or Script instructions and examples.
+ * @param entry - model-facing program tool name.
  * @returns the complete section text.
  */
-export function renderToolsSdk(schemas: readonly ToolSdkSchema[], programFormat: PtcProgramFormat = 'function-body'): string {
+export function renderToolsSdk(schemas: readonly ToolSdkSchema[], programFormat: PtcProgramFormat = 'function-body', entry = 'run_code'): string {
   const sorted = [...schemas].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
   const argsMembers: string[] = []
   const outputMembers: string[] = []
@@ -329,7 +330,7 @@ export function renderToolsSdk(schemas: readonly ToolSdkSchema[], programFormat:
     ['declare const tools: {', '  [K in ToolName]: (args: ToolArgsMap[K]) => Promise<ToolOutputMap[K]>;', '}'].join('\n'),
   ].join('\n\n')
   const jsonValue = 'type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue }'
-  const instructions = renderSdkInstructions(programFormat)
+  const instructions = renderSdkInstructions(programFormat, entry)
   const programInstructions = renderSdkProgramInstructions()
-  return `${instructions}${renderBashExample(sorted)}\n\n${programInstructions}\n\n\`\`\`ts\n${jsonValue}\n\n${declaration}\n\`\`\``
+  return `${instructions}${entry === 'run_code' ? renderBashExample(sorted) : ''}\n\n${programInstructions}\n\n\`\`\`ts\n${jsonValue}\n\n${declaration}\n\`\`\``
 }

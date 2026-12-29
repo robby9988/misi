@@ -14,7 +14,7 @@ dock kit 的悬浮面板就是客户端里的悬浮窗。`FloatLayer` 与保留�
 
 ## 决定
 
-该行为完全位于 `packages/client/ui-dockkit` 内，在 `useFloatGestures` 及其调用的纯 engine 辅助函数中实现。两个悬浮渲染器都通过 `rectOf` 从该 hook 取得矩形，因此 Web 与 Desktop 共享该行为，任何嵌入方、壳或持久化格式都没有改变。该规则扩展了 [右侧 Sidebar 停靠](2026-09-04-right-sidebar-docking-infrastructure.zh.md) 的悬浮面板与 [保留式标签布局](../architecture/2026-09-20-sidebar-retained-tab-layout.zh.md) 的固定定位悬浮框，不取代其中任何一篇。
+该行为完全位于 `client/ui-dockkit` 内，在 `useFloatGestures` 及其调用的纯 engine 辅助函数中实现。两个悬浮渲染器都通过 `rectOf` 从该 hook 取得矩形，因此 Web 与 Desktop 共享该行为，任何嵌入方、壳或持久化格式都没有改变。该规则扩展了 [右侧 Sidebar 停靠](2026-09-04-right-sidebar-docking-infrastructure.zh.md) 的悬浮面板与 [保留式标签布局](../architecture/2026-09-20-sidebar-retained-tab-layout.zh.md) 的固定定位悬浮框，不取代其中任何一篇。
 
 ### 合法区域与显示位置
 
@@ -63,14 +63,14 @@ x = x + v * h
 
 | 文件 | 变更 |
 |---|---|
-| `packages/client/ui-dockkit/src/client/engine/geometry.ts` | `FloatBounds`、`FLOAT_RESISTANCE`、`legalFloatRect`、`resistedRect`、`unresistedRect`、`boundedResize` |
-| `packages/client/ui-dockkit/src/client/engine/spring.ts` | 纯弹簧积分器、静止判定函数 `springSettled`、`launchVelocity` 与时间上限 |
-| `packages/client/ui-dockkit/src/client/components/FloatLayer.tsx` | `useFloatGestures`：视口投影、阻力、松手弹簧、绘制速度采样、减弱动态效果、帧循环与取消；供两个渲染器使用的 `rectOf` 与 `floatStyle` |
-| `packages/client/ui-dockkit/src/client/components/TabLayout.tsx` | 通过 `floatStyle` 绘制 hook 给出的显示矩形 |
-| `packages/client/ui-dockkit/src/client/components/TabBody.tsx` | 各布局（`FloatLayer`、`TabLayout`、`TabPanel`）共用的 memo 化标签页内容 |
-| `packages/client/ui-dockkit/src/client/contract/adapter.ts` | `TabRenderer` 何时被再次调用 |
-| `packages/client/ui-dockkit/src/client/components/dockkit.module.css` | `.float` 上位置与尺寸的静止钳制 |
-| `packages/client/ui-dockkit/README.md` 对 | 在悬浮渲染器说明旁补充边界规则 |
+| `client/ui-dockkit/src/client/engine/geometry.ts` | `FloatBounds`、`FLOAT_RESISTANCE`、`legalFloatRect`、`resistedRect`、`unresistedRect`、`boundedResize` |
+| `client/ui-dockkit/src/client/engine/spring.ts` | 纯弹簧积分器、静止判定函数 `springSettled`、`launchVelocity` 与时间上限 |
+| `client/ui-dockkit/src/client/components/FloatLayer.tsx` | `useFloatGestures`：视口投影、阻力、松手弹簧、绘制速度采样、减弱动态效果、帧循环与取消；供两个渲染器使用的 `rectOf` 与 `floatStyle` |
+| `client/ui-dockkit/src/client/components/TabLayout.tsx` | 通过 `floatStyle` 绘制 hook 给出的显示矩形 |
+| `client/ui-dockkit/src/client/components/TabBody.tsx` | 各布局（`FloatLayer`、`TabLayout`、`TabPanel`）共用的 memo 化标签页内容 |
+| `client/ui-dockkit/src/client/contract/adapter.ts` | `TabRenderer` 何时被再次调用 |
+| `client/ui-dockkit/src/client/components/dockkit.module.css` | `.float` 上位置与尺寸的静止钳制 |
+| `client/ui-dockkit/README.md` 对 | 在悬浮渲染器说明旁补充边界规则 |
 | `apps/web/tests/sidebar-right.e2e.ts` | 覆盖阻力与回弹的浏览器用例 |
 
 `ui-sidebar-right` 及其持久化布局 schema、`apps/web` 源码、`apps/desktop`、共享基础组件与主题均未改动。没有新增依赖。

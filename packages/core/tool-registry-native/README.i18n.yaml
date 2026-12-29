@@ -15,11 +15,11 @@
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-tool-registry-native/use-this-package:
-  en: cf4522c5456ba70b
-  zh: 4809468e1f216fe6
+  en: 442a046d37fb1d2d
+  zh: 71b42c3d06d91da4
 /deepseek-ai-dsh-tool-registry-native/understand-the-implementation:
-  en: f2c705a5eefe25a2
-  zh: 3b05ec06bd61256c
+  en: 6028dd92d2df6651
+  zh: 95d3f8610d9fc2c4
 /deepseek-ai-dsh-tool-registry-native/further-exploration:
   en: dd56262def2d8fa0
   zh: d52f89f273dc3249
@@ -30,14 +30,14 @@
   en: 735cc6f4f3bf4cda
   zh: 8dab814b4bba5a7d
 /deepseek-ai-dsh-tool-registry-native/model-experience/visible-tools/what-the-model-sees:
-  en: e1f3bbf06e45c22b
-  zh: 490cb060c38ccd4e
+  en: 330582eed0373288
+  zh: 2b9db09ac353b0eb
 /deepseek-ai-dsh-tool-registry-native/model-experience/visible-tools/token-effect:
-  en: 81684f49f932e3a3
-  zh: 6db2d0a125d990d8
+  en: 1d5d6839074853a8
+  zh: ad3d2ec15867dc73
 /deepseek-ai-dsh-tool-registry-native/model-experience/visible-tools/kv-cache-effect:
-  en: c0d457297034cf64
-  zh: 1dfb5c7f83033d92
+  en: f392e525ab134935
+  zh: 72b383d9955c0fdb
 /deepseek-ai-dsh-tool-registry-native/known-limitations-and-deferred-work:
   en: 4621976df86d40cf
   zh: 38ab81da8169883f

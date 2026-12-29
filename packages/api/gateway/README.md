@@ -53,7 +53,7 @@ A disposed Peer is refused before event-stream participation checks. `$events` a
 <a id="client-service-clientremote-ctx-key-remote"></a>
 ## Client service: `ClientRemote` (ctx key: `remote`)
 
-The same `./client` import selects standalone Node ESM `lib/client.node.js` or browser loader factory `lib/client.browser.js`; the Host package root stays separate. The browser carrier accepts the shell-owned stream origin described by [Connection](../../client/connection/README.md#use-this-package); logical stream framing and lifecycle remain unchanged.
+The same `./client` import selects standalone Node ESM `lib/client.node.js` or browser loader factory `lib/client.browser.js`; the Host package root stays separate. The browser carrier accepts the shell-owned stream origin described by [Connection](../../host/connection/README.md#use-this-package); logical stream framing and lifecycle remain unchanged.
 
 `ctx.remote.$mount()` validates and registers a generated Host-for-Client contribution, then installs concrete direct and scoped methods for the calling Cordis fiber. Each namespace is a traced `remote.<namespace>` child Service and unloads after its last method is withdrawn. Duplicate endpoints, namespace collisions, and Client-supplied fields without strict generated codecs fail before methods become callable.
 

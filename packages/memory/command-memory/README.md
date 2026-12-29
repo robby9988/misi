@@ -31,6 +31,7 @@ Mount this plugin after `commands`, `memory`, and `workingDirectory`. No plugin 
 
 - `/memory` or `/memory status` — display workspace key, counts per state, baseline bytes, and top active/candidate entries.
 - `/memory list [active|candidate|stale|archived|all]` — list visible memories filtered by lifecycle state.
+- Native editors use `/memory entries` for visible summaries and `/memory detail <id>` for the editable fields. Send `/memory revise <id> <json>` with the original `updatedAt` and the new `title`, `summary`, and `content`. Reload after a conflict. Command inputs and results enter the session history.
 - `/memory show <id>` — show full metadata and body with `recordHit: false` so human inspection never inflates `hitCount`.
 - `/memory pin <id>` / `/memory unpin <id>` — toggle pinning in `MEMORY.md` and decay exemption.
 - `/memory promote <id>` — promote a `candidate`, `stale`, or `archived` entry back to `active`.

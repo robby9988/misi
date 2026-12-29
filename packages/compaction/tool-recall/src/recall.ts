@@ -7,7 +7,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { renderTranscriptEvents } from '@deepseek-ai/dsh-compaction'
-import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { ResolvedToolRecallConfig } from './config.ts'

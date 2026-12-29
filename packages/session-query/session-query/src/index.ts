@@ -9,6 +9,8 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import {
   type Session,
   SessionSeq,
+  adoptSessionEvent,
+  needsInheritedSeedMarker,
   snapshotSessionEvent,
   validateSessionLog,
   type SessionId,
@@ -47,7 +49,7 @@ import {
   SessionQueryError,
   type Config,
 } from './config.ts'
-import { SessionCorpus } from './corpus.ts'
+import { SessionCorpus, type LogicalSession } from './corpus.ts'
 import { sessionListMetadataDefinition } from './list-metadata.ts'
 import {
   SessionObservationReader,
@@ -75,7 +77,7 @@ export {
 export { readColdSessionLog } from './cold-read.ts'
 export type { ColdSessionLog } from './cold-read.ts'
 export { extractSessionEventText } from './extraction.ts'
-export { buildSessionEventRecords, buildSessionEventSearchDocuments } from './documents.ts'
+export { buildSessionEventRecords, buildSessionEventSearchDocuments, foldSessionSurface } from './documents.ts'
 export {
   compileSessionTextFilter,
   filterSessionEventDocuments,
@@ -90,6 +92,42 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     sessionQuery: SessionQueryEngine
   }
+}
+
+/** Check a structured clone for the JSON constraints skipped by detached replay. */
+function isJsonTree(root: unknown): boolean {
+  const pending = [root]
+  const seen = new Set<object>()
+  while (pending.length > 0) {
+    const value = pending.pop()
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') continue
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value) || Object.is(value, -0)) return false
+      continue
+    }
+    if (typeof value !== 'object' || seen.has(value)) return false
+    seen.add(value)
+    if (Array.isArray(value)) {
+      if (Object.keys(value).length !== value.length) return false
+      for (const item of value) pending.push(item)
+    } else {
+      if (Object.getPrototypeOf(value) !== Object.prototype) return false
+      for (const item of Object.values(value)) pending.push(item)
+    }
+  }
+  return true
+}
+
+/** Snapshot replay checks the events before the header and requires an explicit inherited marker. */
+function acceptsDetachedLog({ header, events, inheritedEventCount }: LogicalSession): boolean {
+  if (!isJsonTree(header) || !events.every(isJsonTree)) return false
+  try {
+    validateSessionLog(header, events, inheritedEventCount, 'detached', currentSessionMessageProjections)
+  } catch (_replayError) {
+    // Let snapshot replay report the first failure in the public read order.
+    return false
+  }
+  return inheritedEventCount === events.length || !needsInheritedSeedMarker(header, events, inheritedEventCount)
 }
 
 /**
@@ -201,18 +239,17 @@ export abstract class SessionQueryEngine extends Service {
    * @throws when persistence, header compatibility, or replay validation fails.
    */
   async readSession(sessionId: SessionId): Promise<SessionLogSnapshot> {
-    const loaded = await this._corpus.load(sessionId)
-    validateSessionLog(
-      loaded.header,
-      loaded.events,
-      loaded.inheritedEventCount,
-      undefined,
-      currentSessionMessageProjections,
-    )
+    const { header, inheritedEventCount, events: source } = await this._corpus.load(sessionId)
+    const events = source.map(event => structuredClone(event))
+    if (!acceptsDetachedLog({ header, inheritedEventCount, events })) {
+      validateSessionLog(header, events, inheritedEventCount, undefined, currentSessionMessageProjections)
+    }
+    // Replay freezes the header. Only the identified messages are immutable on return.
+    for (const event of events) adoptSessionEvent(event)
     return {
-      session: structuredClone(loaded.header),
-      inheritedEventCount: loaded.inheritedEventCount,
-      events: loaded.events.map(snapshotSessionEvent),
+      session: structuredClone(header),
+      inheritedEventCount,
+      events,
     }
   }
 
@@ -329,7 +366,7 @@ export abstract class SessionQueryEngine extends Service {
   async readSurface(sessionId: SessionId): Promise<SessionSurfaceSnapshot> {
     const loaded = await this._corpus.load(sessionId)
     return {
-      session: structuredClone(loaded.header),
+      session: loaded.header,
       inheritedEventCount: loaded.inheritedEventCount,
       capturedThroughSeq: loaded.events.at(-1)?.seq ?? null,
       events: tracing.currentSurfaceEvents(sessionId, loaded.events),
@@ -369,7 +406,7 @@ export abstract class SessionQueryEngine extends Service {
    * Read one full event plus a bounded raw-log context window.
    * @param request - target session/seq and context sizes.
    * @param signal - optional cancellation for persisted source resolution.
-   * @returns cloned target and neighboring events.
+   * @returns one detached copy of each event in the window, with the target also referenced by `target`.
    */
   async readEvent(request: SessionEventReadRequest, signal?: AbortSignal): Promise<SessionEventWindow> {
     const before = this._readWindow('before', request.before)
@@ -403,7 +440,7 @@ export abstract class SessionQueryEngine extends Service {
         ? targetSnapshot
         : snapshotSessionEvent(event))
     return {
-      session: structuredClone(loaded.header),
+      session: loaded.header,
       inheritedEventCount: loaded.inheritedEventCount,
       target: targetSnapshot,
       events,

@@ -11,7 +11,7 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import TypertGateway from '@deepseek-ai/dsh-api-gateway'
 import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller'
-import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { Peer } from '@deepseek-ai/dsh-host-connection'
 import * as JsonlSessionPersistence from '../../../session/session-persistence-jsonl/src/index.ts'
 import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry'
 import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'

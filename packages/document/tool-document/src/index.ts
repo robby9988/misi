@@ -239,7 +239,7 @@ export function apply(ctx: Context, config: Config): void {
     presentCall: args => ({ card: 'generic', title: `Recalculate ${args.input}`, kind: 'other', locations: [{ path: args.input }] }),
   })), 'tool-document.document_recalculate')
   // Including after registration lets a name conflict fail this plugin at load.
-  ctx.tools.include(tools)
+  ctx.tools.include(tools, 'tool-document')
   // Agents created before this plugin loaded receive no creation event.
   for (const agent of ctx.agents.list()) restore(agent)
 }

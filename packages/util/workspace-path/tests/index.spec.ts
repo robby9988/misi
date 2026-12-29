@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   abbreviateHomePath, fileAddressFor, isAbsoluteWorkspacePath, parseFileAddress, pathPartsOf, relativizeToCwd,
@@ -55,10 +56,33 @@ describe('Workspace path helpers', () => {
     expect(resolveWorkspacePath('/w', '\\\\server\\share')).toBe('\\\\server\\share')
   })
 
-  it('keeps Windows drive-root and directory joins fully qualified', () => {
-    expect(resolveWorkspacePath('C:\\', 'src\\a.ts')).toBe('C:\\src\\a.ts')
-    expect(resolveWorkspacePath('C:\\work\\', 'src\\a.ts')).toBe('C:\\work\\src\\a.ts')
-    expect(resolveWorkspacePath('C:/work/', 'src/a.ts')).toBe('C:/work/src/a.ts')
+  it('preserves the drive separator and the same file identity for absolute and relative links', () => {
+    const drive = fc.integer({ min: 65, max: 90 }).map(code => String.fromCharCode(code) + ':')
+    const names = fc.array(fc.constantFrom('src', '雪', 'a b', 'test#1', '100%'), { maxLength: 5 })
+    fc.assert(fc.property(drive, fc.constantFrom('/', '\\'), names, fc.nat(6), (letter, sep, dirs, dots) => {
+      const cwd = [letter, ...dirs, ''].join(sep)
+      const relative = ['src', 'a.ts'].join(sep)
+      const link = ('.' + sep).repeat(dots) + relative
+      const absolute = cwd + relative
+      expect(resolveWorkspacePath(cwd, link)).toBe(absolute)
+      expect(relativizeToCwd(absolute, cwd)).toBe(relative)
+      const address = fileAddressFor('s', cwd, link)
+      expect(address).toBe(fileAddressFor('s', cwd, absolute))
+      expect(parseFileAddress(address)).toEqual({ scope: 'session', sessionId: 's', path: absolute.replaceAll('\\', '/') })
+    }), { examples: [['C:', '\\', [], 0], ['C:', '\\', ['work'], 0], ['C:', '/', ['work'], 2]] })
+  })
+
+  it('preserves parent segments and encoded path characters when the workspace moves', () => {
+    const name = fc.array(fc.constantFrom('a', '#', '?', '%', ' ', '雪', '😀'), { minLength: 1 }).map(items => items.join(''))
+    fc.assert(fc.property(name, fc.integer({ min: 1, max: 5 }), (filename, count) => {
+      const path = '../'.repeat(count) + filename
+      const address = fileAddressFor('s', '/work', path)
+      expect(parseFileAddress(address + '?preview#anchor')).toEqual({
+        scope: 'session', sessionId: 's', path: '/work/' + path,
+      })
+      expect(fileAddressFor('s', '/moved', '/work/' + path)).toBe(address)
+      expect(relativizeToCwd('/work-other/' + path, '/work')).toBe('/work-other/' + path)
+    }), { examples: [['a#b?c', 1]] })
   })
 
   it('abbreviates only descendants of a POSIX home', () => {

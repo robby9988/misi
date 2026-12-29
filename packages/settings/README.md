@@ -25,6 +25,8 @@ The package README owns the form behavior; the settings reference documents its 
 | Package | Purpose | ctx key |
 |---|---|---|
 | [`settings`](settings/README.md) | Config projection and revisioned form edits | `settings` |
+| [`locale-settings`](locale-settings/README.md) | Interface language preference setting row | — |
+| [`theme-settings`](theme-settings/README.md) | Palette and typography preference setting row | — |
 
 <a id="related-documentation"></a>
 ## Related documentation

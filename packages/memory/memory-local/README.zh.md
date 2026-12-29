@@ -11,6 +11,8 @@ kind: "package-reference"
 
 `@deepseek-ai/dsh-memory-local` 在 `<root>/user/` 与 `<root>/projects/<workspaceKey>/` 下使用带 YAML frontmatter 的人类可编辑 Markdown 文件实现 `ctx.memory`，并配合 `StorageDomain` 数据表（`memory_ledger.entries`）追踪 Muse 熵元数据、命中次数、验证路径漂移、磁盘回同步与零命中归档衰减。
 
+本地提供者在写入队列中检查 `expectedUpdatedAt`。修订时间不匹配时保留已存储的条目。
+
 ## 目录
 
 - [使用本包](#use-this-package)

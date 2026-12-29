@@ -25,6 +25,10 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+Host 的 `Tool.searchTools` 需要步骤快照。它查询本步直接工具及 `Agent.overview` 使用的同一份加载目录。完整工具名优先，其余按名称、短说明和插件检索词的匹配程度排序。每页最多五项，工具集合稳定时可用 `nextOffset` 翻页。搜索只读，权限和执行条件在调用时检查。
+
+`Agent.overview` 的 `tools.activeCatalogTools` 列出当前声明中属于加载目录的名称。加载器支持释放时，`Tool.searchTools` 给这些直接可用的候选标记 `releasable: true`。向 `load_tools` 传入 `action: "release"` 和选中的名称，下一步可查询其 `loadable` 状态。
+
 需要检查注册表及其 Host 提供方，或需要程序侧动态包生命周期时，在 Host 组合中挂载一次此插件。浏览器生命周期消费者还需要 Client runner 和 UI 包。内置 Creator 流程使用已安装 bundle，不使用此定义注册表。
 
 ### 最小配置
@@ -45,7 +49,7 @@ kind: "package-reference"
 <a id="host-inspect-providers"></a>
 ### Host 检查提供方
 
-挂载时，runner 按以下顺序向其注册表注册五个 Host 提供方，并在卸载时撤销。Agent 通过 [`cordis_inspect`](../tool-cordis/README.zh.md) 查询它们。
+挂载时，runner 按以下顺序注册 Host 提供方，并在卸载时撤销。Agent 通过 [`cordis_inspect`](../tool-cordis/README.zh.md) 查询它们。
 
 | 提供方 | 方法 | 返回内容 |
 |---|---|---|
@@ -53,7 +57,14 @@ kind: "package-reference"
 | `Event` | `listEvents` | 来自生成目录的 Host Event 精简目录，或单个 Event 的分发模式、签名与参数 |
 | `Config` | `listConfigs` | 运行中的 Loader entry 目录，或单个 entry 投影后的 Config JSON Schema |
 | `Runtime` | `getVersion` | `{ version }`：当前运行的 DSH 版本 |
-| `Tool` | `listTools` | 发起请求的 Agent 可调用的全部工具 schema |
+| `Tool` | `listTools` | 先列出工具名称，再附上 schema，`basis` 标明查询依据 |
+| `Agent` | `overview` | 调用者的预设、模型路由、能力、上下文和任务状态 |
+
+[`Agent.overview`](src/agent-overview.ts) 只查询调用者。它分别报告最近一次请求和下一步选择的模型。输入用量和窗口容量独立采样。收件箱按待处理消息计数，作业只统计当前会话拥有的任务。子 Agent 占用的并发槽位包括启动中、驻留和停止中的成员。目标概览省略目标原文。
+
+`tools.direct` 与 `Tool.listTools` 使用同一份步骤快照。加载目录包含已启用名称，`pending` 只统计剩余候选。`lastRecordedAdditions` 从最近一条工具更新中筛选当前仍可直接调用的新增名称。`subagent` 的可选项取自标准委派入口公开的参数。调用仍需通过权限检查。缺少依据的字段返回 `null`。
+
+`basis: "step"` 时，`names` 和 `tools` 只列出调用步骤已直接声明且仍指向原定义的工具。替换和新加载的工具要等下一个步骤重新捕获。程序内部专用工具由程序 SDK 提供。独立查询缺少步骤时，`basis: "registry"` 表示当前 Agent 作用域内的根目录，其中可以包含待加载工具。执行时仍须通过审批和调用检查。
 
 `Config` 提供方分页列出运行中的 Loader entry（`offset`、最多 100 的 `limit`、可选的精确插件 `name`；`total` 与 `nextOffset` 界定遍历），每个 entry 带 Loader id、patch 所寻址的树内 id 及其 Config 状态（`schema`、`absent`、`unsupported`、group 与 include 载体为 `tree`、禁用、未导入或已销毁的 entry 为 `inactive`），并把单个 entry 的原生 Config 投影为自包含的 JSON Schema 文档，同时在 profile 包查找能解析时给出该 entry 的 `packageDir`，即包 README 与构建产物 `lib/` 所在目录。`Runtime` 返回的版本是插件 `engines.dsh` 范围和 DSH peer 依赖所比对的当前运行 DSH 的精确版本。在没有 Loader 的 Host 上的 `Config` 查询以 `ToolContextUnavailableError` 失败；`Config` 分页字段格式错误时以 `ToolArgsError` 失败；未知 entry id 以 `InspectError` `INSPECT_TARGET_NOT_FOUND` 失败。
 
@@ -125,8 +136,8 @@ runner 基于两项职责划分。**注册表与沙箱是同一个服务。** `D
 当包级约定不够用时阅读以下页面。它们从 runner 逐步进入调用它的工具、应答它的浏览器半与生成的表面。
 
 - [工具包](../tool-cordis/README.zh.md)——查询其检查注册表的只读工具。
-- [Client runner](../cordis-client-runner/README.zh.md)——应答运行请求并装载浏览器半代码的浏览器半。
-- [UI 包](../ui-cordis/README.zh.md)——用户批准并操作运行的面板。
+- Client runner——应答运行请求并装载浏览器半代码的浏览器半。
+- UI 包——用户批准并操作运行的面板。
 - [生成的配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-cordis-host-runner)——每个受支持配置字段。
 - [extensions 子系统](../../../docs/subsystems/extensions.zh.md)——生成的 `ctx.cordisInspect` 与 `ctx.dynamicCordisRunner` API 及 `cordis/*` 事件。
 - [历史自引用 Cordis 工具集 Agent Note](../../../.agents/notes/archived/feature/2026-07-08-self-referential-cordis-toolset.md)——沙箱语义、生命周期与组合的理由。

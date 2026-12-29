@@ -30,6 +30,7 @@ describe('runLoaderSmoke', () => {
       execArgv: string[]
       cwd: string
       dshHome: string
+      misiHome: string
       agentsHome: string
       marker: string
       input: string
@@ -42,6 +43,7 @@ describe('runLoaderSmoke', () => {
       input: '',
     })
     expect(canonicalTempPath(output.dshHome)).toBe(canonicalTempPath(join(output.cwd, '.dsh')))
+    expect(output.misiHome).toBe(output.dshHome)
     expect(canonicalTempPath(output.agentsHome)).toBe(canonicalTempPath(join(output.cwd, '.agents')))
     expect(result.stderr).toContain('fixture stderr')
     expect(existsSync(output.cwd)).toBe(false)

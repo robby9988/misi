@@ -40,22 +40,6 @@ const appOverlayFiles = new Set([
 ])
 const metadataFields = ['id', 'name', 'group', 'inject', 'intercept', 'isolate'] as const
 
-/** The adaptive directory-picker chooser package (mounts a backend row at boot). */
-const CHOOSER_PACKAGE = '@deepseek-ai/dsh-host-directory-picker-auto'
-
-/**
- * The packages the chooser mounts by runtime string (mirror of its exported
- * `BACKEND_PACKAGES` and `SURFACE_PACKAGES`), invisible to yml-row scanning: a
- * composition mounting the chooser must resolve every one, or keyless Linux CI
- * (which only ever resolves `browse`) hides a dropped `-native` dependency
- * until a macOS boot.
- */
-const CHOOSER_BACKEND_PACKAGES = [
-  '@deepseek-ai/dsh-host-directory-picker-native',
-  '@deepseek-ai/dsh-host-directory-picker-browse',
-  '@deepseek-ai/dsh-client-ui-directory-picker-browse',
-  '@deepseek-ai/dsh-client-ui-directory-picker-native',
-]
 const errors: string[] = []
 const pluginReferences: PluginReference[] = []
 
@@ -78,7 +62,6 @@ if (import.meta.main) {
   errors.push(...packageTestFixtureDependencyErrors())
   errors.push(...validateSourcePlaneResolution())
   errors.push(...validatePresetPlaneSeparation())
-  errors.push(...validateClientHalvesDeclared())
 
   if (errors.length > 0) {
     console.error('verify-cordis-config: invalid Loader metadata or plugin package resolution:')
@@ -87,35 +70,6 @@ if (import.meta.main) {
   } else {
     console.log(`verify-cordis-config: ${files.length} config files passed.`)
   }
-}
-
-/**
- * A browser plugin must declare the browser half it ships.
- *
- * The browser roster is discovered by scanning composed packages for a
- * `dsh.client` block, and the node half of a surface plugin is an empty
- * `apply`. A `packages/client` package that exports `./client` without that
- * block therefore composes, activates, and contributes nothing — its bundle is
- * never served and no error is raised anywhere. The mismatch is invisible in
- * the composition file, so it is checked against the manifests instead. Only
- * this group is checked: a Host package's `./client` export is the typed wire
- * face its browser consumers import, not a plugin the roster serves.
- * @returns one violation per client package whose `./client` export and
- * `dsh.client` declaration disagree.
- */
-function validateClientHalvesDeclared(): string[] {
-  return globSync('packages/client/*/package.json', { cwd: root }).flatMap((manifestPath) => {
-    const manifest = readManifest(manifestPath) as PackageManifest & {
-      exports?: Record<string, unknown>
-      dsh?: { client?: unknown }
-    }
-    const shipsClient = manifest.exports !== undefined && Object.hasOwn(manifest.exports, './client')
-    const declaresClient = manifest.dsh?.client !== undefined
-    if (shipsClient === declaresClient) return []
-    return [shipsClient
-      ? `${manifestPath}: exports "./client" but declares no dsh.client, so its browser half is never served`
-      : `${manifestPath}: declares dsh.client but exports no "./client" entry to serve`]
-  })
 }
 
 /**
@@ -139,10 +93,11 @@ function validateClientHalvesDeclared(): string[] {
  */
 function validatePresetPlaneSeparation(): string[] {
   const problems: string[] = []
-  // The shipped Web surface is two bundle layers over an empty root; the web
-  // layer is its host patch followed by one patch file per shipped preset.
+  // The shipped Desktop Host surface is two bundle layers over an empty root;
+  // the desktop-app layer is its host patch followed by one patch file per
+  // shipped preset.
   const hostFile = 'packages/bundle/base/cordis.patch.yml'
-  const overlayDir = 'packages/bundle/web-app'
+  const overlayDir = 'packages/bundle/desktop-app'
   const overlayManifest = JSON.parse(readFileSync(resolve(root, overlayDir, 'package.json'), 'utf8')) as { dsh: { bundle: DshBundleManifest } }
   const overlayFiles = bundlePatchFiles(overlayManifest.dsh.bundle).map(file => `${overlayDir}/${file.replace(/^\.\//, '')}`)
   const disabled = new Set<string>()
@@ -492,9 +447,6 @@ function missingPluginDependencies(
     const packageName = packageNameFromSpecifier(reference.name)
     if (packageName === undefined) continue
     require(packageName, reference.file)
-    if (packageName === CHOOSER_PACKAGE) {
-      for (const backend of CHOOSER_BACKEND_PACKAGES) require(backend, reference.file)
-    }
   }
   return [...requiredPackages].flatMap(([packageName, locations]) => packageName in dependencies
     ? []
@@ -506,7 +458,7 @@ function readManifest(path: string, repoRoot: string = root): PackageManifest {
 }
 
 function localPackageDirectories(): Map<string, string> {
-  const manifests = globSync(['packages/*/*/package.json', 'vendor/*/package.json', 'vendor/im/*/package.json'], { cwd: root })
+  const manifests = globSync(['packages/*/*/package.json', 'vendor/*/package.json'], { cwd: root })
   const packages = new Map<string, string>()
   for (const manifestPath of manifests) {
     const manifest = readManifest(manifestPath)

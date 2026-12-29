@@ -28,7 +28,22 @@
       "path": "../../core/agent"
     },
     {
-      "path": "../../api/gateway/tsconfig.host.json"
+      "path": "../../preset/agent-preset-registry"
+    },
+    {
+      "path": "../../goal/goal"
+    },
+    {
+      "path": "../../jobs/jobs"
+    },
+    {
+      "path": "../../subagent/subagent"
+    },
+    {
+      "path": "../../llm/token-meter"
+    },
+    {
+      "path": "../../api/gateway"
     },
     {
       "path": "../../core/scope"

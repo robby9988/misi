@@ -32,7 +32,7 @@ import {
   type SessionPersistenceSnapshot, type SessionPersistenceStatOptions,
   type SessionPersistenceRevision as PersistenceRevision,
 } from '@deepseek-ai/dsh-session-persistence'
-import { JsonlBackendTracker, JsonlSessionHandle, type StorageHandleState } from './storage.ts'
+import { JsonlBackendTracker, JsonlSessionHandle } from './storage.ts'
 import { SessionWriteLease } from './lease.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SESSION_FORMAT_VERSION, SessionLogOffset } from '@deepseek-ai/dsh-session'
@@ -45,6 +45,7 @@ import {
 import {
   compressZstdFrame, createZstdFrameDecoder, decompressZstdFrame, decompressZstdPrefix, scanZstdFrames,
 } from './zstd.ts'
+import { CurrentFrameReader } from './zstd-batch.ts'
 import { ensureDurableDirectoryWin32, publishNewFileWin32 } from './win32.ts'
 import { verifyCurrentGenerationInWorker } from './migration-verifier.ts'
 import { prepareCatalogFacts } from './catalog-migration.ts'
@@ -331,6 +332,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
    * Queued tasks of a cancelled listing run and reject at their signal check.
    */
   private readonly listLimit: LimitFunction
+  private readonly frameReader = new CurrentFrameReader()
   private rootEncodingCheck: Promise<void> | undefined
   private readonly generationFormat: Omit<JsonlGenerationFormatAdapter, 'createRestore'>
   /**
@@ -350,8 +352,8 @@ export class JsonlSessionPersistence extends SessionPersistence {
    * Reuse relies on this backend never rewriting a generation's header line
    * in place: publication creates a new file, append grows it, and repair
    * truncates its tail, so every content change moves the revision. The
-   * revision is file metadata, not a byte checksum. A reused entry also
-   * reuses the path-identity check its first read passed.
+   * revision is file metadata, not a byte checksum. A path alias can change
+   * independently of the selected file, so only canonical headers are reusable.
    */
   private listedHeaders = new Map<string, ListedHeader>()
   /** One joinable decode/migration operation per selected historical Session file revision. */
@@ -406,7 +408,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     await this.ensureRootEncoding()
     signal?.throwIfAborted()
     const stored = await this.requireStoredLog(id, signal)
-    const snapshot = { header: stored.meta, inheritedEventCount: stored.inheritedEventCount, events: stored.events }
+    const snapshot = { header: { ...stored.meta }, inheritedEventCount: stored.inheritedEventCount, events: stored.events }
     return { commit: async (publish) => {
       signal?.throwIfAborted()
       if (stored.status === 'prepared') await stored.validateRelatedSources()
@@ -494,22 +496,12 @@ export class JsonlSessionPersistence extends SessionPersistence {
         if (!(error instanceof JsonlGenerationSourceChangedError)) throw error
         stored = await this.requireStoredLog(id, options?.signal)
       }
-      let state: StorageHandleState
-      if (stored.status === 'prepared') {
-        state = {
-          cursor: 0,
-          materialized: true,
-          inheritedEventCount: stored.inheritedEventCount,
-          primed: stored,
-        }
-      } else {
-        state = {
-          cursor: 0,
-          materialized: true,
-          inheritedEventCount: stored.inheritedEventCount,
-        }
-      }
-      return this.tracker.adopt(new JsonlSessionHandle(this, id, stored.meta, 'read', state))
+      return this.tracker.adopt(new JsonlSessionHandle(this, id, { ...stored.meta }, 'read', {
+        cursor: 0,
+        materialized: true,
+        inheritedEventCount: stored.inheritedEventCount,
+        ...(stored.status === 'prepared' ? { primed: stored } : {}),
+      }))
     }
     // A pending entry always belongs to an ACTIVE creator handle (close erases
     // it), so the claim below rejects that case as already owned.
@@ -528,7 +520,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
         stored = prepared
       }
       options?.signal?.throwIfAborted()
-      return this.tracker.adopt(new JsonlSessionHandle(this, id, stored.meta, 'write', {
+      return this.tracker.adopt(new JsonlSessionHandle(this, id, { ...stored.meta }, 'write', {
         cursor: stored.events.length,
         materialized: true,
         tornTruncateTo: stored.tornTruncateTo,
@@ -567,7 +559,8 @@ export class JsonlSessionPersistence extends SessionPersistence {
   }
 
   /**
-   * Observe one stored session without reading its event log.
+   * Observe one stored session without reading its event log. A current
+   * log with a matching path and revision supplies its validated header.
    * @param id - the stored session to observe.
    * @param options - optional cancellation.
    * @returns the snapshot (`sizeBytes` carries the physical artifact size), or
@@ -582,20 +575,24 @@ export class JsonlSessionPersistence extends SessionPersistence {
     options?.signal?.throwIfAborted()
     const pending = this.tracker.pendingOf(id)
     if (pending !== undefined) {
-      return { header: pending.header, revision: pending.revision }
+      return { header: { ...pending.header }, revision: pending.revision }
     }
     const selected = await this.findLog(id, options?.signal)
     if (selected === undefined) return undefined
-    const metadata = await this.readGenerationHeader(selected, id, options?.signal)
-    if (metadata === undefined) return undefined
     try {
       const identity = await stat(selected.sourcePath, { bigint: true })
       options?.signal?.throwIfAborted()
+      const revision = fileRevision(identity)
+      const stored = this.currentLogAt(id, selected.sourcePath, revision)
+      const metadata = stored === undefined
+        ? await this.readGenerationHeader(selected, id, options?.signal)
+        : { header: { ...stored.meta }, formatStatus: stored.status }
+      if (metadata === undefined) return undefined
       return {
         ...metadata,
         revision: selected.sourceVersion < SESSION_FORMAT_VERSION
-          ? brandString<PersistenceRevision>(`${fileRevision(identity)}:${await this.historicalCorpusRevision(options?.signal)}`)
-          : fileRevision(identity),
+          ? brandString<PersistenceRevision>(`${revision}:${await this.historicalCorpusRevision(options?.signal)}`)
+          : revision,
         sizeBytes: Number(identity.size),
         location: { kind: 'jsonl', path: selected.sourcePath },
       }
@@ -638,7 +635,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
       })
     }
     for (const [id, entry] of pending) {
-      if (!listed.has(id)) snapshots.push({ header: entry.header, revision: entry.revision })
+      if (!listed.has(id)) snapshots.push({ header: { ...entry.header }, revision: entry.revision })
     }
     signal?.throwIfAborted()
     return snapshots
@@ -697,21 +694,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
         { kind: 'jsonl', path: selected.sourcePath },
       )
     }
-    const probe = fileRevision(await stat(selected.sourcePath, { bigint: true }))
-    const memoized = this.coldLogMemo.get(id)
-    if (memoized?.status === 'current' && memoized.revision === probe) {
-      this.coldLogMemo.delete(id)
-      this.coldLogMemo.set(id, memoized)
-      return memoized
-    }
-    const current = await readStableJsonlFile(selected.sourcePath, signal)
-    return this.decodeStoredLog(
-      selected.sourcePath,
-      id,
-      current.bytes,
-      fileRevision(current.identity),
-      signal,
-    )
+    return this.readStoredLog(selected.sourcePath, id, signal)
   }
 
   /** Probe the memo and otherwise decode one historical generation under backend cancellation. */
@@ -874,6 +857,13 @@ export class JsonlSessionPersistence extends SessionPersistence {
     )
   }
 
+  /** An alias or a different generation must pass the physical identity check again. */
+  private currentLogAt(id: SessionId, path: string, revision: PersistenceRevision): CurrentStoredLog | undefined {
+    const stored = this.coldLogMemo.get(id)
+    if (stored?.status !== 'current' || stored.revision !== revision) return undefined
+    return path === logPath(this.root, stored.meta.cwd, id, this.compression) ? stored : undefined
+  }
+
   /**
    * Read, parse, and validate one stored log as the current logical prefix.
    * @param path - the artifact file to read.
@@ -884,8 +874,9 @@ export class JsonlSessionPersistence extends SessionPersistence {
   async readStoredLog(path: string, expectedId: SessionId, signal?: AbortSignal): Promise<CurrentStoredLog> {
     signal?.throwIfAborted()
     const probe = fileRevision(await stat(path, { bigint: true }))
-    const memoized = this.coldLogMemo.get(expectedId)
-    if (memoized?.status === 'current' && memoized.revision === probe) {
+    signal?.throwIfAborted()
+    const memoized = this.currentLogAt(expectedId, path, probe)
+    if (memoized !== undefined) {
       this.coldLogMemo.delete(expectedId)
       this.coldLogMemo.set(expectedId, memoized)
       return memoized
@@ -1092,7 +1083,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     const decoder = createZstdFrameDecoder()
     let yieldDeadline = performance.now() + ZSTD_DECODE_YIELD_INTERVAL_MS
     try {
-      const decodedFrames = decoder.decode(buffer, frames)
+      const decodedFrames = this.frameReader.decode(buffer, frames, decoder)
       signal?.throwIfAborted()
       const headerFrame = decodedFrames.next()
       signal?.throwIfAborted()
@@ -1245,10 +1236,16 @@ export class JsonlSessionPersistence extends SessionPersistence {
       signal?.throwIfAborted()
       const revision = fileRevision(identity)
       const memo = previous.get(selected.sourcePath)
-      const metadata = memo !== undefined && memo.revision === revision
-        ? memo.metadata
-        : await this.readListedHeader(selected, signal)
-      listed.set(selected.sourcePath, { revision, metadata })
+      if (memo?.revision === revision) {
+        listed.set(selected.sourcePath, memo)
+        return { selected, revision, identity, metadata: memo.metadata }
+      }
+      const metadata = await this.readListedHeader(selected, signal)
+      if (metadata === undefined || selected.sourcePath === generationLogPath(
+        this.root, metadata.header.cwd, metadata.header.id, selected.sourceVersion, this.compression,
+      )) {
+        listed.set(selected.sourcePath, { revision, metadata })
+      }
       return { selected, revision, identity, metadata }
     })
     const artifacts: Array<GenerationHeader & { path: string; sourceVersion: number; identity: JsonlPhysicalIdentity }> = []
@@ -1692,11 +1689,22 @@ export class JsonlSessionPersistence extends SessionPersistence {
     const matches: ResolvedJsonlGeneration[] = []
     for (const project of await this.listProjectDirs(signal)) {
       signal?.throwIfAborted()
-      await this.rejectLegacyFlatArtifact(project, id, signal)
-      signal?.throwIfAborted()
       const dir = join(project, encodeSegment(id))
-      const selected = await this.resolveGenerationInDirectory(dir, signal)
-      if (selected !== undefined) matches.push(selected)
+      const compressed = dir + logSuffix('zstd')
+      const plain = dir + logSuffix('none')
+      // Probe one project concurrently, preserving the diagnostic order of the two old layouts.
+      const [zstd, raw, selected] = await Promise.allSettled([
+        this.exists(compressed),
+        this.exists(plain),
+        this.resolveGenerationInDirectory(dir, signal),
+      ])
+      signal?.throwIfAborted()
+      for (const [probe, path] of [[zstd, compressed], [raw, plain]] as const) {
+        if (probe.status === 'rejected') throw probe.reason
+        if (probe.value) throw this.legacyLayout(path)
+      }
+      if (selected.status === 'rejected') throw selected.reason
+      if (selected.value !== undefined) matches.push(selected.value)
     }
     if (matches.length > 1) {
       throw new Error(`duplicate JSONL session id "${id}" appears in multiple project directories`)
@@ -1819,21 +1827,6 @@ export class JsonlSessionPersistence extends SessionPersistence {
       const incompatible = await this.findOppositeGenerationInDirectory(dir)
       if (incompatible !== undefined) throw this.encodingMismatch(incompatible)
     })
-  }
-
-  private async rejectLegacyFlatArtifact(
-    project: string,
-    id: SessionId,
-    signal?: AbortSignal,
-  ): Promise<void> {
-    signal?.throwIfAborted()
-    const encoded = encodeSegment(id)
-    for (const compression of ['zstd', 'none'] as const) {
-      const path = join(project, encoded + logSuffix(compression))
-      const artifactExists = await this.exists(path)
-      signal?.throwIfAborted()
-      if (artifactExists) throw this.legacyLayout(path)
-    }
   }
 
   private async rejectOppositeArtifact(cwd: string | undefined, id: SessionId): Promise<void> {

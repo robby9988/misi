@@ -25,7 +25,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount the manager once per Host. It creates its own MCP client host, the only way it validates, mounts, probes, and authorizes servers. The Web and Desktop profiles mount it as the `mcp-manager` row of [`dsh-web-app`](../../bundle/web-app/README.md), and the SDK profile mounts the same row through [`dsh-sdk-app`](../../bundle/sdk-app/README.md). Its volatile `config.servers` holds configured entries; Settings uses the owning entry id as its namespace (`mcp` in the examples below). A server can instead be [its own row](#declaring-a-server-as-its-own-row) beside the manager row. Credential templates and OAuth grants resolve through the credentials provider, so compose the row with `inject: [credentials]` wherever entries may use them.
+Mount the manager once per Host. It creates its own MCP client host, the only way it validates, mounts, probes, and authorizes servers. The Web and Desktop profiles mount it as the `mcp-manager` row of [`dsh-web-app`](../../bundle/desktop-app/README.md), and the SDK profile mounts the same row through [`dsh-sdk-app`](../../bundle/sdk-app/README.md). Its volatile `config.servers` holds configured entries; Settings uses the owning entry id as its namespace (`mcp` in the examples below). A server can instead be [its own row](#declaring-a-server-as-its-own-row) beside the manager row. Credential templates and OAuth grants resolve through the credentials provider, so compose the row with `inject: [credentials]` wherever entries may use them.
 
 ### When to choose it
 
@@ -65,6 +65,9 @@ A profile’s `cordis.patch.yml` replaces the entry’s complete `servers` map. 
 
 | Field | Default | Meaning |
 |---|---|---|
+| `defaultConnectionMode` | `eager` | Manager-wide fallback when a server omits `connectionMode`; [`dsh-web-app`](../../bundle/desktop-app/README.md) sets `on-demand` |
+| `defaultToolLoading` | `eager` | Manager-wide fallback when a server omits `toolLoading`; [`dsh-web-app`](../../bundle/desktop-app/README.md) sets `search` |
+| `defaultToolMetadataCacheTtlMs` | Unset (`0`) | Manager-wide fallback reconnect metadata cache TTL when a server omits `toolMetadataCacheTtlMs`; [`dsh-web-app`](../../bundle/desktop-app/README.md) sets `300,000` |
 | `servers.<name>` | `{}` | One managed server per key; the key is the instance's `serverName` (`[A-Za-z0-9_-]{1,32}`) |
 | `transport` | required | `stdio` or `streamable-http` |
 | `command` / `args` / `env` / `cwd` | — | stdio: executable, arguments, extra child env, working directory |
@@ -72,10 +75,10 @@ A profile’s `cordis.patch.yml` replaces the entry’s complete `servers` map. 
 | `enabled` | `true` | Durable intent: `false` unmounts the instance and keeps the entry |
 | `startupTimeoutMs` | `30,000` | Budget for template resolution, negotiation, connection, and initial tool discovery |
 | `toolCallTimeoutMs` / `closeTimeoutMs` / `reconnect` | mcp-client defaults | Per-server call, closure, and reconnect budgets |
-| `connectionMode` | `eager` | `eager` connects during startup; `on-demand` defers the transport until `mcp__<serverName>__connect` is called |
-| `toolLoading` | `eager` | `on-demand` supplies a prompt catalog; `search` uses [bounded tool search](../mcp-client/README.md#search-tool-discovery) before loading |
+| `connectionMode` | `defaultConnectionMode` | `eager` connects during startup; `on-demand` defers the transport until `mcp__<serverName>__connect` is called |
+| `toolLoading` | `defaultToolLoading` | `on-demand` supplies a prompt catalog; `search` uses [bounded tool search](../mcp-client/README.md#search-tool-discovery) before loading |
 | `toolSearchPageSize` / `toolSearchMaxBytes` | `20` / `16,384` | Per-server result count and complete JSON byte limits; the [client](../mcp-client/README.md#search-tool-discovery) defines their behavior |
-| `toolMetadataCacheTtlMs` / `toolMetadataCacheMaxBytes` | `0` / `1,048,576` | Opt-in reconnect metadata age and serialized byte limit; the [client](../mcp-client/README.md#startup-updates-and-reconnection) defines invalidation and freshness |
+| `toolMetadataCacheTtlMs` / `toolMetadataCacheMaxBytes` | `defaultToolMetadataCacheTtlMs` / `1,048,576` | Opt-in reconnect metadata age and serialized byte limit; the [client](../mcp-client/README.md#startup-updates-and-reconnection) defines invalidation and freshness |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-mcp-manager) is the exhaustive source for every accepted field.
 
@@ -168,7 +171,7 @@ With credentials, Authorization, and WebServer services loaded, `startAuthorizat
 
 ### Remote operations
 
-Browser clients reach the manager as `ctx.remote.mcpManager` through [`dsh-api-remotes`](../../api/remotes/README.md). `watch(signal)` yields the complete server list on subscription and again after every status or entry change, coalescing changes the subscriber has not read yet; aborting the signal ends that stream, and manager disposal ends every stream. `restart(name)` and `probe(name, signal)` run the operations above. Authorization, cancellation, and sign-out stay on the Host: the Plugins page reaches them through [`dsh-mcp-account`](../mcp-account/README.md), so a browser never names a server to authorize. Configuration writes stay on the Settings Remote, and the manager adds no write method; a browser defines a server row's command only through the experimental [Connectors tab](../../experimental/client-ui-connectors/README.md), whose owner-only Remote writes server rows.
+Browser clients reach the manager as `ctx.remote.mcpManager` through [`dsh-api-remotes`](../../api/remotes/README.md). `watch(signal)` yields the complete server list on subscription and again after every status or entry change, coalescing changes the subscriber has not read yet; aborting the signal ends that stream, and manager disposal ends every stream. `restart(name)` and `probe(name, signal)` run the operations above. Authorization, cancellation, and sign-out stay on the Host: the Plugins page reaches them through [`dsh-mcp-account`](../mcp-account/README.md), so a browser never names a server to authorize. Configuration writes stay on the Settings Remote, and the manager adds no write method; a browser defines a server row's command only through the experimental [Connectors tab](../../experimental/connectors/README.md), whose owner-only Remote writes server rows.
 
 -----
 
@@ -238,11 +241,11 @@ No direct invalidation; mounting, rebuilding, and unmounting instances changes t
 
 These limits describe what you cannot do with this manager today. They are current package constraints, not a task backlog.
 
-- **OAuth sign-in ships only for plugin accounts** — [`dsh-mcp-account`](../mcp-account/README.md) shows the **Plugins** page account for servers that plugins register with it, and the experimental [Connectors tab](../../experimental/client-ui-connectors/README.md) registers each OAuth server row that is on; no browser surface authorizes any other server, because authorization runs only through Host callers.
+- **OAuth sign-in ships only for plugin accounts** — [`dsh-mcp-account`](../mcp-account/README.md) shows the **Plugins** page account for servers that plugins register with it, and the experimental [Connectors tab](../../experimental/connectors/README.md) registers each OAuth server row that is on; no browser surface authorizes any other server, because authorization runs only through Host callers.
 - **Global plane only** — instances mounted by agent presets or static `cordis.yml` rows are neither listed nor governed; a static instance shows up only as a `serverName` collision when a managed entry tries to reuse its name.
 - **A rebuild has a tool gap** — a changed entry is disposed and remounted, so its tools disappear from the model's set until the new instance finishes its initial sync; there is no keep-serving-until-replacement handover.
 - **Registered entries are fixed by their plugin** — Settings cannot override a registered entry's budgets; the registering plugin exposes any tunable it needs in its own configuration.
-- **Only the experimental Connectors tab edits server rows** — the [Connectors tab](../../experimental/client-ui-connectors/README.md), which shipped profiles leave disabled, adds, edits, switches, and removes server rows of the profile; without it, rows are edited in the composition files. Settings edits only the `servers` dictionary, and the manager's Remote has no method that writes a row.
+- **Only the experimental Connectors tab edits server rows** — the [Connectors tab](../../experimental/connectors/README.md), which shipped profiles leave disabled, adds, edits, switches, and removes server rows of the profile; without it, rows are edited in the composition files. Settings edits only the `servers` dictionary, and the manager's Remote has no method that writes a row.
 - **A switched-off row is not listed** — a row with `disabled: true` is unloaded, so the manager cannot list, probe, or authorize its server until the row loads again; a `servers` entry with `enabled: false` stays listed as `disabled`.
 - **An invalid `servers` entry stops every server** — the dictionary is validated as one value when the manager starts, so the manager row fails and its server rows wait for it; an invalid server row fails alone.
 - **Probe output is capped** — a probe defaults to 16 listing pages and 512 tool names, reporting truncation beyond those limits; callers can set `maxPages` and `maxToolNames`.

@@ -1,7 +1,7 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import A2UIService from '@deepseek-ai/dsh-a2ui'
@@ -11,8 +11,9 @@ import { Session, type SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/ds
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
-import type { A2UISurfaceId } from '@deepseek-ai/dsh-util-a2ui-protocol'
+import { BUILTIN_A2UI_COMPONENTS, evaluateDynamicValue, type A2UISurfaceId } from '@deepseek-ai/dsh-util-a2ui-protocol'
 import * as toolA2ui from '../src/index.ts'
+import { calculations, samples } from './quality-cases.ts'
 
 const tree = { type: 'Column', children: [{ type: 'Button', action: { kind: 'event', name: 'submit' } }] }
 const flat = { root: 'r0', components: [{ id: 'r0', type: 'Column' }] }
@@ -67,14 +68,197 @@ function callId(id: string): ToolCallId {
   return brandString<ToolCallId>(id)
 }
 
-describe('plugin shape', () => {
-  it('registers both model-facing tools with the configured defaults', async () => {
+describe('offline surface quality', () => {
+  async function scenario() {
     const ctx = await setup()
+    onTestFinished(() => ctx.fiber.dispose())
+    const agent = await liveAgent(ctx, 'quality')
+    let sequence = 0
+    const surfaceId = 'panel'
+    return {
+      surface: () => ctx.a2ui.getSurface(agent.session, surfaceIdOf(surfaceId)),
+      render: (tree: unknown, dataModel: Record<string, unknown> = {}) => invoke('render_ui', { title: 'Panel', tree, dataModel }),
+      update: (changes: Record<string, unknown>) => invoke('update_ui', changes),
+    }
 
-    expect(ctx.tools.getAll().map(tool => tool.name).sort()).toEqual(['render_ui', 'update_ui'])
+    function invoke(name: string, fields: Record<string, unknown>) {
+      return executeToolFixture(ctx, {
+        agent, name, signal: new AbortController().signal,
+        callId: callId('quality-' + String(++sequence)),
+        arguments: { surfaceId, ...fields },
+      })
+    }
+  }
+
+  it('accepts examples for every built-in component and preserves nested expressions', async () => {
+    const panel = await scenario()
+    const children = [
+      ...samples.map(sample => sample.tree),
+      { type: 'Row', children: [{ type: 'Grid', props: { columns: 2 } }] },
+      { type: 'Section', props: { open: true, title: 'Summary' } },
+      { type: 'Divider', props: { label: 'Details' } },
+      { type: 'Tabs', props: { tabs: [{ key: 'a' }] }, children: [{ type: 'Text', props: { text: 'A' } }] },
+      { type: 'Modal', props: { bind: '/open' } },
+      { type: 'List', props: { itemsPath: '/items' }, children: [{ type: 'Text', props: { text: { path: './name' } } }] },
+      { type: 'Markdown', props: { content: '**Ready**' } },
+      { type: 'Status', props: { state: 'done', label: 'Ready' } },
+      { type: 'Code', props: { code: '42', language: 'js' } },
+      { type: 'Diff', props: { path: 'file', oldText: 'a', newText: 'b' } },
+      { type: 'Json', props: { value: { items: [] } } },
+      { type: 'Callout', props: { message: 'Ready', tone: 'success' } },
+      { type: 'ChoicePicker', props: { bind: '/pick', options: [{ value: { path: '/id' } }] } },
+      { type: 'DateTimeInput', props: { bind: '/day', mode: 'date' } },
+    ]
+    const result = await panel.render({ type: 'Column', children }, { items: [{ name: 'A' }], id: 'a' })
+    expect(result.isError).toBe(false)
+    expect(new Set(panel.surface()?.components.map(node => node.type))).toEqual(new Set(BUILTIN_A2UI_COMPONENTS))
   })
 
-  it('registers both tools when apply receives no configuration', async () => {
+  it('leaves same-name components in another catalog to their owner on both calls', async () => {
+    const ctx = await setup()
+    onTestFinished(() => ctx.fiber.dispose())
+    const agent = await liveAgent(ctx, 'custom')
+    const catalogId = 'custom'
+    const dispose = ctx.a2ui.registerCatalog({ id: catalogId, components: ['Table'] })
+    onTestFinished(dispose)
+    const surfaceId = 'custom'
+    const customTree = { type: 'Table', props: { data: [1] } }
+    for (const name of ['render_ui', 'update_ui']) {
+      const result = await executeToolFixture(ctx, {
+        agent, name, signal: new AbortController().signal, callId: callId(name),
+        arguments: { surfaceId, tree: customTree, ...name === 'render_ui' ? { title: 'Data', catalogId } : {} },
+      })
+      expect(result.isError).toBe(false)
+    }
+    expect(ctx.a2ui.getSurface(agent.session, surfaceIdOf(surfaceId))).toMatchObject({ revision: 2, catalogId })
+  })
+
+  it.each(samples)('$prompt', async ({ tree, dataModel, update, expected }) => {
+    const panel = await scenario()
+    expect(await panel.render(tree, dataModel)).toMatchObject({ isError: false })
+    if (update) expect(await panel.update(update)).toMatchObject({ isError: false })
+    expect(panel.surface()).toMatchObject(expected)
+  })
+
+  it.each(calculations)('%s', async (_prompt, call, operand, first, second) => {
+    const panel = await scenario()
+    const value = { call, args: [{ path: '/quantity' }, operand] }
+    const result = await panel.render({
+      type: 'Column',
+      children: [
+        { type: 'NumberField', props: { bind: '/quantity' } },
+        { type: 'Metric', props: { value } },
+      ],
+    }, { quantity: 4 })
+    expect(result.isError).toBe(false)
+    const surface = panel.surface()
+    expect(surface?.components).toEqual(expect.arrayContaining([
+      expect.objectContaining({ type: 'NumberField', props: { bind: '/quantity' } }),
+      expect.objectContaining({ type: 'Metric', props: { value } }),
+    ]))
+    expect(evaluateDynamicValue(value, surface?.dataModel ?? {})).toBe(first)
+    expect(evaluateDynamicValue(value, { quantity: 10 })).toBe(second)
+  })
+
+  it('recovers from an unknown component on the next call', async () => {
+    const panel = await scenario()
+    expect((await panel.render({ type: 'DataGrid' })).isError).toBe(true)
+    expect(panel.surface()).toBeUndefined()
+    expect((await panel.render({ type: 'Text', props: { text: 'Ready' } })).isError).toBe(false)
+    expect(panel.surface()).toMatchObject({ revision: 1, components: [{ props: { text: 'Ready' } }] })
+  })
+
+  it('reports the unsupported table field before accepting corrected rows', async () => {
+    const panel = await scenario()
+    const result = await panel.render({ type: 'Table', props: { headers: ['Price'], data: [[12]] } })
+    const expected = { components: [{ type: 'Table', props: { columns: [{ key: 'price' }], rows: [{ price: 12 }] } }] }
+    expect(result.error?.info?.code).toBe('INVALID_ARGS')
+    expect(result.content[0]?.type === 'text' ? result.content[0].text : '').toContain('tree.props.headers')
+    expect(panel.surface()).toBeUndefined()
+    expect((await panel.render({
+      type: 'Table', props: { columns: [{ key: 'price' }], rows: [{ price: 12 }] },
+    })).isError).toBe(false)
+    expect(panel.surface()).toMatchObject(expected)
+  })
+
+  it.each([
+    ['Table', { columns: [{}] }, 'columns[0].key'],
+    ['Table', { rows: [12] }, 'rows[0]'],
+    ['Table', { searchable: 1 }, 'searchable'],
+    ['Chart', { chartType: 'pie' }, 'chartType'],
+    ['Chart', { data: {} }, 'data'],
+    ['Slider', { bind: 'quantity' }, 'bind'],
+    ['Slider', { min: 'zero' }, 'min'],
+    ['ChoicePicker', { options: [{ value: '' }] }, 'options[0].value'],
+  ] as const)('rejects %s props %j without writing a revision', async (type, props, field) => {
+    const panel = await scenario()
+    await panel.render({ type: 'Text', props: { text: 'Ready' } })
+    const result = await panel.update({ tree: { type: 'Column', children: [{ type, props }] } })
+    expect(result.content[0]?.type === 'text' ? result.content[0].text : '').toContain('tree.children[0].props.' + field)
+    expect(panel.surface()).toMatchObject({ revision: 1, components: [{ type: 'Text' }] })
+  })
+
+  it('checks flat props while keeping arbitrary record keys and dynamic columns', async () => {
+    const panel = await scenario()
+    const props = { columns: { path: '/columns' }, rows: [{ arbitrary: 9 }] }
+    expect((await panel.render({ type: 'Table', props }, { columns: [{ key: 'arbitrary' }] })).isError).toBe(false)
+    const result = await panel.update({ root: 'r', components: [{ id: 'r', type: 'Table', props: { data: [] } }] })
+    expect(result.content[0]?.type === 'text' ? result.content[0].text : '').toContain('components[0].props.data')
+    expect(panel.surface()).toMatchObject({ revision: 1, components: [{ props }] })
+  })
+})
+
+describe('describe_ui', () => {
+  it('lists local function signatures only on request', async () => {
+    const ctx = await setup()
+    onTestFinished(() => ctx.fiber.dispose())
+    const result = await executeToolFixture(ctx, {
+      agent: await liveAgent(ctx, 'expressions'), name: 'describe_ui', arguments: { expressions: true },
+      signal: new AbortController().signal, callId: callId('help'),
+    })
+    expect(result.value).toContain('filterEq(records,key,value)')
+    expect(result.value).toContain('if(condition,then,else)')
+    expect(result.value).toContain('range(number,low,high)')
+  })
+
+  it('returns one usable example per requested type without writing a surface', async () => {
+    const ctx = await setup()
+    onTestFinished(() => ctx.fiber.dispose())
+    const agent = await liveAgent(ctx, 'lookup')
+    const lookup = (components: readonly string[]) => executeToolFixture(ctx, {
+      agent, name: 'describe_ui', arguments: { components },
+      signal: new AbortController().signal, callId: callId('lookup-' + String(components.length)),
+    })
+    expect((await lookup([])).isError).toBe(true)
+    expect((await lookup(['Missing'])).isError).toBe(true)
+    const selected = await lookup(['Slider', 'Table', 'Table'])
+    expect(selected.value).toEqual([expect.stringMatching(/^Table\(/), expect.stringMatching(/^Slider\(/)])
+    const result = await lookup(BUILTIN_A2UI_COMPONENTS)
+    expect(ctx.a2ui.listSurfaces(agent.session)).toHaveLength(0)
+    const content = result.content[0]
+    if (content?.type !== 'text') throw new Error('Missing component help')
+    const lines = content.text.split('\n')
+    expect(lines).toHaveLength(BUILTIN_A2UI_COMPONENTS.length)
+    for (const [index, line] of lines.entries()) {
+      const example: unknown = JSON.parse(line.slice(line.indexOf(' {')))
+      expect(example).toMatchObject({ type: BUILTIN_A2UI_COMPONENTS[index] })
+      const rendered = await executeToolFixture(ctx, {
+        agent, name: 'render_ui', arguments: { tree: example, surfaceId: 'example', title: 'Example' },
+        signal: new AbortController().signal, callId: callId('example-' + String(index)),
+      })
+      expect(rendered.isError, line).toBe(false)
+    }
+  })
+})
+
+describe('plugin shape', () => {
+  it('registers the surface tools with the configured defaults', async () => {
+    const ctx = await setup()
+
+    expect(ctx.tools.getAll().map(tool => tool.name).sort()).toEqual(['describe_ui', 'render_ui', 'update_ui'])
+  })
+
+  it('registers all tools when apply receives no configuration', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(AgentRegistry)
@@ -85,7 +269,7 @@ describe('plugin shape', () => {
 
     toolA2ui.apply(ctx)
 
-    expect(ctx.tools.getAll().map(tool => tool.name).sort()).toEqual(['render_ui', 'update_ui'])
+    expect(ctx.tools.getAll().map(tool => tool.name).sort()).toEqual(['describe_ui', 'render_ui', 'update_ui'])
   })
 })
 
@@ -182,7 +366,7 @@ describe('render_ui', () => {
     const ctx = await setup()
     const assembled = await ctx.systemPrompt.assemble({})
     const sections = assembled.sections ?? []
-    expect(sections.some(section => section.name === 'tool:a2ui' && section.text.includes('ask_user_question'))).toBe(true)
+    expect(sections.find(section => section.name === 'tool:a2ui')?.text).toMatchSnapshot()
   })
 
   it('returns the dispatched action when the user acts inside the wait', async () => {

@@ -33,6 +33,9 @@
       "path": "../../core/scope"
     },
     {
+      "path": "../../util/crypto"
+    },
+    {
       "path": "../../interaction/user-approval"
     }
   ]

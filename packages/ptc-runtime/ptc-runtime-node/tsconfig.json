@@ -24,6 +24,9 @@
       "path": "../ptc-runtime"
     },
     {
+      "path": "../../util/memory-profile"
+    },
+    {
       "path": "../../util/timeout"
     },
     {

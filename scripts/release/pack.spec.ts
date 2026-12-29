@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { officialClientBuildEnvironment, writeClientBuildRecord } from '../client-build-environment.ts'
 import { runGate, type Gate } from '../run-gates.ts'
 import { removeFixtureSafely } from '../test-fixture-cleanup.ts'
 import { releaseFamily, tarballName } from './families.ts'
@@ -312,8 +311,6 @@ describe('release pack CLI', () => {
     packageFixture(root, 'packages/subagent/subagent-claude-code', '@deepseek-ai/dsh-subagent-claude-code')
     packageFixture(root, 'packages/subagent/subagent-codex', '@deepseek-ai/dsh-subagent-codex')
     write(join(root, 'apps/cli/src/bin.ts'), 'export const bin = 1\n')
-    write(join(root, 'apps/web/dist/index.html'), '<main></main>')
-    writeClientBuildRecord(root, officialClientBuildEnvironment(root, { DSH_CLIENT_COMMIT_HASH: commit }))
 
     const result = await runPack(root, ['--family', 'dsh', '--concurrency', '8'])
 
@@ -327,8 +324,6 @@ describe('release pack CLI', () => {
     'rejects nonexact DSH %s in the produced tarball before recording publication', async (section) => {
       const root = fixture()
       packageFixture(root, 'packages/util/probe', '@deepseek-ai/dsh-probe', { [section]: { '@deepseek-ai/dsh-library': '^1.2.3' } })
-      write(join(root, 'apps/web/dist/index.html'), '<main></main>')
-      writeClientBuildRecord(root, officialClientBuildEnvironment(root, { DSH_CLIENT_COMMIT_HASH: commit }))
       const result = await runPack(root, ['--family', 'dsh'])
       expect(result.status).not.toBe(0)
       expect(result.stderr).toContain(`packed ${section}.@deepseek-ai/dsh-library must equal 1.2.3`)
@@ -339,8 +334,6 @@ describe('release pack CLI', () => {
   it.each([undefined, '8'])('rejects missing Windows native artifacts before recording publication (concurrency=%s)', async (concurrency) => {
     const root = fixture()
     packageFixture(root, 'packages/subprocess/win32-process', '@deepseek-ai/dsh-win32-process')
-    write(join(root, 'apps/web/dist/index.html'), '<main></main>')
-    writeClientBuildRecord(root, officialClientBuildEnvironment(root, { DSH_CLIENT_COMMIT_HASH: commit }))
 
     const result = await runPack(root, ['--family', 'dsh', ...(concurrency === undefined ? [] : ['--concurrency', concurrency])])
 

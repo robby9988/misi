@@ -87,7 +87,7 @@ Keys are stable: `<package>#<face>` for reflection, `<package>#<name>` for schem
 |---|---|
 | [`src/service.ts`](src/service.ts) | `TypertRegistry` service, stores, validation, effect wiring |
 | [`src/types.ts`](src/types.ts) | Contribution, record, and filter types |
-| [`src/client/index.ts`](src/client/index.ts) | Client face installing the same registry |
+| `src/client/index.ts` | Client face installing the same registry |
 
 </details>
 

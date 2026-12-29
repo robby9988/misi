@@ -12,8 +12,8 @@
   en: 2de84c3fc0a3552e
   zh: da9cd565588bf2dd
 /agent-note-remote-duplex-stream-one-kind-of-stream-an-uplink-channel-and-an-invocation-context/problem/uplink-consumers:
-  en: 403103ef08958529
-  zh: 2813d9d38c2c55b7
+  en: a62fa62511187327
+  zh: e9bdcbb29057ca29
 /agent-note-remote-duplex-stream-one-kind-of-stream-an-uplink-channel-and-an-invocation-context/problem/consumer-responsibilities:
   en: 28f8a3112d6ec5fe
   zh: c70d68233e3f6b7f
@@ -75,8 +75,8 @@
   en: 0683589c4c144620
   zh: 29c23acf6d6fef51
 /agent-note-remote-duplex-stream-one-kind-of-stream-an-uplink-channel-and-an-invocation-context/decision/in-process-and-worker-carriers:
-  en: df4ae60d8403cdbb
-  zh: 70c6024a2a9a1e84
+  en: 3881964276beed6d
+  zh: 1efaeb3fcc8a38b4
 /agent-note-remote-duplex-stream-one-kind-of-stream-an-uplink-channel-and-an-invocation-context/decision/relation-to-events:
   en: a011793e5a4400ed
   zh: df8b20115f0348b8
@@ -98,9 +98,9 @@
 /agent-note-remote-duplex-stream-one-kind-of-stream-an-uplink-channel-and-an-invocation-context/type-and-wire-definitions/gateway-host-mux-stream-server-ts:
   en: eb4b18a979c0665d
   zh: 148bf697825ddc49
-/agent-note-remote-duplex-stream-one-kind-of-stream-an-uplink-channel-and-an-invocation-context/type-and-wire-definitions/gateway-client-packages-api-gateway-src-client:
-  en: 26dcd8bebdc8d974
-  zh: e74bcef7c549e70c
+/agent-note-remote-duplex-stream-one-kind-of-stream-an-uplink-channel-and-an-invocation-context/type-and-wire-definitions/gateway-client-api-gateway-src-client:
+  en: 3f3dfe5f80d01068
+  zh: 58e4bf3e78afb2b4
 /agent-note-remote-duplex-stream-one-kind-of-stream-an-uplink-channel-and-an-invocation-context/placement:
   en: 40c838816d0941ed
   zh: 4f5428a040b33b74

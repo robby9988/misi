@@ -20,10 +20,10 @@ class ProfileAdapter extends LlmAdapter {
     }
     for (let index = 0; index < WORKLOAD.toolsPerLiveTurn; index++) {
       const id = brandString<ToolCallId>('profile-call-' + String(serial) + '-' + String(index))
-      const args = JSON.stringify({ command: 'view', path: process.cwd() + '/synthetic.txt' })
+      const args = JSON.stringify({ path: process.cwd() + '/synthetic.txt' })
       yield { type: 'block-start', index, blockType: 'tool-call' }
-      yield { type: 'tool-call-delta', index, id, name: 'str_replace_editor', argumentsDelta: args }
-      yield { type: 'block-end', index, block: { type: 'tool-call', id, name: 'str_replace_editor', arguments: args } }
+      yield { type: 'tool-call-delta', index, id, name: 'read', argumentsDelta: args }
+      yield { type: 'block-end', index, block: { type: 'tool-call', id, name: 'read', arguments: args } }
     }
     yield { type: 'finish', reason: { kind: 'tool-calls' } }
   }

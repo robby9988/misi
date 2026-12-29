@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { closeSync, mkdtempSync, openSync, rmdirSync, unlinkSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { getDefaultHighWaterMark } from 'node:stream'
 import type { CollectedOutput } from '@deepseek-ai/dsh-subprocess'
 import { OutputTail } from './output-tail.ts'
 
@@ -29,6 +30,16 @@ export interface SpillOptions {
 let spillCounter = 0
 let defaultSpillDir: string | undefined
 
+/** A short write leaves the descriptor positioned at the first unwritten byte. */
+function writeBatch(fd: number, bytes: Buffer): void {
+  let offset = 0
+  while (offset < bytes.length) {
+    const written = writeSync(fd, bytes, offset)
+    if (written === 0) throw new Error('Subprocess spill write made no progress')
+    offset += written
+  }
+}
+
 /**
  * The default spill location: a private (0700) per-process directory under
  * the OS tmpdir, created lazily. Predictable world-readable paths would let
@@ -38,23 +49,18 @@ let defaultSpillDir: string | undefined
  * the collector degrades to its in-memory tail. At a JavaScript-observable
  * process exit the directory is removed only when it holds no completed spill
  * file (spill files are retained as full-output recovery artifacts until an
- * external cleanup).
+ * external cleanup). Only the binding that creates this directory registers
+ * its exit listener.
  */
 function privateSpillDir(): string {
-  defaultSpillDir ??= mkdtempSync(join(tmpdir(), 'dsh-subprocess-'))
-  return defaultSpillDir
+  if (defaultSpillDir !== undefined) return defaultSpillDir
+  const dir = mkdtempSync(join(tmpdir(), 'dsh-subprocess-'))
+  process.once('exit', () => {
+    try { rmdirSync(dir) } catch (_spillDirKept) { /* ENOENT, ENOTEMPTY, EBUSY, or EPERM keeps the directory; exit continues. */ }
+  })
+  defaultSpillDir = dir
+  return dir
 }
-
-// The per-process spill directory is removed at process exit when it holds no
-// completed spill file: a directory that never spilled is empty and is safe to
-// remove, while a directory holding completed spill files keeps them (their
-// content is retained until an external cleanup). A SIGKILLed process cannot
-// run this at all; its residue is left to OS temp hygiene.
-/* v8 ignore next 4 -- exit listeners run after the coverage dump; removal is verified by the CI /tmp residue measurement. */
-process.once('exit', () => {
-  if (defaultSpillDir === undefined) return
-  try { rmdirSync(defaultSpillDir) } catch (_spillDirKept) { /* ENOENT, ENOTEMPTY, EBUSY, or EPERM keeps the directory; exit continues. */ }
-})
 
 /**
  * The stderr reporter used when no owner supplies one: a bare
@@ -188,9 +194,9 @@ export class OutputCollector {
         const fd = openSync(file, 'wx', 0o600)
         this.spillFile = file
         this.spillFd = fd
-        for (const prior of this.tail.buffers()) writeSync(fd, prior)
+        for (const prior of this.tail.spillPrefix(getDefaultHighWaterMark(false))) writeBatch(fd, prior)
       }
-      writeSync(this.spillFd, chunk)
+      writeBatch(this.spillFd, chunk)
     } catch (error) {
       // ENOENT (spill directory removed by a temp cleaner), EACCES/EPERM,
       // EMFILE, or ENOSPC: the spill file is a recovery aid, not a

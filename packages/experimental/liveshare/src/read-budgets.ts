@@ -28,8 +28,8 @@ export const STREAM_BATCH_MAX = 64
 /**
  * How long one `stream-next` answer waits for a value already queued behind its first one.
  *
- * The wait is paid only after a value arrived, and only while the stream keeps answering, so a
- * stream with nothing queued reports its single value at this cost rather than the poll's hold.
+ * The Host waits after each ready value. A gateway with a shared socket
+ * deadline can finish the whole batch within one window.
  */
 export const STREAM_BATCH_WINDOW_MS = 4
 

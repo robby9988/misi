@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { gitIndexPaths, readGitIndexBlob } from './translation-pairing-git.ts'
 import { normalizeTranslationMarkdownLinkEdits } from './translation-links.ts'
@@ -379,6 +380,29 @@ describe('translation pairing records', () => {
       `/a:\n  en: ${'1'.repeat(16)}\n  zh: ${'1'.repeat(16)}\n`.repeat(2),
     )).toBeUndefined()
     expect(parseTranslationPairingRecord('foo.md: 3f786850e387550fdab836ed7e6dc881de23001b\n')).toBeUndefined()
+  })
+
+  it('detects stale records on either side and accepts a refreshed pair for precisely the edited sections', () => {
+    const edits = fc.array(fc.tuple(fc.boolean(), fc.boolean()), { minLength: 1, maxLength: 6 })
+    fc.assert(fc.property(edits, (changes) => {
+      const original = changes.map((_, i) => '## Part ' + String(i) + '\n\nOriginal.\n').join('\n')
+      const side = (index: 0 | 1) => changes.map((change, i) =>
+        '## Part ' + String(i) + '\n\n' + (change[index] ? 'Edited.' : 'Original.') + '\n').join('\n')
+      const stale = record(original, original)
+      const current = record(side(0), side(1))
+      const expected = changes.flatMap(([english, chinese], i) => {
+        const languages = [english && 'en', chinese && 'zh'].filter(Boolean)
+        return languages.length === 0 ? [] : [`section /part-${i} changed since confirmation (${languages.join(', ')})`]
+      })
+      expect(translationPairingRecordDiff(stale, current)).toEqual(expected)
+      const encoded = renderTranslationPairingRecord(paths, current)
+      const refreshed = parseTranslationPairingRecord(encoded)
+      expect(refreshed).toEqual(current)
+      expect(translationPairingRecordDiff(refreshed!, current)).toEqual([])
+      const previous = renderTranslationPairingRecord(paths, stale)
+      const conflict = ['<<<<<<< HEAD', previous, '=======', encoded, '>>>>>>> incoming'].join('\n')
+      expect(parseTranslationPairingRecord(conflict)).toBeUndefined()
+    }), { numRuns: 32, examples: [[[[true, false], [false, true], [true, true], [false, false]]]] })
   })
 
   it('names changed, unconfirmed, and removed sections', () => {

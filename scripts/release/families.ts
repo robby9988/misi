@@ -11,13 +11,10 @@
 
 import { globSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import {
-  officialClientBuildEnvironment,
-  readClientBuildRecord,
-} from '../client-build-environment.ts'
 import { ON_DEMAND_BUNDLES } from '../../packages/util/official-bundles/src/bundles.ts'
 import { packedManifest, tarballFiles } from './tarball.ts'
-import { verifyWindowsProcessTarball, WINDOWS_PROCESS_NATIVE_FILES } from './windows-native.ts'
+import { rustAddonFor } from '../rust-addons.ts'
+import { verifyRustTarball, verifyWindowsProcessTarball, WINDOWS_PROCESS_NATIVE_FILES } from './windows-native.ts'
 
 /**
  * Dependency sections a consumer must publish after, because npm resolves them
@@ -368,10 +365,8 @@ class DshFamily extends ReleaseFamily {
   ] as const
   readonly tagPrefix = 'dsh-v'
 
-  /** Require current artifacts from a complete official client build. */
-  override verifyBuildArtifacts(root: string): void {
-    readClientBuildRecord(root, officialClientBuildEnvironment(root))
-  }
+  /** Built artifacts are checked by build:check and verify-node-next-types. */
+  override verifyBuildArtifacts(_root: string): void {}
 
   /**
    * Require one version across the family, the way a single tag can name it.
@@ -424,6 +419,10 @@ class DshFamily extends ReleaseFamily {
 
   override validateTarball(member: ReleaseMember, tarball: string, purpose: PackPurpose): void {
     super.validateTarball(member, tarball, purpose)
+    const addon = rustAddonFor(member.name)
+    if (addon && (purpose === 'publication' || (process.platform === 'win32' && process.arch === 'x64'))) {
+      verifyRustTarball(tarball, addon, member.version)
+    }
     if (purpose !== 'publication' || member.name !== '@deepseek-ai/dsh-win32-process') return
     const files = tarballFiles(tarball)
     for (const file of WINDOWS_PROCESS_NATIVE_FILES) {
@@ -455,10 +454,10 @@ class DshFamily extends ReleaseFamily {
   readonly installedEntry = { packageName: '@deepseek-ai/dsh', binPath: 'lib/bin.js' }
 }
 
-/** `vendor/*` and `vendor/im/*`: every package keeps its own version line, so every package has its own tag. */
+/** `vendor/*`: every package keeps its own version line, so every package has its own tag. */
 class VendorFamily extends ReleaseFamily {
   readonly id = 'vendor'
-  readonly patterns = ['vendor/*/package.json', 'vendor/im/*/package.json'] as const
+  readonly patterns = ['vendor/*/package.json'] as const
   readonly tagPrefix = 'vendor-'
 
   /**

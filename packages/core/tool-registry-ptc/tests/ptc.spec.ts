@@ -18,7 +18,7 @@ import SystemPrompt, { renderPrompt, type PromptAssembly } from '@deepseek-ai/ds
 import { PtcImage, PtcRuntime, PtcRuntimeError, PtcInspectableValue } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcRunFailure, PtcRunRequest, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 import ToolRuntime, { RUN_CODE_NAME, TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, defineTool, projectToolSchema } from '@deepseek-ai/dsh-tools'
-import { AgentToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { AgentToolRegistry, ToolStep, traceToolBindings } from '@deepseek-ai/dsh-tools/pipeline'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { JsonSchemaNode, PostToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { Agent, AgentCancelCause } from '@deepseek-ai/dsh-agent'
@@ -325,6 +325,42 @@ describe('mode-aware wire contribution', () => {
     expect(await guidance()).toBe('')
   })
 
+  it('keeps a native program within its allowed step declarations and live restrictions', async () => {
+    const { ctx, runtime } = await setup({ mode: 'native' })
+    const { scope, agent } = await mintAgentScope(ctx)
+    registerEcho(ctx)
+    registerEcho(ctx, 'private_tool')
+    const plugin = await ctx.plugin(PtcRegistryPlugin, { programBindings: ['echo', 'later'] })
+    const toolStep = ToolStep.capture(ctx.tools, agent)
+    using trace = traceToolBindings(toolStep)
+    registerEcho(ctx, 'later')
+    const prompt = await ctx.systemPrompt.assemble({ scope: agent, toolStep })
+    const sdk = prompt.sections.find(section => section.name === 'tools:sdk')?.text
+    expect(sdk).toContain('Writing code for run_program')
+    expect(sdk).toContain('echo:')
+    expect(sdk).not.toMatch(/later:|private_tool:|run_code/)
+    expect(prompt.sections.some(section => section.name === 'tools:ptc-only')).toBe(false)
+    runtime.behavior = async (request) => {
+      const functions = request.bindings[0]!.functions
+      expect(Object.keys(functions)).toEqual(['echo'])
+      expect(await functions.echo!({ value: 'ok' })).toBe('echo:ok')
+      scope.ctx.tools.restrict({ deny: ['echo'] })
+      await expect(functions.echo!({ value: 'blocked' })).rejects.toThrow('unknown tool "echo"')
+      return { output: [] }
+    }
+    expect(await executeCall(ctx, {
+      agent, toolStep, signal: testToolSignal, callId: brandString<ToolCallId>('native-program'),
+      name: 'run_program', arguments: { code: 'program', description: 'Check native bindings' },
+    })).toMatchObject({ isError: false })
+    await plugin.dispose()
+    expect(trace.snapshot()).toMatchObject([
+      { name: 'run_program', consumer: 'direct', identity: 'exact' },
+      { name: 'echo', consumer: 'program', rootCallId: 'native-program', identity: 'exact' },
+    ])
+    expect(ctx.tools.get('run_program', agent)).toBeUndefined()
+    expect(ctx.tools.get('private_tool', agent)).toBeDefined()
+  })
+
   it('shares step bindings with the SDK and rejects a binding replaced after the step pinned it', async () => {
     const { ctx, runtime, systemPrompt } = await setup({ mode: 'ptc' })
     try {
@@ -374,7 +410,14 @@ describe('mode-aware wire contribution', () => {
       const calls = registerEcho(ctx)
       const toolStep = ToolStep.capture(ctx.tools, agent)
       const registry = executor as PtcToolRegistry
+      const paths = () => ctx.tools.inspectProvisionPaths(agent, toolStep)
+      expect(paths()).toContainEqual(expect.objectContaining({ name: 'echo', declared: false, programs: [], pendingProgram: true }))
+      expect(paths()).toContainEqual(expect.objectContaining({
+        origin: 'root', definitionId: 'tool-registry-ptc:tool:run_code', declared: true,
+      }))
+      expect(registry.capturedProgram(toolStep)).toBeUndefined()
       expect(registry.bindings(agent, toolStep).map(tool => tool.name)).toEqual(['echo'])
+      expect(paths()).toContainEqual(expect.objectContaining({ name: 'echo', declared: false, programs: [RUN_CODE_NAME], pendingProgram: false }))
       const disposeLate = ctx.tools.register(defineTool({
         name: 'late', description: 'Registered after the step pinned its bindings.', parameters: {},
         output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
@@ -2925,8 +2968,8 @@ describe('per-agent presentation', () => {
     // Through the EXECUTOR, not just the wire: the deployment default is
     // `native` here, so a collapse predicate reading it instead of this
     // scope's effective mode would announce [run_code] and still execute the
-    // native call — the bypass, reopened for exactly the preset composition
-    // `dsh-agent-tool-presentation` produces.
+    // native call — the bypass, reopened for a preset that selects native filtering
+    // while this scope runs PTC.
     expect(new PtcToolRegistry(ctx, { name: RUN_CODE_NAME })['pipeline'].executionMode({
       signal: testToolSignal,
       callId: brandString<ToolCallId>('preset-coded-schedule'),

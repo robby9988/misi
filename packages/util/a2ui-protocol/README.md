@@ -24,6 +24,10 @@ The shared A2UI vocabulary: branded ids, the built-in function and component cat
 
 `compileA2UISurface(input, options)` validates one authored surface against the registered catalogs and the configured limits, and returns either the compiled surface or one issue per rejected property. `applyA2UISurfaceUpdate(surface, update, options)` reduces a partial change — a replacement tree or flat list, data-model pointer patches, a replacement data model — into the next revision with the same validation. Both are pure: callers own the durable log, the projection, and the wire.
 
+`builtinComponentSignature` and `validateBuiltinProps` share the [built-in fields](src/component-props.ts). Model tools and live previews check newly authored properties. Historical Session replay uses the original compiler rules.
+
+For `List`, `itemsPath` points at an array. The optional `newItem` property supplies a JSON value for each appended row. `removable` accepts a boolean. Both edits use ordinary array replacement patches.
+
 `applyA2UIDataPatches` is the pointer reducer both paths share: it writes or removes one value per patch, rejects a pointer that leaves the document or crosses a scalar, and leaves the input untouched when any patch fails. `evaluateA2UIExpression` resolves a dynamic value against a data model with a bounded call depth and only the built-in pure functions.
 
 Every pointer a component declares is validated as an absolute RFC 6901 pointer, except on a component nested inside a `List`: there `./field` and `.` address the item that component renders, and a segment naming `__proto__`, `constructor`, or `prototype` is rejected in both forms.

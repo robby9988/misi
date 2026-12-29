@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-09-08-desktop-bundled-runtime-and-external-plugins.md
 /agent-note-bundle-the-desktop-runtime-and-retain-external-plugins:
-  en: c766b9f314251563
-  zh: c0c3bc4e59eafdcb
+  en: 0f9ccdf234aeb6dc
+  zh: f66ce5617958ac31
 /agent-note-bundle-the-desktop-runtime-and-retain-external-plugins/problem:
   en: fe97fe6ba33cb23a
   zh: c83a1f023c4e352d
 /agent-note-bundle-the-desktop-runtime-and-retain-external-plugins/decision:
-  en: e01df5ba880c2972
-  zh: e62074a6a9ba5685
+  en: a35716a9923f8e8d
+  zh: dd250e50195bcd5a
 /agent-note-bundle-the-desktop-runtime-and-retain-external-plugins/package-ownership:
-  en: f683605bf4655db8
-  zh: de09d610ee1d4193
+  en: cc39642732bf4758
+  zh: 80143e00232b6b3b
 /agent-note-bundle-the-desktop-runtime-and-retain-external-plugins/transactions-and-upgrades:
-  en: 53d48f71fcc1c52e
-  zh: 7d61923484dbec1c
+  en: 8d2b2aac90bcb14e
+  zh: cfb0e7b8faa92c4f
 /agent-note-bundle-the-desktop-runtime-and-retain-external-plugins/alternatives-considered:
   en: 25b6039112f43a34
   zh: 70cd94b72e7589cc
 /agent-note-bundle-the-desktop-runtime-and-retain-external-plugins/consequences:
-  en: 6dfa581ec6879c5b
-  zh: f6c735ad6a00b2b3
+  en: 6b3abd0cdc48529d
+  zh: d4f6f2d79976b8c4

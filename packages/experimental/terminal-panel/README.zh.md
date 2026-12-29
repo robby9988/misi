@@ -101,7 +101,7 @@ kind: "package-reference"
 ## 进一步探索
 
 - [终端控制器](../../api/terminal-controller/README.zh.md)——Agent 终端的分配、接管与读屏。
-- [侧栏终端](../../client/ui-sidebar-terminal/README.zh.md)——Agent 终端如何出现，以及如何识别人的键入。
+- 侧栏终端——Agent 终端如何出现，以及如何识别人的键入。
 - [终端工具](../tool-terminal/README.zh.md)——本后端承载的 6 个工具。
 - [终端服务](../../terminal/terminal/README.zh.md)——注册表约定与所有权规则。
 

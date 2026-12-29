@@ -11,6 +11,8 @@ kind: "package-reference"
 
 `@deepseek-ai/dsh-memory` 定义挂载于 `ctx.memory` 的抽象 `MemoryService` 契约、品牌类型 `MemoryId` 与 `MemoryWorkspaceKey`、在 `@deepseek-ai/dsh-llm` 上扩展的 `memory-baseline` 消息来源声明，以及用于 Git worktree 规范化、Markdown frontmatter 序列化、UTF-8 字节有界 `MEMORY.md` 索引渲染、防噪准入过滤、双轨分类和零命中衰减判定的纯辅助函数。
 
+调用 `ctx.memory.write` 时传入条目 ID，并将原始 `updatedAt` 作为 `expectedUpdatedAt`，即可在条目变更或删除后拒绝过期编辑。
+
 ## 目录
 
 - [使用本包](#use-this-package)

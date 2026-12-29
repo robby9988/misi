@@ -7,6 +7,8 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
+import { beginRegistration } from '@deepseek-ai/dsh-scope'
+import type { ContributionRegistration } from '@deepseek-ai/dsh-scope'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type {
@@ -24,6 +26,7 @@ import type {
   ModelModality,
   StreamChunk,
   SystemPromptUpdate,
+  ToolCallBlock,
   ToolSchema,
   ToolUpdate,
 } from './types.ts'
@@ -31,7 +34,7 @@ import { freezeMessage } from './message.ts'
 import { resolveRetryPolicy } from './retry-policy.ts'
 import type { ResolvedRetryPolicy } from './retry-policy.ts'
 import type { ProviderRequestId } from './brand.ts'
-import { callConfigEquals } from './call-config.ts'
+import { callConfigEquals } from './call-config-equals.ts'
 import type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults } from './call-config.ts'
 import { HarnessError } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
@@ -54,7 +57,8 @@ export {
 } from './message.ts'
 export * from './retry-policy.ts'
 export { BlockAssembler } from './assembler.ts'
-export { callConfigEquals, isAgentLoopRequest, markAgentLoopRequest } from './call-config.ts'
+export { callConfigEquals }
+export { isAgentLoopRequest, markAgentLoopRequest } from './call-config.ts'
 export type { ConfigureCall, LlmCallConfig, LlmCallConfigAdapterDefaults, LlmCallControls } from './call-config.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -149,6 +153,13 @@ export class LlmError extends HarnessError {
 
 /** One model call whose config and adapter registration were resolved together. */
 export interface PreparedLlmCall {
+  /** Detached registration at selection and at actual adapter entry, if reached. */
+  readonly binding?: ModelBinding
+  /**
+   * Observe tool choices before stream middleware for the remainder of this prepared call.
+   * @returns A reader of detached tool identities, excluding arguments and model text.
+   */
+  observeRequests?(): () => readonly Pick<ToolCallBlock, 'id' | 'name'>[]
   /** Detached, deep-frozen config with any adapter-owned default materialized. */
   readonly config: LlmCallConfig
   /** Immutable retry policy captured with the adapter registration. */
@@ -284,6 +295,13 @@ export abstract class LlmAdapter {
   abstract stream(options: GenerateOptions): AsyncIterable<StreamChunk>
 }
 
+/** Service-wide adapter installation and its current provider routes. */
+export interface AdapterRegistrationView {
+  readonly definitionId: `${string}:provider:llm` | undefined
+  readonly registration: ContributionRegistration
+  readonly routes: readonly string[]
+}
+
 /**
  * What {@link LlmRuntime.registerAdapter} returns: the disposer, plus an
  * atomic route replacement for the same adapter instance.
@@ -335,6 +353,8 @@ export interface DirectoryRegistrationHandle {
  */
 export class LlmRuntime extends TypertRemoteService {
   private adapters = new Map<string, AdapterRegistration>()
+  private readonly installations = new Map<Set<string>, Omit<AdapterRegistrationView, 'routes'>>()
+  private readonly routeOwners = new WeakMap<AdapterRegistration, Omit<AdapterRegistrationView, 'routes'>>()
   private directory = new Map<string, LlmConfigurableProvider>()
   private discoveries = new Map<
     string,
@@ -378,9 +398,10 @@ export class LlmRuntime extends TypertRemoteService {
    * Disposed with the fiber.
    * @param providers - every provider route this adapter should serve.
    * @param adapter - the adapter that streams calls for those providers.
+   * @param definitionId - optional stable provider identity in the contribution catalog.
    * @returns the disposer, carrying {@link AdapterRegistrationHandle.replace}.
    */
-  registerAdapter(providers: string[], adapter: LlmAdapter): AdapterRegistrationHandle {
+  registerAdapter(providers: string[], adapter: LlmAdapter, definitionId?: AdapterRegistrationView['definitionId']): AdapterRegistrationHandle {
     // The routes this registration currently holds; `replace` rewrites it, and
     // the disposer releases whatever it holds at disposal time.
     const owned = new Set<string>()
@@ -389,9 +410,14 @@ export class LlmRuntime extends TypertRemoteService {
     let released = false
     const dispose = this.ctx.effect(function* (this: LlmRuntime) {
       if (providers.length === 0) throw new LlmError('an adapter must register at least one provider', 'INVALID_ADAPTER')
-      this.commitRoutes(owned, this.prepareRoutes(providers, adapter, owned))
+      const prepared = this.prepareRoutes(providers, adapter, owned)
+      const { registration, release } = beginRegistration(this.ctx, this.adapters)
+      this.installations.set(owned, { registration, definitionId })
+      this.commitRoutes(owned, prepared)
       yield () => {
         released = true
+        this.installations.delete(owned)
+        release()
         for (const provider of owned) this.adapters.delete(provider)
         owned.clear()
         this.emitAdaptersUpdated()
@@ -409,6 +435,14 @@ export class LlmRuntime extends TypertRemoteService {
       this.commitRoutes(owned, this.prepareRoutes(next, adapter, owned))
     }
     return handle
+  }
+
+  /**
+   * Inspect every adapter in this service, including those holding zero routes.
+   * @returns detached route lists and live registration lifetimes.
+   */
+  inspectRegistrations(): AdapterRegistrationView[] {
+    return [...this.installations].map(([routes, instance]) => ({ ...instance, routes: [...routes] }))
   }
 
   /**
@@ -448,9 +482,12 @@ export class LlmRuntime extends TypertRemoteService {
    * exactly like a first registration.
    */
   private commitRoutes(owned: Set<string>, registrations: readonly AdapterRegistration[]): void {
+    const owner = this.installations.get(owned)
+    if (!owner) throw new Error('Missing adapter installation')
     for (const provider of owned) this.adapters.delete(provider)
     owned.clear()
     for (const registration of registrations) {
+      this.routeOwners.set(registration, owner)
       this.adapters.set(registration.provider.id, registration)
       owned.add(registration.provider.id)
     }
@@ -960,6 +997,9 @@ export class LlmRuntime extends TypertRemoteService {
     signal?.throwIfAborted()
     const { provider, model, ...controls } = config
     const registration = this.registration(provider)
+    const owner = this.routeOwners.get(registration)
+    if (!owner) throw new Error('Missing adapter route owner')
+    const selected = Object.freeze({ ...owner.registration })
     const adapterCall = await registration.adapter.prepareCall(provider, model, signal)
     signal?.throwIfAborted()
     const modelInfo = this.normalizeModelInfo(registration, model, adapterCall.model)
@@ -981,7 +1021,18 @@ export class LlmRuntime extends TypertRemoteService {
         : {},
     })
     let dispatched = false
+    let entered: ModelBinding['entered']
+    let requests: Pick<ToolCallBlock, 'id' | 'name'>[] | undefined
     return Object.freeze({
+      observeRequests: () => {
+        requests ??= []
+        return () => structuredClone(requests ?? [])
+      },
+      binding: Object.freeze({
+        definitionId: owner.definitionId,
+        selected,
+        get entered() { return entered },
+      }),
       config: resolvedConfig,
       retryPolicy: registration.retryPolicy,
       adapterDefaults,
@@ -1006,7 +1057,11 @@ export class LlmRuntime extends TypertRemoteService {
           registration,
           config: resolvedConfig,
           modelInfo,
-          dispatch: options => adapterCall.stream(options),
+          get requests() { return requests },
+          dispatch: (options) => {
+            entered = Object.freeze({ ...owner.registration })
+            return adapterCall.stream(options)
+          },
         })
       },
     })
@@ -1141,6 +1196,10 @@ export class LlmRuntime extends TypertRemoteService {
         }
         // End the adapter-owned try before yielding: consumer/middleware
         // failures resumed into this generator must remain thrown.
+        if (prepared?.requests && item.value.type === 'block-end' && item.value.block.type === 'tool-call') {
+          const { id, name } = item.value.block
+          prepared.requests.push({ id, name })
+        }
         yield item.value
       }
     } finally {
@@ -1201,6 +1260,13 @@ function detachDirectoryEntry(entry: LlmConfigurableProvider): LlmConfigurablePr
   }
 }
 
+/** Host-only evidence for one prepared inference. Middleware may finish before adapter entry. */
+export interface ModelBinding {
+  readonly definitionId: AdapterRegistrationView['definitionId']
+  readonly selected: AdapterRegistrationView['registration']
+  readonly entered: AdapterRegistrationView['registration'] | undefined
+}
+
 interface AdapterRegistration {
   readonly adapter: LlmAdapter
   readonly provider: LlmProviderInfo
@@ -1208,6 +1274,7 @@ interface AdapterRegistration {
 }
 
 interface PreparedDispatch {
+  readonly requests: Pick<ToolCallBlock, 'id' | 'name'>[] | undefined
   readonly registration: AdapterRegistration
   readonly config: LlmCallConfig
   readonly modelInfo: LlmResolvedModelInfo

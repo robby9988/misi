@@ -1,7 +1,7 @@
 /** Owner choices and management reads constrain live external execution. */
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { Context } from '@deepseek-ai/cordis'
-import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { Peer } from '@deepseek-ai/dsh-host-connection'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { FsTargetKey } from '@deepseek-ai/dsh-fs'
 import { brandString } from '@deepseek-ai/dsh-brand'

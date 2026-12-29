@@ -19,6 +19,149 @@
 
 `scope/` 是这里唯一的非服务包：一个零依赖库（`createScope`/`scopeOf`/`scopeTarget`），在模块图中位于 `session/` 与 `system-prompt/` 之下，正是为了让它们消费它而不形成环。`agent-loop` 是公开 `Agent` 约定的唯一具体实现，放在这里因为它是 harness 的默认产品循环；它在 `ctx.agents.withInitiator()` 内运行每个 driver。扩展插件依赖 `agent`——包括需要发起 Agent 时——而绝不直接依赖 `agent-loop`，因此循环保持可替换。[`dsh-base`](../../packages/bundle/base/README.zh.md) 是默认产品组合，[`dsh-sdk-minimal`](../../packages/bundle/sdk-minimal/README.zh.md) 则声明一棵更小的独立配置树。
 
+<a id="task-observation"></a>
+
+## 任务关系观察
+
+`pnpm tasks <session.jsonl>` 离线读取单份会话。用 `--from` 顺着关系向下查，用 `--to` 反查来源，用 `--json` 导出节点、关系和证据缺口。查询时可以传入完整引用或唯一的局部键。例如，`pnpm tasks snapshots/session/ptc-turn/session.v4.jsonl --to '{{id:1}}'` 可从一个作业追到它的子调用和根调用。
+
+每个[引用](../../scripts/task-observation.ts)在单份文件内编码对象类型、会话、领域范围和局部键。分叉会话排除继承的历史。目标修订、轮次、步骤、调用、作业、工作流成员、子会话、团队分派和交付文件之间的每条关系都附有事件名和序号。查询只展示记录可达的关系，各插件保留执行和授权职责。缺失或冲突的引用会列为证据缺口。工作流启动记录缺少明确的调用方 ID。
+
+`pnpm tasks` 逐份审计 v4 录像。解码失败会使命令失败，退役清单中路径和 SHA-256 均匹配的样本单独列出。`pnpm run verify-task-observation` 检查录像集和追踪示例。
+
+### 任务生命周期
+
+`pnpm tasks <session.jsonl> --json` 为每个节点提供[生命周期](../../scripts/task-lifecycle.ts)。`history` 按顺序保留每次观察的领域原值、事件和序号。最近一次观察给出阶段 `phase`、执行结果 `outcome`、资源清理 `cleanup`、交付 `delivery` 和目标达成 `objective`。启动记录只说明曾经开始执行。结果缺失或冲突时，执行结果为未知。压缩期间替换已显示的工具结果只算一次执行。
+
+| 证据 | 含义 |
+| --- | --- |
+| 目标或团队任务修订 | 目标完成标为 `objective=complete`。团队任务完成表示该事项已结算。清除或删除表示移除。 |
+| 作业结算 | `killed` 归为取消。历史分别保留原因 `cause` 和执行方是否回报 `producerReported`。资源释放情况仍为未知。 |
+| 工作流结束 | 引擎已尝试清理。后台清理即使失败，也可能写入结束记录。 |
+| 子 Agent 通知 | 每次收到的通知对应一次运行。旧通知缺少停止原因时，该次执行结果为未知。 |
+| 文件展示 | 文件已呈现、执行成功和目标达成分别记录。 |
+
+### 任务责任、所有权与控制
+
+每条[责任关系](../../scripts/task-responsibility.ts)关联工作对象、责任主体、角色和依据事件。运行 `pnpm tasks snapshots/session/team-task-inbox/session.v4.jsonl --from task-1 --role control` 可按修订查看控制条件。加上 `--actor 'session:{{session:2}}'` 可聚焦受派成员。主体与角色筛选在关系追踪后执行，查询保留历史记录及其事件序号。
+
+| 依据 | 含义 |
+| --- | --- |
+| `recorded` | 匹配的调用发起作业或交付。会话身份标明作业所有者、团队受派成员、工作流父会话、成员执行者、子会话登记方、通知接收方及目标所属范围。 |
+| `policy` | 当前服务规则描述控制条件与清理职责。作业操作检查所有者，重新分派要求团队负责人身份，Agent 中断子会话要求满足实时祖先关系，目标变更检查修订。作业和工作流的清理责任指向相应服务或包。 |
+
+运行时服务仍会检查当前状态、依赖、作用域和调用者身份。历史角色不授予权限。取消原因无法标明具体操作人。缺少依据的角色保留为未知，例如工作流启动记录缺少调用标识时的发起方。
+
+### 离线任务绑定
+
+模型可以根据每一步结果重新选择工具，任务可以直接从用户目标开始，无需预先指定调用顺序或需求清单。[绑定查询](../../scripts/task-bindings.ts)按输出顺序读取助手消息中的结构化工具请求，保留内容块索引，再用轮次、步骤、调用 ID 和名称配对。找不到唯一调用的请求标为 `unmatched`，缺少对应请求的调用标为 `unattributed`。程序内部分派单独记录直接父调用和根调用。助手记录包含导入历史，只能说明可观察到的消息和尝试，无法据此推断内部动机或适配器实例。
+
+| 查询 | 结果 |
+| --- | --- |
+| `pnpm tasks snapshots/session/ptc-turn/session.v4.jsonl --bindings` | 助手请求、程序调用、结果及当前目录候选 |
+| `pnpm tasks --binding-gaps --json` | 按文件列出工具身份缺口，包括没有候选、候选多义和候选未确认 |
+| `pnpm contributions tool-bash --tasks` | 按包、局部键、公开名称或定义 ID 反查候选使用记录，可加 `--session <file>` 限定文件 |
+
+指定单份文件时，可以叠加任务和责任筛选。JSON 提供事件位置、关联任务引用、发起的作业或交付、模型路由和顶层声明依据。SDK 和无界面录像可参考[基准声明文件](../../scripts/task-binding-pins.ts)。顶层声明描述模型可见入口，程序内部还能分派其他工具。同名定义和配置别名只提供候选，即使调用成功，具体选中的定义和注册实例仍保留为未知。历史观察不约束模型后续选择。
+
+<a id="contributions"></a>
+
+## 贡献项定义与关系
+
+运行 `pnpm contributions` 查看统计，运行 `pnpm contributions office` 按所属包、局部键或公开名称查询，运行 `pnpm contributions --json` 导出完整关系图。使用 `tool-document:tool:document_convert` 这样的完整 ID 可查到单项定义和它的入边、出边。[身份模型](../../scripts/contribution-model.ts)用包短名、类型和局部键标识贡献，另存包版本与源码路径。运行时可用性和授权由所属注册表及执行管线判断。
+
+[目录](../../scripts/contributions.ts)汇集服务角色、实际采集的工具声明、随附技能、字面量投影与命令定义，以及选定的模型用途和组合。包拥有定义（`owns`），提供者实现服务（`provides`），消费者使用或依赖服务（`uses`、`requires`）。工具依赖保留工具包清单中的适用条件。预设入口对外提供工具（`exposes`）并选择后端（`selects`）。激活关系（`activates`）可影响后续步骤。复合贡献通过 `contains` 嵌套。文档检查会校验引用、关系两端的类型和组合循环。MCP 发现工具采用工具目录的示例命名空间，外部工具由工厂定义表示。
+
+<a id="contribution-checks"></a>
+
+### 验证贡献项架构
+
+Workflow 的工具目录和贡献目录从插件的 `inject` 读取共享服务。Jobs 控制器只属于后台操作。挂载检查默认采用贡献 ID 中的所属包，Web 委派由 `tool-subagent` 挂载。
+
+调整协议入口、模型使用方、适配器或组合时运行 `pnpm run verify-contribution-architecture`。`doc-sync` 和 `ci-static` 也会执行这项检查。[源码检查](../../scripts/contribution-architecture.ts)扫描工作区包的 TypeScript 源码。某个包从主入口具名导入的值全部属于协议辅助函数时，改用协议子入口。Agent 和 Session 必须能独立于 LLM 主入口加载。协议入口可以使用本地辅助模块和已认可的基础包。诊断会列出本地导入与转导出经过的依赖路径。
+
+[贡献目录](../../scripts/contributions.ts)须与直接调用 `llm.stream`、`llm.prepareCall` 和 `llm.registerAdapter` 的源码一致。调用检查按文件核对，接收者别名和动态计算的方法名需单独复核。记忆、Office、工作区读取、工作流和委派组合的共享挂载需求应与所属插件的字面量 `inject` 声明一致。专用依赖放在实际使用它的成员上。[解析场景](../../scripts/contribution-participation.spec.ts)每次撤掉一项依赖，同时检查受影响操作和同组其他操作。新增具有独立前提的操作时应补充相应场景。
+
+<a id="provision-paths"></a>
+
+### 追踪贡献项的提供路径
+
+运行 `pnpm contributions llm:protocol:message --impact` 查找源码使用方。[导入分析](../../scripts/contribution-source.ts)收集工作区包 `src` 下 `.ts`、`.tsx` 和 `.mts` 模块的具名导入，排除声明文件。四个协议入口是 `llm/message`、`llm/types`、`llm/call-config-equals` 和 `session/types`。关系保留文件及原始符号名。显式类型引用（`references`）还覆盖 LLM 和 Session 主入口。协议辅助函数的值导入（`imports`）和描述性的服务使用（`uses`）均不构成运行前提。
+
+运行 `pnpm contributions llm:service:llm --impact --json` 查看服务需求及关联分支。包级条件描述清单内容。解析器沿选中路径检查各阶段的需求。例如，记忆基线通过消息协议构造，记忆操作中只有 `memory.extract` 需要推理。关联路径可能包含备选提供者和有条件的成员，用 `--resolve` 判断具体可用性。
+
+可以组合使用 `--domain`、`--kind`、`--role`、`--flow`、`--scope`、`--phase` 和 `--resource`，也可以附带名称或 ID。领域来自工作区分组。[多维描述](../../scripts/contribution-facets.ts)记录可能参与的环节。空列表表示缺少标注。作用域和资源标签供定位可用性与权限检查。
+
+| 查询 | 结果 |
+| --- | --- |
+| `pnpm contributions --domain document --flow output` | 参与模型输出的文档工具 |
+| `pnpm contributions office --operation preview` | 渲染入口、激活条件、共享挂载依赖和调用时的图片能力检查 |
+| `pnpm contributions workflow --resolve --operation foreground --prefer background` | 检查前台直接交付，单独列出后台任务的可用性 |
+| `pnpm contributions jobs --resolve --operation list --prefer output,wait,kill` | 分别检查任务列表与指定任务的操作 |
+| `pnpm contributions goal --resolve --operation inspect --prefer manage,continue` | 分别检查持久化投影、人工命令和自动续跑 |
+| `pnpm contributions memory --paths` | 嵌套提取和直接记忆操作各自的角色与条件 |
+| `pnpm contributions inference --paths` | 适配器候选，含测试和实验提供者 |
+| `pnpm contributions subagent_fork --paths` | 配置公开的工具以及选择的后端 |
+
+每条路径都保留成员角色。必需和可选描述成员在所属组合中的地位。条件成员保留面向人的判断条件。同一选择角色的候选共享操作名和结果。目录展开包含、公开和选择关系，另列提供者到服务的路径。包级依赖留在包上。条件是否成立、激活是否生效及具体操作能否执行仍需运行时证据。
+
+`ctx.tools.inspectProvisionPaths(agent, step)` 列出作用域链上的直接注册、纳入路径和选中的程序根入口。纳入项的生命周期属于纳入动作。原生路径保留嵌套位置，移除条目后位置可能变化。外部注册表提供公开列表。`run_code` 的生命周期属于根选择，MCP 动态工具指向工厂。可用目录 ID 对照静态目标。传入步骤后，可核对同一工具对象是否直接声明或已进入程序绑定。重装相同对象仍可能匹配声明。解析器按安装顺序拒绝步骤捕获后新增的直接声明路径。
+
+<a id="composition-resolution"></a>
+
+### 解析贡献组合
+
+运行 `pnpm contributions office --resolve --operation convert --prefer preview` 查看[解析器](../../scripts/contribution-resolver.ts)需要哪些证据。加上 `--facts observations.json` 核对快照，使用 `--json` 导出判断树。可按唯一的组合名称或完整 ID 查询。`--operation` 后用逗号分隔必需操作，省略该参数时检查完整的公开操作集合。指定偏好时要同时指定必需操作。共享的挂载条件适用于整个请求。
+
+[工作流](../../packages/workflow/tool-workflow/README.zh.md)的两种操作共用同一工具定义，使用实际注册名，都要求 `tools:service:tools.callingAgent`。前台调用省略 `run_in_background`。后台调用将它设为 `true`，还要求 `workflow.enableRunInBackground`、`jobs:service:jobs` 和服务当前调用者的控制器（`jobs:service:jobs.controller`）。解析结果与依赖报告都只在指定分支计入带 `forOperation` 的依赖。
+
+[目标驱动](../../packages/goal/goal-round-driver/README.zh.md)为处于活动状态、已获续跑权限且仍有剩余额度的目标提供 `continue`。对同一目标版本提供 `goal:service:goals.active`、`.armed` 和 `.roundAvailable`。只有当前 Agent 空闲、没有其他输入竞争、持久化检查和子任务都已结束时，才将 `goal.schedulerReady` 设为真。驱动在步骤准入前再次核对条件。只有写入历史的正编号目标消息会消耗轮次。
+
+模型操作 `read`、`create` 和 `update` 均要求 `agent:service:agents.currentOpenTurn`。创建时检查 `goal.directHuman`。更新时，`goal.updateAuthorized` 表示[工具策略](../../packages/goal/tool-goal/src/authority.ts)对本次动作和目标版本的授权判断。观察结果描述可用性，工具在执行时核验权限。
+
+[后台任务控制](../../packages/jobs/tool-jobs/README.zh.md)中的 `list` 无需指定任务。对指定任务和调用者提供 `jobs:service:jobs.targetVisible`。即时读取 `output` 和等待后读取 `wait` 都使用 `job_output`，参数 `wait` 分别为假和真。等待结束时任务可能仍在运行。`kill` 请求取消或报告任务已经结束。生产方启动后台工作时另行检查 `jobs:service:jobs.controller`。
+
+快照接受 `facts` 对象和同一步骤中从 `ctx.tools.inspectProvisionPaths(agent, step)` 取得的 `toolPaths` 数组。按判断树打印的完整 ID、能力名和条件键填写布尔值。例如 `{"facts":{"office.active":true,"llm:service:llm.imageInput":false}}` 足以判定预览受阻。同一工具使用布尔值或观察路径中的一种。请整批使用一次调用返回的路径。`observation` 标记查看者、步骤和采样批次。解析器拒绝混合注册表、查看者、步骤或采样批次。旧快照缺少标记时只能核对已有字段。有效且可见的路径还须匹配直接声明或已经捕获的程序绑定。路径缺失或程序绑定待捕获时保留待确认。已捕获且排除的路径受阻。
+
+推理要求当前环境提供 `llm`。委派要求 `tools`、`systemPrompt` 和 `subagents`。委派路径须同时匹配公开名称与配置的后端。单独解析 `extraction.extract` 检查生成记忆候选的条件。外层 `memory.extract` 还检查自动提取开关、挂载服务和入库所需的记忆服务。
+
+结果分为前提满足（`ready`）、受阻（`blocked`）和待确认（`unknown`）。缺少证据的检查保留待确认状态。任一必需检查失败就会阻塞相应组合。候选中有一项满足即可。可选分支单独报告。激活条件为假时停止检查该分支。解析器只检查已描述的前提，授权和实际执行仍由宿主管理。命令通过输出报告判断结果，查询、图或输入无效时才会报错。
+
+<a id="adapter-bindings"></a>
+
+### 检查适配器绑定
+
+运行 `pnpm contributions tool-memory:model-use:extract --resolve --facts observations.json` 直接检查模型用途。纯布尔场景沿用已有可用性判断。检查下一次调用时，`adapters.observation` 使用与工具和插件作用同批的观察标记，`adapters.entries` 取自一次完整的 `ctx.llm.inspectRegistrations()`。路由变化后应重新采样。适配器观察替代提供者可用性布尔值，服务、模型用途和模型适用性仍需单独提供证据。
+
+`adapters.bindings` 以模型用途 ID 或 `llm:composite:inference` 为键。例如 `{"registryId":2,"instanceId":3,"route":"local"}` 指定预期的注册实例。撤销、替换或移除路由后，使用旧绑定发起新调用会受阻。提供适配器快照但未指定绑定时，若有活跃路由，单项模型用途仍待确认，推理组合可以检查全部候选。注册表快照描述采样时的可用性。已经准备好的调用持有自己的绑定。
+
+<a id="participation"></a>
+
+### 沿任务查找插件贡献
+
+用 `pnpm contributions --event tools/result` 或 `pnpm contributions --delivery next-step` 反查[参与的插件](../../scripts/contribution-participation.ts)。目录区分上下文、执行与保留策略、反馈和任务驱动。每条 `Participation` 记录定义 ID、主要事件所属的 Agent 或工具服务，以及注册实例的生命周期。用 `pnpm contributions goal-round --resolve` 单独检查目标轮次驱动。
+
+用 `pnpm contributions workspace-reading --resolve --operation read --prefer image,metadata,instructions,refresh` 要求文本可读，并查看其余分支。读取图片需要附件服务和模型图像输入能力。元数据查询使用 `file_metadata` 的 `action=read`，要求文件系统支持伴生元数据。参数描述用于组合，实际调用仍由工具校验。
+
+`observes` 标明反馈监听成功的 read、write 和 edit 结果。父调用和已打开的步骤结算后，`feeds` 将文件触及反馈送给同一插件实例的工作区上下文。下一次进入步骤时等待待处理的刷新。路径就绪表示监听器可用，具体指令是否变化取决于访问的文件。
+
+调用一次 `ctx.tools.inspectContributions(agent, step)`，为返回的对象补充本次观察的服务与能力 `facts`，将 JSON 交给 `--facts`。省略参与快照且未提供对应事实时，插件贡献状态待确认。完整快照中缺少活跃实例时，该项受阻。混合采样批次或同时提供参与快照和插件贡献布尔事实会报错。工具路径和插件贡献分别遵循各自的过滤与撤销规则。
+
+<a id="registrations"></a>
+
+### 查看运行中的贡献
+
+在宿主服务上调用 `inspectRegistrations()`。每行的[注册实例](../../packages/core/scope/src/registration.ts)包含宿主内的实例号 `instanceId`、所属 Fiber 的 `fiberId`、注册表号 `registryId` 和来源作用域 `scopeId`（无标签时为 null）。保留 `registration` 引用可以观察状态从 `active` 变为 `disposed`。再次查询时，已撤销的实例会从结果中消失。同一对象重新注册会得到新实例号。注册方提供的 `definitionId` 可关联静态目录。
+
+| 宿主查询 | 返回类型 | 快照范围 |
+| --- | --- | --- |
+| `ctx.tools.inspectRegistrations(agent)` | `ToolRegistrationView` | 直接注册的工具，含被覆盖、受限制和存在同名冲突的项，后续还要经过根注册表选择和执行检查 |
+| `ctx.skills.inspectRegistrations(agent)` | `SkillRegistrationView` | 读取目录前的运行时技能、提供者和策略 |
+| `ctx.systemPrompt.inspectRegistrations(agent)` | `PromptRegistrationView` | 渲染前的片段、上下文、抑制器、变量和工具提供者 |
+| `ctx.llm.inspectRegistrations()` | `AdapterRegistrationView` | 当前服务实例内的适配器，包括路由已清空的实例 |
+
+前三项查询默认使用调用上下文的作用域，依次遍历全局、祖先和本地层。切换父作用域、调整限制或替换路由后，重新查询即可看到变化。此时原注册实例仍可能有效。
+
 <a id="creation-and-ownership"></a>
 
 ## 创建与所有权
@@ -610,7 +753,7 @@ async register(definition: PresetDefinition): Promise<() => Promise<void>>
  */
 inspectCompositions(ctx?: Context): AgentPresetInspection[]
 
-/** Read every declared preset, including activation failures.
+/** Read the presets offered for new sessions, including activation failures.
  * @returns Display metadata and loading diagnostics.
  */
 async list(): Promise<AgentPreset[]>
@@ -1077,6 +1220,27 @@ Types: [LlmFailure](llm-streaming.zh.md) · [ResolvedRetryPolicy](llm-streaming.
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 
+<a id="agentretain-idle--bail"></a>
+
+#### `agent/retain-idle` — bail
+
+A resource owner returns true while automatic idle disposal would lose live state. Explicit disposal still closes the Agent and its resources.
+
+```ts cordis-catalog
+/**
+ * A resource owner returns true while automatic idle disposal would lose live state.
+ * Explicit disposal still closes the Agent and its resources.
+ * @param payload.agent - idle Agent being considered for automatic release.
+ * @returns true to keep the Agent resident, or undefined to consult other owners.
+ * @mode bail
+ */
+'agent/retain-idle'(this: Scoped<Agent>, payload: { agent: Agent }): true | undefined
+```
+
+Types: [Scoped](scope.zh.md)
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
 <a id="agentstatus--emit"></a>
 
 #### `agent/status` — emit
@@ -1178,4 +1342,28 @@ One session committed a different agent preset to its durable log. Consumers inv
 ```
 
 Source: [`packages/preset/agent-preset-registry/src/types.ts`](../../packages/preset/agent-preset-registry/src/types.ts)
+
+<a id="contribution-events"></a>
+
+### `contribution/*` events
+
+<a id="contributioninspect--emit"></a>
+
+#### `contribution/inspect` — emit
+
+Enumerate installed effects visible to the same subject as their primary listener.
+
+```ts cordis-catalog
+/**
+ * Enumerate installed effects visible to the same subject as their primary listener.
+ * @param surface - event family being observed.
+ * @param collect - synchronous receiver for one visible installation.
+ * @mode emit
+ */
+'contribution/inspect'(this: Scoped<object>, surface: Participation['surface'], collect: (row: Participation) => void): void
+```
+
+Types: [Scoped](scope.zh.md)
+
+Source: [`packages/core/scope/src/participation.ts`](../../packages/core/scope/src/participation.ts)
 <!-- END GENERATED cordis-surface -->

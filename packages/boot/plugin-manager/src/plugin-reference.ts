@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import type { ProfileContext } from '@deepseek-ai/dsh-app-boot'
 import type { PluginInventorySnapshot } from '@deepseek-ai/dsh-host-plugin-inventory/types'
 import type { PluginLocalizedMeta } from '@deepseek-ai/dsh-package-manifest'
-import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm/message'
 import { parsePluginMentions, type PluginMentionReference, type PluginReferenceInput } from './grammar.ts'
 import type { BundleInfo } from './types.ts'
 

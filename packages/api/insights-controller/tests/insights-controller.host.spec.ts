@@ -93,6 +93,7 @@ describe('insights wire validation', () => {
       ['getOverview', () => controller.getOverview({ range: '7d', nowMs: 1.5 })],
       ['getDaySessions', () => controller.getDaySessions({ day: '2026-1-7' })],
       ['inspectContext', () => controller.inspectContext(SESSION, { topItemsLimit: 1.5 })],
+      ['inspectContext', () => controller.inspectContext(SESSION, { requestSeq: -1 })],
       ['inspectContext', () => controller.inspectContext(blank)],
       ['getFleet', () => controller.getFleet(blank)],
       ['listPricingCatalog', () => controller.listPricingCatalog({ overrides: [{ key: '', rates }] })],
@@ -133,13 +134,14 @@ describe('insights wire validation', () => {
     expect(await controller.getDaySessions(dayRequest)).toBe(DAYS)
     expect(await controller.inspectContext(SESSION)).toBe(INSPECTION)
     expect(await controller.inspectContext(SESSION, { topItemsLimit: 0 })).toBe(INSPECTION)
+    expect(await controller.inspectContext(SESSION, { requestSeq: 15 })).toBe(INSPECTION)
     expect(await controller.getFleet(SESSION)).toBe(FLEET)
     expect(controller.listPricingCatalog()).toBe(PRICING)
     expect(controller.listPricingCatalog(catalogOptions)).toBe(PRICING)
 
     expect(fake.getOverview.mock.calls).toEqual([[undefined], [overviewRequest]])
     expect(fake.getDaySessions).toHaveBeenCalledExactlyOnceWith(dayRequest)
-    expect(fake.inspectContext.mock.calls).toEqual([[SESSION, undefined], [SESSION, { topItemsLimit: 0 }]])
+    expect(fake.inspectContext.mock.calls).toEqual([[SESSION, undefined], [SESSION, { topItemsLimit: 0 }], [SESSION, { requestSeq: 15 }]])
     expect(fake.getFleet).toHaveBeenCalledExactlyOnceWith(SESSION)
     expect(fake.listPricingCatalog.mock.calls).toEqual([[undefined], [catalogOptions]])
   })

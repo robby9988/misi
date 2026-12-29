@@ -86,7 +86,9 @@ if (operation?.kind === 'update') {
 
 [解析器](src/parse.ts) 构建语法记录，不依赖 Session 或提供方。[文本更新器](src/apply.ts) 先在原文本中定位每个 hunk，再构建完整结果。[类型](src/types.ts) 携带语法位置与匹配失败；[文件系统参考](../../../docs/subsystems/filesystem.zh.md#patch-syntax-records) 维护公开类型定义。
 
-在具备 Rust 工具链的源码工作区中，`pnpm --filter @deepseek-ai/dsh-fs-patch build:native` 为当前平台构建可选加速器。Node 在其可用时加载；二进制缺失或不兼容时继续使用 TypeScript 实现。每次调用还会在 `FAST_ANYTHING_DISABLE` 非空或任意输入包含未配对的 UTF-16 代理项时使用 TypeScript。清空该环境变量会重新启用已加载的加速器。原生一致性测试直接调用编译后的扩展，尚未构建时会明确跳过。
+npm 包与 Windows x64 Desktop 运行时随附 `native/dsh_fs_patch_native.node` 加速器。加载器在模块求值时运行：先尝试该文件，再尝试 `.fast` 缓存候选 `../../../../.fast/lib/fa_packages_fs_fs_patch_lib_index_applyhunks.node`，都不可用时选择 TypeScript 实现。在源码工作区运行 `pnpm --filter @deepseek-ai/dsh-fs-patch build:native` 可为当前平台构建二进制；启动新的 Node 进程即可加载它。`FAST_ANYTHING_DISABLE` 非空或输入包含未配对的 UTF-16 代理项时，`applyHunks` 走 JS 路径；`tryDiffHunks` 在这些条件下返回 `undefined`，旧版扩展缺少 `diffHunks` 时也同样返回，由调用方用 JS 计算对比。清空该变量会重新启用已加载的加速器。
+
+[Rust 行对比实现](native/src/diff.rs) 为 `tryDiffHunks` 提供实现：它在匹配时保留行尾，合并上下文相接的区间，并从两侧的展示文本中各移除一个末尾 LF。需要由 JS 执行对比时，该函数返回 `undefined`。
 
 原生精确匹配路径直接读取 hunk 字符串，避免创建临时模式向量。当替换集合非空且互不重叠时，它先计算输出容量，再把保留的区间与替换内容直接写入最终字符串，不创建中间输出行向量。重叠替换保留逆序重建方式。输入转换、行切分和搜索索引仍可能分配内存；收益取决于具体工作负载。
 
@@ -113,7 +115,7 @@ node --experimental-transform-types packages/fs/fs-patch/tests/native-comparison
 
 - 文本更新只实现 `NormalizeToLf`；调用方负责行尾转换。
 - 公开 API 接受完整字符串，不接收流式增量。
-- 发布包不包含预构建的原生加速器，使用 TypeScript 实现。
+- 预构建加速器面向 Windows x64；其他宿主使用 TypeScript 实现。
 
 <a id="dev-note"></a>
 ### 开发备注

@@ -18,7 +18,7 @@ describe('typertPlugin workspace Worker Thread', { timeout: 120_000 }, () => {
     const plugin = typertPlugin({ mode: 'workspace' })
 
     plugin.buildStart({ cwd: join(root, 'packages/host') })
-    await plugin.writeBundle({ dir: join(root, 'packages/client/lib') })
+    await plugin.writeBundle({ dir: join(root, 'packages', 'client', 'lib') })
 
     expect(expected.map(artifact => `${artifact.package}:${artifact.face}`))
       .toEqual(['@fixture/host:host', '@fixture/client:client'])

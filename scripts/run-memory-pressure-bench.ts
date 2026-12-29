@@ -1,4 +1,4 @@
-/** Run the memory-sensitive benchmark files inside a Linux cgroup that models a 4 GB or 8 GB machine. */
+/** Rerun Linux benchmarks in a swapless cgroup or check prebuilt Windows workers in bounded Jobs. */
 
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
@@ -7,7 +7,7 @@ import { getHeapStatistics } from 'node:v8'
 import { pnpmCommand } from './release/process.ts'
 import { buildCiBenchArtifacts } from './run-ci-bench.ts'
 
-/** Modeled machines: memory available to the whole benchmark process tree, without swap. */
+/** Process-tree limits in GiB. Windows charges committed memory and Linux charges the swapless cgroup. */
 export const MEMORY_PRESSURE_MACHINES = { '4g': 4, '8g': 8 } as const
 
 /** Modeled machine name. */
@@ -21,7 +21,6 @@ export const MEMORY_PRESSURE_FILES = [
   'benchmarks/session-corpus/session-corpus.bench.ts',
   'benchmarks/session-corpus/projection-list.bench.ts',
   'benchmarks/session-open/session-open.bench.ts',
-  'benchmarks/long-session-browser/long-session.bench.ts',
 ] as const
 
 const USAGE = `usage: run-memory-pressure-bench.ts <${Object.keys(MEMORY_PRESSURE_MACHINES).join('|')}>`
@@ -122,15 +121,19 @@ export function runScopedMemoryPressureBench(root: string, machine: MemoryPressu
 }
 
 /**
- * Build benchmark artifacts unconfined, then rerun this script inside a transient memory-limited scope.
+ * Build outside the Linux scope, or run the manual Windows x64 checks against prebuilt artifacts.
  * @param root - Repository root.
  * @param machine - Modeled machine.
  * @returns The scoped benchmark exit status.
- * @throws If the host is not Linux or a build fails.
+ * @throws If the platform is unsupported, setup fails, or a limit cannot be verified.
  */
-export function runMemoryPressureBench(root: string, machine: MemoryPressureMachine): number {
+export function runMemoryPressureBench(root: string, machine: MemoryPressureMachine): number | Promise<number> {
+  if (process.platform === 'win32') {
+    return import('./memory-pressure/windows-bench.ts').then(({ runWindowsMemoryBench }) =>
+      runWindowsMemoryBench(root, MEMORY_PRESSURE_MACHINES[machine]))
+  }
   if (process.platform !== 'linux') {
-    throw new Error('run-memory-pressure-bench: memory limits need Linux cgroup v2 and a systemd user manager')
+    throw new Error('run-memory-pressure-bench: use Windows x64 or Linux cgroup v2 with a systemd user manager')
   }
   buildCiBenchArtifacts(root)
   return run(root, memoryScopeCommand(machine, [
@@ -143,5 +146,5 @@ if (import.meta.main) {
   const args = process.argv.slice(2)
   process.exitCode = args[0] === '--scoped'
     ? runScopedMemoryPressureBench(root, memoryPressureMachine(args[1]))
-    : runMemoryPressureBench(root, memoryPressureMachine(args[0]))
+    : await runMemoryPressureBench(root, memoryPressureMachine(args[0]))
 }

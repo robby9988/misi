@@ -9,7 +9,7 @@ import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 const REPOSITORY_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 
 /** Load one shipped bundle patch through the same parser as profile boot. */
-function bundle(name: 'base' | 'headless' | 'sdk-app' | 'sdk-minimal' | 'web-app'): PatchOptions[] {
+function bundle(name: 'base' | 'headless' | 'sdk-app' | 'sdk-minimal' | 'desktop-app'): PatchOptions[] {
   return loadOverlayPatches('profile-hmr test', join(REPOSITORY_ROOT, 'packages', 'bundle', name, 'cordis.patch.yml'))
 }
 
@@ -21,9 +21,16 @@ function hmr(layers: PatchOptions[][]) {
 }
 
 describe('YAML-owned profile HMR', () => {
-  it('enables configuration watching in the base and web compositions', () => {
-    expect(hmr([bundle('base'), bundle('web-app')])).toMatchObject({ config: { root: [] } })
+  it('keeps configuration watching enabled in the base composition', () => {
+    expect(hmr([bundle('base')])).toMatchObject({ config: { root: [] } })
     expect(hmr([bundle('base')]).disabled).not.toBe(true)
+  })
+
+  it('desktop-app disables HMR with a bundle override', () => {
+    expect(hmr([bundle('base'), bundle('desktop-app')])).toMatchObject({ disabled: true })
+    expect(hmr([bundle('base'), bundle('desktop-app'), [{ id: 'hmr', disabled: false }]])).toMatchObject({
+      disabled: false, config: { root: [] },
+    })
   })
 
   it.each(['headless', 'sdk-app'] as const)('%s disables HMR with a bundle override', (mode) => {

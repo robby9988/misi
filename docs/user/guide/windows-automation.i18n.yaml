@@ -3,17 +3,17 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/windows-automation.md
 /enable-windows-desktop-automation:
-  en: abef4975c94d449c
-  zh: c02317e3d645e3ac
-/enable-windows-desktop-automation/start-with-the-optional-composition:
-  en: dd7720e84994d912
-  zh: a2d78576efa7b5c7
+  en: 6a5acbe289529036
+  zh: aaa70b9471d117c9
+/enable-windows-desktop-automation/add-persistent-powershell-and-job-quotas-optional-overlay:
+  en: 632b0adb5242b33a
+  zh: 2810aadba763e4aa
 /enable-windows-desktop-automation/read-desktop-structure-before-capturing-pixels:
   en: 263cbf364e91629b
   zh: aa0f08c844c323f3
 /enable-windows-desktop-automation/enable-native-visual-and-notification-extensions:
-  en: 81a5c9f37e96c17c
-  zh: 33601a3df8e0f012
+  en: a9536c57fae376cc
+  zh: 595f7f310c62e26b
 /enable-windows-desktop-automation/recover-file-edits:
   en: 6df001a7d4259c7d
   zh: e4f279609c4adeab

@@ -6,7 +6,7 @@
  * @module @deepseek-ai/dsh-mcp-account
  */
 import { Service, type Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-client-ui-connector-account'
+import type {} from '@deepseek-ai/dsh-connector-accounts'
 import type {} from '@deepseek-ai/dsh-mcp-manager'
 import { present, sectionCopy, ServerAccount } from './account.ts'
 import type { McpAccountRegistration } from './types.ts'

@@ -607,7 +607,7 @@ function registerPersistentPwsh(ctx: Context, config: ResolvedConfig): void {
       })
     },
     presentCall: args => ({ card: 'terminal', title: args.command }),
-  }))
+  }), 'tool-pwsh-persistent:tool:pwsh')
   if (config.enableSudo) {
     registerWindowsSudo(ctx,
       (owner, command, exec) => executeCommand(ctx, shells, owner, command, { ...config, pipeFallback: false }, exec),

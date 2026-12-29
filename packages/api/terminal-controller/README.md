@@ -40,11 +40,11 @@ Shell discovery lists the execution environment's declared default shell first. 
 | `maxBufferedBytes` | `2097152` | Encoded output per follower and buffered Client input |
 | `maxInputBytes` | `65536` | Maximum raw UTF-8 bytes per input command and across unacknowledged Client input |
 | `disposeGraceMs` | `1000` | Provider termination grace in milliseconds |
-| `unattendedTimeoutMs` | `7200000` | Continuous confirmed idle time without window holds before cleanup; `0` disables automatic reclamation |
+| `unattendedTimeoutMs` | `900000` | Continuous confirmed idle time without window holds before cleanup; `0` disables automatic reclamation |
 | `activityPollIntervalMs` | `30000` | Interval between unattended activity observations |
 | `cleanupRetryMs` | `60000` | Delay before retrying failed cleanup |
 
-An open tab in any connected window retains its terminal, including hidden tabs and inactive Sessions. After the last hold disappears, only positively confirmed idle time counts toward reclamation. Running, stopped, input-waiting and background work remains protected; unknown activity clears the idle deadline. Completion starts a fresh full grace period. The Host uses a monotonic clock, rechecks current ownership and activity before cleanup, and resets evidence after an observation gap exceeding twice the polling interval. The timing fields use milliseconds and safe integers; polling and retry intervals must be positive.
+Pending allocations and retained terminals keep their Agent resident through `agent/retain-idle` until terminal cleanup completes. Foreground terminal tabs in a visible sidebar hold their terminals immediately. When the sidebar hides or the user switches Sessions, active holds remain warm for the configured background grace window and then release so Host idle reclamation can run; dormant unvisited Sessions do not acquire holds at startup. After the last hold disappears, only positively confirmed idle time counts toward reclamation. Running, stopped, input-waiting and background work remains protected; unknown activity clears the idle deadline. Completion starts a fresh full grace period. The Host uses a monotonic clock, rechecks current ownership and activity before cleanup, and resets evidence after an observation gap exceeding twice the polling interval. The timing fields use milliseconds and safe integers; polling and retry intervals must be positive.
 
 ### Agent terminals
 
@@ -82,7 +82,7 @@ Closing saves an unfinished cleanup request before releasing the tab, then await
 ## Further Exploration
 
 - [Subprocess](../../subprocess/subprocess/README.md)
-- [Right Sidebar](../../client/ui-sidebar-right/README.md)
+- Right Sidebar
 - [User-terminal permissions](../../../.agents/notes/implemented/architecture/2026-09-16-user-terminal-permissions.md)
 - [Web terminal decision](../../../.agents/notes/implemented/feature/2026-09-09-web-sidebar-terminal.md)
 

@@ -1,7 +1,7 @@
 /** Validated configuration for the local PTY backend. */
 
 import z from '@deepseek-ai/schemastery'
-import { resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local'
+import { resolvePwshPath } from '@deepseek-ai/dsh-shell'
 
 /** One supported interactive shell dialect. */
 export type ShellDialect = 'bash' | 'pwsh'
@@ -26,6 +26,10 @@ export interface Config {
   scrollbackMaxBytes?: number
   /** Maximum bytes returned by one read or settled viewport. */
   maxReadBytes?: number
+  /** UTF-8 bytes queued for the terminal emulator before pausing PTY output (64 KiB to 64 MiB). */
+  emulatorBacklogBytes?: number
+  /** Maximum UTF-8 bytes per emulator write, from 1 KiB through `emulatorBacklogBytes`. */
+  emulatorChunkBytes?: number
   /** Readiness polling interval. */
   pollIntervalMs?: number
   /** Delay before Linux exact syscall probes. */
@@ -78,7 +82,7 @@ export const DEFAULT_PWSH_ARGS = ['-NoLogo', '-NoProfile']
 export function resolveConfig(config: Config): ResolvedConfig {
   const shellDialect = config.shellDialect ?? 'bash'
   return {
-    ...(config as Required<Config>),
+    ...(Config(config) as Required<Config>),
     shellDialect,
     shellPath: config.shellPath !== undefined && config.shellPath.length > 0
       ? config.shellPath
@@ -100,6 +104,8 @@ export const Config: z<Config> = z.object({
   scrollbackLines: z.number().default(10_000),
   scrollbackMaxBytes: z.number().default(4 * 1024 * 1024),
   maxReadBytes: z.number().default(256 * 1024),
+  emulatorBacklogBytes: z.natural().min(64 * 1024).max(64 * 1024 * 1024).default(1024 * 1024),
+  emulatorChunkBytes: z.natural().min(1024).default(64 * 1024),
   pollIntervalMs: z.number().default(50),
   exactProbeAfterMs: z.number().default(150),
   idleSilenceMs: z.number().default(3_000),
@@ -132,6 +138,9 @@ export function validateConfig(config: Config): asserts config is ResolvedConfig
   }
   if (resolved.maxReadBytes > resolved.scrollbackMaxBytes) {
     throw new Error('terminal-bash: maxReadBytes must not exceed scrollbackMaxBytes')
+  }
+  if (resolved.emulatorChunkBytes > resolved.emulatorBacklogBytes) {
+    throw new Error('terminal-bash: emulatorChunkBytes must not exceed emulatorBacklogBytes')
   }
   if (resolved.handoffGraceMs < resolved.pollIntervalMs) {
     throw new Error('terminal-bash: handoffGraceMs must be at least pollIntervalMs so one readiness poll runs inside the grace window')

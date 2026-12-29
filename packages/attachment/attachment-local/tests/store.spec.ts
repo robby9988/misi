@@ -1,17 +1,21 @@
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { chmod, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { chmod, lstat, mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
+import { platform, tmpdir } from 'node:os'
 import { dirname, join, parse, resolve } from 'node:path'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import sharp from 'sharp'
 import type { ImageAttachmentLimits } from '@deepseek-ai/dsh-attachment'
+import { LocalAttachmentStore } from '../src/index.ts'
+import { Context } from '@deepseek-ai/cordis'
+import { saveFileStreamVerbatim } from '../src/file-store.ts'
 import type { NormalizationPolicy } from '../src/normalization.ts'
 import {
   commitPreparedImageFile,
   prepareImageFile,
   publishImmutableObject,
+  publishImmutableObjectStream,
   readImageFile,
   saveImageFile,
 } from '../src/store.ts'
@@ -19,12 +23,20 @@ import {
 const fsControl = vi.hoisted(() => ({
   readSignals: [] as AbortSignal[],
   syncedDirectories: [] as string[],
+  staged: 0,
 }))
+
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:os')>()
+  return { ...actual, platform: vi.fn(actual.platform) }
+})
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    chmod: vi.fn(actual.chmod),
+    lstat: vi.fn(actual.lstat),
     readFile(...args: Parameters<typeof actual.readFile>): ReturnType<typeof actual.readFile> {
       const options = args[1]
       if (typeof options === 'object' && options !== null) {
@@ -35,6 +47,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     },
     async open(...args: Parameters<typeof actual.open>): ReturnType<typeof actual.open> {
       if (args[1] === constants.O_RDONLY) fsControl.syncedDirectories.push(String(args[0]))
+      if (typeof args[1] === 'number' && (args[1] & constants.O_CREAT) !== 0) fsControl.staged++
       return actual.open(...args)
     },
   }
@@ -79,7 +92,145 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(path => rm(path, { recursive: true, force: true })))
 })
 
+describe('file stream staging', () => {
+  async function service() {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await ctx.plugin(LocalAttachmentStore, { dshHome: dirname(dirname(await root())) })
+    return ctx.attachments as LocalAttachmentStore
+  }
+
+  async function* chunks(...parts: Uint8Array[]): AsyncIterable<Uint8Array> {
+    yield* parts
+  }
+
+  it('publishes an empty first stream once and reuses it on retry', async () => {
+    const store = await service()
+    fsControl.staged = 0
+    const first = await store.saveFileStream({ data: chunks() })
+    expect(await readFile(store.fileHostPath(first))).toHaveLength(0)
+    expect(await store.saveFileStream({ data: chunks() })).toEqual(first)
+    expect(fsControl.staged).toBe(1)
+  })
+
+  it('reuses a renamed stream across chunk boundaries and keeps the last successful upload after cancellation', async () => {
+    const store = await service()
+    const data = Buffer.alloc(131073, 7)
+    const first = await store.saveFileStream({ data: chunks(data), name: 'first.bin' })
+    fsControl.staged = 0
+    const controller = new AbortController()
+    const reason = new Error('cancelled')
+    async function* cancelled(): AsyncIterable<Uint8Array> {
+      yield data.subarray(0, 9)
+      controller.abort(reason)
+      yield data.subarray(9)
+    }
+    await expect(store.saveFileStream({ data: cancelled(), signal: controller.signal })).rejects.toBe(reason)
+    const next = await store.saveFileStream({ data: chunks(data.subarray(0, 4), data.subarray(4)), name: 'copy.bin' })
+    expect(next.attachmentId).toBe(first.attachmentId)
+    expect(fsControl.staged).toBe(0)
+    expect(await readFile(store.fileHostPath(next))).toEqual(data)
+  })
+
+  it('replays only the matching prefix when an upload diverges, grows or ends earlier', async () => {
+    const store = await service()
+    const prefix = Buffer.alloc(65537, 1)
+    await store.saveFile({ data: Buffer.concat([prefix, Buffer.of(2)]) })
+    async function* changed(): AsyncIterable<Uint8Array> {
+      const view = Buffer.from(prefix)
+      yield view
+      yield view.fill(3)
+    }
+    const replacement = await store.saveFileStream({ data: changed() })
+    expect(await readFile(store.fileHostPath(replacement))).toEqual(Buffer.concat([prefix, Buffer.alloc(prefix.length, 3)]))
+    const shorter = await store.saveFileStream({ data: chunks(prefix) })
+    expect(await readFile(store.fileHostPath(shorter))).toEqual(prefix)
+    const longer = await store.saveFileStream({ data: chunks(prefix, Uint8Array.of(4)) })
+    expect(await readFile(store.fileHostPath(longer))).toEqual(Buffer.concat([prefix, Buffer.of(4)]))
+    const empty = await store.saveFileStream({ data: chunks() })
+    expect(await readFile(store.fileHostPath(empty))).toHaveLength(0)
+  })
+
+  it('keeps simultaneous uploads independent when both start from the same object', async () => {
+    const store = await service()
+    const data = Uint8Array.of(1, 2, 3, 4)
+    const ref = await store.saveFile({ data, name: 'input' })
+    const ready = Promise.withResolvers<undefined>()
+    const finish = Promise.withResolvers<undefined>()
+    async function* paused(): AsyncIterable<Uint8Array> {
+      yield data
+      ready.resolve(undefined)
+      await finish.promise
+    }
+    fsControl.staged = 0
+    const pending = store.saveFileStream({ data: paused(), name: 'input' })
+    try {
+      await ready.promise
+      const next = await store.saveFileStream({ data: chunks(data, Buffer.of(5)), name: 'input' })
+      expect(await readFile(store.fileHostPath(next))).toEqual(Buffer.of(1, 2, 3, 4, 5))
+    } finally {
+      finish.resolve(undefined)
+      await expect(pending).resolves.toEqual(ref)
+    }
+    expect(fsControl.staged).toBe(1)
+  })
+
+  it('discards staged data if the previous object changes before its prefix can be copied', async () => {
+    const store = await service()
+    const data = Buffer.of(1, 2, 3)
+    const ref = await store.saveFile({ data })
+    async function* changed(): AsyncIterable<Uint8Array> {
+      yield data
+      await chmod(store.fileHostPath(ref), 0o600)
+      await writeFile(store.fileHostPath(ref), Buffer.of(9))
+      yield Buffer.of(4)
+    }
+    await expect(store.saveFileStream({ data: changed() })).rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+    expect(await readdir(join(store.root, 'tmp'))).toEqual([])
+  })
+
+  it('stages normally if the last upload is missing or its path has been replaced by a directory', async () => {
+    const store = await service()
+    const data = Buffer.of(1, 2, 3)
+    const ref = await store.saveFile({ data })
+    const hex = ref.attachmentId.slice(7)
+    const path = join(store.root, 'file-objects', hex.slice(0, 2), hex)
+    await chmod(path, 0o600)
+    await rm(path)
+    const next = await saveFileStreamVerbatim(store.root, { data: chunks(Buffer.of(4)) }, ref)
+    await mkdir(path)
+    expect(await store.saveFileStream({ data: chunks(Buffer.of(4)) })).toEqual(next)
+  })
+
+  it('isolates the previous reference and reports a comparison defect', async () => {
+    const store = await service()
+    const data = Buffer.of(8)
+    const ref = await store.saveFile({ data })
+    ref.name = '../different'
+    const cause = new Error('inspection failure')
+    vi.mocked(lstat).mockRejectedValueOnce(cause)
+    await expect(store.saveFileStream({ data: chunks(data) })).rejects.toMatchObject({ code: 'ATTACHMENT_WRITE_FAILED', cause })
+    fsControl.staged = 0
+    await store.saveFileStream({ data: chunks(data) })
+    expect(fsControl.staged).toBe(0)
+  })
+})
+
 describe('local attachment store', () => {
+  it.each(['win32', 'linux'] as const)('avoids resetting an existing read-only %s object', async (host) => {
+    const storageRoot = await root()
+    const sha256 = createHash('sha256').update(PNG).digest('hex')
+    const target = join(storageRoot, 'objects', sha256.slice(0, 2), sha256)
+    await publishImmutableObject(storageRoot, target, PNG, sha256)
+    const info = await stat(target)
+    info.mode = (info.mode & ~0o7777) | (host === 'win32' ? 0o444 : 0o400)
+    vi.mocked(lstat).mockResolvedValueOnce(info)
+    vi.mocked(platform).mockReturnValueOnce(host)
+    vi.mocked(chmod).mockClear()
+    await publishImmutableObject(storageRoot, target, PNG, sha256)
+    expect(chmod).not.toHaveBeenCalledWith(target, 0o400)
+  })
+
   it.skipIf(process.platform === 'win32')('syncs every object ancestor up to the durable boundary before returning', async () => {
     const storageRoot = await root()
     const base = join(storageRoot, '..', '..')
@@ -124,7 +275,9 @@ describe('local attachment store', () => {
     const first = await saveImageFile(storageRoot, {
       data: PNG, mediaType: 'image/png', name: '/private/tmp/pixel.png',
     }, LIMITS, POLICY)
+    fsControl.staged = 0
     const second = await saveImageFile(storageRoot, { data: PNG, mediaType: 'image/png' }, LIMITS, POLICY)
+    expect(fsControl.staged).toBe(0)
     const sha256 = createHash('sha256').update(PNG).digest('hex')
     const object = join(storageRoot, 'objects', sha256.slice(0, 2), sha256)
 
@@ -163,11 +316,54 @@ describe('local attachment store', () => {
     await expect(readImageFile(storageRoot, supplied)).resolves.toEqual({ ref: supplied, data: PNG })
   })
 
+  it('verifies the input and the existing object even on a staging-free retry', async () => {
+    const storageRoot = await root()
+    const sha256 = createHash('sha256').update(PNG).digest('hex')
+    const target = join(storageRoot, 'objects', sha256.slice(0, 2), sha256)
+    await publishImmutableObject(storageRoot, target, PNG, sha256)
+    fsControl.staged = 0
+    await expect(publishImmutableObject(storageRoot, target, new Uint8Array(PNG.length), sha256))
+      .rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+    await chmod(target, 0o600)
+    await writeFile(target, new Uint8Array(PNG.length))
+    await expect(publishImmutableObject(storageRoot, target, PNG, sha256))
+      .rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+    expect(fsControl.staged).toBe(0)
+    expect(await readFile(target)).toEqual(Buffer.alloc(PNG.length))
+  })
+
   it('rejects publication when the supplied digest does not match the staged bytes', async () => {
     const storageRoot = await root()
     const target = join(storageRoot, 'objects', '00', 'mismatch')
     await expect(publishImmutableObject(storageRoot, target, Uint8Array.of(1), '0'.repeat(64)))
       .rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+    expect(await readdir(join(storageRoot, 'tmp'))).toEqual([])
+  })
+
+  it('reports an inspection error before staging a second object', async () => {
+    const storageRoot = await root()
+    const cause = Object.assign(new Error('cannot inspect object'), { code: 'EACCES' })
+    vi.mocked(lstat).mockRejectedValueOnce(cause)
+    await expect(saveImageFile(storageRoot, { data: PNG, mediaType: 'image/png' }, LIMITS, POLICY))
+      .rejects.toMatchObject({ code: 'ATTACHMENT_WRITE_FAILED', cause })
+  })
+
+  it('verifies a concurrent publication after streaming and cleans up failed links', async () => {
+    const storageRoot = await root()
+    const sha256 = createHash('sha256').update(PNG).digest('hex')
+    const bucket = join(storageRoot, 'objects', sha256.slice(0, 2))
+    const target = join(bucket, sha256)
+    async function* chunks(): AsyncIterable<Uint8Array> {
+      yield PNG
+    }
+    await mkdir(bucket, { recursive: true })
+    await writeFile(target, 'conflict')
+    await expect(publishImmutableObjectStream(storageRoot, chunks(), () => target))
+      .rejects.toMatchObject({ code: 'ATTACHMENT_CORRUPT' })
+    await expect(publishImmutableObjectStream(storageRoot, chunks(), () => join(target, 'child')))
+      .rejects.toMatchObject({ code: 'ATTACHMENT_WRITE_FAILED' })
+    await writeFile(target, PNG)
+    expect(await publishImmutableObjectStream(storageRoot, chunks(), () => target)).toEqual({ sha256, bytes: PNG.length })
     expect(await readdir(join(storageRoot, 'tmp'))).toEqual([])
   })
 

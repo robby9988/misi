@@ -4,10 +4,11 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { releaseFamily, type ReleaseMember } from './families.ts'
 import { WINDOWS_PROCESS_NATIVE_FILES } from './windows-native.ts'
+import { rustAddonFiles, rustAddons, windowsRustRecord, type RustAddon } from '../rust-addons.ts'
 
 const roots: string[] = []
 const member: ReleaseMember = {
@@ -62,6 +63,44 @@ function fixture(change?: (root: string) => void): string {
   execFileSync('tar', ['-czf', 'native.tgz', 'package'], { cwd: root })
   return tarball
 }
+
+function acceleratorFixture(addon: RustAddon, change?: (binary: string, record: string) => void) {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-rust-tarball-test-'))
+  roots.push(root)
+  const name = `@deepseek-ai/dsh-${basename(addon.directory)}`
+  const version = '1.2.3'
+  const [file, metadata] = rustAddonFiles(addon)
+  const binary = join(root, 'package', file)
+  const record = join(root, 'package', metadata)
+  const bytes = peImage('x64')
+  mkdirSync(dirname(binary), { recursive: true })
+  writeFileSync(binary, bytes)
+  writeFileSync(record, JSON.stringify(windowsRustRecord(addon, version, bytes)))
+  writeFileSync(join(root, 'package/package.json'), JSON.stringify({ name, version }))
+  change?.(binary, record)
+  execFileSync('tar', ['-czf', 'addon.tgz', 'package'], { cwd: root })
+  const pkg = { name, version, directory: addon.directory, manifest: {} }
+  return () => { releaseFamily('dsh').validateTarball(pkg, join(root, 'addon.tgz'), 'publication') }
+}
+
+it.each(rustAddons)('requires both Windows files in $library archives', (addon) => {
+  expect(acceleratorFixture(addon)).not.toThrow()
+  expect(acceleratorFixture(addon, (binary) => { rmSync(binary) })).toThrow(addon.library)
+  expect(acceleratorFixture(addon, (_binary, record) => { rmSync(record) })).toThrow(addon.library)
+})
+
+it('rejects a foreign CPU, a modified DLL and a previous release of a Rust accelerator', () => {
+  const addon = rustAddons[0]
+  expect(acceleratorFixture(addon, (file) => { writeFileSync(file, peImage('arm64')) })).toThrow('Windows x64 PE')
+  expect(acceleratorFixture(addon, (file) => {
+    const changed = peImage('x64')
+    changed[1001] = 1
+    writeFileSync(file, changed)
+  })).toThrow('Windows build record')
+  expect(acceleratorFixture(addon, (_file, record) => {
+    writeFileSync(record, JSON.stringify(windowsRustRecord(addon, '1.2.2', peImage('x64'))))
+  })).toThrow('Windows build record')
+})
 
 it('accepts both archived Windows architectures and matching integrity inventories', () => {
   expect(() => { releaseFamily('dsh').validateTarball(member, fixture(), 'publication') }).not.toThrow()

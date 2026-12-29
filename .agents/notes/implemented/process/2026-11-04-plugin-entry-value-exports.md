@@ -41,7 +41,7 @@ A new value export on a plugin entry fails CI with the file, line, package, and 
 
 The gate builds the Host Program and then the Client Program, and releases the first before building the second, so its peak memory stays near that of the Host Program, like verify-optional-dependency-imports.
 
-Loader rows that name a subpath, default exports that are not classes, deep imports through `./src/*`, and consumers that import a listed export stay outside the gate, and review still owns them. `/client` entries follow [the Client package rules](../../../../packages/client/AGENTS.md), and the Client build already rejects cross-plugin value imports. The list accepts an added line like any other file, so an addition depends on review.
+Loader rows that name a subpath, default exports that are not classes, deep imports through `./src/*`, and consumers that import a listed export stay outside the gate, and review still owns them. `/client` entries follow the Client package rules, and the Client build already rejects cross-plugin value imports. The list accepts an added line like any other file, so an addition depends on review.
 
 ## Testing
 

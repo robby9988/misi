@@ -62,6 +62,8 @@ kind: "package-reference"
 
 完整或流式读取普通 UTF-8 文件、读取有界字节，并列出一层目录。写入、字面量编辑、补丁和删除按目标串行化。移动按字典序锁定两端。`patchText` 在调用 `applyHunks` 前检查版本；`deleteFile` 只删除普通文件。源缺失使用 `FS_STALE_VERSION`，hunk 不匹配使用 `FS_PATCH_MISMATCH`，移动两端相同使用 `FS_SAME_TARGET`。
 
+文件只有一个硬链接且经核对字节完全相同时，重复保存会保留文件版本和修改时间。文本写入、字节写入、字面量编辑和补丁都适用。重复保存仍会检查写入意图并返回通常的更新结果，同时省去备份和撤销名额。只有确实需要保留新记录时，捕获操作才会为腾出名额而淘汰较早的历史。
+
 补丁与移动的文本在内存中规范化为 LF，写回时还原源文件的行尾风格；结果文本使用 LF。删除基线和被覆盖目标的基线遵循 `diffBasisMaxBytes`。移动在暂存目标前检查取消，随后完成两个效果；源删除失败返回已发布目标及 `sourceDeleted: false`。原子写入失败时，目录或临时目录创建被拒绝映射为 `FS_PERMISSION_DENIED`，其他 Node I/O 错误映射为 `FS_IO_ERROR`。解析、元数据、读取与目录列表失败经由 `dsh-fs` 的 `fsErrorFromErrno` 分类，因此每个 errno 都变为 `FsError` 错误码；不带 errno 码的抛出值属于缺陷，原样传播。
 
 读取、列出与变更操作的失败是携带稳定错误码的类型化 `FsError`——`FS_NOT_FOUND`、`FS_NOT_TEXT`（二进制内容）、`FS_STALE_VERSION`（自观察以来已变化）、`FS_EDIT_NOT_FOUND` 或 `FS_AMBIGUOUS_EDIT`（无唯一字面量匹配）等——因此调用方依据错误码分支，绝不解析消息文本。编辑遇到缺失目标时，无论是否提供版本防护，都报告 `FS_STALE_VERSION`。
@@ -73,7 +75,7 @@ Chokidar 通过 OS 事件观察单个文件或目录的直接子项，不使用�
 
 在提供方上启用 `checkpoints.enabled`，并在 `dsh-tool-fs` 上启用 `checkpoints`，即可提供 `file_history`。使用随附 profile 时，修改现有 `fs-sandbox` 与 `tool-fs` 条目；`fs-sandbox` 继承这些上限，并在恢复前重新检查当前写入权限。禁用检查点时，现有组合的行为保持不变。启用后，经此提供方执行的每次变更都要求处于有效的 `captureChanges(owner, action)` 作用域；未捕获的写入以 `FS_CHECKPOINT_REQUIRED` 拒绝。
 
-目前自动捕获的消费方是 `dsh-tool-fs` 的 `write`、`edit` 与 `apply_patch`。其他直接调用 `ctx.fs` 的消费方，包括 `tool-str-replace-editor`、SSH 辅助进程与实验性连接器，必须先用 `captureChanges` 包裹变更，再在其提供方上启用检查点。否则其原有写入会以 `FS_CHECKPOINT_REQUIRED` 拒绝；更换提供方不会自动适配这些消费方。
+目前自动捕获的消费方是 `dsh-tool-fs` 的 `write`、`edit` 与 `apply_patch`。其他直接调用 `ctx.fs` 的消费方，包括 SSH 辅助进程与实验性连接器，必须先用 `captureChanges` 包裹变更，再在其提供方上启用检查点。否则其原有写入会以 `FS_CHECKPOINT_REQUIRED` 拒绝；更换提供方不会自动适配这些消费方。
 
 插件调用方将稳定的所有者对象（通常是当前 Agent）传给 `captureChanges`。回调返回值保留在 `value` 中；发生变更的操作组还会返回检查点摘要。提供方在变更锁内为 `writeText`、`writeBytes`、`editText`、`patchText`、`deleteFile` 以及 `moveFile` 两端捕获原始字节或原先缺失的状态。同一路径的多次变更只保留首次原始状态。同一所有者的嵌套捕获加入外层操作组。整个捕获与此提供方的其他捕获串行执行，包括不同所有者的捕获。
 
@@ -113,8 +115,8 @@ Chokidar 通过 OS 事件观察单个文件或目录的直接子项，不使用�
 后端建立在三个想法之上：
 
 - **Realpath 身份。** `targetKey` 是文件的 `realpath`，因此经符号链接到达同一文件的两个输入路径共享一个身份，写入落在链接目标上，同时保留链接。
-- **原子发布。** 写入先写入目标旁私有暂存目录内的独占临时文件，执行 fsync 后发布；现有文件的 mode 会保留，Windows 上的 DACL 在替换后也会保留。
-- **单一变更临界区。** 每目标 FIFO 锁串行化读取→防护→写入窗口，并发写入与编辑因此被确定性排序——一方胜出，其余操作看到新版本后因版本陈旧而被拒绝。
+- **原子发布。** 变更先写入目标旁私有目录内的独占文件，同步后再发布。替换保留文件权限和 Windows DACL。
+- **单一变更临界区。** 每个目标的 FIFO 锁将检查、比对、备份和发布按顺序执行。文件发生变化后，后续基于旧版本的防护检查会失败。
 
 ### 源码地图
 
@@ -130,11 +132,11 @@ Chokidar 通过 OS 事件观察单个文件或目录的直接子项，不使用�
 
 ### 写入路径
 
-每次写入先探测目标、执行可选防护（`createIfAbsent` 或 `replaceIfVersion`）、在两侧都足够小时捕获有界的 `before` diff 基础、把新内容暂存到目标旁、fsync，然后原子发布。带防护的创建使用绝不替换并发创建者的硬链接发布，并以 `FS_NOT_OBSERVED` 拒绝它。
+写入在比对内容前检查 `createIfAbsent` 或 `replaceIfVersion`。小文本覆写复用有界的 diff 读取，在规范化行尾和 BOM 之前比对。字节写入和较大文本覆写在大小相同时分块比对，遇到首处差异即停止。匹配后还会重新核对文件身份和版本。无法读取比对数据或存在多个硬链接时走原子替换路径。带防护的创建使用硬链接发布，遇到并发创建者时以 `FS_NOT_OBSERVED` 拒绝操作。
 
 ### 编辑路径
 
-每次编辑先探测、在字面量匹配前校验版本防护（陈旧编辑因此报告 `FS_STALE_VERSION`，绝不会给出误导性的无匹配）、读取文件、以 LF 规范化执行字面量替换、恢复文件主要的行尾风格，然后重新发布——全部在每目标锁内完成。
+编辑在字面量匹配前检查版本，版本陈旧时报告 `FS_STALE_VERSION`。编辑与补丁在规范化为 LF 的文本上执行，恢复主要的行尾风格后再比对最终字节。
 
 ### 归属与不变式
 

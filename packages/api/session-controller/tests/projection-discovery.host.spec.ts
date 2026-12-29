@@ -21,6 +21,7 @@ import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import { subagentCatalogProjectionDefinition } from '@deepseek-ai/dsh-subagent/src/catalog.ts'
+import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { createSessionTestController } from './test-remote.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -314,13 +315,10 @@ describe('Session projection discovery', () => {
   it.each([false, true])('returns the observation not-found result without a second live lookup (attached: %s)', async (attached) => {
     const fixture = await harness()
     const parent = await stored(fixture, brandString<SessionId>('missing-after-preflight'))
-    const snapshot = await fixture.ctx.sessionPersistence.stat(parent.header.id)
-    vi.spyOn(fixture.ctx.sessionPersistence, 'stat')
-      .mockResolvedValueOnce(snapshot)
-      .mockImplementationOnce(() => {
-        if (attached) fixture.ctx.sessions.create(parent.header.id, { meta: parent.header })
-        return Promise.resolve(undefined)
-      })
+    vi.spyOn(fixture.ctx.sessionQuery, 'observeSession').mockImplementationOnce(async () => {
+      if (attached) fixture.ctx.sessions.create(parent.header.id, { meta: parent.header })
+      throw new SessionQueryError(`session "${parent.header.id}" not found`, 'SESSION_QUERY_SESSION_NOT_FOUND')
+    })
 
     const result = await fixture.controller.projections({ sessionId: parent.header.id }, new AbortController().signal)
     expect(result).toBeNull()

@@ -25,6 +25,10 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+`goal-round-driver:driver:goal-round` identifies the driver that queues eligible follow-ups. See [effect observations](../../../docs/subsystems/core.md#participation).
+
+Run `pnpm contributions goal --resolve --operation inspect --prefer continue` to check historical access separately from automatic continuation. After joining descendant work the driver reads the live goal again. A process-local disarm leaves the durable revision intact and prevents both a new reservation and a round-limit write.
+
 Mount `dsh-goal-round-driver` when an active goal should keep making progress without human intervention. It composes with the goal service and the goal tools: the service owns the state, the tools give the model control over it, and this package schedules the rounds.
 
 ### Compose it
@@ -77,7 +81,9 @@ This section explains how the driver schedules rounds without races; the observa
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: driver state machine, race fences, teardown |
+| [`src/index.ts`](src/index.ts) | Owns per-Agent attempts, serialized scheduling, event listeners, checkpointing and teardown |
+| [`src/policy.ts`](src/policy.ts) | Checks activation and revision, then selects wait, block at the cap or reserve |
+| [`src/reservation.ts`](src/reservation.ts) | Matches prompts and claims, checks admission and decides how to settle cancellation at idle |
 | [`src/prompt.ts`](src/prompt.ts) | The retained `<goal_round>` continuation prompt |
 
 ### The round prompt

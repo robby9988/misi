@@ -36,7 +36,7 @@ Schedule 在指定时间或按重复计划发送指令。可以请 Agent 创建�
 
 [工具参考](../tool-schedule/README.zh.md)说明输入和结果。创建任务会保存指令，等待后续投递。请说明任务应使用当前对话还是新建对话。
 
-[自动化任务页面](../../client/ui-schedule/README.zh.md)还提供手动创建、编辑、暂停与恢复、立即执行和删除。投递记录确认指令已进入对话收件箱；执行结果应在接收对话中查看。
+自动化任务页面还提供手动创建、编辑、暂停与恢复、立即执行和删除。投递记录确认指令已进入对话收件箱；执行结果应在接收对话中查看。
 
 -----
 
@@ -194,7 +194,7 @@ v2 写入后，v1 程序会拒绝该存储。无效或有歧义的回执会被�
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
 import type { AutomationCandidate } from '@deepseek-ai/dsh-schedule'
-import type { ScheduleId } from '@deepseek-ai/dsh-schedule/client'
+import type { ScheduleId } from '@deepseek-ai/dsh-schedule/types'
 
 class ObservationSource {
   constructor(private readonly submit: (candidate: AutomationCandidate) => Promise<void>) {}

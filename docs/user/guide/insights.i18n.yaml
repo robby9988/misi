@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for insights.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/user/guide/insights.md
+/session-insights-and-usage:
+  en: 18d3b97f9581a59f
+  zh: 71af40587957377f
+/session-insights-and-usage/four-entry-points:
+  en: e46a6dd9bf596b8f
+  zh: 448a46deebe59919
+/session-insights-and-usage/context-performance-and-fleet:
+  en: 29927767d5a79f28
+  zh: 9c5840c41b74cfde
+/session-insights-and-usage/the-usage-insights-panel:
+  en: aeffed458efcbeb4
+  zh: 69873bbcbc87f0ae
+/session-insights-and-usage/reference-pricing-catalog:
+  en: d69ec00472f03e05
+  zh: 62908931c4dee75d
+/session-insights-and-usage/further-exploration:
+  en: e54c615b57e3ad36
+  zh: 9a46ae8a114502e1

@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`ctx.tools.inspectProvisionPaths(agent)` 把该插件按 Agent 提供的工具关联到 `tool-web` 的目录条目。
+
 在已挂载 web 服务与至少一个搜索或抓取后端的组合中加载本包；它把 `web_search` 与 `web_fetch` 加入模型的工具集，并把对应指引加入系统提示词。
 
 ### 何时选择

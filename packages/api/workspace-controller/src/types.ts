@@ -1,8 +1,5 @@
 /**
- * Browser-safe request, result, and state-stream vocabulary for the Workspace
- * and directory-picking Remote namespaces this package owns. The picking seam
- * declares its own listing types, so they are re-exported here rather than
- * restated: a browser consumer reads the very declaration the backend answers.
+ * Request, result, and state-stream vocabulary for the Workspace Remote namespace.
  */
 
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -12,7 +9,6 @@ export type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 export type {
   SessionActivity, SessionActivityItem, SessionActivityKind, SessionActivityKindMap,
 } from '@deepseek-ai/dsh-workspace/types'
-export type { DirectoryEntry, DirectoryListing } from '@deepseek-ai/dsh-host-directory-picker/types'
 
 /** One durable Workspace projected for browser consumers. */
 export interface WorkspaceView {
@@ -50,14 +46,6 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
       readonly sessionId: SessionId
       readonly beforeSessionId?: SessionId
     }
-    /** The verb needs an interaction the composed backend does not serve. */
-    'directory-picker/unavailable': { readonly capability: string }
-    /** The target is not fully qualified, or the backend cannot list it. */
-    'directory-picker/unreadable': { readonly path: string }
-    /** A child of that name is already there. */
-    'directory-picker/exists': { readonly path: string }
-    /** The parent is not fully qualified, the name is not one segment, or creation failed. */
-    'directory-picker/create-failed': { readonly path: string }
   }
 }
 

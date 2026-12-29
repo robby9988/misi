@@ -67,7 +67,7 @@ export class McpStatusCell implements McpConnectionStatusHandle, McpToolRegistra
     // The record shares the registration's effect, so disposing the context's Fiber also ends it.
     // oxlint-disable-next-line typescript/no-misused-promises -- synchronous cleanup; preserve the Cordis disposer identity
     return ctx.effect(function* () {
-      yield ctx.tools.register(definition)
+      yield ctx.tools.register(definition, 'mcp-client:factory:remote-tools')
       const registration = {}
       let live = registrations.get(definition)
       if (live === undefined) {

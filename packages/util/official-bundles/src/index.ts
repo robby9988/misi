@@ -6,7 +6,7 @@
 import type { DshBundleManifest, LocalizedText } from '@deepseek-ai/dsh-package-manifest'
 
 export {
-  CONNECTOR_BUNDLES, DEFAULT_PROFILE_BUNDLES, INSTALLATION_OWNED_PROFILE_TUPLES, ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES,
+  DEFAULT_PROFILE_BUNDLES, INSTALLATION_OWNED_PROFILE_TUPLES, ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES,
   PROFILE_TEMPLATES, RETIRED_BUNDLES, type ProfileTemplate,
 } from './bundles.ts'
 export { DESKTOP_ONLY_BUNDLES, EXPERIMENTAL_BUNDLES, EXTENSION_BUNDLES, HIDDEN_BUNDLES, MORE_BUNDLES, PROTECTED_PLUGINS } from './plugin-manager.ts'
@@ -28,4 +28,4 @@ export interface OfficialBundleCatalogEntry {
   }
 }
 
-export { OFFICIAL_CONNECTOR_CATALOG, OFFICIAL_ON_DEMAND_CATALOG } from './catalog.generated.ts'
+export { OFFICIAL_ON_DEMAND_CATALOG } from './catalog.generated.ts'

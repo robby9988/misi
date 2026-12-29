@@ -116,15 +116,16 @@ This section explains how the service is built and where the observable behavior
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Service entry: provider registry, start and continuation API, lifecycle events |
-| [`src/manager.ts`](src/manager.ts) | Unified startup, message admission, cold resume, runtime ownership, settlement, and disposal |
-| [`src/activation.ts`](src/activation.ts) | Execution records, capacity slots, child locks, and local output capture |
+| [`src/manager.ts`](src/manager.ts) | Owns live children, observation leases, ancestry checks, admission, settlement and disposal |
+| [`src/restoration.ts`](src/restoration.ts) | Reads child-owned descriptors, checks pending input for maintenance and selects saved model and preset options |
+| [`src/activation.ts`](src/activation.ts) | Execution records, capacity slots, child locks, idle settlement checks and local output capture |
 | [`src/continuation-messages.ts`](src/continuation-messages.ts) | Agent messages, return guidance, and settlement notices |
 | [`src/structured.ts`](src/structured.ts) | Activation-scoped structured capture and guards |
 | [`src/types.ts`](src/types.ts) | Public request, result, and provider contracts |
 | [`src/descriptor.ts`](src/descriptor.ts) | Versioned `subagent/descriptor` session-event vocabulary |
 | [`src/catalog.ts`](src/catalog.ts) | Parent-owned `subagent/catalog` event and chunked host projection |
 | [`src/child-agent.ts`](src/child-agent.ts) | Child composition, delegated policy, depth helpers |
-| [`src/model-selection.ts`](src/model-selection.ts) | Initial choice requirements and compatible restoration from the child model projection |
+| [`src/model-selection.ts`](src/model-selection.ts) | Initial selection, route validation, image eligibility and restoration from the child model projection |
 | [`src/list-children.ts`](src/list-children.ts) | Direct and recursive parent-catalog reads |
 | [`src/control.ts`](src/control.ts) | Browser control request validation and stable failure codes |
 | [`src/control-types.ts`](src/control-types.ts) | Client-safe catalog row, control requests, receipts, and failures |

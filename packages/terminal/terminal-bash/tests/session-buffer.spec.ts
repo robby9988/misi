@@ -1,10 +1,12 @@
 import { Buffer } from 'node:buffer'
 import { PassThrough } from 'node:stream'
-import { afterEach, describe, expect, it } from 'vitest'
+import type { Terminal as HeadlessTerminal } from '@xterm/headless'
+import fc from 'fast-check'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SubprocessOutcome, SubprocessTerminalHandle } from '@deepseek-ai/dsh-subprocess'
 import type { TerminalReadRequest } from '@deepseek-ai/dsh-terminal'
 import type { ResolvedConfig } from '../src/config.ts'
-import { LocalPtySession } from '../src/session.ts'
+import { LocalPtySession, utf8Tail } from '../src/session.ts'
 
 class OutputProducer implements SubprocessTerminalHandle {
   readonly pid = 123
@@ -43,6 +45,7 @@ function fixture(overrides: Partial<ResolvedConfig> = {}) {
   const config: ResolvedConfig = {
     backendType: 'shell', shellDialect: 'bash', shellPath: '/bin/bash', shellArgs: [], rows: 24, cols: 80,
     scrollbackLines: 10_000, scrollbackMaxBytes: 4 * 1024 * 1024, maxReadBytes: 256 * 1024,
+    emulatorBacklogBytes: 1024 * 1024, emulatorChunkBytes: 64 * 1024,
     pollIntervalMs: 60_000, exactProbeAfterMs: 60_000, idleSilenceMs: 60_000,
     handoffGraceMs: 60_000, promptTailGraceMs: 0, timeoutMs: 60_000, disposeGraceMs: 60_000,
     ...overrides,
@@ -67,6 +70,16 @@ function referenceTail(text: string, maxBytes: number) {
   }
   return { text: chars.slice(start).join(''), truncated: true }
 }
+
+it('keeps the same UTF-8 tail as whole-code-point iteration for every byte cut', () => {
+  const piece = fc.constantFrom('a', '\x7f', '\x80', 'é', '\u07ff', '\u0800', '字', '😀', '\ud800', '\udfff')
+  fc.assert(fc.property(fc.array(piece), (pieces) => {
+    const text = pieces.join('')
+    for (let budget = 0; budget <= Buffer.byteLength(text) + 1; budget++) {
+      expect(utf8Tail(text, budget)).toEqual(referenceTail(text, budget))
+    }
+  }), { examples: [[[]], [['\udfff', 'a', '\udfff', '😀', '\ud800', 'é', '字']]] })
+})
 
 class ReferenceBuffer {
   private text = ''
@@ -127,7 +140,7 @@ function deterministicChunks(alphabet: readonly string[], count: number): string
 describe('LocalPtySession incremental output compatibility', () => {
   it('retains the exact tail across the default 4 MiB scrollback limit while consuming active output', async () => {
     const limit = 4 * 1024 * 1024
-    const { producer, session } = fixture({ maxReadBytes: limit })
+    const { producer, session } = fixture({ maxReadBytes: limit, emulatorBacklogBytes: 2 * limit })
     const operation = session.startSend({ text: '', submit: false })
     const chunk = 'a'.repeat(4096)
     for (let index = 0; index < limit / chunk.length; index += 1) producer.emit(chunk)
@@ -293,5 +306,35 @@ describe('LocalPtySession incremental output compatibility', () => {
     buffer.append('x')
     reference.append('x')
     expect(buffer.snapshot()).toEqual(reference.snapshot())
+  })
+
+  it('pauses PTY output under emulator backlog pressure and resumes once drained below half budget', () => {
+    const { producer, session } = fixture({ emulatorBacklogBytes: 64 * 1024, emulatorChunkBytes: 16 * 1024 })
+    const pause = vi.spyOn(producer.output, 'pause')
+    const resume = vi.spyOn(producer.output, 'resume')
+    const callbacks: Array<() => void> = []
+    const emulator: Pick<HeadlessTerminal, 'write'> = session['emulator']
+    vi.spyOn(emulator, 'write').mockImplementation((_data, cb) => {
+      if (cb !== undefined) callbacks.push(cb)
+    })
+
+    // Oversized control sequence drops to 0 bytes without starting an emulator write.
+    session['queueEmulatorData'](`\x1b]0;${'x'.repeat(70 * 1024)}\x07`)
+    expect(callbacks).toHaveLength(0)
+
+    // First write occupies emulatorWriting; subsequent chunks exceed the 64 KiB backlog and trigger pauseOutput().
+    session['queueEmulatorData']('A'.repeat(16 * 1024))
+    expect(callbacks).toHaveLength(1)
+    session['queueEmulatorData']('B'.repeat(40 * 1024))
+    expect(pause).not.toHaveBeenCalled()
+    session['queueEmulatorData']('C'.repeat(40 * 1024))
+    expect(pause).toHaveBeenCalledOnce()
+    // Repeated pressure while already paused is idempotent.
+    session['queueEmulatorData']('D'.repeat(40 * 1024))
+    expect(pause).toHaveBeenCalledOnce()
+
+    // Draining queued chunks below half backlog resumes PTY output cleanly.
+    while (callbacks.length > 0) callbacks.shift()!()
+    expect(resume).toHaveBeenCalledOnce()
   })
 })

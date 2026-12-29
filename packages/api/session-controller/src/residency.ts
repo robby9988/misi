@@ -1,0 +1,96 @@
+/** Idle release of ordinary Web Agents with a resumable Session log. */
+
+import type { Context } from '@deepseek-ai/cordis'
+import { agentCarrier, type Agent } from '@deepseek-ai/dsh-agent'
+import { errorChain } from '@deepseek-ai/dsh-llm'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { ApiSessionAgentController } from './agent.ts'
+
+/** A Web Agent's foreground activity ends when its running turn returns to idle. */
+export class ApiSessionResidency {
+  private readonly lastForegroundAt = new Map<Agent, number>()
+
+  /**
+   * @param ctx - Host context owning the sweep and its activity checks.
+   * @param agents - owner of Web Agent handles.
+   */
+  constructor(private readonly ctx: Context, private readonly agents: ApiSessionAgentController) {}
+
+  /**
+   * Start one non-overlapping sweep until the controller unloads.
+   * @param idleReleaseMs - minimum elapsed foreground inactivity, or zero to disable release.
+   * @param residencySweepMs - interval between checks in milliseconds.
+   */
+  start(idleReleaseMs: number, residencySweepMs: number): void {
+    if (idleReleaseMs === 0) return
+    this.ctx.effect(() => {
+      let pending: Promise<void> | undefined
+      const timer = setInterval(() => {
+        pending ??= this.sweep(idleReleaseMs).finally(() => { pending = undefined })
+      }, residencySweepMs)
+      timer.unref()
+      return async () => {
+        clearInterval(timer)
+        this.lastForegroundAt.clear()
+        await pending
+      }
+    }, 'session-controller.residency')
+  }
+
+  /**
+   * Start the idle clock for a resumable Session.
+   * @param agent - newly created, forked or resumed Web Agent.
+   */
+  track(agent: Agent): void {
+    // A memory-only Agent or a header without a working directory cannot be resumed.
+    if (this.ctx.get('sessionPersistence') !== undefined && agent.session.header.cwd !== undefined
+      && agent.session.header.origin !== 'subagent') this.lastForegroundAt.set(agent, Date.now())
+  }
+
+  /**
+   * End idle tracking for one generation.
+   * @param agent - exact Agent leaving the live registry.
+   */
+  forget(agent: Agent): void {
+    this.lastForegroundAt.delete(agent)
+  }
+
+  /**
+   * Refresh foreground activity without opening a cold Session.
+   * @param sessionId - existing Agent to refresh.
+   */
+  touch(sessionId: SessionId): void {
+    const agent = this.ctx.agents.get(sessionId)
+    if (agent !== undefined && this.lastForegroundAt.has(agent)) this.lastForegroundAt.set(agent, Date.now())
+  }
+
+  private idle(agent: Agent, idleReleaseMs: number): boolean {
+    const last = this.lastForegroundAt.get(agent)
+    return last !== undefined && Date.now() - last >= idleReleaseMs
+      && this.ctx.agents.get(agent.id) === agent && agent.status === 'idle'
+      && agent.inbox.nextTurn.length === 0 && agent.inbox.nextStep.length === 0
+      && this.ctx.bail(agentCarrier(agent), 'agent/retain-idle', { agent }) !== true
+      && !this.ctx.typertGateway.getPendingRemoteEvents().some(event => String(event.agentId) === agent.id)
+  }
+
+  private async inactive(sessionId: SessionId): Promise<boolean> {
+    const activity = await this.ctx.waterfall('workspace/session-activity', { sessionId }, () => Promise.resolve([]))
+    return activity.length === 0
+  }
+
+  private async sweep(idleReleaseMs: number): Promise<void> {
+    for (const agent of this.lastForegroundAt.keys()) {
+      try {
+        if (!this.idle(agent, idleReleaseMs) || !await this.inactive(agent.id) || !this.idle(agent, idleReleaseMs)) continue
+        const cut = agent.session.seq
+        if (!await this.ctx.sessions.flush(agent.session)) continue
+        // Activity can resume during either await. Recheck the exact flushed cut before synchronous disposal starts.
+        if (await this.inactive(agent.id) && this.idle(agent, idleReleaseMs) && agent.session.seq === cut) {
+          await this.agents.release(agent.id, agent)
+        }
+      } catch (error) {
+        this.ctx.logger.warn(`session-controller: idle release of "${agent.id}" failed: ${errorChain(error)}`)
+      }
+    }
+  }
+}

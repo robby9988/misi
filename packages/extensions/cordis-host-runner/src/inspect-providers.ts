@@ -6,7 +6,9 @@ import { projectToolSchema } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { EventApiEntry } from './api-catalog.ts'
 import { queryLiveConfig } from './inspect-config.ts'
-import { InspectError, type HostCordisInspectProviderRegistration } from './inspect-registry.ts'
+import { agentOverview } from './agent-overview.ts'
+import { searchTools } from './tool-search.ts'
+import { InspectError, type HostCordisInspectProviderRegistration, type HostCordisInspectQueryContext } from './inspect-registry.ts'
 
 const EMPTY_INPUT = { type: 'object', properties: {}, additionalProperties: false } as const
 const ANY_OUTPUT = { description: 'JSON data owned by this inspect provider.' } as const
@@ -52,6 +54,13 @@ function loadApiCatalog(): Promise<{ readonly module: ApiCatalogModule; readonly
  * @returns registrations for static catalogs and live Host capabilities.
  */
 export function hostInspectProviders(ctx: Context): HostCordisInspectProviderRegistration[] {
+  function directEntries({ agent, toolStep }: HostCordisInspectQueryContext) {
+    if (toolStep && (toolStep.agent !== agent || (toolStep.observationKey && toolStep.observationKey !== ctx.tools.observationKey))) {
+      throw new InspectError('The supplied tool step belongs to another Agent or registry', 'INSPECT_INVALID_INPUT')
+    }
+    return toolStep?.remaining(name => ctx.tools.get(name, agent))
+  }
+
   return [
     registration(
       'Service',
@@ -91,22 +100,55 @@ export function hostInspectProviders(ctx: Context): HostCordisInspectProviderReg
     {
       manifest: {
         id: 'Tool',
-        description: 'Tools the requesting Agent can call directly: under a native root, every tool it sees, including scoped and dynamic registrations; under a PTC root, only the program entry.',
+        description: 'Discover direct and loadable tools for your step. Program-only bindings are excluded.',
         methods: [{
           name: 'listTools',
-          description: 'Return the schema of every Tool this Agent can call directly now.',
+          description: 'List remaining direct declarations. Set namesOnly to skip long schemas. Use load_tools for deferred tools when available. Execution checks still apply.',
+          inputSchema: { type: 'object', properties: { namesOnly: { type: 'boolean' } }, additionalProperties: false },
+          outputSchema: ANY_OUTPUT,
+        }, {
+          name: 'searchTools',
+          description: 'Search by tool name or task keywords. Call direct results now. Request loadable names via load_tools for the next step. Use nextOffset for more.',
+          inputSchema: {
+            type: 'object', additionalProperties: false, required: ['query'],
+            properties: {
+              query: { type: 'string', description: 'Tool name or task keywords, up to 256 characters.' },
+              offset: { type: 'integer', description: 'Nonnegative result offset, default 0.' },
+            },
+          },
+          outputSchema: ANY_OUTPUT,
+        }],
+      },
+      query(method, input, context) {
+        if (method === 'searchTools') return Promise.resolve(searchTools(context.agent, directEntries(context), input))
+        if (method !== 'listTools') throw new InspectError(`unknown Tool inspect method "${method}"`, 'INSPECT_METHOD_NOT_FOUND')
+        const { agent, toolStep } = context
+        const entries = directEntries(context) ?? ctx.tools.getAll(agent)
+        const directory = { basis: toolStep ? 'step' : 'registry', names: entries.map(tool => tool.name) }
+        if (input && typeof input === 'object' && !Array.isArray(input) && input.namesOnly === true) {
+          return Promise.resolve(directory)
+        }
+        const tools = entries.map((tool) => {
+          const schema = projectToolSchema(tool, true)
+          return { ...schema, parameters: schema.parameters as Record<string, JsonValue> }
+        })
+        return Promise.resolve({ ...directory, tools })
+      },
+    },
+    {
+      manifest: {
+        id: 'Agent',
+        description: 'Inspect your own runtime and available choices.',
+        methods: [{
+          name: 'overview',
+          description: 'Read preset, model routes, tool counts, delegation options, context and activity. Null means unknown. Use Tool.listTools for direct names.',
           inputSchema: EMPTY_INPUT,
           outputSchema: ANY_OUTPUT,
         }],
       },
       query(method, _input, context) {
-        if (method !== 'listTools') throw new InspectError(`unknown Tool inspect method "${method}"`, 'INSPECT_METHOD_NOT_FOUND')
-        // Detached projection: parameters are lossless JSON Schema.
-        const tools = ctx.tools.getAll(context.agent).map((tool) => {
-          const schema = projectToolSchema(tool, true)
-          return { ...schema, parameters: schema.parameters as Record<string, JsonValue> }
-        })
-        return Promise.resolve({ tools })
+        if (method !== 'overview') throw new InspectError(`unknown Agent inspect method "${method}"`, 'INSPECT_METHOD_NOT_FOUND')
+        return Promise.resolve(agentOverview(context.agent, directEntries(context)))
       },
     },
   ]

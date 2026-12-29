@@ -819,13 +819,6 @@ function sandboxContext(ctx: Context, reportFailure: (error: Error) => void): Co
     return guardedService(service, name, reportFailure)
   }
   const get = (name: string): unknown => readService(name, false)
-  // The browser half builds the same façade over its own Context
-  // (`@deepseek-ai/dsh-cordis-client-runner`, whose CTX_VERBS names this one its
-  // twin), and the sameness is the point: a package author meets ONE contract on
-  // both halves. Folding them together is not available — the two halves compile
-  // in separate programs where `Context` merges different service keys — so the
-  // duplication is declared here instead of hidden behind a config exception.
-  /* jscpd:ignore-start */
   return new Proxy({}, {
     get(_target, prop) {
       if (prop === 'tools') return tools
@@ -853,7 +846,6 @@ function sandboxContext(ctx: Context, reportFailure: (error: Error) => void): Co
       || (typeof prop === 'string'
         && ((CTX_VERBS.has(prop) && (!TIMER_VERBS.has(prop) || declared.has('timer'))) || declared.has(prop))),
   }) as Context
-  /* jscpd:ignore-end */
 }
 
 /**

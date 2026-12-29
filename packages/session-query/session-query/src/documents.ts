@@ -54,10 +54,15 @@ export function buildSessionEventSearchDocuments(
   return documents
 }
 
-function classifySurface(events: readonly SessionEvent[]): Map<SessionSeq, SessionEventSurface> {
-  let folded: ReturnType<typeof foldSurface>
+/**
+ * Replay a detached history with the current message projections, including image offloads.
+ * @param events - contiguous log from sequence zero through the desired observation.
+ * @returns visible sequences, replacements and projected messages for that prefix.
+ * @throws SessionQueryError with SESSION_QUERY_INVALID_SURFACE on an invalid history.
+ */
+export function foldSessionSurface(events: readonly SessionEvent[]): ReturnType<typeof foldSurface> {
   try {
-    folded = foldSurface(events, currentSessionMessageProjections)
+    return foldSurface(events, currentSessionMessageProjections)
   } catch (error: unknown) {
     throw new SessionQueryError(
       /* v8 ignore next -- foldSurface throws Error instances */
@@ -66,6 +71,10 @@ function classifySurface(events: readonly SessionEvent[]): Map<SessionSeq, Sessi
       { cause: error },
     )
   }
+}
+
+function classifySurface(events: readonly SessionEvent[]): Map<SessionSeq, SessionEventSurface> {
+  const folded = foldSessionSurface(events)
   const result = new Map<SessionSeq, SessionEventSurface>()
   for (const seq of folded.nodes) result.set(seq, 'current')
   for (const replacement of folded.replacements) {

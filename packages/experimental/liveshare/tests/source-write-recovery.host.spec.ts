@@ -11,7 +11,7 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
-import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { Peer } from '@deepseek-ai/dsh-host-connection'
 import RemoteAccessService from '@deepseek-ai/dsh-api-remote-access'
 import { randomUUID } from 'node:crypto'
 import { createScope } from '@deepseek-ai/dsh-scope'

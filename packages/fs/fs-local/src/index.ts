@@ -36,13 +36,16 @@ import type {
 } from '@deepseek-ai/dsh-fs'
 import {
   applyLiteralEdit,
+  canReuseFile,
   expandHomePrefix,
   listDirectory,
   localDisplayPath,
+  matchesFileContent,
   normalizeLineEndings,
   probe,
   probeNoFollow,
   readForEdit,
+  readForOverwrite,
   readByteWindow,
   readTextForDiff,
   readWholeBytes,
@@ -267,7 +270,7 @@ export class LocalFileSystem extends FileSystem {
   }
 
   private withMutation<T>(targets: readonly FsTarget[],
-    action: (captured: readonly (FsVersion | undefined)[] | undefined) => Promise<T>,
+    action: (originals: readonly (PathInfo | null)[] | undefined, backup?: () => Promise<void>) => Promise<T>,
     published: (value: T, before: readonly (FsVersion | undefined)[]) => readonly (FsVersion | undefined)[],
     signal?: AbortSignal): Promise<T> {
     return this.checkpointStore.mutation(targets,
@@ -381,31 +384,14 @@ export class LocalFileSystem extends FileSystem {
     expected?: FsWriteIntent,
     signal?: AbortSignal,
   ): Promise<FsWriteOutcome> {
-    return this.withMutation([target], async (captured) => {
-      const existing = await this.writeTarget(target, expected, captured)
-
-      // Capture an optional contextual-diff basis before the write. The bounded
-      // reader checks the opened file itself, so an external replacement after
-      // `probe()` cannot turn this best-effort presentation read into an
-      // unbounded allocation. Either side at/above the configured limit yields
-      // `before: null`; consumers retain their whole-file fallback.
-      const diffable = existing !== null
-        && Buffer.byteLength(content, 'utf8') < this.config.diffBasisMaxBytes
-      const before = diffable
-        ? await readTextForDiff(target.targetKey, this.config.diffBasisMaxBytes, signal)
-        : null
-      await writeFileAtomic(target.targetKey, content, existing?.mode, signal, this.internals,
-        { displayPath: target.displayPath, createIfAbsent: expected?.kind === 'createIfAbsent' || (captured !== undefined && captured[0] === undefined) })
-      const after = await probe(target.targetKey)
-      return {
-        operation: existing ? 'update' : 'create',
-        version: this.versionAfterWrite(after, target),
-        before,
-        // LF-normalized to share the diff basis with `before` (also LF): a CRLF
-        // overwrite must not read as every line changed. Line-ending restoration
-        // is a storage detail the applied-hunk diff ignores.
-        after: normalizeLineEndings(content),
-      }
+    return this.withMutation([target], async (originals, backup) => {
+      const existing = await this.writeTarget(target, expected, originals?.[0])
+      const bytes = existing ? Buffer.byteLength(content) : 0
+      const { before, identical } = existing && bytes < this.config.diffBasisMaxBytes
+        ? await readForOverwrite(target.targetKey, this.config.diffBasisMaxBytes, content, signal)
+        : { before: null, identical: existing?.size === bytes && await matchesFileContent(target.targetKey, content, bytes, signal) }
+      const version = await this.storeContent(target, content, existing, identical, backup, signal, expected)
+      return { operation: existing ? 'update' : 'create', version, before, after: normalizeLineEndings(content) }
     }, result => [result.version], signal)
   }
 
@@ -415,16 +401,25 @@ export class LocalFileSystem extends FileSystem {
     expected?: FsWriteIntent,
     signal?: AbortSignal,
   ): Promise<FsWriteBytesOutcome> {
-    return this.withMutation([target], async (captured) => {
-      const existing = await this.writeTarget(target, expected, captured)
-      await writeFileAtomic(target.targetKey, data, existing?.mode, signal, this.internals,
-        { displayPath: target.displayPath, createIfAbsent: expected?.kind === 'createIfAbsent' || (captured !== undefined && captured[0] === undefined) })
-      const after = await probe(target.targetKey)
-      return {
-        operation: existing ? 'update' : 'create',
-        version: this.versionAfterWrite(after, target),
-      }
+    return this.withMutation([target], async (originals, backup) => {
+      const existing = await this.writeTarget(target, expected, originals?.[0])
+      const identical = existing?.size === data.byteLength && await matchesFileContent(target.targetKey, data, data.byteLength, signal)
+      const version = await this.storeContent(target, data, existing, identical, backup, signal, expected)
+      return { operation: existing ? 'update' : 'create', version }
     }, result => [result.version], signal)
+  }
+
+  private async storeContent(
+    target: FsTarget, content: string | Uint8Array, existing: PathInfo | null, identical: boolean,
+    backup: (() => Promise<void>) | undefined, signal?: AbortSignal, expected?: FsWriteIntent,
+  ): Promise<FsVersion> {
+    if (existing && identical && await canReuseFile(target, existing.version, signal)) return existing.version
+    await backup?.()
+    await writeFileAtomic(target.targetKey, content, existing?.mode, signal, this.internals, {
+      displayPath: target.displayPath,
+      createIfAbsent: expected?.kind === 'createIfAbsent' || (backup !== undefined && existing === null),
+    })
+    return this.versionAfterWrite(await probe(target.targetKey), target)
   }
 
   override async editText(
@@ -433,53 +428,36 @@ export class LocalFileSystem extends FileSystem {
     expected?: { version: FsVersion },
     signal?: AbortSignal,
   ): Promise<FsEditOutcome> {
-    return this.withMutation([target], async (captured) => {
-      const existing = await probe(target.targetKey)
-      this.checkCapturedVersion(target, existing, captured)
-      // Stale guard before literal matching: an edit based on an old read reports
-      // FS_STALE_VERSION, not FS_EDIT_NOT_FOUND/FS_AMBIGUOUS_EDIT against newer content.
-      // Missing targets use the same stale code on guarded and unconditional edit paths.
-      if (!existing) throw new FsError(`cannot edit "${target.displayPath}": file changed since it was read`, 'FS_STALE_VERSION')
-      if (existing.type !== 'file') throw new FsError(`cannot edit "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
-      // expected === undefined: unconditional edit of the current content — no
-      // version guard. Still inside the per-target lock, so the read→match→write
-      // window is serialized and atomic.
-      if (expected && existing.version !== expected.version) {
-        throw new FsError(`cannot edit "${target.displayPath}": file changed since it was read`, 'FS_STALE_VERSION')
-      }
-
-      const original = await readForEdit(target.targetKey, target.displayPath, signal)
-      const edited = applyLiteralEdit(original.content, edit.oldString, edit.newString, edit.replaceAll, target.displayPath)
-      const content = restoreLineEndings(edited.content, original.lineEndings)
-      await writeFileAtomic(target.targetKey, content, existing.mode, signal, this.internals, { displayPath: target.displayPath })
-
-      const after = await probe(target.targetKey)
-      return {
-        version: this.versionAfterWrite(after, target),
-        // The LF-normalized before/after text (the applied-hunk diff basis);
-        // line-ending restoration is a storage detail the diff ignores.
-        before: original.content,
-        after: edited.content,
-      }
-    }, result => [result.version], signal)
+    return this.changeText(target, 'edit', expected, signal,
+      before => applyLiteralEdit(before, edit.oldString, edit.newString, edit.replaceAll, target.displayPath).content)
   }
 
   override async patchText(
     target: FsTarget, hunks: readonly PatchHunk[], expected?: { version: FsVersion }, signal?: AbortSignal,
   ): Promise<FsEditOutcome> {
-    return this.withMutation([target], async (captured) => {
-      const existing = await this.requireFile(target, expected, 'patch', captured)
+    return this.changeText(target, 'patch', expected, signal, before => this.patchContent(target, before, hunks))
+  }
+
+  private changeText(
+    target: FsTarget, verb: 'edit' | 'patch', expected: { version: FsVersion } | undefined,
+    signal: AbortSignal | undefined, transform: (before: string) => string,
+  ): Promise<FsEditOutcome> {
+    return this.withMutation([target], async (originals, backup) => {
+      const existing = await this.requireFile(target, expected, verb, originals?.[0])
       const original = await readForEdit(target.targetKey, target.displayPath, signal)
-      const after = this.patchContent(target, original.content, hunks)
-      await writeFileAtomic(target.targetKey, restoreLineEndings(after, original.lineEndings), existing.mode, signal, this.internals,
-        { displayPath: target.displayPath })
-      return { version: this.versionAfterWrite(await probe(target.targetKey), target), before: original.content, after }
+      const after = transform(original.content)
+      const content = restoreLineEndings(after, original.lineEndings)
+      // The edit decoder removes an initial UTF-8 BOM. It still counts toward the file size.
+      const identical = content === original.raw && Buffer.byteLength(content) === existing.size
+      const version = await this.storeContent(target, content, existing, identical, backup, signal)
+      return { version, before: original.content, after }
     }, result => [result.version], signal)
   }
 
   override async deleteFile(target: FsTarget, expected?: { version: FsVersion }, signal?: AbortSignal): Promise<FsDeleteOutcome> {
-    return this.withMutation([target], async (captured) => {
-      await this.requireFile(target, expected, 'delete', captured)
+    return this.withMutation([target], async (originals, backup) => {
+      await this.requireFile(target, expected, 'delete', originals?.[0])
+      await backup?.()
       const before = await readTextForDiff(target.targetKey, this.config.diffBasisMaxBytes, signal)
       await this.internals.inspectBeforeMutation?.(target)
       if (signal?.aborted) throw new FsError('delete aborted', 'FS_ABORTED')
@@ -494,20 +472,21 @@ export class LocalFileSystem extends FileSystem {
     if (source.targetKey === destination.targetKey) {
       throw new FsError(`cannot move "${source.displayPath}" to itself`, 'FS_SAME_TARGET')
     }
-    return this.withMutation([source, destination], async (captured) => {
-      const sourceInfo = await this.requireFile(source, options.expectedSource, 'move', captured)
-      const existing = await this.writeTarget(destination, options.expectedDestination, captured, 1)
+    return this.withMutation([source, destination], async (originals, backup) => {
+      const sourceInfo = await this.requireFile(source, options.expectedSource, 'move', originals?.[0])
+      const existing = await this.writeTarget(destination, options.expectedDestination, originals?.[1])
       const original = await readForEdit(source.targetKey, source.displayPath, signal)
       const after = options.hunks === undefined ? original.content : this.patchContent(source, original.content, options.hunks)
       const content = restoreLineEndings(after, original.lineEndings)
       const before = existing && Buffer.byteLength(content, 'utf8') < this.config.diffBasisMaxBytes
         ? await readTextForDiff(destination.targetKey, this.config.diffBasisMaxBytes, signal) : null
+      await backup?.()
       await this.internals.inspectBeforeMutation?.(source)
       if (signal?.aborted) throw new FsError('move aborted', 'FS_ABORTED')
       // After this checkpoint, complete both effects and report them even if cancellation arrives.
       await writeFileAtomic(destination.targetKey, content, sourceInfo.mode, undefined, this.internals, {
         displayPath: destination.displayPath,
-        createIfAbsent: options.expectedDestination?.kind === 'createIfAbsent' || (captured !== undefined && captured[1] === undefined),
+        createIfAbsent: options.expectedDestination?.kind === 'createIfAbsent' || (backup !== undefined && existing === null),
         existingDestination: existing !== null,
       })
       const outcome: FsWriteOutcome = {
@@ -526,17 +505,8 @@ export class LocalFileSystem extends FileSystem {
     }, (result, before) => [result.sourceDeleted ? undefined : before[0], result.destination.version], signal)
   }
 
-  private checkCapturedVersion(target: FsTarget, existing: PathInfo | null,
-    captured: readonly (FsVersion | undefined)[] | undefined, index = 0): void {
-    if (captured !== undefined && existing?.version !== captured[index]) {
-      throw new FsError(`cannot modify "${target.displayPath}": file changed after its checkpoint was captured`, 'FS_CHECKPOINT_CONFLICT')
-    }
-  }
-
-  private async writeTarget(target: FsTarget, expected?: FsWriteIntent,
-    captured?: readonly (FsVersion | undefined)[], index = 0): Promise<PathInfo | null> {
-    const existing = await probe(target.targetKey)
-    this.checkCapturedVersion(target, existing, captured, index)
+  private async writeTarget(target: FsTarget, expected?: FsWriteIntent, original?: PathInfo | null): Promise<PathInfo | null> {
+    const existing = original === undefined ? await probe(target.targetKey) : original
     if (existing && existing.type !== 'file') {
       throw new FsError(`cannot write "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
     }
@@ -557,9 +527,8 @@ export class LocalFileSystem extends FileSystem {
   }
 
   private async requireFile(target: FsTarget, expected: { version: FsVersion } | undefined,
-    verb: string, captured?: readonly (FsVersion | undefined)[]): Promise<PathInfo> {
-    const existing = await probe(target.targetKey)
-    this.checkCapturedVersion(target, existing, captured)
+    verb: string, original?: PathInfo | null): Promise<PathInfo> {
+    const existing = original === undefined ? await probe(target.targetKey) : original
     if (!existing) throw new FsError(`cannot ${verb} "${target.displayPath}": file changed since it was read`, 'FS_STALE_VERSION')
     if (existing.type !== 'file') throw new FsError(`cannot ${verb} "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
     if (expected && existing.version !== expected.version) {

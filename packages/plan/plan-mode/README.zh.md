@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`ctx.tools.inspectProvisionPaths(agent)` 把该插件按 Agent 提供的工具关联到 `plan-mode` 的目录条目。
+
 计划模式激活时，agent 会按你的指令行事，并先呈交计划供评审，而不是立即执行。常用路径：配置引导文本，用 `/plan` 进入计划模式，agent 调用 `exit_plan_mode` 时评审完成的计划。
 
 ### 何时选择
@@ -105,7 +107,7 @@ agent 完成计划后，会以 markdown 形式、从标题开头书写计划并�
 | [`src/index.ts`](src/index.ts) | 插件入口：`Config` schema、`ctx.planMode` 服务、`plan:policy` 段落、`/plan` 命令、`exit_plan_mode` 工具 |
 | [`src/types.ts`](src/types.ts) | `plan` 投影 key 声明与 `PlanProjection` 协议值 |
 | [`src/error.ts`](src/error.ts) | `PlanModeError` 及其封闭 code 联合类型 |
-| [`src/client.ts`](src/client.ts) | types 出口的客户端命名空间再导出 |
+| `src/client.ts` | types 出口的客户端命名空间再导出 |
 
 审批意图携带发起工具调用的标识，让 Web 客户端在审批关闭后重新打开同一份计划。完整 Markdown 保留在已有的原生调用或 PTC dispatch 日志中。
 

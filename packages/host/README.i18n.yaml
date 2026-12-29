@@ -3,23 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/host/README.md
 /:
-  en: 463abf202b165e38
-  zh: 5857114a23c8ecd0
-/host-web-gui-host-half:
-  en: dfb700c867632d7f
-  zh: 8afebea57ae7845a
-/host-web-gui-host-half/summary:
-  en: 8c1b07303fe4678a
-  zh: 2809e519a712d299
-/host-web-gui-host-half/table-of-contents:
+  en: c03c93770827ebee
+  zh: 00374300bf2f02e8
+/host-desktop-gui-host-half:
+  en: 048adfb31ba10782
+  zh: 3f4f42c79a6a47cb
+/host-desktop-gui-host-half/summary:
+  en: 6b03b5602f49d284
+  zh: 99d1c4a02cccfc05
+/host-desktop-gui-host-half/table-of-contents:
   en: 1eb35b015a6c423f
   zh: a8a3dceee2c9e943
-/host-web-gui-host-half/packages:
-  en: 5562f7be8c154a31
-  zh: c6e62844bd3c3299
-/host-web-gui-host-half/related-documentation:
+/host-desktop-gui-host-half/packages:
+  en: 45eac9e824d46fba
+  zh: e6eb93a2eecb7158
+/host-desktop-gui-host-half/related-documentation:
   en: 76f56dc6c83aab4d
   zh: 47cebcc9a6a2c6f3
-/host-web-gui-host-half/dev-note:
+/host-desktop-gui-host-half/dev-note:
   en: 5de1d6304e00c58f
   zh: 8d8225361cfa29e5

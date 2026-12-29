@@ -7,7 +7,6 @@
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, extname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { JSDOM } from 'jsdom'
 import ts from 'typescript'
 import { applyEntryPatches, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
@@ -18,13 +17,14 @@ import { isAgentPresetEntry, isCordisGroupEntry, loadCordisYaml } from './cordis
 import {
   collectRuntimeLocalSourceSpecifiers,
   collectRuntimeSourceSpecifiers,
-} from './verify-client-packages.ts'
+} from './source-parse-uses.ts'
 
 import { isExperimentalPackageName } from './experimental-package-policy.ts'
 // The independently published entry package owns platform-engine dependencies.
 const EXTERNAL_KIT_PACKAGES = new Set(['@deepseek-ai/libreoffice-kit'])
 const PROFILE_SOURCE = 'packages/util/official-bundles/src/bundles.ts'
-const PRESET_PATTERN = 'packages/bundle/web-app/presets/*.patch.yml'
+const DESKTOP_BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-app'] as const
+const PRESET_PATTERN = 'packages/bundle/desktop-app/presets/*.patch.yml'
 const RUNTIME_SECTIONS = ['dependencies', 'optionalDependencies', 'peerDependencies'] as const
 
 interface Manifest {
@@ -64,7 +64,7 @@ export function verifyDefaultProductIsolation(root: string): ProductIsolationRes
   const directories = new Map<string, Package>()
   const display = (path: string): string => relative(root, path).replaceAll('\\', '/')
   for (const path of globSync([
-    'apps/*/package.json', 'packages/*/*/package.json', 'vendor/*/package.json', 'vendor/im/*/package.json',
+    'apps/*/package.json', 'packages/*/*/package.json', 'vendor/*/package.json',
     'native/system/packages/*/package.json',
   ], { cwd: root }).sort()) {
     const manifest = JSON.parse(readFileSync(resolve(root, path), 'utf8')) as Manifest
@@ -74,7 +74,7 @@ export function verifyDefaultProductIsolation(root: string): ProductIsolationRes
     packages.set(manifest.name, pkg)
     directories.set(pkg.directory, pkg)
   }
-  for (const path of ['apps/cli/package.json', 'apps/web/package.json']) {
+  for (const path of ['apps/cli/package.json', 'apps/desktop-host/package.json']) {
     if (!existsSync(resolve(root, path))) failures.push(`missing default product root ${path}`)
   }
   const cli = directories.get(resolve(root, 'apps/cli'))
@@ -168,9 +168,7 @@ export function verifyDefaultProductIsolation(root: string): ProductIsolationRes
     const source = inlineSource ?? readFileSync(path, 'utf8')
     for (const specifier of collectRuntimeSourceSpecifiers(path, source)) sourceReference(specifier, path)
     for (const specifier of runtimeLocalSpecifiers(path, source)) {
-      const local = followLocal && specifier.startsWith('/')
-        ? resolve(root, 'apps/web', `.${specifier.replace(/[?#].*$/, '')}`)
-        : resolve(dirname(path), specifier.replace(/[?#].*$/, ''))
+      const local = resolve(dirname(path), specifier.replace(/[?#].*$/, ''))
       const target = resolveSource(local)
       const resolved = target ?? local
       const owner = directories.get(resolved) ?? ownerOf(resolved)
@@ -248,46 +246,32 @@ export function verifyDefaultProductIsolation(root: string): ProductIsolationRes
       }
       if (optionalBundles.has(name)) failures.push(`${PROFILE_SOURCE}: optional bundle ${name} must not be a default bundle`)
     }
-    const webLayers = selection.webBundles.flatMap((name) => {
+    for (const name of selection.retiredTuples) {
+      const packageName = barePackageName(name)
+      if (isExperimentalPackageName(packageName)) {
+        failures.push(`${PROFILE_SOURCE} -> ${name}: default product must not include experimental packages`)
+      } else {
+        const pkg = packages.get(packageName)
+        if (pkg !== undefined) add(pkg, PROFILE_SOURCE)
+      }
+    }
+    const desktopLayers = DESKTOP_BUNDLES.flatMap((name) => {
       const pkg = packages.get(name)
       const bundle = pkg?.manifest.dsh?.bundle
       if (pkg === undefined || bundle === undefined) return []
       return [bundlePatchPaths(pkg.directory, bundle).flatMap(file => loadOverlayPatches('verify-default-product-isolation', file))]
     })
-    if (webLayers.length !== selection.webBundles.length) {
-      failures.push(`${PROFILE_SOURCE}: default Web bundle layers are incomplete`)
+    if (desktopLayers.length !== DESKTOP_BUNDLES.length) {
+      failures.push(`${PROFILE_SOURCE}: default Desktop bundle layers are incomplete`)
     } else {
-      const entries = composeEntries(webLayers)
+      const entries = composeEntries(desktopLayers)
       scanEntries(entries, profilePath, true)
-      if (webPluginCount === 0) failures.push(`${PROFILE_SOURCE}: composed Web profile contains no plugins`)
+      if (webPluginCount === 0) failures.push(`${PROFILE_SOURCE}: composed Desktop profile contains no plugins`)
     }
   } else failures.push(`missing default profile source ${PROFILE_SOURCE}`)
   const presets = globSync(PRESET_PATTERN, { cwd: root }).sort()
   if (presets.length === 0) failures.push(`no shipped presets matched ${PRESET_PATTERN}`)
   for (const path of presets) scanConfig(resolve(root, path))
-
-  const html = resolve(root, 'apps/web/index.html')
-  if (existsSync(html)) {
-    const dom = new JSDOM(readFileSync(html, 'utf8'))
-    try {
-      const entries = [...dom.window.document.querySelectorAll('script[type="module"]')]
-      if (entries.length === 0) failures.push('apps/web/index.html: missing default module entry')
-      for (const [index, entry] of entries.entries()) {
-        const src = entry.getAttribute('src')
-        if (src === null) {
-          scanSource(`${html}.inline-${String(index)}.js`, true, entry.textContent)
-          continue
-        }
-        if (/^(?:https?:)?\/\//.test(src)) {
-          failures.push(`apps/web/index.html: external default module entry cannot be checked: ${src}`)
-          continue
-        }
-        scanSource(resolve(root, 'apps/web', src.replace(/^\//, '')), true)
-      }
-    } finally {
-      dom.window.close()
-    }
-  } else failures.push('missing default Web entry apps/web/index.html')
 
   for (const pkg of queue) {
     const { manifest } = pkg
@@ -306,7 +290,6 @@ export function verifyDefaultProductIsolation(root: string): ProductIsolationRes
       if (files.length === 0) failures.push(`${display(treePath)}: declared config tree has no composition files`)
       for (const path of files) scanConfig(resolve(treePath, path))
     }
-    if (display(pkg.directory) === 'apps/web') continue
     const files = globSync('src/**/*.{ts,tsx,mts,cts,js,mjs,cjs}', { cwd: pkg.directory,
       exclude: ['**/*.spec.*', '**/*.test.*', '**/*.d.ts', '**/tests/**', '**/__tests__/**', '**/node_modules/**'] })
     if (display(pkg.directory) === 'apps/cli' && files.length === 0) failures.push('apps/cli: no default runtime sources')
@@ -356,18 +339,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Read the literal package lists that define installation-owned profile defaults and the optional bundles it ships. */
-function profilePackages(source: string): { packages: string[]; webBundles: string[]; optionalBundles: string[] } {
+function profilePackages(source: string): { packages: string[]; retiredTuples: string[]; optionalBundles: string[] } {
   const file = ts.createSourceFile(PROFILE_SOURCE, source, ts.ScriptTarget.Latest, true)
   const required = new Set(['PROFILE_TEMPLATES', 'DEFAULT_PROFILE_BUNDLES'])
   const found = new Set<string>()
   const packages: string[] = []
-  const webBundles: string[] = []
+  const retiredTuples: string[] = []
   const optionalBundles: string[] = []
   const literals = (node: ts.Node, path: string[]): void => {
     if (ts.isStringLiteralLike(node)) {
       if (path[0] === 'OPTIONAL_BUNDLES') optionalBundles.push(node.text)
+      else if (path[0] === 'INSTALLATION_OWNED_PROFILE_TUPLES') retiredTuples.push(node.text)
       else if (node.text.startsWith('@')) packages.push(node.text)
-      if (path.join('.') === 'PROFILE_TEMPLATES.web.bundles') webBundles.push(node.text)
     } else if (ts.isArrayLiteralExpression(node)) node.elements.forEach((child) => { literals(child, path) })
     else if (ts.isObjectLiteralExpression(node)) node.properties.forEach((child) => { literals(child, path) })
     else if (ts.isPropertyAssignment(node)) {
@@ -390,14 +373,13 @@ function profilePackages(source: string): { packages: string[]; webBundles: stri
       if (required.has(declaration.name.text)) found.add(declaration.name.text)
       const before = packages.length
       literals(declaration.initializer, [declaration.name.text])
-      if (declaration.name.text !== 'OPTIONAL_BUNDLES' && packages.length === before) {
+      if (declaration.name.text !== 'OPTIONAL_BUNDLES' && declaration.name.text !== 'INSTALLATION_OWNED_PROFILE_TUPLES' && packages.length === before) {
         throw new Error(`${PROFILE_SOURCE}: ${declaration.name.text} has no default bundles`)
       }
     }
   }
   if (found.size !== required.size) throw new Error(`${PROFILE_SOURCE}: missing default profile declarations`)
-  if (webBundles.length === 0) throw new Error(`${PROFILE_SOURCE}: missing default Web bundle list`)
-  return { packages, webBundles, optionalBundles }
+  return { packages, retiredTuples, optionalBundles }
 }
 
 if (import.meta.main) {

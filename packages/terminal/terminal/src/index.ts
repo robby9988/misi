@@ -96,6 +96,7 @@ export class TerminalSessionService extends Service {
 
   constructor(ctx: Context) {
     super(ctx, 'terminals')
+    ctx.on('agent/retain-idle', ({ agent }) => this.hasOwnerActivity(agent) ? true : undefined)
     ctx.effect(() => () => this.disposeAll(), 'pty teardown')
   }
 

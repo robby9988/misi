@@ -69,8 +69,8 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
-export const ALPHA_CWD = 'C:\\ws\\alpha'
-export const BETA_CWD = 'C:\\ws\\beta'
+export const ALPHA_CWD = '/ws/alpha'
+export const BETA_CWD = '/ws/beta'
 
 /** Monday 2026-01-05, inside the DeepSeek UTC peak window. */
 export const MONDAY = Date.UTC(2026, 0, 5, 1, 0, 0)

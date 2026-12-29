@@ -49,6 +49,8 @@ export class ProgramWorker {
   private running = false
   private cleanupPending = false
   private ready = false
+  private preloaded = false
+  private readyWaiter: PromiseWithResolvers<void> | undefined
   private stderr = ''
   private controlFailure: string | undefined
   private termination: Promise<boolean> | undefined
@@ -58,8 +60,28 @@ export class ProgramWorker {
   private readonly controller = new AbortController()
   closed = false
 
+  /** Whether an evaluation is currently executing inside this process. */
+  get isRunning(): boolean { return this.running }
+
   /** Whether termination succeeded and this process no longer needs cleanup retries. */
   get cleanupComplete(): boolean { return this.closed && !this.cleanupPending }
+
+  /**
+   * Eagerly spawn this worker and wait until its bootstrap signals readiness.
+   * @param cwd - Absolute working directory for the standby process.
+   */
+  async warmup(cwd: string): Promise<void> {
+    if (this.closed || this.ready) return
+    this.preloaded = true
+    this.readyWaiter ??= Promise.withResolvers<void>()
+    if (this.starting === undefined) {
+      this.starting = this.start(cwd)
+      void this.starting.catch((error: unknown) => {
+        this.fail(error instanceof SandboxUnavailableError || (this.confined !== undefined && isRunnerSpawnFailure(error, this.confined.argv[0], cwd)) ? 'sandbox-unavailable' : 'worker-exit', messageOf(error))
+      })
+    }
+    await this.readyWaiter.promise
+  }
 
   /**
    * Own one process under a fixed file policy.
@@ -202,7 +224,7 @@ export class ProgramWorker {
         return await result.promise
       }
       if (this.ready) this.dispatch(evaluation)
-      else {
+      else if (this.starting === undefined) {
         this.starting = this.start(spec.cwd)
         void this.starting.catch((error: unknown) => { this.fail(error instanceof SandboxUnavailableError || (this.confined !== undefined && isRunnerSpawnFailure(error, this.confined.argv[0], spec.cwd)) ? 'sandbox-unavailable' : 'worker-exit', messageOf(error)) })
       }
@@ -241,6 +263,8 @@ export class ProgramWorker {
   private terminate(): Promise<boolean> {
     if (this.termination) return this.termination
     this.closed = true
+    this.readyWaiter?.resolve()
+    this.readyWaiter = undefined
     this.images.clear()
     this.cleanupPending = true
     this.controller.abort()
@@ -336,9 +360,11 @@ export class ProgramWorker {
           this.fail('protocol', 'bootstrap protocol mismatch; upgrade launch.bootstrapPath with the host')
           return
         }
-        if (this.ready || !this.active) { this.fail('protocol', 'duplicate program readiness'); return }
+        if (this.ready || (!this.active && !this.preloaded)) { this.fail('protocol', 'duplicate program readiness'); return }
         this.ready = true
-        this.dispatch(this.active)
+        this.readyWaiter?.resolve()
+        this.readyWaiter = undefined
+        if (this.active) this.dispatch(this.active)
       },
       initialized: () => {
         const evaluation = this.active

@@ -1,5 +1,5 @@
 ---
-description: "共享的 dsh 核心：为每个 dsh --profile 表层提供模型访问、工具、持久会话与安全默认值，供用户组合或定制 profile。"
+description: "共享的 Misi 核心：为每个 misi --profile 表层提供模型访问、工具、持久会话与安全默认值，供用户组合或定制 profile。"
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-每个基于 base 的 `dsh --profile` 表层都运行在 `dsh-base` 上，因此这些表层共享模型连接、完整工具集、持久会话历史和 workspace 安全默认值。随附的 `sdk-minimal` profile 刻意改用完整的独立配置树。你通常不直接操作本组合包——随发行版交付的基于 base 的 profile 已经包含它，自定义的基于 base 的 profile 则把它放在第一位。需要其他默认值时，应修改自己的 profile patch 或添加后续组合包；本包不是供导入的库。
+每个基于 base 的 `misi --profile` 表层都运行在 `dsh-base` 上，因此这些表层共享模型连接、完整工具集、持久会话历史和 workspace 安全默认值。随附的 `sdk-minimal` profile 刻意改用完整的独立配置树。你通常不直接操作本组合包——随发行版交付的基于 base 的 profile 已经包含它，自定义的基于 base 的 profile 则把它放在第一位。需要其他默认值时，应修改自己的 profile patch 或添加后续组合包；本包不是供导入的库。
 
 ## 目录
 
@@ -25,7 +25,7 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用本包
 
-你会自动获得 dsh 核心：随发行版交付的 `web`、`headless`、`sdk` 与 `acp` profile 已包含它，自定义 profile 则把它列为第一个组合包。之后一切无需任何额外配置即可工作。
+你会自动获得 Misi 核心：随发行版交付的 `web`、`headless` 与 `sdk` profile 已包含它，自定义 profile 则把它列为第一个组合包。之后一切无需任何额外配置即可工作。
 
 ### 最小自定义 profile
 
@@ -43,7 +43,7 @@ kind: "package-bundle"
 }
 ```
 
-运行 `dsh --profile my-profile "your task"`，你就得到一个可用的 agent（智能体），带模型访问、工具、持久化与默认权限策略。随发行版交付的 `web`、`headless`、`sdk` 与 `acp` profile 会在首次使用时为你创建。要添加更多组合包，运行 `dsh plugin --profile <name> add <package>`；内置组合包从 dsh 安装目录解析。profile 约定见 [app-boot 的 profile 章节](../../boot/app-boot/README.zh.md)。
+运行 `misi --profile my-profile "your task"`，你就得到一个可用的 agent（智能体），带模型访问、工具、持久化与默认权限策略。随发行版交付的 `web`、`headless` 与 `sdk` profile 会在首次使用时为你创建。要添加更多组合包，运行 `misi plugin --profile <name> add <package>`；内置组合包从 Misi 安装目录解析。profile 约定见 [app-boot 的 profile 章节](../../boot/app-boot/README.zh.md)。
 
 ### 你得到什么
 
@@ -55,17 +55,11 @@ kind: "package-bundle"
 
 `tool-subagent-control` 行显式设置 `interrupt: false`，因此普通 subagent 和 Team 模式均不提供 `interrupt_agent`。在后续 patch 中为该行设置 `config.interrupt: true` 可启用它。插件自身的默认值仍为 `true`。
 
-当前目录信息出现在用户上下文中；创建工作树等 Host 操作会移动目录，模型没有可以移动目录的工具。默认文件编辑使用 `read`、`write` 和 `edit`。`str_replace_editor` 工具仍可显式启用。要将它加入基于 base 的 profile，请在 profile、home 或逐次调用 patch 中添加以下条目：
-
-```yaml
-- insert:
-    - id: tool-str-replace-editor
-      name: '@deepseek-ai/dsh-tool-str-replace-editor'
-      config:
-        maxOutputChars: 16000
-```
+当前目录信息出现在用户上下文中；创建工作树等 Host 操作会移动目录，模型没有可以移动目录的工具。默认文件编辑使用 `read`、`write` 和 `edit`。
 
 本 bundle 统一挂载 [MCP 资源](../../mcp/mcp-resources/README.zh.md)一次。只需为所需服务器配置 [MCP 客户端条目](../../mcp/mcp-client/README.zh.md)。其他提供方挂载的客户端在所属作用域中也属于已配置状态。调用方作用域中没有已配置服务器时，不会获得 MCP 工具或提示词文本。
+
+本 bundle 启用 [spill-policy](../../spill/spill-policy/README.zh.md) 的结构化输出默认值：在保留首尾内容之前开启压缩、终端控制序列清理，以及 git-diff、test-output、JSON 和 duplicate-line 策略。同时在 `tools` 上默认启用批量调度、singleflight 共享读与执行指标，在 `agent-loop` 上启用 `toolPrefetch`，在 `fs-sandbox` 上启用 `readCache`/`checkpoints`/`metadataEnabled`（配套开启 `tool-fs` 的 `checkpoints`/`metadata` 与 `fs-observation-policy`），在 `subprocess` 上启用 `asyncSpill` 与 `windowsJobRequired`，在 `ptc-runtime` 上启用 `disableNodeApi`，并在 `session-query-sqlite` 上启用按需延迟打开的 `openAt: first-search` 全文搜索。持久记忆通过 [memory-local](../../memory/memory-local/README.zh.md) 运行，它提供 `ctx.memory`，并把 Markdown workspace 存储在 Harness home 的 `memory` 目录下。[A2UI 服务](../../interaction/a2ui/README.zh.md)提供 `ctx.a2ui` surface 层及其 Session 投影；面向模型的 A2UI 工具留在 Web 预设中。[skill-manager](../../skill/skill-manager/README.zh.md)通过 `ctx.skills` 提供安装审计、快照、回滚与治理，[skill-pack-pathfinder](../../skill/skill-pack-pathfinder/README.zh.md)默认开启 `modelInvocable: true`，[skill-market](../../skill/skill-market/README.zh.md)默认启用 `skills.sh` 来源及其 `skill_market` 工具。
 
 ### 各平台的 shell 工具
 

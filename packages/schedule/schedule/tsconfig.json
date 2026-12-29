@@ -42,7 +42,7 @@
       "path": "../../session/session-title"
     },
     {
-      "path": "../../api/session-controller/tsconfig.host.json"
+      "path": "../../api/session-controller"
     },
     {
       "path": "../../util/error"

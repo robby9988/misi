@@ -116,15 +116,15 @@ it('validates hotwords and only merges workspace hotwords for host-local provide
   // With workspaceRegistry present, host-local merges workspace directory names while cloud strips all hotwords.
   const workspacePath = '/virtual/my-secret-workspace'
   ctx.provide('workspaceRegistry' as never, { list: () => [{ path: workspacePath }] } as never)
-  await api.transcribe({ audioBase64: recording(), providerId: id, hotwords: ['Cordis', 'cordis'] }, new AbortController().signal)
+  await api.transcribe({ audioBase64: recording(), providerId: id, hotwords: ['Misi', 'misi'] }, new AbortController().signal)
   expect(localRecognize).toHaveBeenCalledWith(
-    expect.objectContaining({ hotwords: ['Cordis', 'my-secret-workspace'] }),
+    expect.objectContaining({ hotwords: ['Misi', 'my-secret-workspace'] }),
     expect.any(AbortSignal),
   )
 
   await api.transcribe({ audioBase64: recording(), providerId: cloudId, hotwords: ['Cordis'] }, new AbortController().signal)
-  expect(cloudRecognize).toHaveBeenCalledWith(
-    expect.not.objectContaining({ hotwords: expect.anything() as unknown }) as unknown,
-    expect.any(AbortSignal),
-  )
+  expect(cloudRecognize).toHaveBeenCalledTimes(1)
+  const [input, signal] = cloudRecognize.mock.calls[0]!
+  expect(input).not.toHaveProperty('hotwords')
+  expect(signal).toBeInstanceOf(AbortSignal)
 })

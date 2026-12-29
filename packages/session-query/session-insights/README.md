@@ -57,7 +57,13 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 `ctx.sessionInsights.getOverview(request)` reports one window: a trailing preset (`'7d'`, `'30d'`, `'90d'`, `'365d'`), `'all'`, or an explicit inclusive `fromDay`/`toDay` range, narrowed by `cwd`, `provider`, and `model` and measured against `nowMs`. The result carries headline KPIs, a 52-week heatmap, a daily series, per-route and per-directory breakdowns, the ten largest sessions, and contributor sections. `getDaySessions({ day })` lists the sessions with a request on one `YYYY-MM-DD` UTC day.
 
-`inspectContext(sessionId, { topItemsLimit })` returns the heuristic composition of a session's current context: system-prompt sections, declared tool schemas, the largest surface items, compaction events, and the occupancy of the latest request. `getFleet(sessionId)` returns the lineage tree from the outermost known ancestor down to the target and its descendants, with per-node usage, context pressure, timing, and cost. `listPricingCatalog(options)` returns the effective catalog: the configured overrides first, then the verified rows, then optionally the catalog fallback rows; extra `overrides` passed in the options list before the configured ones.
+`inspectContext(sessionId, { topItemsLimit, requestSeq })` reports current composition, largest items, compactions and occupancy. Its `requestInput` field reconstructs the tools and ordered messages from the log before the selected `assistant/message` or `assistant/attempt`. `requestSeq` selects the settlement event, defaulting to the latest one with a request header. The field is `null` before the first such event. An unknown sequence raises `INSIGHTS_INVALID_REQUEST`. The tool item uses the recorded `load_tools` enum and successful `loadedTools` result metadata to identify eager, automatic and model-requested declarations. It includes pending names and the estimated declaration delta from the preceding attempt.
+
+A successful `releasedTools` result ends model attribution on the following step. If a new user message immediately restores the same automatic tool, that step shows automatic activation even when it reuses the request header.
+
+Each item identifies its source event and estimated token count. `reportedTokens` includes cache reads and writes when available. The inventory describes the Agent input before provider formatting and omits message bodies and tool arguments.
+
+`getFleet(sessionId)` returns the lineage tree from the outermost known ancestor down to the target and its descendants, with per-node usage, context pressure, timing, and cost. `listPricingCatalog(options)` returns the effective catalog: the configured overrides first, then the verified rows, then optionally the catalog fallback rows; extra `overrides` passed in the options list before the configured ones.
 
 ### Pricing and Settings persistence
 
@@ -102,6 +108,7 @@ This section explains the design decisions behind the service; the observable be
 | [`src/pricing-catalog.ts`](src/pricing-catalog.ts) | The verified and catalog price rows |
 | [`src/pricing-engine.ts`](src/pricing-engine.ts) | Price resolution by tier, scheduled changes, peak schedules, prompt tiers, and the catalog listing |
 | [`src/context-inspector.ts`](src/context-inspector.ts) | Heuristic context composition and occupancy of one session |
+| [`src/request-input.ts`](src/request-input.ts) | Input metadata at a recorded request |
 | [`src/fleet.ts`](src/fleet.ts) | Fleet lineage tracing and rollup |
 
 ### Index lifecycle

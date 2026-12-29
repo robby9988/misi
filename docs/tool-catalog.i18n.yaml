@@ -9,41 +9,14 @@
   en: c6dfb94b39022fb1
   zh: 25a829b0ecaa78d7
 /tool-schema-catalog/tool-package-map:
-  en: 99c90f6a5fec4794
-  zh: df4a5d221a041f89
-/tool-schema-catalog/deepseek-ai-dsh-im:
-  en: 707c35f0d3451baa
-  zh: 707c35f0d3451baa
-/tool-schema-catalog/deepseek-ai-dsh-im/im-history:
-  en: 6c1227a2696fab49
-  zh: 6c1227a2696fab49
-/tool-schema-catalog/deepseek-ai-dsh-im/im-members:
-  en: 14319a20e2afa545
-  zh: 14319a20e2afa545
-/tool-schema-catalog/deepseek-ai-dsh-im/im-read:
-  en: 7f4765144673fc36
-  zh: 7f4765144673fc36
-/tool-schema-catalog/deepseek-ai-dsh-im/im-read-file:
-  en: 1259abf38f3e6f73
-  zh: 1259abf38f3e6f73
-/tool-schema-catalog/deepseek-ai-dsh-im/im-read-image:
-  en: 8b705d054087e6f8
-  zh: 8b705d054087e6f8
-/tool-schema-catalog/deepseek-ai-dsh-im/im-reply:
-  en: a3a892b3dee1d1f0
-  zh: a3a892b3dee1d1f0
-/tool-schema-catalog/deepseek-ai-dsh-im/im-send:
-  en: 2869b8da22139254
-  zh: 2869b8da22139254
-/tool-schema-catalog/deepseek-ai-dsh-im/im-send-file:
-  en: 94201ef458696c1b
-  zh: 08383250c6a69f8c
+  en: c3ffd15c8e828621
+  zh: ec3ac33fd8b48145
 /tool-schema-catalog/deepseek-ai-dsh-tool-session-control:
   en: 79ab575ea6da86e2
   zh: 79ab575ea6da86e2
 /tool-schema-catalog/deepseek-ai-dsh-tool-session-control/session-send-message:
-  en: 63bd86a58eed2cb6
-  zh: e0b6fcdcfb5487e1
+  en: 4c7d98c9f9e2c217
+  zh: c3aaef14b6f48b2a
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762
@@ -86,6 +59,9 @@
 /tool-schema-catalog/deepseek-ai-dsh-tool-a2ui:
   en: 5ae483e6d6909654
   zh: 5ae483e6d6909654
+/tool-schema-catalog/deepseek-ai-dsh-tool-a2ui/describe-ui:
+  en: ae164c30505e0c40
+  zh: 3fc7b36f687845c2
 /tool-schema-catalog/deepseek-ai-dsh-tool-a2ui/render-ui:
   en: 1fa41b64a69840f1
   zh: 58b05468e32c415b
@@ -159,14 +135,8 @@
   en: a0d2e4d01737bd05
   zh: a1115a24c7d05b94
 /tool-schema-catalog/deepseek-ai-dsh-tool-pwsh-persistent/pwsh-sudo:
-  en: 8049885b5f3dba97
-  zh: 773d19e875293230
-/tool-schema-catalog/deepseek-ai-dsh-tool-str-replace-editor:
-  en: 591f6e54dbbc38fe
-  zh: 591f6e54dbbc38fe
-/tool-schema-catalog/deepseek-ai-dsh-tool-str-replace-editor/str-replace-editor:
-  en: 3d11196a13e69228
-  zh: 56019c74cf0633cd
+  en: 260525cb067c2f47
+  zh: 862a21afd4522827
 /tool-schema-catalog/deepseek-ai-dsh-tool-fs:
   en: 07d595ce1f1a5184
   zh: 07d595ce1f1a5184
@@ -267,17 +237,17 @@
   en: b94bf14065439df0
   zh: b94bf14065439df0
 /tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-delete:
-  en: f3955789a0e5b283
-  zh: e7e1b5f22be86522
+  en: 38cf30721ee62dca
+  zh: 931492ba29f048e0
 /tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-read:
-  en: 88ff1dde8259eb36
-  zh: deec0f0ad3f7bfeb
+  en: 476a43e9b7dca727
+  zh: 463cb72988c6aaa9
 /tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-search:
-  en: 5df69ee78453e87e
-  zh: 1199c8ebdec8185e
+  en: 32201d2a85aa75e9
+  zh: 832ee53c8a6f0141
 /tool-schema-catalog/deepseek-ai-dsh-tool-memory/memory-write:
-  en: 63d6327d27902e25
-  zh: 3c6716c5f8bed1bb
+  en: aa7fca4e840bc614
+  zh: a8af61a640bf8ec9
 /tool-schema-catalog/deepseek-ai-dsh-tool-ralph:
   en: 45bd083870e2c92d
   zh: 45bd083870e2c92d
@@ -297,8 +267,8 @@
   en: 927a5ac0974b7642
   zh: 927a5ac0974b7642
 /tool-schema-catalog/deepseek-ai-dsh-tool-skill/skill:
-  en: c1124b6642c57712
-  zh: ede0a9f1479b4ecd
+  en: 10d1d52f3c0606b8
+  zh: 230276de9d20a4c7
 /tool-schema-catalog/deepseek-ai-dsh-tool-session-list:
   en: 6d68942100dd76e7
   zh: 6d68942100dd76e7

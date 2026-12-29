@@ -22,13 +22,6 @@ const workspaceRoot = resolve(import.meta.dirname, '../../../..')
 let cached: ReturnType<typeof projectCordisCatalog> | undefined
 const projection = (): ReturnType<typeof projectCordisCatalog> =>
   (cached ??= projectCordisCatalog(workspaceRoot, CORDIS_CATALOG_POLICY))
-let cachedClient: ReturnType<typeof projectCordisCatalog> | undefined
-const clientProjection = (): ReturnType<typeof projectCordisCatalog> =>
-  (cachedClient ??= projectCordisCatalog(workspaceRoot, {
-    ...CORDIS_CATALOG_POLICY,
-    runtimeDeclarationMaxChars: 4_096,
-  }, 'client'))
-
 const SOURCE_LINK_POLICY: CordisCatalogPolicy = {
   linkedTypePages: {},
   foundationTypeNames: new Set(),
@@ -105,24 +98,18 @@ describe('Typert-backed Cordis catalog', () => {
     expect(fiberState?.declaration).toContain('ACTIVE,')
   })
 
-  it('keeps the Slots service declaration and its referenced types within the display budget', { timeout: 480_000 }, () => {
-    const { projector, model } = clientProjection()
-    const slots = model.services.find(service => service.key === 'slots')
-    if (slots === undefined) throw new Error('Client slots service is missing')
-    const rendered = JSON.parse(projector.renderRuntimeApi({
-      services: [{
-        ...slots,
-        methods: slots.methods.filter(method => /\b(?:inject|register|registerFactory)\b/u.test(method.signature)),
-      }],
-      events: [],
-    }).data) as {
+  it('keeps the LSP provider and its referenced types within the display budget', { timeout: 480_000 }, () => {
+    const { projector, model } = projection()
+    const lsp = model.services.find(service => service.key === 'lsp')
+    if (lsp === undefined) throw new Error('Host LSP service is missing')
+    const rendered = JSON.parse(projector.renderRuntimeApi({ services: [lsp], events: [] }).data) as {
       types: { name: string; declaration: string }[]
     }
-    const slotCore = rendered.types.find(type => type.name === 'SlotCore')
-    expect(slotCore?.declaration).toBeDefined()
-    expect(slotCore?.declaration).not.toContain('truncated')
-    expect(rendered.types.some(type => type.name === 'StoredEntry')).toBe(true)
-    expect(rendered.types.some(type => type.name === 'SlotLabel')).toBe(true)
+    const provider = rendered.types.find(type => type.name === 'LspProvider')
+    expect(provider?.declaration).toBeDefined()
+    expect(provider?.declaration).not.toContain('truncated')
+    expect(rendered.types.some(type => type.name === 'LspProviderId')).toBe(true)
+    expect(rendered.types.some(type => type.name === 'LspProviderQuery')).toBe(true)
   })
 
   it('resolves each key to the declaration a caller meets, and drops keys no plugin provides', { timeout: 480_000 }, () => {

@@ -7,7 +7,8 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ToolsService, { defineTool, type Config, type ToolDefinition, type ToolExecutionMetrics } from '../src/index.ts'
-import { ToolExecutionPipeline } from '../src/pipeline.ts'
+import { ToolExecutionPipeline, ToolStep, traceToolBindings } from '../src/pipeline.ts'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolReadSingleflight } from '../src/singleflight.ts'
 
 const contexts: Context[] = []
@@ -114,7 +115,10 @@ describe('prepared read pipeline', () => {
     ctx.on('tools/result', (exec) => { resultIds.push(exec.callId) })
     ctx.on('tools/metrics', (metric) => { metrics.push(metric) })
     const joined = onJoin()
-    const pending = startBatch(ctx, { calls: [call('first', { a: 1, b: 2 }), call('second', { b: 2, a: 1 })], signal })
+    const agent = { ctx } as Agent
+    const toolStep = ToolStep.capture(ctx.tools, agent)
+    using trace = traceToolBindings(toolStep)
+    const pending = startBatch(ctx, { calls: [call('first', { a: 1, b: 2 }), call('second', { b: 2, a: 1 })], signal, agent, toolStep })
     await joined
     expect(prepareRead).toHaveBeenCalledTimes(2)
     expect(run).toHaveBeenCalledOnce()
@@ -128,6 +132,9 @@ describe('prepared read pipeline', () => {
       [{ type: 'text', text: 'result for first' }], [{ type: 'text', text: 'result for second' }],
     ])
     expect(metrics.map(metric => [metric.callId, metric.singleflightHit])).toEqual([['first', false], ['second', true]])
+    const acquisitions = trace.snapshot().map(row => row.acquisition)
+    expect(acquisitions.map(item => item?.shared)).toEqual([false, true])
+    expect(acquisitions[0]?.id).toBe(acquisitions[1]?.id)
   })
 
   it('does not prepare or join a caller denied by its own policy', async () => {

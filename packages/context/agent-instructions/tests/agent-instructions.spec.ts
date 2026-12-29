@@ -155,7 +155,7 @@ async function write(path: string, content: string): Promise<void> {
 /**
  * Pin the harness home for the current test; the plugin resolves it from the
  * process environment and ignores row configuration.
- * @param home - absolute harness home that `$DSH_HOME` names.
+ * @param home - absolute harness home that the compatibility `DSH_HOME` names.
  */
 function pinHarnessHome(home: string): void {
   vi.stubEnv('DSH_HOME', home)
@@ -461,7 +461,7 @@ describe('workspace context instruction discovery', () => {
       const files = await discoverBaselineInstructionFiles({ cwd })
 
       expect(files.map(file => file.displayPath)).toEqual([
-        '$DSH_HOME/AGENTS.md',
+        '$MISI_HOME/AGENTS.md',
         'AGENTS.md',
         'CLAUDE.md',
         join('packages', 'CLAUDE.md'),
@@ -780,7 +780,7 @@ describe('workspace context instruction discovery', () => {
       const files = await discoverBaselineInstructionFiles({ cwd: root, dshHome: ownerHome })
       const loaded = await loadBaselineInstructions({ cwd: root, dshHome: ownerHome, maxBytes: 65536 })
 
-      expect(files).toEqual([{ absolutePath: join(ownerHome, 'AGENTS.md'), displayPath: '$DSH_HOME/AGENTS.md' }])
+      expect(files).toEqual([{ absolutePath: join(ownerHome, 'AGENTS.md'), displayPath: '$MISI_HOME/AGENTS.md' }])
       expect(loaded?.text).toContain('owner-resolved rule')
       expect(loaded?.text).not.toContain('environment rule')
     } finally {
@@ -800,7 +800,7 @@ describe('workspace context instruction discovery', () => {
 
       const files = await discoverBaselineInstructionFiles({ cwd: root })
 
-      expect(files).toEqual([{ absolutePath: join(envHome, 'AGENTS.md'), displayPath: '$DSH_HOME/AGENTS.md' }])
+      expect(files).toEqual([{ absolutePath: join(envHome, 'AGENTS.md'), displayPath: '$MISI_HOME/AGENTS.md' }])
     } finally {
       vi.unstubAllEnvs()
       await rm(root, { recursive: true, force: true })
@@ -842,7 +842,7 @@ describe('workspace context instruction discovery', () => {
       const loaded = await loadBaselineInstructions({ cwd: root, maxBytes: 65536 })
       const text = loaded?.text ?? ''
 
-      expect(text).toContain('Instructions from: $DSH_HOME/AGENTS.md\n\nharness home rule')
+      expect(text).toContain('Instructions from: $MISI_HOME/AGENTS.md\n\nharness home rule')
       expect(text).toContain('Instructions from: $DSH_AGENTS_HOME/AGENTS.md\n\nshared agents rule')
       expect(text.indexOf('harness home rule')).toBeLessThan(text.indexOf('shared agents rule'))
     } finally {
@@ -935,7 +935,7 @@ describe('workspace context instruction discovery', () => {
       pinHarnessHome(root)
       const files = await discoverBaselineInstructionFiles({ cwd: root })
 
-      expect(files).toEqual([{ absolutePath: join(root, 'AGENTS.md'), displayPath: '$DSH_HOME/AGENTS.md' }])
+      expect(files).toEqual([{ absolutePath: join(root, 'AGENTS.md'), displayPath: '$MISI_HOME/AGENTS.md' }])
     } finally {
       vi.unstubAllEnvs()
       await rm(root, { recursive: true, force: true })
@@ -2064,7 +2064,7 @@ describe('workspace context request injection', () => {
       const contexts = original.session.snapshotEvents().filter(event => event.type === 'user/message'
         && event.data.source.kind === 'agent-instructions')
       expect(contexts).toHaveLength(1)
-      expect(derivedText(original)).toContain('truncated $DSH_HOME/AGENTS.md from 1900 to 0 bytes')
+      expect(derivedText(original)).toContain('truncated $MISI_HOME/AGENTS.md from 1900 to 0 bytes')
       expect(derivedText(original)).toContain('Instructions from: AGENTS.md\n\nproject')
       expect(derivedText(original)).not.toContain('global instruction')
       expect(derivedText(original)).not.toContain('$DSH_AGENTS_HOME')
@@ -2097,7 +2097,7 @@ describe('workspace context request injection', () => {
       await mountAgentInstructions(ctx, { maxBytes: 700 })
       const original = await stubAgent(root)
       await composeBaselinePrefix(ctx, original)
-      expect(derivedText(original)).toContain('Instructions from: $DSH_HOME/AGENTS.md')
+      expect(derivedText(original)).toContain('Instructions from: $MISI_HOME/AGENTS.md')
       const userGlobalScope = sk(USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE)
       // The fixture models a log recorded under one shared budget: the same
       // identity, a baseline with only the project file, and its omission notice.
@@ -2105,7 +2105,7 @@ describe('workspace context request injection', () => {
         if (event.type !== 'user/message' || event.data.source.kind !== 'agent-instructions') return event
         const text = [
           '<system-reminder>',
-          'Workspace instruction budget 700 bytes: omitted $DSH_HOME/AGENTS.md',
+          'Workspace instruction budget 700 bytes: omitted $MISI_HOME/AGENTS.md',
           '',
           baselineIntro,
           '',
@@ -2128,10 +2128,10 @@ describe('workspace context request injection', () => {
       expect(transitions).toHaveLength(1)
       const transition = transitions[0]
       expect(transition?.type === 'user/message' ? transition.data.source : undefined).toMatchObject({
-        changes: [{ action: 'set', scope: userGlobalScope, path: '$DSH_HOME/AGENTS.md' }],
+        changes: [{ action: 'set', scope: userGlobalScope, path: '$MISI_HOME/AGENTS.md' }],
       })
       expect(transition?.type === 'user/message' ? blocksText(transition.data.content) : '').toContain([
-        'Additional instructions from: $DSH_HOME/AGENTS.md',
+        'Additional instructions from: $MISI_HOME/AGENTS.md',
         '',
         `These user-global instructions apply to all work. ${additionalGuidance}`,
         '',
@@ -2812,13 +2812,13 @@ describe('workspace context request injection', () => {
             {
               action: winner === 'edit' ? 'replace' : 'remove',
               scope: sk(USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE),
-              path: '$DSH_HOME/AGENTS.md',
+              path: '$MISI_HOME/AGENTS.md',
             },
             { action: 'set', scope: sk(AGENTS_GLOBAL_DIRECTORY, USER_GLOBAL_FILE), path: '$DSH_AGENTS_HOME/AGENTS.md' },
           ],
         })
         const recoveredText = blocksText(pending[0]?.content)
-        expect(recoveredText).toContain(`${winner === 'edit' ? 'Updated instructions from:' : 'Instructions removed:'} $DSH_HOME/AGENTS.md`)
+        expect(recoveredText).toContain(`${winner === 'edit' ? 'Updated instructions from:' : 'Instructions removed:'} $MISI_HOME/AGENTS.md`)
         expect(recoveredText).toContain('Additional instructions from: $DSH_AGENTS_HOME/AGENTS.md')
         expect(recoveredText).toContain('These user-global instructions apply to all work.')
         expect(recoveredText.match(/shared global rule/g)).toHaveLength(1)
@@ -2887,7 +2887,7 @@ describe('workspace context request injection', () => {
           { action: 'set', scope: sk(AGENTS_GLOBAL_DIRECTORY, USER_GLOBAL_FILE) },
         ],
       })
-      expect(blocksText(recovered.content)).toContain('Updated instructions from: $DSH_HOME/AGENTS.md')
+      expect(blocksText(recovered.content)).toContain('Updated instructions from: $MISI_HOME/AGENTS.md')
       expect(blocksText(recovered.content)).toContain('Additional instructions from: $DSH_AGENTS_HOME/AGENTS.md')
       expect(blocksText(recovered.content)).not.toContain('Additional instructions from: AGENTS.md')
       await appendAdditionalContexts(ctx, agent)
@@ -2916,7 +2916,7 @@ describe('workspace context request injection', () => {
       const agent = await stubAgent(root)
       const baseline = baselineInstructionState([{
         absolutePath: harnessPath,
-        displayPath: '$DSH_HOME/AGENTS.md',
+        displayPath: '$MISI_HOME/AGENTS.md',
         content: 'shared global rule',
         version: brandString<FsVersion>('harness-v1'),
       }])
@@ -2947,7 +2947,7 @@ describe('workspace context request injection', () => {
       expect(recovered?.context.source).toMatchObject({
         kind: 'agent-instructions',
         changes: [
-          { action: 'replace', scope: sk(USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE), path: '$DSH_HOME/AGENTS.md' },
+          { action: 'replace', scope: sk(USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE), path: '$MISI_HOME/AGENTS.md' },
           { action: 'set', scope: sk(AGENTS_GLOBAL_DIRECTORY, USER_GLOBAL_FILE), path: '$DSH_AGENTS_HOME/AGENTS.md' },
         ],
       })
@@ -2982,7 +2982,7 @@ describe('workspace context request injection', () => {
       await syncAgentInstructions(ctx, agent)
 
       const text = blocksText((await agentInstructionsOf(agent))?.content)
-      expect(text).toContain('Instructions removed: $DSH_HOME/AGENTS.md')
+      expect(text).toContain('Instructions removed: $MISI_HOME/AGENTS.md')
       expect(text).toContain('Additional instructions from: $DSH_AGENTS_HOME/AGENTS.md')
       expect(text).toContain('shared global rule')
       expect(text).not.toContain('agents-global')
@@ -3060,7 +3060,7 @@ describe('workspace context request injection', () => {
         await mountAgentInstructionsPlugin(ctx, { maxBytes: 65536 })
         const agent = await stubAgent(root)
         await composeBaselinePrefix(ctx, agent)
-        expect(derivedText(agent)).toContain('Instructions from: $DSH_HOME/AGENTS.md')
+        expect(derivedText(agent)).toContain('Instructions from: $MISI_HOME/AGENTS.md')
         expect(derivedText(agent)).toContain('Instructions from: $DSH_AGENTS_HOME/AGENTS.md')
 
         if (formation === 'shared-edited') {
@@ -3096,7 +3096,7 @@ describe('workspace context request injection', () => {
             {
               action: winner === 'edit' ? 'replace' : 'remove',
               scope: sk(USER_GLOBAL_DIRECTORY, USER_GLOBAL_FILE),
-              path: '$DSH_HOME/AGENTS.md',
+              path: '$MISI_HOME/AGENTS.md',
             },
             { action: 'set', scope: sk(AGENTS_GLOBAL_DIRECTORY, USER_GLOBAL_FILE), path: '$DSH_AGENTS_HOME/AGENTS.md' },
           ],
@@ -3551,7 +3551,7 @@ describe('workspace context request injection', () => {
 
       const text = derivedText(agent)
       expect(text.match(/shared global rule/g)).toHaveLength(1)
-      expect(text).toContain('Instructions from: $DSH_HOME/AGENTS.md')
+      expect(text).toContain('Instructions from: $MISI_HOME/AGENTS.md')
       expect(text).not.toContain('Instructions from: $DSH_AGENTS_HOME/AGENTS.md')
     } finally {
       vi.unstubAllEnvs()
@@ -4144,7 +4144,7 @@ describe('workspace context request injection', () => {
     }
   })
 
-  it('labels a custom DSH_HOME as $DSH_HOME instead of pretending it is ~/.dsh', async () => {
+  it('labels a custom home as $MISI_HOME instead of pretending it is ~/.dsh', async () => {
     const root = await tempRepo()
     const home = await tempRepo()
     try {
@@ -4152,7 +4152,7 @@ describe('workspace context request injection', () => {
       pinHarnessHome(home)
       const files = await discoverBaselineInstructionFiles({ cwd: root })
 
-      expect(files.map(file => file.displayPath)).toEqual(['$DSH_HOME/AGENTS.md'])
+      expect(files.map(file => file.displayPath)).toEqual(['$MISI_HOME/AGENTS.md'])
     } finally {
       vi.unstubAllEnvs()
       await rm(root, { recursive: true, force: true })
@@ -6287,8 +6287,17 @@ describe('dynamic nested workspace context injection', () => {
       provideWorkingDirectoryFixture(ctx)
       pinHarnessHome(home)
       const fiber = await mountFileToolsAndAgentInstructions(ctx, { maxBytes: 65536 })
-      await fiber.dispose()
       const agent = await stubAgent(root)
+      const observe = () => ctx.tools.inspectContributions(agent).participation.entries
+        .filter(entry => entry.definitionId.startsWith('agent-instructions:'))
+      const entries = observe()
+      expect(entries.map(entry => entry.definitionId)).toEqual([
+        'agent-instructions:context:workspace', 'agent-instructions:feedback:file-touch',
+      ])
+      expect(entries[0]?.registration.fiberId).toBe(entries[1]?.registration.fiberId)
+      await fiber.dispose()
+      expect(observe()).toEqual([])
+      expect(entries.map(entry => entry.registration.state)).toEqual(['disposed', 'disposed'])
 
       const result = await executeToolFixture(ctx, {
         signal: testToolSignal,

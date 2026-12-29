@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.3-alpha.3/a2ui-component-props/guide.md
+/:
+  en: 30b526e2037594e3
+  zh: ef13e8c3ba72f2fd
+/use-declared-a2ui-component-properties:
+  en: 73160fc1141e04e7
+  zh: 57323613f838d670
+/use-declared-a2ui-component-properties/change:
+  en: 0b3b9a6f14025835
+  zh: 802656002c6aaa80
+/use-declared-a2ui-component-properties/migration:
+  en: 5408f0684df0fa43
+  zh: a2dc56b9b58e6a65

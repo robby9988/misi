@@ -332,6 +332,9 @@ export class LocalMemoryService extends MemoryService {
       )
     }
 
+    if (input.expectedUpdatedAt !== undefined && (input.id === undefined || existing?.updatedAt !== input.expectedUpdatedAt)) {
+      throw new MemoryError('Memory changed. Reload before editing.', 'MEMORY_INVALID_INPUT')
+    }
     if (existing === undefined) {
       const activeCount = this.bucketEntries(input.scope, workspaceKey).filter(entry => entry.state !== 'archived').length
       if (activeCount >= this.maxEntriesPerScope) {
@@ -362,7 +365,7 @@ export class LocalMemoryService extends MemoryService {
       hitCount: existing?.hitCount ?? 0,
       ...(existing?.lastHitAt === undefined ? {} : { lastHitAt: existing.lastHitAt }),
       createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
+      updatedAt: existing === undefined ? now : Math.max(now, existing.updatedAt + 1),
       ...(sourceSessionId === undefined ? {} : { sourceSessionId }),
       verifiedPaths,
       ...(nextState === 'stale' && existing?.staleReason !== undefined ? { staleReason: existing.staleReason } : {}),

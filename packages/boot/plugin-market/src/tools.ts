@@ -165,5 +165,5 @@ function registerTool(ctx: Context): void {
       }
     },
     presentCall: args => ({ card: 'generic', title: 'Browse plugin indexes', kind: 'read', rawInput: args }),
-  }))
+  }), 'plugin-market:tool:plugin_market')
 }

@@ -14,13 +14,13 @@ IM 集成需要解决三个相互独立的问题：平台投递了什么以及�
 
 ### The host
 
-[`ImService`](../../../../packages/experimental/im/src/index.ts) 按照 [`api.ts`](../../../../packages/experimental/im/src/api.ts) 中的定义提供 `ctx.im`（`sessions`、`history`、`outputs`、`send`、`stream`、`format`、`bot`、`chat` 与 `status()`）。接收模块（[`intake.ts`](../../../../packages/experimental/im/src/intake.ts)）在消息记录与事件去重摘要均持久化写入 `im_messages` 后才完成 `satori/receive`，随后适配器才向平台返回 ACK。已被接收层记录的 `(bot, eventId)` 再次投递就是同一次投递：首次投递写入的记录为准，载荷与它不同时只记录一次告警；不匹配任何 `sources` 规则的聊天既不入库也不发出事件。派发循环随后对每条被接纳消息触发 `im/message` 事件链——不同聊天并行派发，同一聊天内按 `seq` 顺序串行派发——并记录处理结果。过期清理仅删除已完成的旧记录；处于待处理状态的消息与回执会一直保留，直到处理完成。
+[`ImService`](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/experimental/im/src/index.ts) 按照 [`api.ts`](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/experimental/im/src/api.ts) 中的定义提供 `ctx.im`（`sessions`、`history`、`outputs`、`send`、`stream`、`format`、`bot`、`chat` 与 `status()`）。接收模块（[`intake.ts`](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/experimental/im/src/intake.ts)）在消息记录与事件去重摘要均持久化写入 `im_messages` 后才完成 `satori/receive`，随后适配器才向平台返回 ACK。已被接收层记录的 `(bot, eventId)` 再次投递就是同一次投递：首次投递写入的记录为准，载荷与它不同时只记录一次告警；不匹配任何 `sources` 规则的聊天既不入库也不发出事件。派发循环随后对每条被接纳消息触发 `im/message` 事件链——不同聊天并行派发，同一聊天内按 `seq` 顺序串行派发——并记录处理结果。过期清理仅删除已完成的旧记录；处于待处理状态的消息与回执会一直保留，直到处理完成。
 
-托管会话（[`sessions.ts`](../../../../packages/experimental/im/src/sessions.ts)）以插件定义的键寻址（默认分派器使用 `im:dispatcher`，其它插件可使用任意键），每个键对应一个活动会话，组合配置、聊天绑定、输出渲染器与自定义元数据直接保存在会话记录中。`ensure` 创建或更新会话记录，`deliver` 在写入 agent 收件箱前先持久化投递意图（`steer`、`followup` 或 `inject`）并通过核对会话日志去重，`reset` 释放当前 agent 并递增 `generation` 以生成新的 `sessionId`，`stop` 取消正在运行的轮次。出站发送统一经过 [`send.ts`](../../../../packages/experimental/im/src/send.ts)，传入可选的 `operationId` 时会将发送结果记录为持久化回执（`confirmed`、`failed`、`uncertain` 或 `partial`）。
+托管会话（[`sessions.ts`](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/experimental/im/src/sessions.ts)）以插件定义的键寻址（默认分派器使用 `im:dispatcher`，其它插件可使用任意键），每个键对应一个活动会话，组合配置、聊天绑定、输出渲染器与自定义元数据直接保存在会话记录中。`ensure` 创建或更新会话记录，`deliver` 在写入 agent 收件箱前先持久化投递意图（`steer`、`followup` 或 `inject`）并通过核对会话日志去重，`reset` 释放当前 agent 并递增 `generation` 以生成新的 `sessionId`，`stop` 取消正在运行的轮次。出站发送统一经过 [`send.ts`](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/experimental/im/src/send.ts)，传入可选的 `operationId` 时会将发送结果记录为持久化回执（`confirmed`、`failed`、`uncertain` 或 `partial`）。
 
 ### Message routing and the default dispatcher
 
-`im/message` 是在 [`api.ts`](../../../../packages/experimental/im/src/api.ts) 中声明的事件链。使用 `{ prepend: true }` 注册的监听器先于路由策略运行——[`session-commands`](../../../../packages/experimental/im-session-commands/src/index.ts) 位于该位置，使 `/stop`、`/clear`、`/new`、`/status`、`/help` 与透传命令在任何策略将文本转为模型输入前直接执行。路由插件按普通顺序注册，遇到不属于自己的消息时调用 `next()` 向后传递。当在 `@deepseek-ai/dsh-experimental-im` 上配置了 `defaultDispatch` 时，最内层的兜底处理器（[`dispatcher.ts`](../../../../packages/experimental/im/src/dispatcher.ts)）会将未被认领且提及了机器人的消息投递给一个全局共享会话（`key: 'im:dispatcher'`，`owner: 'dispatcher'`），随消息到达自动累积聊天绑定，并在每条消息前添加 `<im-chat key="…" source="…" type="…" />` 头部；未配置 `defaultDispatch` 时则返回 `ignored`。如果监听器抛出异常，消息会保持 `pending` 等待重试，因此监听器必须使用确定性的投递 id 和 `operationId`。
+`im/message` 是在 [`api.ts`](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/experimental/im/src/api.ts) 中声明的事件链。使用 `{ prepend: true }` 注册的监听器先于路由策略运行——[`session-commands`](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/experimental/im-session-commands/src/index.ts) 位于该位置，使 `/stop`、`/clear`、`/new`、`/status`、`/help` 与透传命令在任何策略将文本转为模型输入前直接执行。路由插件按普通顺序注册，遇到不属于自己的消息时调用 `next()` 向后传递。当在 `@deepseek-ai/dsh-experimental-im` 上配置了 `defaultDispatch` 时，最内层的兜底处理器（[`dispatcher.ts`](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/experimental/im/src/dispatcher.ts)）会将未被认领且提及了机器人的消息投递给一个全局共享会话（`key: 'im:dispatcher'`，`owner: 'dispatcher'`），随消息到达自动累积聊天绑定，并在每条消息前添加 `<im-chat key="…" source="…" type="…" />` 头部；未配置 `defaultDispatch` 时则返回 `ignored`。如果监听器抛出异常，消息会保持 `pending` 等待重试，因此监听器必须使用确定性的投递 id 和 `operationId`。
 
 ### Session strategies
 
@@ -28,11 +28,11 @@ IM 集成需要解决三个相互独立的问题：平台投递了什么以及�
 
 ### Output renderers
 
-宿主将托管会话每轮的 agent 事件汇总为 `ImActivity` 快照，发出 `im/activity` 事件，并通过 `ctx.im.outputs`（[`outputs.ts`](../../../../packages/experimental/im/src/outputs.ts)）驱动会话 `spec.output` 指定的输出渲染器。`output: 'none'` 是默认值，托管会话仅在 agent 调用 `im_send`、`im_reply` 或 `im_send_file` 时发布内容；随附的组合包不注册任何渲染器，需要流式进度的插件自行注册，无需改动宿主。
+宿主将托管会话每轮的 agent 事件汇总为 `ImActivity` 快照，发出 `im/activity` 事件，并通过 `ctx.im.outputs`（[`outputs.ts`](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/experimental/im/src/outputs.ts)）驱动会话 `spec.output` 指定的输出渲染器。`output: 'none'` 是默认值，托管会话仅在 agent 调用 `im_send`、`im_reply` 或 `im_send_file` 时发布内容；随附的组合包不注册任何渲染器，需要流式进度的插件自行注册，无需改动宿主。
 
 ### Platform layer
 
-`ctx.im` 之下是内置的 Satori 包：[`plugin-im-core`](../../../../vendor/im/core/src/index.ts)（协议、按模式的元素注册表、转换与回退表、能力评估、降级计分、流式调度器与一致性测试套件）、[`satori-element`](../../../../vendor/im/element/src/index.ts)（元素类型与 GFM Markdown 转换），以及 [`plugin-im-adapter-lark`](../../../../vendor/im/adapter-lark/src/bot.ts) 和 [`plugin-im-adapter-qq`](../../../../vendor/im/adapter-qq/src/bot.ts) 平台适配器。
+`ctx.im` 最初使用以下 Satori 包：`plugin-im-core`（协议、按模式的元素注册表、转换与回退表、能力评估、降级计分、流式调度器与一致性测试套件）、`satori-element`（元素类型与 GFM Markdown 转换），以及 `plugin-im-adapter-lark` 和 `plugin-im-adapter-qq` 平台适配器。
 
 ## Alternatives considered
 

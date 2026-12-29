@@ -33,7 +33,7 @@ kind: "package-reference"
 |---|---|---|
 | `getOverview(request?, signal?)` | `global` | 某个报告窗口的用量与费用总览 |
 | `getDaySessions(request, signal?)` | `global` | 在某个 UTC 日有请求的会话 |
-| `inspectContext(sessionId, options?, signal?)` | `session` | 某个会话的当前上下文构成 |
+| `inspectContext(sessionId, options?, signal?)` | `session` | 当前上下文构成与最近一次已结算请求的输入。将 `options.requestSeq` 设为非负的结算事件序号可查看其他尝试。 |
 | `getFleet(sessionId, signal?)` | `session` | 围绕某个会话的谱系树及其汇总 |
 | `listPricingCatalog(options?)` | `global` | 实时覆盖之下的生效定价目录 |
 

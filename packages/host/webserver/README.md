@@ -72,7 +72,7 @@ Admitted upgrades pass through `webserver/upgrade(req, socket, head, peer, next)
 
 ### The fallback seat
 
-`registerFallback(handler)` or an object containing `handler` or `resource` and optional `auth` claims the one responder for unmatched requests. A bare handler still defaults to `required` admission. A second registration throws; an unclaimed seat returns 404. In the shipped Web composition the [SPA dist server](../frontend-static/README.md) owns the seat, selects authenticated index access and anonymous assets, and calls `renderIndex` for index responses.
+`registerFallback(handler)` or an object containing `handler` or `resource` and optional `auth` claims the one responder for unmatched requests. A bare handler still defaults to `required` admission. A second registration throws; an unclaimed seat returns 404. In the shipped Web composition the SPA dist server owns the seat, selects authenticated index access and anonymous assets, and calls `renderIndex` for index responses.
 
 Index startup inputs are two layers, computed for the Peer the page speaks for. `collectIndexInjections(peer)` gathers a fresh injection table — one `webserver/index-inject` emit per call, passing `peer` to each subscriber, which pushes its current rows — and `renderIndex(html, peer)` renders those rows into the index.html body before applying the raw `tapIndex(transform)` transforms in registration order. A `script-preload` row renders an advisory classic-script preload link. Static deployments carry the same rows in their boot payload. `applyIndexTaps(html)` applies only the raw transforms; it is the escape hatch for markup no row expresses.
 
@@ -114,7 +114,7 @@ A listen failure (for example EADDRINUSE) rejects plugin initialization with the
 Read these when the server contract is not enough: the subsystem reference, then the fallback owner and the layering decision behind who registers which route.
 
 - [HTTP server subsystem](../../../docs/subsystems/web-server.md) — routes, matching order, and the config the server accepts.
-- [SPA dist server](../frontend-static/README.md) — the shipped owner of the fallback seat.
+- SPA dist server — the shipped owner of the fallback seat.
 - [Web config-tree boot and transport layering](../../boot/app-boot/README.md) — why feature plugins own every route.
 - [Generated configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-host-webserver) — every accepted config field and its source declaration.
 

@@ -82,7 +82,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       return { messageId }
     },
   })
-  ctx.tools.register(sendMessage)
+  ctx.tools.register(sendMessage, 'tool-subagent-control:tool:send_message')
   ctx.systemPrompt.context({
     name: 'subagent:identity',
     order: ctx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION'),
@@ -155,5 +155,5 @@ export function apply(ctx: Context, config: Config = {}): void {
       ctx.subagents.interrupt(targetId, { kind: 'ancestor', agent: caller })
       return { accepted: true }
     },
-  }))
+  }), 'tool-subagent-control:tool:interrupt_agent')
 }

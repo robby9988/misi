@@ -36,9 +36,15 @@
   stroke-linejoin: round;
 }
 
-.dsh-diagram-open:hover,
-.dsh-image-open:hover,
-.dsh-media-viewer button:hover,
+@media (hover: hover) {
+  .vp-doc .dsh-diagram-open:hover,
+  .vp-doc .dsh-image-open:hover,
+  .dsh-media-viewer button:hover {
+    color: var(--vp-c-brand-1);
+    background: var(--vp-c-bg-soft);
+  }
+}
+
 .dsh-media-viewer button[aria-expanded="true"] {
   color: var(--vp-c-brand-1);
   background: var(--vp-c-bg-soft);

@@ -5,7 +5,7 @@ import { CordisInspectRegistryService } from '@deepseek-ai/dsh-cordis-host-runne
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRegistry, { type ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
+import { NativeToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as ToolCordis from '../src/index.ts'
 
@@ -28,7 +28,7 @@ it('lists providers without query and withdraws its single registration on dispo
   expect(ctx.tools.getAll().map(row => row.name)).toEqual(['cordis_inspect'])
   const value = { providers: [] }
   expect(await tool.execute({}, exec)).toEqual(value)
-  expect(tool.output.render({}, value)).toEqual([{ type: 'text', text: JSON.stringify(value, null, 2) }])
+  expect(tool.output.render({}, value)).toEqual([{ type: 'text', text: JSON.stringify(value) }])
   expect(tool.presentCall?.({})).toMatchObject({ kind: 'read', title: 'List Cordis Inspect Providers' })
   await fiber.dispose()
   expect(ctx.tools.getAll()).toEqual([])
@@ -37,10 +37,11 @@ it('lists providers without query and withdraws its single registration on dispo
 it.each(['host', 'client'])('forwards the %s query, Agent, and cancellation signal', async (platform) => {
   const { ctx, tool, exec } = await fixture()
   const agent = { ctx } as Agent
+  const toolStep = ToolStep.capture(ctx.tools, agent)
   const dispatch = vi.spyOn(ctx.cordisInspect, 'query').mockResolvedValue({ answer: 42 })
   const query = { platform, provider: 'Service', method: 'listService', input: { service: 'tools' } }
-  expect(await tool.execute({ query }, { ...exec, agent })).toEqual({ platform, provider: 'Service', method: 'listService', data: { answer: 42 } })
-  expect(dispatch).toHaveBeenCalledExactlyOnceWith(platform, 'Service', 'listService', query.input, agent, exec.signal)
+  expect(await tool.execute({ query }, { ...exec, agent, toolStep })).toEqual({ platform, provider: 'Service', method: 'listService', data: { answer: 42 } })
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith(platform, 'Service', 'listService', query.input, agent, exec.signal, toolStep)
   expect(tool.presentCall?.({ query })).toMatchObject({ kind: 'read', title: `Query Cordis ${platform} Service.listService` })
 })
 

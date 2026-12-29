@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for skills-market.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/user/guide/skills-market.md
+/skill-market-and-governance:
+  en: 1e1ca3401cfd81df
+  zh: 263aad322b9423ac
+/skill-market-and-governance/discover-skills:
+  en: c00a76400fc3d9c1
+  zh: 14aefa549d1b2cbd
+/skill-market-and-governance/inspect-before-install:
+  en: b2fa54c9ad89cf6f
+  zh: f6f7d49a59fb8239
+/skill-market-and-governance/installed-view-and-governance:
+  en: 5501d061b591aad5
+  zh: bc479970be6c3a15
+/skill-market-and-governance/model-side-market-search-tool:
+  en: 7bd268e9305ac5ae
+  zh: bce3118594049374
+/skill-market-and-governance/further-exploration:
+  en: 17aa2f68a04e304f
+  zh: 01a8b6ceab126248

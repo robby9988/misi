@@ -65,6 +65,53 @@ async function run(ctx: Context, name: string, agent?: Agent): Promise<string> {
 }
 
 describe('scoped tool registration', () => {
+  it('tracks individual installations through shadowing, restrictions, reparenting and disposal', async () => {
+    const ctx = await mount()
+    try {
+      const parent = await mintAgentScope(ctx, 'parent')
+      const child = await mintAgentScope(ctx, 'child')
+      const sibling = await mintAgentScope(ctx, 'sibling')
+      const binding = bindScopeParent(child.key, parent.key)
+      const shared = tool('skill')
+      const remove = ctx.tools.register(shared, 'tool-skill:tool:skill')
+      parent.scope.ctx.tools.register(shared, 'tool-skill:tool:skill')
+      const inspect = () => child.scope.ctx.tools.inspectRegistrations()
+      expect(inspect()).toMatchObject([
+        { placement: 'global', visibility: 'shadowed', registration: { scopeId: null } },
+        { placement: 'ancestor', visibility: 'visible', definitionId: 'tool-skill:tool:skill' },
+      ])
+      const [global, inherited] = inspect()
+      expect(global!.registration.instanceId).not.toBe(inherited!.registration.instanceId)
+      expect(global!.registration.registryId).toBe(inherited!.registration.registryId)
+      expect(global!.registration.fiberId).not.toBe(inherited!.registration.fiberId)
+      expect(sibling.scope.ctx.tools.inspectRegistrations()).toHaveLength(1)
+      const lift = child.scope.ctx.tools.restrict({ deny: ['skill'] })
+      expect(inspect()[1]!.visibility).toBe('restricted')
+      const release = child.scope.ctx.tools.register(shared)
+      expect(() => child.scope.ctx.tools.register(shared)).toThrow(/already registered/)
+      expect(inspect()).toHaveLength(3)
+      const local = inspect()[2]!
+      expect(local).toMatchObject({ placement: 'local', visibility: 'visible' })
+      expect(local.registration.scopeId).not.toBe(inherited!.registration.scopeId)
+      release()
+      expect(local.registration.state).toBe('disposed')
+      lift()
+      expect(inspect()[1]!.registration).toBe(inherited!.registration)
+      binding.rebind(sibling.key)
+      expect(inspect()).toMatchObject([{ visibility: 'visible' }])
+      expect(inherited!.registration.state).toBe('active')
+      await parent.scope.dispose()
+      expect(inherited!.registration.state).toBe('disposed')
+      remove()
+      ctx.tools.register(shared)
+      remove()
+      expect(global!.registration.state).toBe('disposed')
+      expect(inspect()[0]!.registration.instanceId).not.toBe(global!.registration.instanceId)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps final-result observers synchronous', () => {
     type ToolResultListener = Events['tools/result']
     type AsyncToolResultListener = () => Promise<void>

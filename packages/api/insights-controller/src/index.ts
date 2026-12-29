@@ -45,7 +45,10 @@ const overviewRequestSchema = z.object({
   ...routeFilters,
 }).optional()
 const daySessionsRequestSchema = z.object({ day: daySchema, ...routeFilters })
-const inspectOptionsSchema = z.object({ topItemsLimit: z.number().int().min(0) }).optional()
+const inspectOptionsSchema = z.object({
+  topItemsLimit: z.number().int().min(0).optional(),
+  requestSeq: z.number().int().nonnegative().optional(),
+}).optional()
 const sessionIdSchema = z.string().min(1)
 const tokenRatesSchema = z.object({
   input: z.number().min(0),
@@ -326,7 +329,7 @@ export class InsightsController extends TypertRemoteService {
   /**
    * Inspect the current context of one session.
    * @param sessionId - the live or persisted session to inspect.
-   * @param options - the largest-items limit; omitted applies the service default.
+   * @param options - the largest-items limit and settlement sequence, defaulting to the latest request.
    * @param signal - caller lifetime; an aborted call returns no inspection.
    * @returns the inspection with every contributor's sections appended.
    * @throws RemoteError when the id or options are invalid, the session is unknown, no provider is active, or the call aborts.

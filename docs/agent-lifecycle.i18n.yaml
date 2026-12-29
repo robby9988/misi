@@ -6,5 +6,20 @@
   en: 41d772192075e133
   zh: 305a6826a598b96d
 /agent-turn-and-step-lifecycle:
-  en: a1389c8ed7e37324
-  zh: c2944b9192af4ec9
+  en: 7cd2eecafa304060
+  zh: 48f608bdf676e30c
+/agent-turn-and-step-lifecycle/plugin-scope-and-lifetime:
+  en: 443e4b80d5c6b935
+  zh: 9839491750918a8f
+/agent-turn-and-step-lifecycle/plugin-scope-and-lifetime/who-shares-the-plugin:
+  en: 1b5755db7756d55e
+  zh: 03c95b5e8a1f43e5
+/agent-turn-and-step-lifecycle/plugin-scope-and-lifetime/when-does-a-change-reach-the-model:
+  en: aa7e81eba9f8e756
+  zh: 6d3388a7e7c4c06c
+/agent-turn-and-step-lifecycle/plugin-scope-and-lifetime/trace-a-result-back-to-input:
+  en: b79ed6cde429f303
+  zh: 13e28f060ccf1f0b
+/agent-turn-and-step-lifecycle/turn-and-step-sequence:
+  en: cc902399908dbcb0
+  zh: 259436cabd027d42

@@ -25,6 +25,10 @@ Use `@deepseek-ai/dsh-llm` to stream model calls through configured provider ada
 <a id="use-this-package"></a>
 ## Use this package
 
+Adapter registrations use the shared host `dsh-scope` peer so registry identities and scope tags agree across plugins.
+
+`ctx.llm.inspectRegistrations()` lists service-wide adapters, including those with empty route sets. `replace()` preserves the [registration identity](../../../docs/subsystems/core.md#registrations) across route changes. Use a fresh snapshot to [check a binding](../../../docs/subsystems/core.md#adapter-bindings) before a new call.
+
 `listModels` describes models offered by catalog-driven interfaces. Core resolution and streaming can still accept unlisted ids. The GUI requires catalog membership for selection and submission, which `isModelInCatalog(provider, model)` reports; adapters intended for GUI use must implement `listModels` and advertise their available models. The base implementation returns an empty list and therefore offers no GUI models. An entry's optional `badge` holds selector text (one literal, or translations keyed by lowercase language id that include `en`) and a `neutral`, `info`, `success`, or `warning` tone; `resolveModelInfo` omits it, and no model request carries it. Providers publish `llm/models-updated(provider)` when their advertised catalog changes; clients reload the complete catalog, including omitted badges.
 
 Any composition that calls a model provider — an agent loop, a session-title generator, a compaction summarizer — streams its requests through this service. Mount it together with at least one provider adapter; the service itself has no configuration and no provider wire code.
@@ -86,6 +90,8 @@ const configure = (maxTokens: number): ConfigureCall =>
 
 ### What you can do
 
+- **Build messages** — Import `createMessage`, `createUserMessage`, `boundContextSummary` and `freezeMessage` from `@deepseek-ai/dsh-llm/message`. Augment `MessageSourceMap` at the package root. Operations that run inference acquire the `llm` service separately.
+
 - **Extract content text** — `extractTextContent(content, options?)` from `@deepseek-ai/dsh-llm/message` joins only `text` blocks in order, preserving whitespace and empty text blocks while omitting all other block types without placeholders. The optional `options.separator` defaults to `''`. `options.trim` instead trims each text block and omits blocks left empty, so they add no separator. It accepts read-only content and returns `''` when no text blocks exist.
 - **Stream one model call** — `ctx.llm.stream(options)` yields raw chunks (token-level deltas) for any registered provider and model; consumers assemble them with `BlockAssembler`.
 - **Register provider adapters** — an adapter owns one or more provider routes, and its registration captures that route's retry policy; registering the same route twice fails with `DUPLICATE_ADAPTER`.
@@ -99,6 +105,10 @@ const configure = (maxTokens: number): ConfigureCall =>
 Every stream ends in exactly one terminal `finish` chunk: `{ kind: 'error', failure }` on failure, `{ kind: 'aborted', failure }` on cancellation. Failures carry stable codes such as `NO_ADAPTER`, `MISSING_CREDENTIAL`, `AUTH`, `RATE_LIMIT`, and `CONTEXT_WINDOW_EXCEEDED`; consumers route on the code, never on message text. `LLM_FAILURE_CODES` defines every code the built-in providers and this runtime raise; `new LlmError` accepts only those codes or `HTTP_<status>`, and `LlmError.fromFailure` re-raises an observed failure whose code another provider chose. Codes marked `retryChoice` are the choices a provider `retryPolicy.retryableCodes` schema publishes to settings forms; being a choice does not add a code to the default retried set. `QUOTA` is provider-neutral exhaustion, while `ACCOUNT_QUOTA` is reserved for a first-party account balance that the current product can replenish. A request naming an unregistered provider fails with `NO_ADAPTER`, and a malformed credential fails with `INVALID_CREDENTIAL` instead of surfacing as an opaque fetch error. This service never re-runs a request: retrying is the job of `dsh-llm-retry` at the agent's failed-step extension point.
 
 -----
+
+### Observe inference bindings
+
+The prepared call's `binding` snapshots its registration at selection and again when entering the adapter. A route replacement preserves the original selection. Middleware can finish with no adapter entry. Call `observeRequests()` before streaming to obtain a reader for tool IDs and names emitted by this adapter before middleware transforms them.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
@@ -121,7 +131,8 @@ The service is built on one separation: **the logical contract is provider-neutr
 | [`src/message.ts`](src/message.ts) | Content text extraction and immutable message constructors shared by delivery, history, and requests |
 | [`src/assembler.ts`](src/assembler.ts) | `BlockAssembler`: incremental chunk-to-block assembly |
 | [`src/assistant-stream.ts`](src/assistant-stream.ts) | Compact timed Assistant stream accumulation, strict validation, exact expansion, and record-level readers |
-| [`src/call-config.ts`](src/call-config.ts) | Call-config validation, adapter-default materialization, and request freezing |
+| [`src/call-config.ts`](src/call-config.ts) | Call settings and request identity. Producers and observers share the package root's `markAgentLoopRequest` and `isAgentLoopRequest`. |
+| [`src/call-config-equals.ts`](src/call-config-equals.ts) | `@deepseek-ai/dsh-llm/call-config-equals` compares recorded settings, including ordered stop sequences, independently of the model service. |
 | [`src/retry-policy.ts`](src/retry-policy.ts) | Provider-owned retry policy resolution (normal and always modes) |
 | [`src/error.ts`](src/error.ts) | `HarnessError`/`LlmError` taxonomy and provider-neutral failure codes |
 | [`src/content.ts`](src/content.ts) | File and image handle text and request-history projections |

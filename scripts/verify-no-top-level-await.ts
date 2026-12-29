@@ -179,23 +179,40 @@ export function findTopLevelAwaits(file: string, sourceText: string): TopLevelAw
 export function sourceCorpus(repositoryRoot: string = root, pattern: string = SOURCE_GLOB): string[] {
   const files = globSync(pattern, { cwd: repositoryRoot }).map(file => file.replaceAll('\\', '/')).sort()
   if (files.length === 0) throw new Error(`${GATE}: scanned an empty corpus; ${pattern} no longer matches.`)
-  if (!files.some(file => file.endsWith('.tsx'))) {
-    throw new Error(`${GATE}: the corpus holds no .tsx file; ${pattern} no longer covers TSX sources.`)
-  }
   const covered = new Set(files.map(file => file.split('/').slice(0, 3).join('/')))
   const missing: string[] = []
+  let hasTsxOnDisk = false
   for (const group of readdirSync(join(repositoryRoot, 'packages'), { withFileTypes: true })) {
     if (!group.isDirectory()) continue
     for (const pkg of readdirSync(join(repositoryRoot, 'packages', group.name), { withFileTypes: true })) {
       const directory = `packages/${group.name}/${pkg.name}`
-      if (!pkg.isDirectory() || covered.has(directory)) continue
-      if (holdsTypeScript(join(repositoryRoot, directory, 'src'))) missing.push(`${directory}/src`)
+      if (!pkg.isDirectory()) continue
+      const srcDir = join(repositoryRoot, directory, 'src')
+      if (!hasTsxOnDisk && holdsExtension(srcDir, '.tsx')) hasTsxOnDisk = true
+      if (covered.has(directory)) continue
+      if (holdsTypeScript(srcDir)) missing.push(`${directory}/src`)
     }
+  }
+  if (hasTsxOnDisk && !files.some(file => file.endsWith('.tsx'))) {
+    throw new Error(`${GATE}: the corpus holds no .tsx file; ${pattern} no longer covers TSX sources.`)
   }
   if (missing.length > 0) {
     throw new Error(`${GATE}: the corpus leaves out package sources: ${missing.join(', ')}.`)
   }
   return files
+}
+
+function holdsExtension(directory: string, suffix: string): boolean {
+  let entries
+  try {
+    entries = readdirSync(directory, { withFileTypes: true })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    throw error
+  }
+  return entries.some(entry => entry.isDirectory()
+    ? holdsExtension(join(directory, entry.name), suffix)
+    : entry.name.endsWith(suffix))
 }
 
 /**

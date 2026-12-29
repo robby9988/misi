@@ -97,6 +97,20 @@ export class PtcToolRegistry implements ToolRegistry {
     return [this.entry]
   }
 
+  get programDefinitionId(): `tool-registry-ptc:tool:${string}` {
+    return `tool-registry-ptc:tool:${this.entry.name}`
+  }
+
+  get programEntry(): ToolDefinition {
+    return this.entry
+  }
+
+  capturedProgram(step: ToolStep): { entry: ToolDefinition; bindings: readonly ToolDefinition[] } | undefined {
+    const bindings = this.stepBindings.get(step)
+    if (!bindings || !step.declares(this.entry)) return undefined
+    return { entry: this.entry, bindings: [...bindings.values()] }
+  }
+
   /**
    * List the bindings programs receive. With a model step, the first query
    * pins the step's bindings, so its declarations and program calls agree.
@@ -129,7 +143,7 @@ export class PtcToolRegistry implements ToolRegistry {
     return renderToolsSdk(this.bindings(toolStep.agent, toolStep).map(definition => ({
       ...projectToolSchema(definition, false),
       output: definition.output.schema,
-    })), runtime.programFormat)
+    })), runtime.programFormat, this.entry.name)
   }
 
   /**
@@ -178,13 +192,34 @@ export class PtcToolRegistry implements ToolRegistry {
         interpolate: false,
         text: ({ toolStep }) => registry.declaredBy(toolStep) ? PTC_ONLY_INSTRUCTION : '',
       })
-      yield ctx.systemPrompt.section({
-        name: 'tools:sdk',
-        order: ctx.systemPrompt.getSectionOrder('TOOLS_SDK'),
-        interpolate: false,
-        text: ({ toolStep }) => toolStep !== undefined && registry.declaredBy(toolStep) ? registry.renderSdk(toolStep) : '',
-      })
+      yield registry.sdkSection()
     }, 'ptc-tool-registry.root')
+  }
+
+  /** Include this program in a native root and limit its SDK to current native declarations.
+   * @throws Error when the program could load tools or call itself.
+   */
+  mountNative(): void {
+    const { ctx } = this
+    const allowed = new Set(this.options.config?.programBindings)
+    if (allowed.has(this.entry.name) || allowed.has('load_tools')) {
+      throw new Error('A program cannot bind itself or load tools')
+    }
+    ctx.effect(() => this.include({
+      get: (name, scope) => allowed.has(name) ? ctx.tools.get(name, scope) : undefined,
+      getAll: scope => scope === undefined ? [] : ctx.tools.getDeclarations(scope).filter(tool => allowed.has(tool.name)),
+    }))
+    ctx.tools.include(this, 'tool-registry-ptc')
+    this.sdkSection()
+  }
+
+  private sdkSection(): () => void {
+    return this.ctx.systemPrompt.section({
+      name: 'tools:sdk',
+      order: this.ctx.systemPrompt.getSectionOrder('TOOLS_SDK'),
+      interpolate: false,
+      text: ({ toolStep }) => toolStep !== undefined && this.declaredBy(toolStep) ? this.renderSdk(toolStep) : '',
+    })
   }
 
   private binding(name: string, scope: ScopeKey | undefined, toolStep: ToolStep | undefined): ToolDefinition | undefined {
@@ -196,7 +231,11 @@ export class PtcToolRegistry implements ToolRegistry {
   private declaredBindings(toolStep: ToolStep): ReadonlyMap<string, ToolDefinition> {
     let declared = this.stepBindings.get(toolStep)
     if (declared === undefined) {
-      declared = new Map(this.bindingEntries.resolveAll(toolStep.agent).map(definition => [definition.name, definition]))
+      const definitions = this.bindingEntries.resolveAll(toolStep.agent)
+      const bindings = !this.options.config?.programBindings?.length
+        ? definitions
+        : definitions.filter(tool => toolStep.declares(tool))
+      declared = new Map(bindings.map(definition => [definition.name, definition]))
       this.stepBindings.set(toolStep, declared)
     }
     return declared
@@ -216,11 +255,15 @@ export const name = 'ptc-tool-registry'
 export const inject = ['tools', 'systemPrompt', 'ptcRuntime']
 
 /**
- * Select a PTC root with the `run_code` entry in the mounting scope.
+ * Select a PTC root or include a named program alongside native declarations.
  * Schema projection and execution reject unsupported runtime languages.
  * @param ctx - context owning the root selection and its lifetime.
  * @param config - timeout-based program call allowance and concurrency limits.
  */
 export function apply(ctx: Context, config: Config): void {
-  new PtcToolRegistry(ctx, { name: RUN_CODE_NAME, config }).mountRoot()
+  if (!config.programBindings?.length) {
+    new PtcToolRegistry(ctx, { name: RUN_CODE_NAME, config }).mountRoot()
+  } else {
+    new PtcToolRegistry(ctx, { name: 'run_program', config }).mountNative()
+  }
 }

@@ -3,7 +3,9 @@ import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionLogOffset, SessionSeq, SESSION_FORMAT_VERSION, type SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader, SessionId as SessionIdType } from '@deepseek-ai/dsh-session'
-import SessionPersistence, {
+import fc from 'fast-check'
+import type SessionPersistence from '@deepseek-ai/dsh-session-persistence'
+import {
   SessionPersistenceCorruptionError,
   SessionPersistenceNotFoundError,
   type SessionPersistenceRevision,
@@ -137,6 +139,20 @@ async function readerContext(): Promise<Context> {
 }
 
 describe('SessionObservationReader live path', () => {
+  it('releases the promotion listener with the reader context', async () => {
+    const ctx = await readerContext()
+    try {
+      const listeners = () => ctx.events.dispatch('emit', ['session/created']).length
+      const before = listeners()
+      const owner = await ctx.plugin((scope) => { new SessionObservationReader(scope) })
+      expect(listeners()).toBe(before + 1)
+      await owner.dispose()
+      expect(listeners()).toBe(before)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('creates independent live leases and rejects retention after disposal', async () => {
     const ctx = await readerContext()
     const session = ctx.sessions.create(brandString<SessionId>('live-leases'), { meta: { cwd: '/workspace' } })
@@ -160,14 +176,23 @@ describe('SessionObservationReader live path', () => {
     using observed = await reader.read(session.id)
     expect(observed.projections).toBeDefined()
 
-    const failure = new Error('projection failed')
-    vi.spyOn(ctx.sessionProjections, 'snapshot').mockImplementation(() => { throw failure })
-    await expect(reader.read(session.id)).rejects.toMatchObject({
-      code: 'SESSION_QUERY_CORRUPT_SESSION',
-      message: `failed to project session "${session.id}": projection failed`,
-      cause: failure,
-    })
-    await ctx.fiber.dispose()
+    const snapshot = vi.spyOn(ctx.sessionProjections, 'snapshot')
+    try {
+      await fc.assert(fc.asyncProperty(fc.string(), async (message) => {
+        const failure = new Error(message)
+        snapshot.mockImplementationOnce(() => { throw failure })
+        await expect(reader.read(session.id)).rejects.toMatchObject({
+          code: 'SESSION_QUERY_CORRUPT_SESSION',
+          message: `failed to project session "${session.id}": ${message}`,
+          cause: failure,
+        })
+        using next = await reader.read(session.id)
+        expect(next.projections).toBeDefined()
+      }))
+    } finally {
+      snapshot.mockRestore()
+      await ctx.fiber.dispose()
+    }
   })
 
   it('materializes live events only on first read and shares them across leases', async () => {
@@ -272,6 +297,39 @@ describe('SessionObservationReader cold path', () => {
     expect(() => observed.retain()).toThrow('is disposed')
     retained[Symbol.dispose]()
     await ctx.fiber.dispose()
+  })
+
+  it.each(['announce', 'read'] as const)('evicts a promoted preparation on %s while preserving its lease', async (promotion) => {
+    const ctx = await readerContext()
+    const meta = header('cold-to-live')
+    const events = [messageEvent(0, 'cold')]
+    const counters = { stat: 0, open: 0, read: 0 }
+    ctx.provide('sessionPersistence', stubPersistence(new Map([[meta.id, { header: meta, events, revision: 'r1' }]]), counters))
+    const reader = new SessionObservationReader(ctx)
+    try {
+      using cold = await reader.read(meta.id)
+      const session = ctx.sessions.prepare(meta.id, { seed: [messageEvent(0, 'live')] })
+      const detach = ctx.sessions.enter(session)
+      try {
+        if (promotion === 'announce') {
+          ctx.sessions.announce(session)
+        } else {
+          using live = await reader.read(meta.id)
+          expect(live.source).toBe('live')
+        }
+      } finally {
+        detach()
+      }
+      using reopened = await reader.read(meta.id)
+      expect(counters.read).toBe(2)
+      expect(reopened.events).not.toBe(cold.events)
+      expect(reopened.events).toEqual(events)
+      using retained = cold.retain()
+      expect(retained.events).toEqual(events)
+      expect(retained.events).toBe(cold.events)
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('serves an unchanged revision from its cache without re-reading the log', async () => {
@@ -463,81 +521,6 @@ describe('SessionObservationReader cold path', () => {
     await ctx.fiber.dispose()
   })
 
-  it('discards cached revisions produced by a replaced persistence instance', async () => {
-    const meta = header('swapped-instance')
-
-    class SwapHandle implements SessionHandle {
-      readonly inheritedEventCount = SessionLogOffset(0)
-      constructor(readonly id: SessionIdType, readonly header: SessionHeader, readonly access: SessionAccess) {}
-      read(): Promise<SessionHandleReadResult> {
-        SwapPersistence.readCalls += 1
-        return Promise.resolve({ eventState: 'detached', events: [messageEvent(0, 'swap')] })
-      }
-
-      append(): Promise<void> {
-        return Promise.reject(new SessionReadOnlyError(this.id, 'append'))
-      }
-
-      flush(): Promise<void> {
-        return Promise.reject(new SessionReadOnlyError(this.id, 'flush'))
-      }
-
-      close(): Promise<void> {
-        return Promise.resolve()
-      }
-
-      [Symbol.asyncDispose](): Promise<void> {
-        return this.close()
-      }
-    }
-
-    class SwapPersistence extends SessionPersistence {
-      static readCalls = 0
-
-      create(): Promise<SessionHandle> {
-        return Promise.reject(new Error('not used'))
-      }
-
-      // Appends are durable on resolution here; nothing buffers, so the service-wide flush is a no-op.
-      async flush(): Promise<void> {}
-
-      open(id: SessionIdType, access: SessionAccess): Promise<SessionHandle> {
-        return Promise.resolve(new SwapHandle(id, structuredClone(meta), access))
-      }
-
-      stat(): Promise<SessionPersistenceSnapshot | undefined> {
-        return Promise.resolve({
-          header: structuredClone(meta),
-          revision: brandString<SessionPersistenceRevision>('constant'),
-        })
-      }
-
-      list(): Promise<readonly SessionPersistenceSnapshot[]> {
-        return Promise.resolve([])
-      }
-    }
-
-    const ctx = await readerContext()
-    const reader = new SessionObservationReader(ctx)
-    const first = await ctx.plugin(SwapPersistence)
-    {
-      using observed = await reader.read(meta.id, { projectionMode: 'none' })
-      void observed
-    }
-    expect(SwapPersistence.readCalls).toBe(1)
-    await first.dispose()
-    const second = await ctx.plugin(SwapPersistence)
-    {
-      using observed = await reader.read(meta.id, { projectionMode: 'none' })
-      void observed
-    }
-    // The revision string matches, but revisions from different instances are
-    // incomparable, so the cached entry must not be reused.
-    expect(SwapPersistence.readCalls).toBe(2)
-    await second.dispose()
-    await ctx.fiber.dispose()
-  })
-
   it('prefers a live Session that attaches while the cold log is read', async () => {
     const ctx = await readerContext()
     const meta = header('attached-during-read')
@@ -557,10 +540,11 @@ describe('SessionObservationReader cold path', () => {
     await ctx.fiber.dispose()
   })
 
-  it('prefers a live Session that attaches while the snapshot is stated', async () => {
+  it.each([false, true])('prefers a live Session attached during stat (stored=%s)', async (stored) => {
     const ctx = await readerContext()
     const meta = header('attached-during-stat')
-    const store = new Map([[meta.id, { header: meta, events: [messageEvent(0, 'stale')], revision: 'r1' }]])
+    const store = new Map<SessionIdType, StoredEntry>()
+    if (stored) store.set(meta.id, { header: meta, events: [messageEvent(0, 'stale')], revision: 'r1' })
     const counters = { stat: 0, open: 0, read: 0 }
     ctx.provide('sessionPersistence', stubPersistence(store, counters, {
       onStat: () => {

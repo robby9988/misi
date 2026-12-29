@@ -155,7 +155,7 @@ export function registerDesktopTools(
     output: OUTPUT,
     execute: (args, exec) => dispatch('system_query', { query: args.query }, exec),
     presentCall: args => ({ card: 'generic', title: 'Windows desktop status', kind: 'read', rawInput: args }),
-  }))
+  }), 'windows-desktop:tool:windows_desktop_query')
 
   const applications: string[] = []
   if (capabilities.excel) applications.push('excel')
@@ -163,17 +163,25 @@ export function registerDesktopTools(
   if (applications.length > 0) {
     ctx.tools.register(defineTool({
       name: 'windows_office_list',
+      discovery: {
+        summary: 'List open Excel or Word documents to obtain IDs. Files must already be open.',
+        keywords: ['列出', '已打开', '工作簿', '文档', 'workbooks'],
+      },
       description: 'List documents in an already-running Excel or Word instance, including unsaved documents. Does not launch Office or open files. Returned document ids belong to this conversation and are replaced by the next list of that application.',
       parameters: { application: { type: 'string', required: true, enum: applications } },
       output: OUTPUT,
       execute: (args, exec) => dispatch('office_list', { application: args.application }, exec),
       presentCall: args => ({ card: 'generic', title: 'Open Office documents', kind: 'read', rawInput: args }),
-    }))
+    }), 'windows-desktop:tool:windows_office_list')
   }
 
   if (capabilities.excel) {
     ctx.tools.register(defineTool({
       name: 'windows_excel_read',
+      discovery: {
+        summary: 'Read a range in an open Excel workbook. Get its document ID from windows_office_list first.',
+        keywords: ['读取', '查看', '单元格', '表格', '工作簿', 'xlsx', 'spreadsheet'],
+      },
       description: 'Read values from one bounded range in an attached Excel workbook, including unsaved edits. List open workbooks first to obtain a document id.',
       parameters: EXCEL_TARGET,
       output: OUTPUT,
@@ -182,10 +190,14 @@ export function registerDesktopTools(
         return dispatch('excel_read', { documentId: args.documentId, sheet: args.sheet, range: args.range }, exec)
       },
       presentCall: args => ({ card: 'generic', title: 'Read Excel range', kind: 'read', rawInput: args }),
-    }))
+    }), 'windows-desktop:tool:windows_excel_read')
     if (config.enableMutations) {
       ctx.tools.register(defineTool({
         name: 'windows_excel_write',
+        discovery: {
+          summary: 'Write values to an attached Excel range with approval. No formulas or automatic save.',
+          keywords: ['写入', '修改', '单元格', '表格', '工作簿', 'xlsx', 'spreadsheet'],
+        },
         description: 'After user approval, replace values in one attached Excel range without saving the workbook. Values must exactly match the range dimensions. Strings starting with =, +, -, or @ after whitespace are rejected; formulas are not supported. A timeout can leave the write outcome unknown: inspect the workbook before retrying.',
         parameters: {
           ...EXCEL_TARGET,
@@ -212,7 +224,7 @@ export function registerDesktopTools(
           })
         },
         presentCall: args => ({ card: 'generic', title: 'Write Excel range', rawInput: args }),
-      }))
+      }), 'windows-desktop:tool:windows_excel_write')
     }
   }
 
@@ -227,7 +239,7 @@ export function registerDesktopTools(
         return dispatch('word_outline', { documentId: args.documentId }, exec)
       },
       presentCall: args => ({ card: 'generic', title: 'Read Word outline', kind: 'read', rawInput: args }),
-    }))
+    }), 'windows-desktop:tool:windows_word_outline')
   }
 
   if (!config.enableMutations) return
@@ -254,7 +266,7 @@ export function registerDesktopTools(
         })
       },
       presentCall: args => ({ card: 'generic', title: 'Create Outlook draft', rawInput: args }),
-    }))
+    }), 'windows-desktop:tool:windows_outlook_draft')
   }
 
   ctx.tools.register(defineTool({
@@ -289,5 +301,5 @@ export function registerDesktopTools(
       })
     },
     presentCall: args => ({ card: 'generic', title: 'Write Windows clipboard', rawInput: args }),
-  }))
+  }), 'windows-desktop:tool:windows_clipboard_write')
 }

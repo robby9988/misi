@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-desktop-host",
-  "description": "Private Node-mode host process for the Electron desktop application",
+  "description": "Private Node process for the desktop shell and local authenticated RPC",
   "version": "0.2.3-alpha.3",
   "private": true,
   "license": "MIT",
@@ -22,15 +22,16 @@
     "@deepseek-ai/dsh": "workspace:*",
     "@deepseek-ai/dsh-agent": "workspace:*",
     "@deepseek-ai/dsh-app-boot": "workspace:*",
-    "@deepseek-ai/dsh-client-connection": "workspace:*",
     "@deepseek-ai/dsh-host-webserver": "workspace:*",
     "@deepseek-ai/dsh-host-authentication-desktop": "workspace:*",
+    "@deepseek-ai/dsh-memory-profile": "workspace:*",
     "@deepseek-ai/dsh-jobs": "workspace:*",
     "@deepseek-ai/dsh-schedule": "workspace:*",
     "@deepseek-ai/dsh-deepseek-account": "workspace:*",
     "@deepseek-ai/dsh-workspace": "workspace:*",
     "@deepseek-ai/dsh-plugin-manager": "workspace:*",
-    "@deepseek-ai/dsh-shared-texture": "workspace:*"
+    "@deepseek-ai/dsh-shared-texture": "workspace:*",
+    "@deepseek-ai/dsh-host-connection": "workspace:*"
   },
   "devDependencies": {
     "ws": "^8.21.3",
@@ -46,6 +47,7 @@
     "@deepseek-ai/dsh-util-workspace-path": "workspace:*",
     "@deepseek-ai/dsh-brand": "workspace:*",
     "@deepseek-ai/dsh-tool-registry-native": "workspace:*",
-    "@deepseek-ai/dsh-api-workspace-files": "workspace:*"
+    "@deepseek-ai/dsh-api-workspace-files": "workspace:*",
+    "@deepseek-ai/dsh-windows-desktop": "workspace:*"
   }
 }

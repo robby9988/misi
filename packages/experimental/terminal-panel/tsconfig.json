@@ -21,7 +21,7 @@
       "path": "../../core/agent"
     },
     {
-      "path": "../../api/terminal-controller/tsconfig.host.json"
+      "path": "../../api/terminal-controller"
     },
     {
       "path": "../../core/system-prompt"

@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`tool-call-timeout-policy:policy:deadline` 标识执行阶段的超时策略，具体时限由本次工具定义提供。参见[贡献项观察](../../../docs/subsystems/core.zh.md#participation)。
+
 常用路径只有一行：把插件加入组合——`dsh` 基础组合包已经包含它。配置了限时的工具会被自动保护；其余工具完全不受影响。
 
 ### 何时选择

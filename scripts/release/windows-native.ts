@@ -1,9 +1,11 @@
-/** Verify the Windows Job owner bytes carried by the npm tarball on any release host. */
+/** Verify Windows Node-API binaries in the packed tarballs on any release host. */
 
+import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { capture } from './process.ts'
+import { rustAddonFiles, verifyWindowsRustAddon, type RustAddon } from '../rust-addons.ts'
 
 const targets = [
   { arch: 'x64', target: 'x86_64-pc-windows-msvc' },
@@ -13,6 +15,20 @@ const targets = [
 /** Both supported architectures and their integrity inventories must ship together. */
 export const WINDOWS_PROCESS_NATIVE_FILES: readonly string[] = targets.flatMap(({ arch }) => ['node', 'json']
   .map(extension => `package/native/prebuilds/win32-${arch}/dsh_windows_job.${extension}`))
+
+/**
+ * Check the two archived files directly, without running a package script from the tarball.
+ * @param tarball - Absolute npm tarball path.
+ * @param addon - Accelerator for the selected package.
+ * @param version - Version expected by the release family.
+ */
+export function verifyRustTarball(tarball: string, addon: RustAddon, version: string): void {
+  const [binary, record] = rustAddonFiles(addon)
+  const read = (path: string): Buffer => execFileSync('tar', ['-xOzf', basename(tarball), `package/${path}`], {
+    cwd: dirname(tarball), maxBuffer: 16 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  verifyWindowsRustAddon(addon, version, read(binary), read(record).toString('utf8'))
+}
 
 /**
  * Check the archived PE architecture, Node-API export, and SHA-256 inventory with the package's native verifier.

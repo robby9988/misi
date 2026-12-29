@@ -40,7 +40,7 @@ export function registerResourceTools(ctx: Context, request: RequestResource): (
       execute: (args, exec) => request(args.server, {
         method: 'resources/list', ...args.cursor === undefined ? {} : { cursor: args.cursor },
       }, exec),
-    }))
+    }), 'mcp-resources:tool:list_mcp_resources')
     yield ctx.tools.register(defineTool({
       name: 'list_mcp_resource_templates',
       description: 'List parameterized resource URI templates from an MCP server.',
@@ -50,7 +50,7 @@ export function registerResourceTools(ctx: Context, request: RequestResource): (
       execute: (args, exec) => request(args.server, {
         method: 'resources/templates/list', ...args.cursor === undefined ? {} : { cursor: args.cursor },
       }, exec),
-    }))
+    }), 'mcp-resources:tool:list_mcp_resource_templates')
     yield ctx.tools.register(defineTool({
       name: 'read_mcp_resource',
       description: 'Read an MCP resource by URI from the named server. Use a listed URI or an expanded resource template.',
@@ -61,7 +61,7 @@ export function registerResourceTools(ctx: Context, request: RequestResource): (
       output,
       isConcurrencySafe: () => true,
       execute: (args, exec) => request(args.server, { method: 'resources/read', uri: args.uri }, exec),
-    }))
+    }), 'mcp-resources:tool:read_mcp_resource')
   }, 'mcpResources.resourceTools')
   // oxlint-disable-next-line typescript/no-misused-promises -- all collected tool disposers are synchronous
   return dispose

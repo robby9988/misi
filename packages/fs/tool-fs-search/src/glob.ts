@@ -331,6 +331,10 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
   const overCapDescription = caps.sampleOverCapGlobResults ? 'is sampled across top-level entries' : 'keeps the first paths'
   const tool = defineTool({
     name: 'glob',
+    discovery: {
+      summary: `Find files by path pattern, including hidden and ignored files. Show up to ${caps.maxResults} paths.`,
+      keywords: ['查找', '搜索', '文件名', '路径', '通配符', 'filename'],
+    },
     guidance: {
       order: 'TOOL_GLOB',
       text: 'Use the glob tool — not shell find — to discover files by path pattern.',
@@ -400,7 +404,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     presentCall: presentGlobCall,
     presentResult: presentGlobResult,
   })
-  ctx.tools.register(tool)
+  ctx.tools.register(tool, 'tool-fs-search:tool:glob')
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
@@ -408,7 +412,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     if (value === undefined) return decision
     const paths = value.paths
     if (paths.length <= caps.maxResults) return decision
-    const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', paths.join('\n'))
+    const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', () => paths.join('\n'))
     return {
       kind: 'accept',
       content: [{ type: 'text', text: renderGlobPaths(paths, caps, value.root, spillRef) + indexNotice(value.indexed) }],

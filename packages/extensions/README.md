@@ -25,9 +25,7 @@ The extensions group provides read-only runtime API discovery for agents, proces
 | Package | Role | ctx key |
 |---|---|---|
 | [`tool-cordis`](tool-cordis/README.md) | One read-only tool for runtime API discovery | registers on `ctx.tools` |
-| [`cordis-host-runner`](cordis-host-runner/README.md) | Host half: definition registry, sandboxed host-half lifecycle, and the inspect registry with its Host providers that answers browser queries | provides `ctx.dynamicCordisRunner` and `ctx.cordisInspect` |
-| [`cordis-client-runner`](cordis-client-runner/README.md) | Browser half: evaluates a browser-half source into a live plugin and answers run requests | client face; provides browser `ctx.dynamicCordisRunner` |
-| [`ui-cordis`](ui-cordis/README.md) | Browser panel and historical lifecycle tool cards | client face; registers slots |
+| [`cordis-host-runner`](cordis-host-runner/README.md) | Host runner: definition registry, sandboxed host lifecycle, and the inspect registry with its Host providers | provides `ctx.dynamicCordisRunner` and `ctx.cordisInspect` |
 
 -----
 
@@ -48,6 +46,6 @@ The extensions group provides read-only runtime API discovery for agents, proces
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The two browser-half packages live in this group rather than under `packages/client/` because they are halves of this subsystem's dual-half packages; the client face compiles them through the client program, while the host program references only the host runner.
+The Host runner executes extensions against the generated Cordis service and event catalog.
 
 </details>

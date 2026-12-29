@@ -8,6 +8,7 @@
  */
 import type {} from '@deepseek-ai/dsh-tool-registry-ptc'
 import type { Context } from '@deepseek-ai/cordis'
+import { registerParticipation } from '@deepseek-ai/dsh-scope'
 import z from '@deepseek-ai/schemastery'
 import { createUserMessage, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, ImageBlock, LlmImageRequestPrice, ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -219,4 +220,5 @@ export function apply(ctx: Context, config: Config): void {
     const content = await next()
     return await bound(dispatch.exec, content, dispatch.name, dispatch.subCallId, 'dispatch') ?? content
   }, { prepend: true })
+  registerParticipation(ctx, 'spill-policy:policy:retention', 'tools')
 }

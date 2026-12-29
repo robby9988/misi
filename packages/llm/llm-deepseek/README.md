@@ -144,7 +144,9 @@ The plugin is built on one explicit resolve step and one registration fact. `res
 
 ### Source map
 
-[`src/index.ts`](src/index.ts) exports the protocol library; [`src/host.ts`](src/host.ts) binds shared Host services for provider plugins. [`src/adapter.ts`](src/adapter.ts) owns the request lifecycle; [`src/serialize.ts`](src/serialize.ts) and [`src/translate.ts`](src/translate.ts) map model input and streamed output. [`src/file-store.ts`](src/file-store.ts) owns upload reuse and recovery through [`src/files-api.ts`](src/files-api.ts). [`src/listing.ts`](src/listing.ts), [`src/listing-cache.ts`](src/listing-cache.ts), and [`src/listed-catalog.ts`](src/listed-catalog.ts) own the `/models` request and decoding, the listing cache, and listed-catalog resolution.
+[`src/index.ts`](src/index.ts) exports the protocol library. [`src/host.ts`](src/host.ts) binds Host services for providers. [`src/adapter.ts`](src/adapter.ts) owns the request lifecycle and cancellation. The [input serializer](src/input/serialize.ts) assembles messages, tools and [images](src/input/images.ts). The [output decoder](src/output/sse.ts) reads SSE events and the [translator](src/output/translate.ts) yields ordered blocks and usage. [Replay metadata](src/replay.ts) carries native reasoning from the response into later requests.
+
+[`src/file-store.ts`](src/file-store.ts) owns upload reuse and recovery through [`src/files-api.ts`](src/files-api.ts). [`src/listing.ts`](src/listing.ts), [`src/listing-cache.ts`](src/listing-cache.ts), and [`src/listed-catalog.ts`](src/listed-catalog.ts) own the `/models` request and decoding, the listing cache, and listed-catalog resolution.
 
 The private `sse-parser.ts` frames LF, CRLF, and CR streams across arbitrary transport chunks. Empty event names use the JSON event type; a final event is emitted only after its blank-line terminator.
 

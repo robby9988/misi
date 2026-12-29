@@ -163,15 +163,16 @@ export class Win32DeviceProvider implements DeviceProvider {
    */
   async probe(signal: AbortSignal): Promise<void> {
     const combined = AbortSignal.any([signal, this.lifecycle.signal])
-    const uia = await this.worker('uia').request('uia_capabilities', {}, combined)
+    const uiaPromise = this.worker('uia').request('uia_capabilities', {}, combined)
+    const capturePromise = this.deps.config.capture.enabled
+      ? this.worker('capture').request('capture_capabilities', {}, combined)
+      : undefined
+    const [uia, cap] = await Promise.all([uiaPromise, capturePromise])
     if (uia.uia !== true) {
       throw new DeviceControlError('Invalid UIA capability response from win32 worker.', 'DEVICE_PROTOCOL_ERROR')
     }
-    if (this.deps.config.capture.enabled) {
-      const cap = await this.worker('capture').request('capture_capabilities', {}, combined)
-      if (cap.capture !== true) {
-        throw new DeviceControlError('Window capture is unavailable in this Windows session.', 'DEVICE_UNAVAILABLE')
-      }
+    if (cap !== undefined && cap.capture !== true) {
+      throw new DeviceControlError('Window capture is unavailable in this Windows session.', 'DEVICE_UNAVAILABLE')
     }
     if (this.deps.config.ocr.enabled) {
       const ocr = await this.worker('capture').request('ocr_capabilities', {}, combined)

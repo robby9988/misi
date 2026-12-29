@@ -438,7 +438,7 @@ function registerPersistentBash(ctx: Context, config: ResolvedConfig): void {
       })
     },
     presentCall: args => ({ card: 'terminal', title: args.command }),
-  }))
+  }), 'tool-bash-persistent:tool:bash')
 }
 
 export const name = 'tool-bash-persistent'

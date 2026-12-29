@@ -216,8 +216,6 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'readAloud/plan': 'owner-only', // owner read-aloud
   'readAloud/sample': 'owner-only', // owner read-aloud; billed to the owner
   'readAloud/synthesize': 'owner-only', // owner read-aloud
-  'claudeCodeMods/pressBand': 'owner-only', // owner Claude Code mods UI
-  'claudeCodeMods/watchBand': 'owner-only', // owner Claude Code mods UI
   'dynamicCordisRunner/getClientCode': 'owner-only', // owner dynamic plugin runner
   'dynamicCordisRunner/inventory': 'owner-only', // owner dynamic plugin runner
   'dynamicCordisRunner/invoke': 'owner-only', // owner dynamic plugin runner
@@ -258,6 +256,7 @@ export const VIEWER_ENDPOINT_CLASSES = {
   'subagents/interruptByUser': 'owner-only', // owner subagents
   'subagents/prompt': 'owner-only', // owner subagents
   'subagents/selectModelByUser': 'owner-only', // owner selects a subagent model
+  'session/touch': 'owner-only', // foreground residency heartbeat belongs to the Host owner
   'a2ui/dispatchAction': 'owner-only', // interactive surface actions mutate Session state and trigger agent turns; only the owner may dispatch them
   'a2ui/listCatalogs': 'owner-only', // owner inspects available A2UI catalogs
 

@@ -25,6 +25,8 @@ Keep oversized text and image results within a shared estimated token budget. Th
 <a id="use-this-package"></a>
 ## Use this package
 
+`spill-policy:policy:retention` identifies the result and dispatch log policy. See [effect observations](../../../docs/subsystems/core.md#participation).
+
 Mount the policy alongside a spill backend. Text and images share the configured budget after post-execute policy accepts the result.
 
 ### Minimal configuration
@@ -100,7 +102,7 @@ The browser-safe `./notice` entry owns `formatSpillNotice(omitted, ref, images)`
 | [`src/notice.ts`](src/notice.ts) | Browser-safe notice formatting and recognition, published as `./notice` |
 | [`src/retention.ts`](src/retention.ts) | Pure ordered text/image head-tail retention |
 | [`src/compact/config.ts`](src/compact/config.ts) | Compaction config types, defaults, and load-time validation |
-| [`src/compact/normalize.ts`](src/compact/normalize.ts) | Single-pass linear-time terminal control and carriage-return cleanup |
+| [`src/compact/normalize.ts`](src/compact/normalize.ts) | Linear-time terminal cleanup processes plain text in spans and keeps the last nonempty progress frame on each line |
 | [`src/compact/compactors.ts`](src/compact/compactors.ts) | Deterministic `git-diff`, `test-output`, `json`, and `duplicate-lines` compactors |
 | [`src/compact/pipeline.ts`](src/compact/pipeline.ts) | Content preparation, savings threshold gating, and compaction banner formatting |
 

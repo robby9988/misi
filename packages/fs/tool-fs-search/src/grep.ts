@@ -195,12 +195,17 @@ function matchNoun(count: number): string {
   return count === 1 ? 'match' : 'matches'
 }
 
-/** Group matches once, optionally applying the spill preview limit to each line. */
-function formatGrepMatchesWithPreview(matches: readonly GrepMatch[], maxLineBytes?: number): string {
+/** Spill files reuse the inline previews and apply the same byte cap to subsequent lines. */
+function formatGrepMatchesWithPreview(
+  matches: readonly GrepMatch[],
+  spill?: { inline: readonly GrepMatch[]; maxLineBytes: number },
+): string {
   const byFile = new Map<string, string[]>()
   for (let i = 0; i < matches.length; i++) {
     const match = matches[i] as GrepMatch
-    const lineText = maxLineBytes === undefined ? match.line : previewLine(match.line, maxLineBytes)
+    const lineText = spill === undefined
+      ? match.line
+      : spill.inline[i]?.line ?? previewLine(match.line, spill.maxLineBytes)
     const row = `Line ${match.lineNumber}: ${lineText}`
     const group = byFile.get(match.path)
     if (group !== undefined) group.push(row)
@@ -293,8 +298,23 @@ export function presentGrepResult(
  * @param caps - the deployment's resolved grep caps (plugin config after defaulting).
  */
 export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
+  const previews = new WeakMap<GrepMatch[], RetainedItems<GrepMatch>>()
+  function inlineMatches(matches: GrepMatch[]): RetainedItems<GrepMatch> {
+    const cached = previews.get(matches)
+    if (cached !== undefined) return cached
+    const retained = retainGrepMatches(matches, caps.maxMatches, caps.maxLineBytes)
+    if (Object.isFrozen(matches) && retained.items.every((_, i) => Object.isFrozen(matches[i]))) {
+      previews.set(matches, retained)
+    }
+    return retained
+  }
+
   const tool = defineTool({
     name: 'grep',
+    discovery: {
+      summary: `Search file contents by regex. Show up to ${caps.maxMatches} matches and save larger lists.`,
+      keywords: ['搜索', '查找', '代码', '内容', '正则', 'search', 'source', 'code', 'regex'],
+    },
     guidance: {
       order: 'TOOL_GREP',
       text: 'Use the grep tool — not shell grep or rg — to search file contents. Use read on a matched file when you need surrounding context.',
@@ -332,10 +352,9 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
       },
       render: (_args, value) => [{
         type: 'text',
-        text: formatRetainedGrep(retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes)),
+        text: formatRetainedGrep(inlineMatches(value.matches)),
       }],
-      presentationMeta: (_args, value) =>
-        grepSearchMeta(retainGrepMatches(value.matches, caps.maxMatches, caps.maxLineBytes), caps.maxMetaBytes),
+      presentationMeta: (_args, value) => grepSearchMeta(inlineMatches(value.matches), caps.maxMetaBytes),
     },
     async execute(args, exec) {
       const input = parseGrepArgs(args)
@@ -359,7 +378,7 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
     presentCall: presentGrepCall,
     presentResult: presentGrepResult,
   })
-  ctx.tools.register(tool)
+  ctx.tools.register(tool, 'tool-fs-search:tool:grep')
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
@@ -367,19 +386,16 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
     if (value === undefined) return decision
     const matches = value.matches
     if (matches.length <= caps.maxMatches) return decision
-    // The spill artifact holds the COMPLETE result: preview each line, but keep
-    // every match (no inline cap), so the recovery file is the full search.
-    const spillRef = await trySaveFormattedResult(
-      ctx,
-      exec,
-      'grep-results.txt',
-      `Found ${matches.length} ${matchNoun(matches.length)}\n\n${formatGrepMatchesWithPreview(matches, caps.maxLineBytes)}`,
-    )
+    const retained = inlineMatches(matches)
+    const spillRef = await trySaveFormattedResult(ctx, exec, 'grep-results.txt', () => {
+      const body = formatGrepMatchesWithPreview(matches, { inline: retained.items, maxLineBytes: caps.maxLineBytes })
+      return `Found ${matches.length} ${matchNoun(matches.length)}\n\n${body}`
+    })
     return {
       kind: 'accept',
       content: [{
         type: 'text',
-        text: formatRetainedGrep(retainGrepMatches(matches, caps.maxMatches, caps.maxLineBytes), spillRef),
+        text: formatRetainedGrep(retained, spillRef),
       }],
       ...decision.additionalContexts !== undefined ? { additionalContexts: decision.additionalContexts } : {},
     }

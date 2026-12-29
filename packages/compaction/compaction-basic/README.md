@@ -144,7 +144,7 @@ The transaction checks that the whole surface (automatic calls) or selected rang
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: `BasicCompactionEngine`, automatic listeners, entry-point dispatch |
+| [`src/index.ts`](src/index.ts) | `BasicCompactionEngine` dispatch and [automatic listeners](../compaction/README.md#understand-the-implementation) registered at construction |
 | [`src/answered-route.ts`](src/answered-route.ts) | Host-only projection of the provider/model recorded on the latest assistant message |
 | [`src/region.ts`](src/region.ts) | Retention selection and the shared bracket-first compaction transaction |
 | [`src/summarizer.ts`](src/summarizer.ts) | Default `ctx.llm.stream()` summarization, checkpoint framing, safe-summary projection |

@@ -100,7 +100,11 @@ kind: "package-reference"
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口：抽象 `CompactionEngine`、`CompactionTrigger`、`ManualCompactionError`、`ctx.compaction` 合并 |
+| [`src/index.ts`](src/index.ts) | `CompactionEngine` 定义服务。`AutomaticCompactionEngine` 把各后端的压力检查和重试上限接入共用监听器。 |
+| [`src/automatic.ts`](src/automatic.ts) | 为每个压缩后端实例创建一组监听器 |
+| [`src/route.ts`](src/route.ts) | 确定估算、模型切换和摘要请求各自使用的模型 |
+| [`src/input/pressure.ts`](src/input/pressure.ts) | 接纳步骤输入前检查所选模型的上下文压力 |
+| [`src/output/overflow.ts`](src/output/overflow.ts) | 历史替换生效后允许重试，收到回复或转为空闲时重置计数 |
 | [`src/types.ts`](src/types.ts) | `CompactionResult` 与声明合并的 `compaction/*` 会话事件 |
 | [`src/tool-pairing.ts`](src/tool-pairing.ts) | 两个边界 helper 背后的每会话切分点平衡缓存 |
 | [`src/checkpoint.ts`](src/checkpoint.ts) | 无 Cordis 依赖的检查点来源构造函数与谓词（`./checkpoint` 叶子） |

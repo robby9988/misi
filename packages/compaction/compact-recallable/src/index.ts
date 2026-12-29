@@ -7,14 +7,18 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { CompactionEngine, ManualCompactionError } from '@deepseek-ai/dsh-compaction'
+import {
+  AutomaticCompactionEngine,
+  ManualCompactionError,
+  conversationTarget,
+  reservedCompletionTokens,
+  routedTarget,
+} from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import type { EpochHeader, Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { CONTEXT_WINDOW_EXCEEDED_CODE, LlmError } from '@deepseek-ai/dsh-llm'
-import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
-import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { CommandId } from '@deepseek-ai/dsh-commands/types'
 // Type-only: makes optional sibling services available to `ctx.get()`.
 import type {} from '@deepseek-ai/dsh-compaction-tool-result-pruner'
@@ -37,7 +41,6 @@ import type {
   StateSummarizationInput,
   StubSummarizationInput,
   SummaryResult,
-  SummaryRoute,
 } from './summarizer.ts'
 import {
   assertCompactionAvailable,
@@ -65,38 +68,6 @@ export type {
   ResolvedRecallableConfig,
   ResolvedRecallableTargetPolicy,
   ResolvedRetention,
-}
-
-function completeRoute(route: { provider?: string; model?: string } | undefined): SummaryRoute | undefined {
-  if (route?.provider === undefined || route.provider.length === 0
-    || route.model === undefined || route.model.length === 0) return undefined
-  return { provider: route.provider, model: route.model }
-}
-
-function switchedHeader(previous: EpochHeader | undefined, selection: Readonly<ModelSelection>): EpochHeader | undefined {
-  if (previous === undefined || completeRoute(previous.config) === undefined) return undefined
-  if (previous.config.provider === selection.provider && previous.config.model === selection.model) return undefined
-  const config: LlmCallConfig = { ...previous.config, ...selection }
-  if (selection.reasoningEffort === undefined) delete config.reasoningEffort
-  if (previous.adapterDefaults?.maxTokens === true) delete config.maxTokens
-  const header: EpochHeader = { ...previous, config }
-  delete header.adapterDefaults
-  return header
-}
-
-function routedTarget(session: Session): SummaryRoute | undefined {
-  return completeRoute(session.requestHeader()?.config)
-}
-
-function reservedCompletionTokens(header: EpochHeader, defaultMaxTokens: number | undefined): number {
-  return header.config.maxTokens ?? defaultMaxTokens ?? 0
-}
-
-function conversationTarget(
-  agent: Agent,
-  answered: { readonly provider: string; readonly model: string } | null,
-): SummaryRoute | undefined {
-  return completeRoute(answered ?? undefined) ?? routedTarget(agent.session) ?? completeRoute(agent.options)
 }
 
 function isRecoveryNeeded(session: Session, state: RecallableCompactionState): boolean {
@@ -148,7 +119,7 @@ const modelPolicy: z<ModelRecallableCompactPolicyConfig> = z.object({
  * stubs (`[checkpoint c<seq>: ...]`) plus one mutable working-memory state
  * checkpoint (`[state checkpoint c<seq>: ...]`).
  */
-export class RecallableCompactionEngine extends CompactionEngine {
+export class RecallableCompactionEngine extends AutomaticCompactionEngine<Agent> {
   static inject = ['llm', 'tokenMeter', 'sessions', 'sessionProjections', 'sessionQuery']
 
   static Config: z<RecallableCompactionConfig> = z.object({
@@ -172,9 +143,6 @@ export class RecallableCompactionEngine extends CompactionEngine {
   /** Resolved and validated compaction configuration. */
   readonly config: ResolvedRecallableConfig
 
-  private readonly warnedPressureConfigTargets = new Set<string>()
-  private readonly overflowRetries = new WeakMap<Agent, number>()
-  private readonly overflowAgents = new WeakMap<Session, Agent>()
   private recallProjection!: Promise<ProjectionHandle<RecallableCompactionState>>
 
   constructor(ctx: Context, config: RecallableCompactionConfig = {}) {
@@ -189,93 +157,16 @@ export class RecallableCompactionEngine extends CompactionEngine {
     if (this.config.auto) this._registerAutomaticCompaction()
   }
 
+  protected override maxOverflowRetries(target: Pick<EpochHeader['config'], 'provider' | 'model'>): number {
+    return resolveTargetPolicy(this.config, target).maxOverflowRetries
+  }
+
   private _registerAutomaticCompaction(): void {
-    const { ctx } = this
-    const logResult = (result: CompactionResult, trigger: string): void => {
-      ctx.logger.info(
-        `recallable compaction (${trigger}): shadowed ${result.shadowedSeqs.length} surface nodes `
-        + `(seqs ${result.shadowedRange.start}-${result.shadowedRange.end}, ~${result.shadowedTokenCount} tokens)`,
-      )
-    }
-
-    ctx.on('agent/pre-step', async ({ agent, signal, modelSelection }, next): Promise<PreStepDecision> => {
-      if (signal.aborted) return next()
-      const switched = switchedHeader(agent.session.requestHeader(), modelSelection)
-      if (switched !== undefined) {
-        try {
-          const result = await this.compactPressure(agent, switched, signal, true)
-          if (result !== null) logResult(result, 'model switch')
-        } catch (error: unknown) {
-          signal.throwIfAborted()
-          const message = error instanceof Error ? error.message : String(error)
-          throw new LlmError(
-            `Cannot switch to ${modelSelection.provider}/${modelSelection.model}: context compaction failed: ${message}. `
-            + 'The previous request model is preserved; retry or select a model with a larger context window.',
-            'MODEL_SWITCH_COMPACTION_FAILED',
-            { cause: error },
-          )
-        }
-        return next()
-      }
-      try {
-        const result = await this.compactIfNeeded(agent, 'pressure', signal)
-        if (result !== null) logResult(result, 'step pressure')
-      } catch (error: unknown) {
-        if (error instanceof TargetPressureConfigError) {
-          if (this.warnedPressureConfigTargets.has(error.targetKey)) return next()
-          this.warnedPressureConfigTargets.add(error.targetKey)
-        }
-        const message = error instanceof Error ? error.message : String(error)
-        ctx.logger.warn(`step recallable compaction failed: ${message}; continuing the turn`)
-      }
-      return next()
-    })
-
-    ctx.on('agent/status', ({ agent, status }) => {
-      if (status === 'idle') this.overflowRetries.delete(agent)
-    })
-
-    ctx.on('session/event', (session, event) => {
-      if (event.type !== 'assistant/message') return
-      const agent = this.overflowAgents.get(session)
-      if (agent !== undefined) this.overflowRetries.delete(agent)
-    })
-
-    ctx.on('agent/request-error', async ({ agent, failure, signal }, next) => {
-      if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next()
-      this.overflowAgents.set(agent.session, agent)
-      const target = routedTarget(agent.session)
-      if (target === undefined) return next()
-      const policy = resolveTargetPolicy(this.config, target)
-      const retries = this.overflowRetries.get(agent) ?? 0
-      if (retries >= policy.maxOverflowRetries) return next()
-
-      const generation = agent.session.surface.replaceGeneration
-      let result: CompactionResult | null
-      try {
-        result = await this.compactIfNeeded(agent, 'context-overflow', signal)
-      } catch (recoveryError: unknown) {
-        const message = recoveryError instanceof Error ? recoveryError.message : String(recoveryError)
-        if (!isAborted(signal) && agent.session.surface.replaceGeneration > generation) {
-          ctx.logger.warn(
-            `context-overflow compaction failed after durable surface progress: ${message}; `
-            + 'retrying from the replacement surface',
-          )
-          this.overflowRetries.set(agent, retries + 1)
-          return { kind: 'retry' }
-        }
-        ctx.logger.warn(
-          `context-overflow compaction failed: ${message}; ${isAborted(signal)
-            ? 'cancellation prevents retry'
-            : 'preserving the original request error'}`,
-        )
-        return next()
-      }
-      if (isAborted(signal) || agent.session.surface.replaceGeneration <= generation) return next()
-      if (result !== null) logResult(result, 'context overflow recovery')
-      this.overflowRetries.set(agent, retries + 1)
-      return { kind: 'retry' }
-    })
+    const automatic = this.automaticListeners('recallable compaction')
+    this.ctx.on('agent/pre-step', automatic.preStep)
+    this.ctx.on('agent/status', automatic.onStatus)
+    this.ctx.on('session/event', automatic.onSessionEvent)
+    this.ctx.on('agent/request-error', automatic.requestError)
   }
 
   /**
@@ -365,7 +256,7 @@ export class RecallableCompactionEngine extends CompactionEngine {
     }
   }
 
-  private async compactPressure(
+  protected override async compactPressure(
     agent: Agent,
     header: EpochHeader,
     signal: AbortSignal,
@@ -583,7 +474,3 @@ export class RecallableCompactionEngine extends CompactionEngine {
 }
 
 export default RecallableCompactionEngine
-
-function isAborted(signal: AbortSignal): boolean {
-  return signal.aborted
-}

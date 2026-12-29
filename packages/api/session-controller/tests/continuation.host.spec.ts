@@ -8,8 +8,24 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 
 import { continuationProjectionDefinition as definition } from '../src/continuation.ts'
 import { paginate } from '../src/history.ts'
-import { continuationTurn as turn } from '../../../client/ui-conversation/tests/continuation-fixture.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
+
+function turn(reason: TurnEndReason, number = 1): { type: 'event'; event: SessionEvent }[] {
+  const offset = (number - 1) * 6
+  return [
+    { type: 'event', event: { type: 'turn/start', seq: SessionSeq(offset), time: 0, data: { turn: number } } },
+    { type: 'event', event: { type: 'step/start', seq: SessionSeq(offset + 1), time: 0, data: { turn: number, step: 1 } } },
+    { type: 'event', event: {
+      type: 'user/message', seq: SessionSeq(offset + 2), time: 0, surfaceOp: 'append',
+      data: createUserMessage({ content: [{ type: 'text', text: 'task' }], source: { kind: 'user' } }),
+    } },
+    { type: 'event', event: {
+      type: 'assistant/attempt', seq: SessionSeq(offset + 3), time: 0, data: { turn: number, step: 1, stream: [] },
+    } },
+    { type: 'event', event: { type: 'step/end', seq: SessionSeq(offset + 4), time: 0, data: { turn: number, step: 1 } } },
+    { type: 'event', event: { type: 'turn/end', seq: SessionSeq(offset + 5), time: 0, data: { turn: number, reason } } },
+  ]
+}
 
 const failed = (code: string): TurnEndReason => ({ kind: 'error', error: { code, message: code } })
 function fold(events: readonly SessionEvent[]) {

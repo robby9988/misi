@@ -389,5 +389,5 @@ export function applyReadImageTool(ctx: Context): void {
         locations: [{ path: args.file_path }],
       }
     },
-  }))
+  }), 'tool-fs:tool:read_image')
 }

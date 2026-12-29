@@ -2,7 +2,7 @@
 import { EventEmitter, once } from 'node:events'
 import { randomBytes } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
-import * as Connection from '@deepseek-ai/dsh-client-connection'
+import * as Connection from '@deepseek-ai/dsh-host-connection'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import TypertGateway from '@deepseek-ai/dsh-api-gateway'

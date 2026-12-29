@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`repeat-tool-reminder:feedback:repeat` 在达到阈值时将提醒送入下一步。参见[贡献项观察](../../../docs/subsystems/core.zh.md#participation)。
+
 当模型应当自行发现自己在相同工具调用上循环时，挂载此插件。无需学习或接线：`dsh` 基础组合包已经运行它，默认值适用于大多数会话——想更早、更晚或在更少的工具上收到提醒时，调优下面的阈值与工具范围即可。
 
 ### 何时选择
@@ -97,7 +99,9 @@ guard 建立在四项承诺之上：
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | 插件入口：`Config` schema、快速失败校验、链监听器 |
+| [`src/index.ts`](src/index.ts) | 验证配置，收到用户输入时重置计数，将提醒加入 `additionalContexts` |
+| [`src/output/repeats.ts`](src/output/repeats.ts) | 比较完整参数，按 Agent 追踪重复的模型直接调用 |
+| [`src/input/reminder.ts`](src/input/reminder.ts) | 生成下一步提醒，限制其中显示的参数长度 |
 
 </details>
 

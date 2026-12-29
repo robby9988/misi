@@ -8,24 +8,38 @@
     "src"
   ],
   "references": [
-    { "path": "../../packages/host/authentication-desktop" },
-    { "path": "../../vendor/cordis" },
-    { "path": "../../packages/core/agent" },
-    { "path": "../../packages/api/workspace-files/tsconfig.host.json" },
-    { "path": "../../packages/jobs/jobs" },
-    { "path": "../../packages/schedule/schedule" },
-    { "path": "../../packages/workspace/workspace" },
+    {
+      "path": "../../packages/host/authentication-desktop"
+    },
+    {
+      "path": "../../vendor/cordis"
+    },
+    {
+      "path": "../../packages/core/agent"
+    },
+    {
+      "path": "../../packages/api/workspace-files"
+    },
+    {
+      "path": "../../packages/jobs/jobs"
+    },
+    {
+      "path": "../../packages/schedule/schedule"
+    },
+    {
+      "path": "../../packages/workspace/workspace"
+    },
     {
       "path": "../cli"
     },
     {
-      "path": "../../packages/shared-texture/shared-texture/tsconfig.host.json"
+      "path": "../../packages/shared-texture/shared-texture"
     },
     {
       "path": "../../packages/boot/app-boot"
     },
     {
-      "path": "../../packages/client/connection/tsconfig.host.json"
+      "path": "../../packages/host/connection"
     },
     {
       "path": "../../packages/host/webserver"
@@ -53,6 +67,9 @@
     },
     {
       "path": "../../packages/util/brand"
+    },
+    {
+      "path": "../../packages/connector/windows-desktop"
     }
   ]
 }

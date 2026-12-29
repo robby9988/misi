@@ -110,7 +110,7 @@ export function registerUserTerminalTools(ctx: Context, terminals: UserTerminals
       })))
     },
     presentCall: () => ({ card: 'generic', title: 'List user terminals', kind: 'read' }),
-  }))
+  }), 'terminal-panel:tool:user_terminal_list')
 
   ctx.tools.register(defineTool({
     name: 'user_terminal_read',
@@ -144,5 +144,5 @@ export function registerUserTerminalTools(ctx: Context, terminals: UserTerminals
       return terminals.readScreen(agent, info.id, { offset: 0, count: lines, maxBytes: maxReadBytes })
     },
     presentCall: args => ({ card: 'generic', title: `Read user terminal ${args.id}`, kind: 'read' }),
-  }))
+  }), 'terminal-panel:tool:user_terminal_read')
 }

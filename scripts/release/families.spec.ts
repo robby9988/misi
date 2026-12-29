@@ -5,7 +5,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { officialClientBuildEnvironment, writeClientBuildRecord } from '../client-build-environment.ts'
 import { ON_DEMAND_BUNDLES } from '../../packages/util/official-bundles/src/bundles.ts'
 import { releaseFamily, type ReleaseMember } from './families.ts'
 import { compareVersions, nextVendorVersion, planPerPackage, planShared, reachesPayload } from './bump.ts'
@@ -28,16 +27,6 @@ function write(path: string, content: string): void {
   writeFileSync(path, content)
 }
 
-function buildFixture(environment: Record<string, string>): string {
-  const root = mkdtempSync(join(tmpdir(), 'dsh-release-build-'))
-  roots.push(root)
-  write(join(root, 'package.json'), `${JSON.stringify({ version: environment.DSH_CLIENT_VERSION ?? '0.0.1' })}\n`)
-  write(join(root, 'apps/web/dist/index.html'), '<main></main>')
-  write(join(root, 'packages/client/example/lib/client.js'), 'module.exports = {}\n')
-  writeClientBuildRecord(root, environment)
-  return root
-}
-
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
   vi.unstubAllEnvs()
@@ -55,14 +44,7 @@ describe('release families', () => {
       '@deepseek-ai/dsh-experimental-browser-use-chrome-devtools-mcp',
       '@deepseek-ai/dsh-experimental-browser-use-playwright-mcp',
       '@deepseek-ai/dsh-experimental-browser-use-runtime',
-      '@deepseek-ai/dsh-experimental-claude-code-mods',
-      '@deepseek-ai/dsh-experimental-client-ui-claude-code-mods',
-      '@deepseek-ai/dsh-client-ui-connectors',
-      '@deepseek-ai/dsh-experimental-client-ui-forge',
-      '@deepseek-ai/dsh-client-ui-office-frame-forwarding',
-      '@deepseek-ai/dsh-client-ui-read-aloud',
-      '@deepseek-ai/dsh-client-ui-sidechat',
-      '@deepseek-ai/dsh-experimental-client-ui-voice-input',
+      '@deepseek-ai/dsh-connectors',
       '@deepseek-ai/dsh-deepseek-chat-import',
       '@deepseek-ai/dsh-environment-local',
       '@deepseek-ai/dsh-environment-ssh-config',
@@ -73,18 +55,9 @@ describe('release families', () => {
       '@deepseek-ai/dsh-forge-gitlab',
       '@deepseek-ai/dsh-experimental-forge-session',
       '@deepseek-ai/dsh-experimental-forge',
-      '@deepseek-ai/dsh-frame-forwarding',
-      '@deepseek-ai/dsh-hook-protocol',
-      '@deepseek-ai/dsh-hooks-claude-code',
-      '@deepseek-ai/dsh-hooks-codex',
-      '@deepseek-ai/dsh-im-bundle',
-      '@deepseek-ai/dsh-im-session-commands',
-      '@deepseek-ai/dsh-im',
-      '@deepseek-ai/dsh-experimental-inspector',
       '@deepseek-ai/dsh-experimental-liveshare-protocol',
       '@deepseek-ai/dsh-experimental-liveshare',
       '@deepseek-ai/dsh-llm-mock',
-      '@deepseek-ai/dsh-office-frame-forwarding-bundle',
       '@deepseek-ai/dsh-experimental-plugin-market-bundle',
       '@deepseek-ai/dsh-experimental-ralph-bundle',
       '@deepseek-ai/dsh-read-aloud-bundle',
@@ -108,8 +81,6 @@ describe('release families', () => {
       '@deepseek-ai/dsh-experimental-voice-input-bundle',
       '@deepseek-ai/dsh-webhook-github',
       '@deepseek-ai/dsh-webhook',
-      '@deepseek-ai/dsh-experimental-webworker-packer',
-      '@deepseek-ai/dsh-experimental-webworker-runtime',
       '@deepseek-ai/dsh-experimental-worktree',
     ])
   })
@@ -206,7 +177,7 @@ describe('release families', () => {
 
   it('rejects a family whose members disagree on the shared version', () => {
     const dsh = releaseFamily('dsh')
-    const members = [member('apps/cli', '@deepseek-ai/dsh'), { ...member('apps/web', '@deepseek-ai/dsh-web-frontend'), version: '0.0.2' }]
+    const members = [member('apps/cli', '@deepseek-ai/dsh'), { ...member('packages/util/brand', '@deepseek-ai/dsh-brand'), version: '0.0.2' }]
 
     expect(() => { dsh.verifyVersions(members) }).toThrow(/must share one version/)
     expect(() => { dsh.verifyVersions([members[0]!]) }).not.toThrow()
@@ -221,25 +192,6 @@ describe('release families', () => {
 
     expect(() => { vendor.verifyVersions(members) }).not.toThrow()
     expect(() => { vendor.verifyVersions([{ ...members[0]!, version: 'latest' }]) }).toThrow(/unpublishable version/)
-  })
-
-  it('requires a current official client build only for dsh artifacts', () => {
-    const dsh = releaseFamily('dsh')
-    const vendor = releaseFamily('vendor')
-    const officialEnvironment = officialClientBuildEnvironment(resolve(import.meta.dirname, '../..'))
-    vi.stubEnv('DSH_CLIENT_COMMIT_HASH', officialEnvironment.DSH_CLIENT_COMMIT_HASH)
-    const official = buildFixture(officialEnvironment)
-    const defaultBuild = buildFixture({})
-    const missing = join(defaultBuild, 'missing')
-    write(join(missing, 'package.json'), `${JSON.stringify({ version: officialEnvironment.DSH_CLIENT_VERSION })}\n`)
-
-    expect(() => { dsh.verifyBuildArtifacts(official) }).not.toThrow()
-    expect(() => { dsh.verifyBuildArtifacts(defaultBuild) }).toThrow(/DSH_CLIENT_TITLE/)
-    expect(() => { dsh.verifyBuildArtifacts(missing) }).toThrow(/record.*missing/)
-    expect(() => { vendor.verifyBuildArtifacts(missing) }).not.toThrow()
-
-    write(join(official, 'packages/client/example/lib/client.js'), 'module.exports = { changed: true }\n')
-    expect(() => { dsh.verifyBuildArtifacts(official) }).toThrow(/artifacts differ/)
   })
 
   it('publishes a dependency before its consumer, and orders ties by name', () => {
@@ -473,9 +425,9 @@ describe('vendored version baseline', () => {
     // Only the Cordis tag marks the release; cosmokit's own newest tag is older.
     git('tag', 'vendor-cordis-v4.2.0-alpha.1')
     git('tag', 'vendor-cosmokit-v1.8.6-alpha.2')
-    manifest('vendor/im/core', '@deepseek-ai/cordis-plugin-im-core', '5.0.0-alpha.0')
+    manifest('vendor/timer', '@deepseek-ai/cordis-plugin-timer', '5.0.0-alpha.0')
     git('add', '-A')
-    git('commit', '-q', '-m', 'add im')
+    git('commit', '-q', '-m', 'add timer')
 
     const members = releaseFamily('vendor').members(root)
     const planned = planPerPackage(releaseFamily('vendor'), root, members, 'alpha.2')
@@ -483,7 +435,7 @@ describe('vendored version baseline', () => {
     expect(planned.map(entry => [entry.label, entry.to])).toEqual([
       ['vendor/cordis', '4.2.0-alpha.2'],
       ['vendor/cosmokit', '1.10.0-alpha.2'],
-      ['vendor/im/core', '5.0.1-alpha.2'],
+      ['vendor/timer', '5.0.1-alpha.2'],
     ])
   })
 })

@@ -15,6 +15,17 @@ projectDocs()
 
 const websiteRequire = createRequire(import.meta.url)
 
+const GITHUB_REPOSITORY = 'https://github.com/robby9988/deepseek-harness'
+
+function editLinkPattern({ frontmatter }: PageData): string {
+  // VitePress serializes `editLink.pattern` with Function.prototype.toString() and
+  // re-evaluates it in the client bundle, so this body must stay self-contained.
+  const data: unknown = frontmatter
+  const editSource: unknown = typeof data === 'object' && data !== null ? Reflect.get(data, 'editSource') : undefined
+  if (typeof editSource !== 'string') throw new Error('Projected documentation page has no editSource frontmatter.')
+  return `https://github.com/robby9988/deepseek-harness/edit/master/${editSource}`
+}
+
 function sidebar(locale: DocsLocale, collection: NonNullable<DocsPage['sidebar']>): DefaultTheme.SidebarItem[] {
   // `orderedPages` already sorts by section placement, so insertion order
   // carries the group order and each group keeps its pages in sequence.
@@ -161,15 +172,10 @@ const sharedTheme: Pick<DefaultTheme.Config, 'search' | 'socialLinks' | 'editLin
     },
   },
   socialLinks: [
-    { icon: 'github', link: 'https://github.com/deepseek-ai/deepseek-harness' },
+    { icon: 'github', link: GITHUB_REPOSITORY },
   ],
   editLink: {
-    pattern: ({ frontmatter }: PageData) => {
-      const data: unknown = frontmatter
-      const editSource: unknown = typeof data === 'object' && data !== null ? Reflect.get(data, 'editSource') : undefined
-      if (typeof editSource !== 'string') throw new Error('Projected documentation page has no editSource frontmatter.')
-      return `https://github.com/deepseek-ai/deepseek-harness/edit/master/${editSource}`
-    },
+    pattern: editLinkPattern,
     text: '在 GitHub 上编辑此页',
   },
 }
@@ -202,6 +208,23 @@ const wordmark = readFileSync(resolve(import.meta.dirname, '../public/wordmark.s
  * stay behind a query only Firefox answers.
  */
 const siteStyle = `
+/* Misi Klein blue follows ui-theme's brand and link palette. */
+html:root {
+  --vp-c-brand-1: #1f4fd1;
+  --vp-c-brand-2: #0038c7;
+  --vp-c-brand-3: #1f4fd1;
+  --vp-c-brand-soft: rgb(31 79 209 / 12%);
+  --vp-button-brand-active-bg: #002fa7;
+}
+html.dark {
+  --vp-c-brand-1: #6b9aff;
+  --vp-c-brand-2: #91b4ff;
+  --vp-c-brand-3: #2b5ce0;
+  --vp-c-brand-soft: rgb(107 154 255 / 16%);
+  --vp-button-brand-hover-bg: #3b6cf0;
+  --vp-button-brand-active-bg: #1f4fd1;
+}
+
 .dsh-lockup { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .dsh-wordmark { display: block; height: 22px; width: auto; color: var(--vp-c-text-1); }
 .dsh-tag {
@@ -255,7 +278,7 @@ const scrollbarScript = `
 `
 
 /**
- * Navigation-bar title: the DeepSeek wordmark and the release-stage tag.
+ * Navigation-bar title: the Misi wordmark and the release-stage tag.
  * VitePress renders `siteTitle` as HTML.
  *
  * @param previewTag - Localized release-stage label.
@@ -327,12 +350,7 @@ export default withMermaid({
           '/en/reference/': sidebar('en', 'en-reference'),
         },
         editLink: {
-          pattern: ({ frontmatter }: PageData) => {
-            const data: unknown = frontmatter
-            const editSource: unknown = typeof data === 'object' && data !== null ? Reflect.get(data, 'editSource') : undefined
-            if (typeof editSource !== 'string') throw new Error('Projected documentation page has no editSource frontmatter.')
-            return `https://github.com/deepseek-ai/deepseek-harness/edit/master/${editSource}`
-          },
+          pattern: editLinkPattern,
           text: 'Edit this page on GitHub',
         },
         outline: { label: 'On this page' },

@@ -7,6 +7,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { scopeChainOf, scopeOf } from './index.ts'
 import type { ScopeKey } from './index.ts'
+import { beginRegistration, type ContributionRegistration, type ScopedRegistration } from './registration.ts'
 
 /** One scope's aggregate contribution to a registry. */
 export interface ScopeLayer {
@@ -156,11 +157,12 @@ export class AnonymousEntries<V> implements EntryValues<V> {
  * effect ownership from the supplied Cordis context, collect undo before
  * notification, and reclaim only a completely empty aggregate layer.
  */
-export class ScopedLayers<L extends ScopeLayer> {
+export class ScopedLayers<L extends ScopeLayer, D extends object = never> {
   /** The eagerly constructed context-global layer. */
   readonly global: L
 
   private readonly scoped = new Map<ScopeKey, L>()
+  private readonly instances = new WeakMap<L, Map<ContributionRegistration, D>>()
 
   constructor(
     private readonly createLayer: (scope: ScopeKey | undefined) => L,
@@ -217,20 +219,41 @@ export class ScopedLayers<L extends ScopeLayer> {
   }
 
   /**
+   * Project live registrations from the global layer through the viewer's current ancestry.
+   * @param scope - viewing key, or undefined for global registrations only.
+   * @param project - registry-specific projection of each observation and its owning layer.
+   * @returns observations in layer and insertion order.
+   */
+  inspect<T>(
+    scope: ScopeKey | undefined,
+    project: (row: D & ScopedRegistration, layer: L) => T,
+  ): T[] {
+    const rows: T[] = []
+    const own = this.peek(scope)
+    for (const layer of [this.global, ...this.chainLayers(scope)]) {
+      const placement = layer === this.global ? 'global' : layer === own ? 'local' : 'ancestor'
+      for (const [registration, descriptor] of this.instances.get(layer) ?? []) {
+        rows.push(project({ ...descriptor, registration, placement }, layer))
+      }
+    }
+    return rows
+  }
+
+  /**
    * Attach one synchronous layer mutation to its registration context.
    * @param ctx - context that determines both scope visibility and effect ownership.
    * @param action - atomic mutation returning its synchronous undo.
-   * @param options - Cordis effect label and optional change notification.
+   * @param options - Cordis label, optional change notification and public inspection metadata.
    * @returns the exact disposer returned by `ctx.effect()`.
    */
   effect(
     ctx: Context,
     action: (layer: L) => () => void,
-    options: { label: string; notify?: boolean },
+    options: { label: string; notify?: boolean; descriptor?: D },
   ): () => void {
     const scope = scopeOf(ctx)
     const notify = options.notify ?? true
-    const dispose = ctx.effect(function* (this: ScopedLayers<L>) {
+    const dispose = ctx.effect(function* (this: ScopedLayers<L, D>) {
       let layer: L
       let created = false
       if (scope === undefined) {
@@ -254,7 +277,17 @@ export class ScopedLayers<L extends ScopeLayer> {
         throw error
       }
 
+      const instance = options.descriptor && beginRegistration(ctx, this)
+      if (instance && options.descriptor) {
+        const entries = this.instances.get(layer) ?? new Map<ContributionRegistration, D>()
+        entries.set(instance.registration, options.descriptor)
+        this.instances.set(layer, entries)
+      }
       yield () => {
+        if (instance) {
+          this.instances.get(layer)?.delete(instance.registration)
+          instance.release()
+        }
         undo()
         if (scope !== undefined && layer.isEmpty()) this.scoped.delete(scope)
         if (notify) this.onChange()

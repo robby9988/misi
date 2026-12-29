@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 `@deepseek-ai/dsh-memory-local` implements `ctx.memory` using human-editable Markdown files with YAML frontmatter under `<root>/user/` and `<root>/projects/<workspaceKey>/`, paired with a `StorageDomain` table (`memory_ledger.entries`) that tracks Muse entropy metadata, hit counts, verified-path drift, disk reconciliation, and zero-hit archival decay.
 
+The local provider checks `expectedUpdatedAt` inside its write queue. A revision mismatch leaves the stored entry intact.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

@@ -10,7 +10,7 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import schema from '@deepseek-ai/schemastery'
 import { z } from 'zod'
-import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { EnvironmentError } from './errors.ts'
 import { EnvironmentHandle } from './handle.ts'
 import {

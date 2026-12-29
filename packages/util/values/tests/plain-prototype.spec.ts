@@ -1,15 +1,20 @@
 /** Realm-independent recognition of plain arrays and records. */
 
 import { runInNewContext } from 'node:vm'
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { hasPlainPrototype } from '@deepseek-ai/dsh-util-values'
 
 describe('hasPlainPrototype', () => {
   it('accepts plain arrays and plain or null-prototype records from any realm without inspecting their contents', () => {
-    const foreign = runInNewContext('[{ value: new Map() }, Object.create(null), [new Set()]]') as unknown[]
-    for (const value of [{ agent: () => undefined }, Object.create(null) as object, [new Date(0)], ...foreign]) {
-      expect(hasPlainPrototype(value)).toBe(true)
-    }
+    const containers = runInNewContext('(item) => [{ item }, Object.assign(Object.create(null), { item }), [item]]') as
+      (item: unknown) => object[]
+    const contents = fc.oneof(fc.jsonValue(), fc.constantFrom(new Map(), new Set(), new Date(0), () => undefined))
+    fc.assert(fc.property(contents, (item) => {
+      for (const value of [{ item }, Object.create(null) as object, [item], ...containers(item)]) {
+        expect(hasPlainPrototype(value)).toBe(true)
+      }
+    }))
   })
 
   it('rejects scalars, class instances, built-in objects, and array subclasses from any realm', () => {

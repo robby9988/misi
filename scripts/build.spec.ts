@@ -8,13 +8,10 @@ const root = resolve(import.meta.dirname, '..')
 const artifactGraph = {
   'native': [],
   'native-windows': [],
+  'native-rust': ['native-windows'],
   'host-typert': [],
-  'host-src': ['native', 'native-windows', 'host-typert'],
+  'host-src': ['native', 'native-rust', 'host-typert'],
   'host-bundle': ['host-src'],
-  'desktop-bundle': ['host-bundle'],
-  'client-src': ['desktop-bundle'],
-  'client-bundle': ['client-src'],
-  'web': ['client-bundle'],
 }
 
 function graph(gates: ReturnType<typeof buildGates>): Record<string, string[] | undefined> {
@@ -94,52 +91,44 @@ describe('repository build steps', () => {
     }
   })
 
-  it.each(['complete', 'check', 'typecheck'] as const)('gives Host compilers and both aggregate checks an 8 GiB heap in %s scope', (scope) => {
+  it.each(['complete', 'check', 'typecheck'] as const)('gives Host compilers and aggregate checks an 8 GiB heap in %s scope', (scope) => {
     const gates = buildGates(root, scope)
-    for (const gate of gates.filter(gate => gate.id === 'host-src' || gate.id === 'host-check' || gate.id === 'client-check')) {
+    for (const gate of gates.filter(gate => gate.id === 'host-src' || gate.id === 'host-check')) {
       expect(gate.args).toContain(resolve(root, 'scripts/with-typert-artifacts.ts'))
       expect(gate.args[gate.args.indexOf('--') + 1]).toBe(process.execPath)
       expect(gate.args[gate.args.indexOf('--') + 2]).toBe('--max-old-space-size=8192')
     }
-    for (const gate of gates.filter(gate => gate.id === 'client-src')) {
-      expect(gate.args.some(arg => arg.startsWith('--max-old-space-size'))).toBe(false)
-    }
   })
 
-  it('finishes Host and Desktop readers before Client compilation rewrites shared outputs', () => {
+  it('orders native outputs and Typert generation before Host compilation and bundling', () => {
     expect(graph(buildGates(root, 'artifacts'))).toEqual(artifactGraph)
   })
 
-  it('checks both aggregate programs without artifact predecessors', () => {
+  it('checks the Host aggregate program without artifact predecessors', () => {
     const gates = buildGates(root, 'check')
-    expect(graph(gates)).toEqual({ 'host-check': [], 'client-check': [] })
+    expect(graph(gates)).toEqual({ 'host-check': [] })
     expect(gates.map(gate => gate.args.slice(-2))).toEqual([
       ['-p', 'tsconfig.host.json'],
-      ['-p', 'tsconfig.client.json'],
     ])
   })
 
-  it('starts each aggregate check after its own package compilation in the complete build', () => {
+  it('starts the Host aggregate check after Host package compilation in the complete build', () => {
     expect(graph(buildGates(root, 'complete'))).toEqual({
       ...artifactGraph,
       'host-check': ['host-src'],
-      'client-check': ['client-src'],
     })
   })
 
-  it('type-checks every program after source-only Typert generation', () => {
+  it('type-checks Host packages and the aggregate program after source-only Typert generation', () => {
     const gates = buildGates(root, 'typecheck')
     expect(graph(gates)).toEqual({
       'host-typert': [],
       'host-src': ['host-typert'],
-      'client-src': ['host-src'],
       'host-check': ['host-src'],
-      'client-check': ['client-src'],
     })
     expect(gates.find(gate => gate.id === 'host-typert')?.args.at(-1)).toBe(resolve(root, 'scripts/generate-typert.ts'))
     expect(gates.filter(gate => gate.id.endsWith('-check')).map(gate => gate.args.slice(-2))).toEqual([
       ['-b', 'tsconfig.host.json'],
-      ['-b', 'tsconfig.client.json'],
     ])
   })
 

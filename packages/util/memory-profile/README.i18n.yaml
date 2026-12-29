@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/util/memory-profile/README.md
+/:
+  en: 2c92bfb3a82f8967
+  zh: f1814d5166d7d0f9
+/deepseek-ai-dsh-memory-profile:
+  en: 9ebf5b8acde9bd04
+  zh: c40721ed3de70c59
+/deepseek-ai-dsh-memory-profile/summary:
+  en: f63345170edbdfd1
+  zh: f11648c3a4259a4a
+/deepseek-ai-dsh-memory-profile/table-of-contents:
+  en: 80b31a934611cb4a
+  zh: 05f3f7f9cb2fd881
+/deepseek-ai-dsh-memory-profile/use-this-package:
+  en: 7a0ad2482258b6af
+  zh: 320ad468a2255846
+/deepseek-ai-dsh-memory-profile/understand-the-implementation:
+  en: 94ce0a634658c98f
+  zh: fcb21fd4883d87fb
+/deepseek-ai-dsh-memory-profile/further-exploration:
+  en: 4641f211f4ec217e
+  zh: 6b3ce452ff68a239
+/deepseek-ai-dsh-memory-profile/known-limitations-and-deferred-work:
+  en: 0a15734febe118ba
+  zh: a4723069d0cab436
+/deepseek-ai-dsh-memory-profile/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 3bb0c20c93f16f98

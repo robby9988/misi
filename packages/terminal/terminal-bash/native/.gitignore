@@ -1,0 +1,4 @@
+/target/
+/dsh_terminal_native.node
+/dsh_terminal_native.json
+/dsh_terminal_native.*.tmp

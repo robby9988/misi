@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 `@deepseek-ai/dsh-memory` defines the abstract `MemoryService` contract mounted at `ctx.memory`, the branded `MemoryId` and `MemoryWorkspaceKey` types, the `memory-baseline` message source augmentation on `@deepseek-ai/dsh-llm`, and pure helper functions for Git worktree canonicalization, Markdown frontmatter serialization, UTF-8 byte-bounded `MEMORY.md` indexing, anti-noise admission filtering, dual-track classification, and zero-hit decay checks.
 
+Pass the entry id and its original `updatedAt` as `expectedUpdatedAt` to `ctx.memory.write` to reject an edit after the entry changed or disappeared.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

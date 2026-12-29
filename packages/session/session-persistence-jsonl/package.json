@@ -36,12 +36,17 @@
     "lib/lease.js",
     "lib/win32.js",
     "lib/worker.cjs",
+    "native/dsh_session_zstd.node",
+    "native/dsh_session_zstd.json",
     "lib/types/**/*.d.ts",
     "lib/types/**/*.d.ts.map",
     "lib/**/*.js.map",
     "src"
   ],
   "license": "MIT",
+  "scripts": {
+    "build:native": "node ../../../scripts/build-rust-addons.ts --package session-persistence-jsonl"
+  },
   "peerDependencies": {
     "@deepseek-ai/dsh-session": "workspace:*",
     "@deepseek-ai/dsh-session-persistence": "workspace:*",

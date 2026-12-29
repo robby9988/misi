@@ -171,6 +171,8 @@ describe('TerminalSessionService ownership and lifecycle', () => {
     const created = await ctx.terminals.spawn(owner, { type: 'stub', name: 'main', cwd: '/tmp' })
     expect(created).toMatchObject({ sessionId: 'pty-1', name: 'main', type: 'stub', pid: 123, motd: 'stub ready', status: { kind: 'running' } })
     expect(ctx.terminals.hasOwnerActivity(owner)).toBe(true)
+    expect(ctx.bail('agent/retain-idle', { agent: owner })).toBe(true)
+    expect(ctx.bail('agent/retain-idle', { agent: foreign })).toBeUndefined()
     expect(ctx.terminals.list(owner)).toHaveLength(1)
     expect(ctx.terminals.list(foreign)).toEqual([])
     expect(() => ctx.terminals.read(foreign, created.sessionId)).toThrow('belongs to another agent')

@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`capturedProgram(step)` 返回已声明程序现有的 SDK 绑定。尚未生成 SDK 时，查询会把首次捕获留给实际组装。
+
 将此行加入已经挂载 `dsh-tools` 的组合。插件在挂载作用域中安装一个 PTC 根注册表：其唯一条目 `run_code` 运行的程序可以调用该作用域中 Agent 看到的每个工具，系统提示词则把这些工具声明为生成的 SDK。Agent 使用最近的根注册表，每个作用域只允许一个；根注册表的选择与不可用的根注册表由 [tools 包](../tools/README.zh.md#compose-registries)负责。
 
 ```yaml
@@ -56,6 +58,8 @@ kind: "package-reference"
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
+
+`inspectProvisionPaths` 记录程序根入口的注册生命周期。SDK 首次捕获前，`pendingProgram` 标记待确认的绑定，查询本身不会触发捕获。
 
 <details>
 <summary>实现细节——点击展开</summary>
@@ -145,7 +149,7 @@ Error: code run failed (abort): run_code exceeded its limit of 2048 tool calls (
 
 #### 模型可见内容
 
-被引入的 PTC 注册表的条目显示调用方提供的名称和描述，并使用与 `run_code` 相同的程序参数、运行时说明和结果渲染。其绑定不生成直接工具 schema 或 SDK 提示词段落。绑定指引由消费方负责。
+非空的 `programBindings` 将 `run_program` 加入原生根注册表。只有声明该入口的步骤才显示 SDK。绑定必须同时出现在配置清单和当前步骤声明中，执行时仍须解析到同一工具。程序不能绑定自身或 `load_tools`。手动引入注册表时由调用方提供绑定指引。
 
 #### Token 影响
 

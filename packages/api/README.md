@@ -48,7 +48,7 @@ Start with the API Gateway reference to see the Remote model end to end, then th
 
 - [API Gateway reference](../../docs/api-gateway.md) — the current-state reference for the Typert API Gateway: programming model, generation pipeline, and runtime invocation.
 - [Typert subsystem reference](../../docs/subsystems/typert.md) — the public contracts shared by protocol, Gateway, and consumer assemblies.
-- [Connection](../client/connection/README.md) — the RPC carrier, `/api` trust fence, and response envelopes behind every Remote call.
+- [Connection](../host/connection/README.md) — the RPC carrier, `/api` trust fence, and response envelopes behind every Remote call.
 
 <a id="dev-note"></a>
 ## Dev Note

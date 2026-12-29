@@ -9,7 +9,7 @@ description: "每个 Slot 组件现在都会收到必需的 useTheme 标准 prop
 
 ## 变更
 
-在 0.2.3-alpha.2 中，Slot 组件只能通过本插件注入的源读取主题，例如 `hooks: { theme: { getSnapshot: () => ctx.theme.getTheme(), subscribe: … } }`。升级后，[ui-theme](../../../../packages/client/ui-theme/README.zh.md#use-this-package) 在提供 `theme` 服务之前，把 `useTheme(selector, isEqual?)` 作为 `GlobalStandardProps` 的成员发布到所有 Slot scope；[框架提供的 hooks](../../../subsystems/slots.zh.md#framework-provided-hooks) 表已列出它。
+在 0.2.3-alpha.2 中，Slot 组件只能通过本插件注入的源读取主题，例如 `hooks: { theme: { getSnapshot: () => ctx.theme.getTheme(), subscribe: … } }`。升级后，[ui-theme](../../../../packages/settings/theme-settings/README.zh.md#use-this-package) 在提供 `theme` 服务之前，把 `useTheme(selector, isEqual?)` 作为 `GlobalStandardProps` 的成员发布到所有 Slot scope；[框架提供的 hooks](../../../subsystems/slots.zh.md#framework-provided-hooks) 表已列出它。
 
 手工构造完整 `GlobalStandardProps` 对象的 TypeScript 代码（例如组件测试）在补上 `useTheme` 之前无法通过编译。`SlotTestRuntime` 默认发布浅色内置主题。
 

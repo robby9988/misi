@@ -18,7 +18,7 @@
       "path": "../../../vendor/schemastery"
     },
     {
-      "path": "../../llm/llm"
+      "path": "../../util/error"
     },
     {
       "path": "../../core/tools"
@@ -37,9 +37,6 @@
     },
     {
       "path": "../../core/system-prompt"
-    },
-    {
-      "path": "../../shell/shell-env"
     },
     {
       "path": "../../interaction/user-approval"

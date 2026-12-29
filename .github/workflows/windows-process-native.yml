@@ -1,8 +1,7 @@
-# Both npm release paths consume the same verified Windows Job owner artifacts.
-name: Windows process native artifacts
+name: Windows native artifacts
 
 on:
-  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -54,5 +53,23 @@ jobs:
         with:
           name: windows-process-native-${{ matrix.arch }}
           path: packages/subprocess/win32-process/native/prebuilds/win32-${{ matrix.arch }}/*
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Build and load Rust accelerators
+        if: matrix.arch == 'x64'
+        run: node scripts/build-rust-addons.ts
+
+      - uses: actions/upload-artifact@v7.0.1
+        if: matrix.arch == 'x64'
+        with:
+          name: windows-rust-addons-x64
+          path: |
+            packages/fs/fs-patch/native/dsh_fs_patch_native.node
+            packages/fs/fs-patch/native/dsh_fs_patch_native.json
+            packages/terminal/terminal-bash/native/dsh_terminal_native.node
+            packages/terminal/terminal-bash/native/dsh_terminal_native.json
+            packages/session/session-persistence-jsonl/native/dsh_session_zstd.node
+            packages/session/session-persistence-jsonl/native/dsh_session_zstd.json
           if-no-files-found: error
           retention-days: 7

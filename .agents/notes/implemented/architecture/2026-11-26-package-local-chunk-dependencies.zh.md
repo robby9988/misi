@@ -10,16 +10,16 @@ Status: implemented
 
 ## Decision
 
-同一个包的分片之间可以同步 require。分片依赖图通过两个 `deps` 列表交给[模块系统](../../../../packages/client/modules/README.zh.md)，两者承担的义务不同：
+同一个包的分片之间可以同步 require。分片依赖图通过两个 `deps` 列表交给模块系统，两者承担的义务不同：
 
-- **登记信息里的 `deps`**（`__ModuleLoader__.load({ id, chunk, deps, factory })`）是前提条件：列出 factory 同步 require 的同包分片（`./client.<name>.js`）。模块系统先下载并登记其中每个分片，以及它们各自 `deps` 的传递闭包，再运行这个 factory。[预设](../../../../packages/client/tsdown.client.ts)从 Rolldown 的 `RenderedChunk.imports` 写入该分片直接导入的分片，没有时省略该字段。
+- **登记信息里的 `deps`**（`__ModuleLoader__.load({ id, chunk, deps, factory })`）是前提条件：列出 factory 同步 require 的同包分片（`./client.<name>.js`）。模块系统先下载并登记其中每个分片，以及它们各自 `deps` 的传递闭包，再运行这个 factory。预设从 Rolldown 的 `RenderedChunk.imports` 写入该分片直接导入的分片，没有时省略该字段。
 - **`require.async(spec, { deps })`** 是预取提示：列出与所请求分片并行下载的其他同包分片。预设按 `renderChunk` 的 `meta.chunks` 分片图算出所请求分片的同步传递闭包，去掉入口文件已携带的分片后写入；结果为空时保留单参数调用。缺少提示只会多花请求轮次，因为登记信息里的 `deps` 仍会逐层加载整组分片。请求其他包时忽略该选项。
 
 预设把入口同步 require 的所有分片（传递闭包，依赖在前）移进入口文件，放在入口自己的登记之前，并删除它们各自的文件和 map。一个脚本本来就可以登记多个 factory，combo 批次就是这样，因此入口除了自己的脚本不需要别的请求。移动发生在 `generateBundle` 阶段、输入隔离检查完每个分片之后；入口 map 按插入的行数补上同样数量的空行，输出的 map 资源和内存中的分片 map 都会更新。静态或动态导入包入口的分片会让构建失败：模块系统以包 id 作为入口的键，没有相对路径能指向它。对入口文件携带的分片的动态导入保留 Rolldown 生成的、包在已完成 Promise 里的同步 `require`，因为入口文件在该包任何代码运行之前就登记了这个分片，也没有文件可下载。
 
 在模块系统里，同步的 `require("./client.<name>.js")` 会物化已登记的同包分片，对未登记的分片抛错。图行到达时先登记入口脚本，再处理入口登记信息里的 `deps`；批次脚本可能在这一行自己的下载之前就登记了入口，所以已经登记过的入口也会执行这一步；这些分片下载期间所属包被失效时，到达过程从入口脚本重新开始。包内 `require.async` 会把提示中的分片与分片本身并行下载，并等这些下载结束后才运行分片或重试请求，因此旧代次的提示下载不会删掉重试登记的分片；分片本身只需要自己登记信息里的 `deps`（递归、并行），提示中的分片下载失败，只有被某个登记信息依赖时才会让请求失败。依赖失败时，要等同一批的其余到达全部结束才拒绝，无论是否带提示，拒绝信息都会带出要求该分片的登记链；到达过程中所属包被失效时，请求在新 revision 下重新开始；有环时每个分片只下载一次，在 factory 运行时失败，与模块表的环相同。不指向包内分片的 `deps` 项在登记和请求时都会被拒绝。
 
-[`src/chunks.ts`](../../../../packages/client/modules/src/chunks.ts) 持有分片文件名规则，预设、Host 分片路由、模块系统和 WebWorker 打包器都从这里读取。[`publint-all`](../../../../scripts/publint-all.ts) 的发布闭包检查遇到已登记模块 factory 里文件未发布的 `require("./client.<name>.js")` 时，若同一目录下有脚本登记了包入口和该分片，就视为满足，因为被移入的分片已经没有单独文件；ESM `import` 等其他相对请求仍要求对应文件已发布。WebWorker 打包器把提示中的分片当作被请求的分片，它们同样移出基础镜像。其他包的值仍是由 Host 图组合的模块表请求；`deps` 从不指向其他包。
+`src/chunks.ts` 持有分片文件名规则，预设、Host 分片路由、模块系统和 WebWorker 打包器都从这里读取。[`publint-all`](../../../../scripts/publint-all.ts) 的发布闭包检查遇到已登记模块 factory 里文件未发布的 `require("./client.<name>.js")` 时，若同一目录下有脚本登记了包入口和该分片，就视为满足，因为被移入的分片已经没有单独文件；ESM `import` 等其他相对请求仍要求对应文件已发布。WebWorker 打包器把提示中的分片当作被请求的分片，它们同样移出基础镜像。其他包的值仍是由 Host 图组合的模块表请求；`deps` 从不指向其他包。
 
 ## Alternatives considered
 
@@ -43,7 +43,7 @@ Status: implemented
 
 ## Testing
 
-- [chunk-deps.client.spec.ts](../../../../packages/client/modules/tests/chunk-deps.client.spec.ts) 覆盖逐层到达、带提示时一轮下载、由同一脚本登记或在预加载登记后补齐的入口依赖、分片下载期间失效导致的入口到达重启、共用与成环的依赖、带或不带提示时的失败链、提示中无登记依赖的分片下载失败、失效后重新开始、重试前等待旧代次的提示下载及失败依赖的同批到达全部结束、失效后重新执行入口脚本、被拒绝的 `deps` 项，以及同步请求未登记分片。
-- [client-bundle-chunk-deps.client.spec.ts](../../../../scripts/client-bundle-chunk-deps.client.spec.ts) 构建一个入口与懒加载分片共用模块和 CommonJS 包的夹具，断言被移入的登记、被删除的文件、登记信息里的 `deps`、提示、对入口携带分片的动态导入保持同步形式以及偏移后的 map，拒绝静态或动态导入入口的分片，并用真实模块系统运行写出的产物。
-- [lazy-chunks.spec.ts](../../../../packages/experimental/webworker-packer/tests/lazy-chunks.spec.ts) 把带提示的分片移出 WebWorker 基础镜像。
+- chunk-deps.client.spec.ts 覆盖逐层到达、带提示时一轮下载、由同一脚本登记或在预加载登记后补齐的入口依赖、分片下载期间失效导致的入口到达重启、共用与成环的依赖、带或不带提示时的失败链、提示中无登记依赖的分片下载失败、失效后重新开始、重试前等待旧代次的提示下载及失败依赖的同批到达全部结束、失效后重新执行入口脚本、被拒绝的 `deps` 项，以及同步请求未登记分片。
+- client-bundle-chunk-deps.client.spec.ts 构建一个入口与懒加载分片共用模块和 CommonJS 包的夹具，断言被移入的登记、被删除的文件、登记信息里的 `deps`、提示、对入口携带分片的动态导入保持同步形式以及偏移后的 map，拒绝静态或动态导入入口的分片，并用真实模块系统运行写出的产物。
+- lazy-chunks.spec.ts 把带提示的分片移出 WebWorker 基础镜像。
 - [publint-all.spec.ts](../../../../scripts/publint-all.spec.ts) 接受 factory 中由入口文件登记过的分片请求，拒绝只有分片文件登记、无处提供、或来自 ESM import 及 factory 之外代码的请求。

@@ -2,7 +2,7 @@
 
 English | [中文](index.zh.md)
 
-Start the Web UI through the [root README](../../../README.md#run); the command prints its URL. This guide begins after that server is running. The `dsh` process uses its invoking directory as the default filesystem location, but a fresh Web UI has no selected workspace until you add one.
+Start the Web UI through the [root README](../../../README.md#run); the command prints its URL. This guide begins after that server is running. The `misi` process uses its invoking directory as the default filesystem location, and user data lives under `~/.misi` (or `MISI_HOME` when it is set), but a fresh Web UI has no selected workspace until you add one.
 
 ## Configure a model
 
@@ -12,7 +12,7 @@ The [model configuration guide](./providers.md) covers other providers and custo
 
 ## Choose a workspace
 
-Click **Choose workspace**, add the project directory where you started `dsh`, and select it. The session composer remains unavailable until a workspace is selected.
+Click **Choose workspace**, add the project directory where you started `misi`, and select it. The session composer remains unavailable until a workspace is selected.
 
 ## Run a task
 
@@ -22,11 +22,22 @@ Start a session and send:
 
 The agent can read and edit workspace files, run commands, delegate work, and maintain a plan. The Web UI asks before operations that require approval under the active permission policy.
 
+## Workbench capabilities
+
+Switch between the light and dark themes with the appearance toggle at the right of the navigation bar, and open the right sidebar's vertical split with its panel toggle. Misi Desktop stores its hosted sessions in memory-backed tiers whose budget it enforces at startup.
+
 ## Continue
 
 - [Configure models](./providers.md)
+- [Persistent memory](./memory.md)
+- [Session insights and usage](./insights.md)
+- [Skill market and governance](./skills-market.md)
+- [Interactive surfaces with A2UI](./a2ui.md)
+- [Voice input and Desktop Snap](./voice-and-snap.md)
 - [Send messages between Sessions](../session-control.md)
 - [Publish the Web UI behind a reverse proxy](./public-deployments.md)
-- [Uninstall DSH Desktop](./desktop-uninstall-cleanup.md)
+- [Uninstall Misi Desktop](./desktop-uninstall-cleanup.md)
+- [Enable Windows desktop automation](./windows-automation.md)
+- [Discover MCP tools in Windows PowerShell](./mcp-pwsh.md)
 - [Use other CLI modes](../../../apps/cli/README.md)
 - [Develop a plugin](../develop/basic/index.md)

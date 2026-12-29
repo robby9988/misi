@@ -13,7 +13,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt, { TOOL_ORDER_REST } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { RUN_CODE_NAME, ToolCompositionError, ToolRegistryUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolExecutionResult, ToolRegistry } from '@deepseek-ai/dsh-tools'
-import { AgentToolRegistry, ToolEntries, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { AgentToolRegistry, ToolEntries, ToolStep, traceToolBindings } from '@deepseek-ai/dsh-tools/pipeline'
 
 const signal = new AbortController().signal
 const contexts: Context[] = []
@@ -81,6 +81,159 @@ const misconfigured = (name: string): unknown => ({
 })
 
 describe('root registries', () => {
+  it('keeps parallel offers separate from the exact object declared by a step', async () => {
+    const ctx = await mount()
+    const { agent, scope } = await agentScope(ctx, 'paths')
+    const same = tool('read')
+    const remove = ctx.tools.register(same)
+    const leaf = new NativeToolRegistry('leaf')
+    leaf.register(same)
+    const branch = new NativeToolRegistry('branch')
+    branch.include(leaf)
+    branch.include(leaf)
+    const withdraw = ctx.tools.include(branch, 'tool-fs')
+    const step = ToolStep.capture(ctx.tools, agent)
+    const read = () => ctx.tools.inspectProvisionPaths(agent, step)
+    const paths = read()
+    expect(paths).toMatchObject([
+      { origin: 'direct', declared: true, via: [] },
+      { origin: 'included', definitionId: 'tool-fs:tool:read', declared: true, via: ['branch', 'include[0]', 'leaf'] },
+      { origin: 'included', declared: true, via: ['branch', 'include[1]', 'leaf'] },
+    ])
+    expect(ctx.tools.inspectRegistrations(agent)).toHaveLength(1)
+    expect(() => ctx.tools.inspectProvisionPaths({}, step)).toThrow(/different viewing scope/)
+    remove()
+    expect(paths[0]!.registration.state).toBe('disposed')
+    expect(paths[1]!.registration.state).toBe('active')
+    scope.ctx.tools.restrict({ deny: ['read'] })
+    expect(read().map(row => row.visibility)).toEqual(['restricted', 'restricted'])
+    scope.ctx.tools.register(tool('read'))
+    expect(read()).toMatchObject([
+      { visibility: 'shadowed' }, { visibility: 'shadowed' }, { visibility: 'visible', declared: false },
+    ])
+    withdraw()
+    expect(paths[1]!.registration.state).toBe('disposed')
+    expect(read()).toHaveLength(1)
+  })
+
+  it('binds observations to one service, viewer and installation generation', async () => {
+    const ctx = await mount()
+    const other = await mount()
+    const { agent, scope } = await agentScope(ctx, 'same-agent')
+    const entry = tool('fork')
+    const install = () => scope.ctx.tools.register(entry, 'demo:tool:delegate', 'clone')
+    const remove = install()
+    const step = ToolStep.capture(ctx.tools, agent)
+    const read = () => scope.ctx.tools.inspectProvisionPaths(agent, step)[0]!
+    const first = read()
+    using trace = traceToolBindings(step)
+    await call(ctx, 'fork', agent, step)
+    expect(first.providerName).toBe('clone')
+    expect(first.observation.viewerId).toBe(first.registration.scopeId)
+    expect(first.observation.stepId).toBeGreaterThan(first.registration.instanceId)
+    expect(read().observation.observationId).not.toBe(first.observation.observationId)
+    expect(() => other.tools.inspectProvisionPaths(agent, step)).toThrow('different tools service')
+    remove()
+    install()
+    expect(first.registration.state).toBe('disposed')
+    expect(read().registration.instanceId).toBeGreaterThan(first.observation.stepId!)
+    await call(ctx, 'fork', agent, step)
+    const [original, replaced] = trace.snapshot()
+    expect(original?.paths[0]?.registration.instanceId).toBe(first.registration.instanceId)
+    expect(original?.paths[0]?.registration.state).toBe('active')
+    expect(replaced?.paths[0]?.registration.instanceId).toBe(read().registration.instanceId)
+    expect(replaced?.paths[0]?.providerName).toBe('clone')
+  })
+
+  it('keeps an overriding source opaque and respects its public listing', async () => {
+    const ctx = await mount()
+    class Filtered extends NativeToolRegistry {
+      override getAll(): readonly ToolDefinition[] { return [] }
+    }
+    const hidden = new Filtered()
+    hidden.register(tool('hidden'))
+    ctx.tools.include(hidden)
+    expect(ctx.tools.inspectProvisionPaths()).toEqual([])
+  })
+
+  it('defers unmarked tools outside the initial set and retains explicit policies', async () => {
+    const ctx = await mount({ root: false })
+    await ctx.plugin(NativeRoot, { onDemand: true, initialTools: ['read', 'optional'] })
+    const { agent } = await agentScope(ctx, 'limited')
+    ctx.tools.register(tool('read'))
+    ctx.tools.register(tool('edit'))
+    ctx.tools.register({ ...tool('always'), loading: { mode: 'eager' } })
+    ctx.tools.register({ ...tool('optional'), loading: { mode: 'on-demand', summary: 'Optional.' } })
+    expect(names(ctx.tools.getDeclarations(agent))).toEqual(['read', 'always', 'load_tools'])
+    expect(ctx.tools.inspectProvisionPaths(agent, ToolStep.capture(ctx.tools, agent))).toContainEqual(
+      expect.objectContaining({ definitionId: 'tool-registry-native:tool:load_tools', declared: true }),
+    )
+    const loader = ctx.tools.get('load_tools', agent)!
+    expect(loader.description).toContain('- edit: tool edit')
+    expect(loader.description).toContain('- optional: Optional.')
+    expect(loader.description).not.toContain('- load_tools:')
+  })
+
+  it('limits loads to scoped entries and freezes callability for the captured model step', async () => {
+    const ctx = await mount({ root: false })
+    const root = await ctx.plugin(NativeRoot, { onDemand: true })
+    const { agent, scope } = await agentScope(ctx, 'a')
+    const other = await agentScope(ctx, 'b')
+    expect(ctx.tools.get('load_tools', agent)).toBeUndefined()
+    expect(ctx.tools.getAll(agent)).toEqual([])
+    expect(ctx.tools.getDeclarations(agent)).toEqual([])
+    const optional = (name: string): ToolDefinition => ({
+      ...tool(name), loading: { mode: 'on-demand', summary: 'Optional lookup.' },
+    })
+    const remove = ctx.tools.register(optional('first'))
+    ctx.tools.register(optional('second'))
+    ctx.tools.register({ ...tool('read'), loading: { mode: 'eager' } })
+    const deny = scope.ctx.tools.restrict({ deny: ['second'] })
+    const step = ToolStep.capture(ctx.tools, agent)
+    expect(names(step.declarations)).toEqual(['read', 'load_tools'])
+    expect(names(ctx.tools.getAll(agent))).toEqual(['load_tools', 'first', 'read'])
+    expect(ctx.tools.get('load_tools', agent)?.description).not.toContain('second')
+    expect(text(await call(ctx, 'first', agent))).toBe('ran:first')
+    const load = (tools: string[], action?: string, viewer = agent) => executeModelToolFixture(ctx, {
+      name: 'load_tools', arguments: action ? { tools, action } : { tools }, signal, callId: brandString<ToolCallId>('load'), agent: viewer,
+      toolStep: ToolStep.capture(ctx.tools, viewer),
+    })
+    expect((await load([])).isError).toBe(true)
+    expect((await load(['first', 'second'])).isError).toBe(true)
+    expect(names(ctx.tools.getDeclarations(agent))).toEqual(['read', 'load_tools'])
+    deny()
+    const loadingStep = ToolStep.capture(ctx.tools, agent)
+    expect(text(await load(['first', 'second', 'first']))).toBe('Loaded: first, second.')
+    expect(text(await load(['first']))).toBe('Already loaded.')
+    const resolve = (name: string) => ctx.tools.get(name, agent)
+    expect(names(loadingStep.remaining(resolve))).toEqual(['read', 'load_tools'])
+    expect((await call(ctx, 'first', agent, step)).error?.info?.code).toBe('UNKNOWN_TOOL')
+    const next = ToolStep.capture(ctx.tools, agent)
+    expect(names(next.remaining(resolve))).toEqual(['first', 'second', 'read', 'load_tools'])
+    expect(text(await call(ctx, 'first', agent, next))).toBe('ran:first')
+    expect(names(ctx.tools.getDeclarations(other.agent))).toEqual(['read', 'load_tools'])
+    expect(text(await load(['first'], 'load', other.agent))).toBe('Loaded: first.')
+    expect((await load(['first', 'read'], 'release')).isError).toBe(true)
+    expect((await load(['first'], 'remove')).isError).toBe(true)
+    expect(text(await load(['first', 'first'], 'release'))).toBe('Released: first.')
+    expect(text(await load(['first'], 'release'))).toBe('Already inactive.')
+    expect(names(ctx.tools.getDeclarations(other.agent))).toEqual(['first', 'read', 'load_tools'])
+    expect(names(ctx.tools.getDeclarations(agent))).toEqual(['second', 'read', 'load_tools'])
+    expect(text(await call(ctx, 'first', agent, next))).toBe('ran:first')
+    expect((await call(ctx, 'first', agent, ToolStep.capture(ctx.tools, agent))).error?.info?.code).toBe('UNKNOWN_TOOL')
+    expect(text(await load(['first']))).toBe('Loaded: first.')
+    remove()
+    ctx.tools.register(optional('first'))
+    expect(names(ctx.tools.getDeclarations(agent))).toEqual(['second', 'read', 'load_tools'])
+    expect((await call(ctx, 'first', agent, next)).error?.info?.code).toBe('UNKNOWN_TOOL')
+    other.scope.ctx.tools.restrict({ allow: ['first'] })
+    expect(names(ctx.tools.getDeclarations(other.agent))).toEqual(['first'])
+    await root.dispose()
+    expect(() => ctx.tools.getDeclarations(agent)).toThrow(ToolRegistryUnavailableError)
+    await ctx.plugin(NativeRoot)
+    expect(ctx.tools.get('load_tools', agent)).toBeUndefined()
+  })
+
   it('declares and runs the tools a native root\'s scope sees', async () => {
     const ctx = await mount()
     const { scope, agent } = await agentScope(ctx, 'a')
@@ -187,6 +340,18 @@ describe('root registries', () => {
     expect(names(ctx.tools.getAll(agent))).toEqual(['read'])
   })
 
+  it('reports a live inclusion conflict without losing the direct registration', async () => {
+    const ctx = await mount()
+    const other = new NativeToolRegistry()
+    ctx.tools.register(tool('read'))
+    ctx.tools.include(other)
+    const remove = other.register(tool('read'))
+    const [row] = ctx.tools.inspectRegistrations()
+    expect(row!.visibility).toBe('conflict')
+    remove()
+    expect(ctx.tools.inspectRegistrations()).toEqual([{ ...row, visibility: 'visible' }])
+  })
+
   it('reports a later read of ctx.tools from an included registry as an inclusion cycle', async () => {
     const ctx = await mount()
     const { agent } = await agentScope(ctx, 'a')
@@ -239,9 +404,11 @@ describe('root registries', () => {
       if (!threw) { threw = true; throw new Error('boom change listener') }
     })
     const root = new NativeToolRegistry()
+    const registrations = ctx.tools.inspectRegistrations()
     expect(() => ctx.tools.setRoot(root)).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') as unknown })]) as unknown,
+      errors: [new Error('boom change listener')],
     }))
+    expect(ctx.tools.inspectRegistrations()).toEqual(registrations)
     expect(() => ctx.tools.getAll()).toThrow(ToolRegistryUnavailableError)
     expect(names(root.getAll())).toEqual([])
     ctx.tools.setRoot(root)
@@ -250,14 +417,14 @@ describe('root registries', () => {
     const preset = await presetScope(ctx)
     threw = false
     expect(() => preset.scope.ctx.tools.setRoot(new NativeToolRegistry())).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') as unknown })]) as unknown,
+      errors: [new Error('boom change listener')],
     }))
     expect(names(ctx.tools.getAll(preset.key))).toEqual(['a'])
     const unset = preset.scope.ctx.tools.setRoot(new NativeToolRegistry())
     unset()
     threw = false
     expect(() => preset.scope.ctx.tools.setRoot(new NativeToolRegistry())).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') as unknown })]) as unknown,
+      errors: [new Error('boom change listener')],
     }))
     expect(() => ctx.tools.getAll(preset.key)).toThrow(ToolRegistryUnavailableError)
   })
@@ -283,7 +450,7 @@ describe('root registries', () => {
       return () => { inclusions--; remove() }
     }
     expect(() => preset.scope.ctx.tools.setRoot(failing)).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('boom change listener') as unknown })]) as unknown,
+      errors: [new Error('boom change listener')],
     }))
     // Every observer sees the failed selection before the restoring notification, because
     // listener errors are isolated and the remaining listeners still run.

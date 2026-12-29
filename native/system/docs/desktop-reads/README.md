@@ -4,7 +4,7 @@ English | [中文](README.zh.md)
 
 ## Execution and identity
 
-The independent `./ocr` and `./notifications` entries use the Windows x64/arm64 `uia.node` payload. Importing them performs no device access or addon loading. Calls are synchronous and belong in managed helper processes with hard cancellation and confirmed exit. `Windows.Media.Ocr` and notification listening require package identity; the [optional desktop identity build](../../../../apps/desktop/windows-identity/README.md) provides executable metadata, a signed sparse package, and a separate foreground consent application.
+The independent `./ocr` and `./notifications` entries use the Windows x64/arm64 `uia.node` payload. Importing them performs no device access or addon loading. Calls are synchronous and belong in managed helper processes with hard cancellation and confirmed exit. `Windows.Media.Ocr` and notification listening require package identity; an optional desktop identity build provides executable metadata, a signed sparse package, and a separate foreground consent application.
 
 The APIs never grant permission, create a desktop, activate another application, or replace the selected window. Missing native payloads produce typed unavailable errors. A configured consumer owns result logging, model admission and the lifetime of every helper.
 

@@ -50,10 +50,11 @@ kind: "package-reference"
 
 | 文件 | 职责 |
 |---|---|
-| [`src/projection.ts`](src/projection.ts) | 仅限宿主的 `memoryBaseline` 投影，折叠 `memory-baseline`、`compaction/summary`、`turn/end` 与 `assistant/message` |
-| [`src/tools.ts`](src/tools.ts) | 使用 `defineTool` 构建的 `memory_search`、`memory_read`、`memory_write` 与 `memory_delete` 定义 |
-| [`src/extractor.ts`](src/extractor.ts) | 双轨后台自动提取器，含 fail-closed JSON 解析、单会话并发锁与可中止卸载 |
-| [`src/index.ts`](src/index.ts) | Loader 入口（`name`、`inject`、`Config`、`apply`）、静态 `tool:memory` 区块与 `agent/pre-step` 注入器 |
+| [`src/index.ts`](src/index.ts) | 注册投影，把工具写入与基线版本检查连接起来 |
+| [`src/projection.ts`](src/projection.ts) | 基线注入和后台提取共用的会话投影 |
+| [`src/input/baseline.ts`](src/input/baseline.ts) | 静态 `tool:memory` 指引与 `agent/pre-step` 注入的冻结基线，基线通过 `dsh-llm/message` 构造，可独立于提取模型使用 |
+| [`src/output/tools.ts`](src/output/tools.ts) | 声明并执行 `memory_search`、`memory_read`、`memory_write`、`memory_delete` |
+| [`src/output/extractor.ts`](src/output/extractor.ts) | 从压缩摘要或空闲会话提取候选记忆，校验 JSON，每个会话串行处理，卸载时取消 |
 
 </details>
 

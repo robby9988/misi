@@ -15,7 +15,6 @@ import {
   parseVendoredRows,
   render,
   tierExternalDeps,
-  VENDORED_TREES,
   virtualManifest,
 } from './gen-third-party-notices.ts'
 
@@ -29,8 +28,8 @@ describe('THIRD_PARTY_NOTICES.md', () => {
   // This case resolves all browser build graphs as well as installed license metadata.
   it('matches what the generator produces from the current manifests', {
     timeout: 120_000,
-  }, async () => {
-    const generated = await render()
+  }, () => {
+    const generated = render()
     expect(generated).toContain('It depends on the third-party software listed below.')
     expect(generated).toContain('| [`undici`](https://github.com/nodejs/undici) | MIT |')
     expect(generated).not.toContain('https://github.com/git@')
@@ -40,9 +39,7 @@ describe('THIRD_PARTY_NOTICES.md', () => {
     expect(generated).not.toContain('## Python SDK dependencies')
     expect(generated).not.toContain('python/sdk/uv.lock')
     expect(generated).toContain('Recipients must have access to those corresponding sources and notices.')
-    expect(generated.split('## Development-only npm dependencies')[0]).toContain('| [`chrome-devtools-frontend`]')
     expect(generated.split('## Development-only npm dependencies')[0]).toContain('| [`@botiverse/oar`]')
-    expect(generated).toContain('third-party license and notice files supplied by the npm source')
     expect(readFileSync(resolve(root, 'THIRD_PARTY_NOTICES.md'), 'utf8'), 'stale notices — run `pnpm run gen-third-party-notices`').toBe(generated)
   })
 })
@@ -271,7 +268,9 @@ describe('parseVendoredRows', () => {
     expect(parseVendoredRows('| `cordis/` | `@deepseek-ai/cordis` | cordis | 4.0.0 | https://example.com | `abc123` |\n')).toEqual([])
   })
 
-  it.each(VENDORED_TREES)('covers every directory of $directory, so no package can drop out of the notices', ({ directory, readme }) => {
+  it('covers every vendored package in the notices', () => {
+    const directory = 'vendor'
+    const readme = 'vendor/README.md'
     const parsed = new Set(parseVendoredRows(readFileSync(resolve(root, readme), 'utf8')).map(row => row.npmName))
     const onDisk = readdirSync(resolve(root, directory), { withFileTypes: true })
       .filter(entry => entry.isDirectory() && existsSync(resolve(root, directory, entry.name, 'package.json')))

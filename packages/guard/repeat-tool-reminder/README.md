@@ -25,6 +25,8 @@ This package helps a model escape loops in which it calls the same tool with ide
 <a id="use-this-package"></a>
 ## Use this package
 
+`repeat-tool-reminder:feedback:repeat` delivers reminders to the next step when the threshold is reached. See [effect observations](../../../docs/subsystems/core.md#participation).
+
 Mount this plugin when the model should catch itself looping on identical tool calls. There is nothing to learn or wire: the `dsh` base bundle already runs it, and the defaults work for most sessions — tune the thresholds and tool scope below when you want the nudge sooner, later, or on fewer tools.
 
 ### When to choose it
@@ -97,7 +99,9 @@ Reminders ride the post-execute decision's `additionalContexts` (source `{kind: 
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | Plugin entry: `Config` schema, fail-loud validation, chain listeners |
+| [`src/index.ts`](src/index.ts) | Validate settings, reset on user input and attach notices to `additionalContexts` |
+| [`src/output/repeats.ts`](src/output/repeats.ts) | Compare complete arguments and track repeated direct calls per agent |
+| [`src/input/reminder.ts`](src/input/reminder.ts) | Render the next-step notice and cap its argument preview |
 
 </details>
 

@@ -42,6 +42,8 @@ The [Workspace registry](../../workspace/workspace/README.md#first-use-workspace
 | `documentsDirectory` | System Documents directory | Fully qualified Host directory override |
 | `documentsLookupTimeoutMs` | `10000` | Positive maximum duration of OS directory lookup, in milliseconds |
 
+An explicit `documentsDirectory` skips system lookup. Otherwise, Windows Desktop asks Windows for the account's current Documents folder, including redirected locations, without checking whether the folder exists. If the native lookup is unavailable, fails, or returns an empty or unqualified path, the Host queries PowerShell with the time left before the same deadline. Cancellation or expiry prevents further attempts.
+
 Documents lookup holds the registry mutation queue, so other Workspace mutations, including registration of a picked directory, can wait up to `documentsLookupTimeoutMs`. Cancellation can stop the lookup; after resolution succeeds, it does not roll back creation or registration.
 
 -----

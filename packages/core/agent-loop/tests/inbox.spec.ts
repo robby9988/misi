@@ -6,7 +6,7 @@ import SessionStore, { Session, type SessionId } from '@deepseek-ai/dsh-session'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import { inboxProjectionDefinition, ReactLoopInbox } from '../src/inbox.ts'
+import { inboxProjectionDefinition, ReactLoopInbox } from '../src/input/inbox.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 function unsupportedInbox(): Agent['inbox'] {

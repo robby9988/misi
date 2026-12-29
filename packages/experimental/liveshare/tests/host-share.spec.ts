@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { apply, type Config } from '../src/host/share-host.ts'
+import { apply, mountShareHost, type Config } from '../src/host/share-host.ts'
+import { TunnelWorker } from '../src/host/tunnel-worker.ts'
+import * as viewerRead from '../src/host/viewer-read.ts'
+import { STREAM_BATCH_WINDOW_MS } from '../src/read-budgets.ts'
 import { ownerHostClaimPath } from '../src/host/owner-host-claim.ts'
 
 /** An owner state directory outside the real DSH home, which takes a host claim when a host starts. */
@@ -14,6 +17,24 @@ function isolatedState(): { config: Config; dir: string } {
 }
 
 describe('liveshare owner host routes', () => {
+  it('binds the viewer collection deadline to the supplied gateway before its first share', async () => {
+    const host = Object.assign(new Context(), {
+      connection: { fetch: { register: () => () => {} } },
+      webServer: { port: 3092 },
+    })
+    const gateway = Object.assign(new TunnelWorker({ command: { executable: process.execPath, args: [] } }), {
+      batchWindow: vi.fn((_shareId: string, _ms: number) => Promise.resolve()),
+    })
+    const reader = vi.spyOn(viewerRead, 'createViewerReadService')
+    onTestFinished(() => { reader.mockRestore() })
+    const dispose = await mountShareHost(host, isolatedState().config, gateway)
+    onTestFinished(dispose)
+    const window = reader.mock.calls[0]?.[0].batchWindow
+    await window?.('shared', STREAM_BATCH_WINDOW_MS)
+    expect(gateway.batchWindow).toHaveBeenCalledWith('shared', STREAM_BATCH_WINDOW_MS)
+    expect(gateway.batchWindow.mock.contexts[0]).toBe(gateway)
+  })
+
   it('registers body-mode metadata required by the connection Fetch contract', async () => {
     const paths: string[] = []
     const register = vi.fn((route: { readonly path: string; readonly requestBody?: string }) => {

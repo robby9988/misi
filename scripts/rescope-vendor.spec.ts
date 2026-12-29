@@ -87,9 +87,6 @@ describe('product identifiers', () => {
   it.each([
     'apps/cli/tests/coding-persona.spec.ts',
     'apps/cli/tests/optional-bundle-transitions.e2e.ts',
-    'apps/web/tests/agent-preset-selection.e2e.ts',
-    'apps/web/tests/creator-persona.e2e.ts',
-    'apps/web/tests/developer-tools-settings.e2e.ts',
     'docs/subsystems/extensions.md',
     'docs/subsystems/extensions.zh.md',
     'docs/tool-catalog.md',
@@ -106,14 +103,6 @@ describe('product identifiers', () => {
     'docs/upgrade-guide/v0.2.3-alpha.2/apply-patch-default-on/guide.zh.md',
     'docs/user/guide/schedule.md',
     'docs/user/guide/schedule.zh.md',
-    'packages/bundle/web-app/cordis.patch.yml',
-    'packages/client/ui-agent-preset/src/client/CreatePluginMenuItem.tsx',
-    'packages/client/ui-agent-preset/tests/components.client.spec.tsx',
-    'packages/client/ui-agent-preset/tests/create-plugin-menu-item.client.spec.tsx',
-    'packages/client/ui-agent-preset/tests/section-store.client.spec.ts',
-    'packages/client/ui-entry-customization/src/client/index.ts',
-    'packages/client/ui-entry-customization/tests/menu.client.spec.tsx',
-    'packages/client/ui-workspace/tests/workspaces-service.client.spec.ts',
     'packages/extensions/cordis-host-runner/tests/inspect-registry.spec.ts',
     'scripts/gen-tool-catalog.ts',
     'snapshots/session/cordis-inspect-liveness/client-fixture.mjs',
@@ -126,7 +115,7 @@ describe('product identifiers', () => {
   })
 
   it('still renames other libraries in a preset consumer and reverses them', () => {
-    const file = 'packages/client/ui-agent-preset/src/client/CreatePluginMenuItem.tsx'
+    const file = 'apps/cli/tests/coding-persona.spec.ts'
     const text = "const preset = 'cordis'\nimport utils from 'cosmokit'\nimport Schema from 'schemastery'\n"
     const scoped = "const preset = 'cordis'\nimport utils from '@deepseek-ai/cosmokit'\nimport Schema from '@deepseek-ai/schemastery'\n"
     expect(rescopeText(text, file)).toEqual({ text: scoped, lines: 2 })
@@ -135,7 +124,7 @@ describe('product identifiers', () => {
   })
 
   it('keeps scoped schema directory components while rewriting package imports', () => {
-    const file = 'apps/web/tests/input-plugin-extensions.e2e.ts'
+    const file = 'packages/boot/app-boot/tests/config-schema.spec.ts'
     const current = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')
     expect(isRescopeExcluded(file)).toBe(false)
     expect(rescopeText(current, file)).toEqual({ text: current, lines: 0 })
@@ -147,7 +136,6 @@ describe('product identifiers', () => {
 
   it.each([
     'apps/cli/tests/coding-persona.spec.ts',
-    'apps/web/tests/creator-persona.e2e.ts',
     'docs/upgrade-guide/v0.2.2-rc.1/subagent-interrupt-default/guide.md',
     'docs/upgrade-guide/v0.2.2-rc.1/subagent-interrupt-default/guide.zh.md',
     'docs/upgrade-guide/v0.2.3-alpha.2/apply-patch-default-on/guide.md',
@@ -183,7 +171,7 @@ describe('product identifiers', () => {
     ['JSDoc import', "/** @import { Context } from 'cordis' */\nfunction apply(ctx) {}", "/** @import { Context } from '@deepseek-ai/cordis' */\nfunction apply(ctx) {}"],
     ['same-line imports', "import 'cordis'; import 'cordis/subpath'", "import '@deepseek-ai/cordis'; import '@deepseek-ai/cordis/subpath'"],
   ])('rewrites %s without changing same-file product data', (_label, source, target) => {
-    const file = 'packages/client/ui-agent-preset/src/client/CreatePluginMenuItem.tsx'
+    const file = 'apps/cli/tests/coding-persona.spec.ts'
     const product = "const preset = 'cordis'\nctx.emit('cordis/inspect-query')\nconst fixture = \"import 'cordis'\"\n"
     const text = `${product}${source}\n`
     const scoped = `${product}${target}\n`
@@ -192,10 +180,6 @@ describe('product identifiers', () => {
 
   it.each([
     ['apps/cli/tests/optional-bundle-transitions.e2e.ts', 1],
-    ['packages/client/ui-conversation/tests/service-orchestration.client.spec.ts', 1],
-    ['packages/client/ui-entry-customization/src/client/index.ts', 1],
-    ['packages/client/ui-entry-customization/tests/menu.client.spec.tsx', 1],
-    ['packages/client/ui-workspace/tests/workspaces-service.client.spec.ts', 1],
     ['packages/extensions/cordis-host-runner/tests/inspect-registry.spec.ts', 2],
     ['scripts/gen-tool-catalog.ts', 1],
     ['snapshots/session/cordis-inspect-liveness/client-fixture.mjs', 1],
@@ -219,7 +203,7 @@ describe('product identifiers', () => {
     const text = `# The 'cordis' preset.\n- name: ${name} # 'cordis' stays product data\n`
     const scoped = `# The 'cordis' preset.\n- name: ${name.replace('cordis', '@deepseek-ai/cordis')} # 'cordis' stays product data\n`
     for (const [file, wrap] of [
-      ['packages/bundle/web-app/cordis.patch.yml', (value: string) => value],
+      ['packages/bundle/desktop-app/cordis.patch.yml', (value: string) => value],
       ['docs/subsystems/extensions.md', (value: string) => `The \`cordis\` preset.\n\`\`\`yaml\n${value}\`\`\`\n`],
       ['docs/upgrade-guide/v0.2.3-alpha.2/apply-patch-default-on/guide.md', (value: string) => `The \`cordis\` preset.\n\`\`\`yaml\n${value}\`\`\`\n`],
       ['docs/upgrade-guide/v0.2.3-alpha.2/apply-patch-default-on/guide.zh.md', (value: string) => `\`cordis\` 预设。\n\`\`\`yaml\n${value}\`\`\`\n`],
@@ -232,6 +216,10 @@ describe('product identifiers', () => {
     const text = "import 'cordis'\nimport '@deepseek-ai/cordis'\nconst fixture = \"import 'cosmokit'\"\n"
     expect(rescopeText(text, file)).toEqual({ text, lines: 0 })
     expect(rescopeText(text, file, true)).toEqual({ text, lines: 0 })
+  })
+
+  it('rescopes the timer plugin in a vendor manifest', () => {
+    expectRoundTrip('vendor/timer/package.json', '"@cordisjs/plugin-timer"', '"@deepseek-ai/cordis-plugin-timer"', 1)
   })
 
   it('keeps schema runtime identifiers while rewriting their same-file import', () => {

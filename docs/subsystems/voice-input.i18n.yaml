@@ -3,17 +3,23 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/voice-input.md
 /voice-input:
-  en: b21f58d0dcb90287
-  zh: be60807d02623a87
+  en: 4faab94228a409e7
+  zh: 1d771f0f4a3f3431
 /voice-input/provider-selection:
-  en: f9fbe1b521b07759
-  zh: 5d0c8a074d4bc9cb
+  en: cfd2f2cd736b631c
+  zh: 2fcf77356f8a5eef
+/voice-input/local-models-and-recognition-behavior:
+  en: fec20672728d9b0e
+  zh: ee0277309f47f809
 /voice-input/browser-and-host-ownership:
   en: 404d67d8276522db
   zh: f653397888d2e616
 /voice-input/preparation-and-settings:
-  en: 9350b2e58813262e
-  zh: c3b5e5cb100408af
+  en: 5273d275410cc754
+  zh: 5d9fd113266ec2dd
+/voice-input/desktop-push-to-talk-and-shortcuts:
+  en: ae97c81a031e9064
+  zh: d3e9fd7465f0cc2e
 /voice-input/design-rationale:
   en: 604b86d95ac007b3
   zh: 472db5ba5905eddc

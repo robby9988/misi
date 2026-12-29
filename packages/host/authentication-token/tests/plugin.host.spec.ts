@@ -1,11 +1,11 @@
 /** Token plugin owns its HTTP exchange and returns existing Connection Peers. */
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ConnectionAuthentication, type AuthenticationProvider, type HostConnectionHandle, type PeerScope } from '@deepseek-ai/dsh-client-connection'
+import { ConnectionAuthentication, type AuthenticationProvider, type HostConnectionHandle, type PeerScope } from '@deepseek-ai/dsh-host-connection'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { once } from 'node:events'
 import { PassThrough } from 'node:stream'
-import type { WebEntryUrl, WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
+import type { WebRoute, WebServer } from '@deepseek-ai/dsh-host-webserver'
 import * as Token from '../src/index.ts'
 import { RecordCredentials } from './browser-credentials.ts'
 import { BrowserAuth } from '../src/browser-auth.ts'
@@ -214,16 +214,4 @@ it('removes all entry registrations on unload', async () => {
   expect(stale.state.status).toBe(401)
   expect(providers).toHaveLength(0)
   expect(routes).toHaveLength(0)
-})
-
-
-it('contributes its complete login URL only while the provider is mounted', async () => {
-  const { ctx, fiber, auth } = await mounted()
-  const entries: WebEntryUrl[] = []
-  ctx.emit('webserver/entry-url', 'https://public.test/ui/', entries)
-  expect(entries).toEqual([{ label: 'dsh web', url: auth.authenticatedUrl('https://public.test/ui/'), open: true }])
-  await fiber.dispose()
-  const after: WebEntryUrl[] = []
-  ctx.emit('webserver/entry-url', 'https://public.test/ui/', after)
-  expect(after).toEqual([])
 })

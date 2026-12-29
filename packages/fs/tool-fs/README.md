@@ -25,6 +25,8 @@ Use `dsh-tool-fs` to let a model read UTF-8 files with line numbers, read suppor
 <a id="use-this-package"></a>
 ## Use this package
 
+`pnpm contributions workspace-reading --resolve --operation read --prefer image,metadata` checks reading separately from image input and metadata lookup. See [effect observations](../../../docs/subsystems/core.md#participation).
+
 Relative paths use the Session's current working directory. A directory change affects subsequent reads and mutations without changing sandbox permission roots. Successful results return the canonical absolute path from `fs.processPath`, and root result metadata retains that operation-time path for replay and navigation.
 
 Mount the tools after a `ctx.fs` backend and, for read-before-write/edit behavior, the policy plugin. The model then gets line-numbered reads, atomic writes and edits, and — with an attachment store mounted — image reads; every result is capped, and failures carry stable codes with recovery instructions.
@@ -138,6 +140,7 @@ The tools are the executor; policy is an event gate. The tools inject no policy 
 | [`src/sandbox.ts`](src/sandbox.ts) | Escalation API shared by the mutating tools: policy resolution and denial-marker mapping |
 | [`src/error.ts`](src/error.ts) | Stable model-facing diagnostics for guarded-mutation failures |
 | [`src/mutation-result.ts`](src/mutation-result.ts) | Successful mutation observation and canonical result paths |
+| [`src/diff.ts`](src/diff.ts) | `write`, `edit` and `apply_patch` use the [optional Rust accelerator](../fs-patch/README.md#understand-the-implementation) or JS `structuredPatch` to produce the same three-line-context hunks for live results and replay. |
 
 ### Per-tool flow
 

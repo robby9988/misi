@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+[原生按需加载](../../core/tool-registry-native/README.zh.md)启用时，创建与修改工具可根据中英文用户请求自动加载。列表与查看工具常驻。
+
 当某个 preset 的 agent 需要管理定时任务时，把下面这一行加入该 preset 的插件列表。随产品发布的 Web `standard`、`cordis` 与 `ptc` preset 会挂载它；`minimal` 不会。
 
 ### 何时选用

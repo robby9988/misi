@@ -25,6 +25,10 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+Host `Tool.searchTools` requires a captured step. It ranks direct tools and scoped candidates from the same `load_tools` catalog as `Agent.overview`. Exact names rank first, followed by keyword matches against names, hints and plugin-supplied terms. Use `nextOffset` on the same selection of tools for another page. A page contains at most five results. Search grants no permissions and invokes no tools.
+
+`Agent.overview` lists declared catalog names in `tools.activeCatalogTools`. `Tool.searchTools` marks a direct catalog result with `releasable: true` when the loader supports release. Call `load_tools` with `action: "release"` and the selected names, then check the next step for `loadable`.
+
 Mount this plugin once in the Host composition for the inspection registry and its Host providers, or for the programmatic dynamic-package lifecycle. Browser lifecycle consumers also require the Client runner and UI package. The shipped Creator workflow uses installed bundles instead of this definition registry.
 
 ### Minimal configuration
@@ -45,7 +49,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 <a id="host-inspect-providers"></a>
 ### Host inspect providers
 
-When it mounts, the runner registers five Host providers into its registry, in this order, and withdraws them on disposal. Agents query them through [`cordis_inspect`](../tool-cordis/README.md).
+When it mounts, the runner registers these Host providers in order and withdraws them on disposal. Agents query them through [`cordis_inspect`](../tool-cordis/README.md).
 
 | Provider | Method | Answer |
 |---|---|---|
@@ -53,7 +57,14 @@ When it mounts, the runner registers five Host providers into its registry, in t
 | `Event` | `listEvents` | Compact Host Event directory, or one Event's mode, signature, and parameters, from the generated catalog |
 | `Config` | `listConfigs` | Live Loader entry directory, or one entry's projected Config JSON Schema |
 | `Runtime` | `getVersion` | `{ version }`: the running DSH version |
-| `Tool` | `listTools` | Every tool schema the requesting Agent can call |
+| `Tool` | `listTools` | Direct names followed by schemas, with the source in `basis` |
+| `Agent` | `overview` | Calling Agent's preset, routes, capabilities, context and activity |
+
+[`Agent.overview`](src/agent-overview.ts) accepts no target. It separates the last request from the next model selection. Input tokens and window capacity are independent observations. Inbox counts cover queued messages. Job counts include only work owned by this session. Tree occupancy includes starting, resident and stopping children. Goal state omits the objective.
+
+`tools.direct` uses the same step as `Tool.listTools`. The loader catalog includes already active names. `pending` counts the remaining candidates. `lastRecordedAdditions` filters the latest recorded update to names still direct. The `subagent` choices reflect the standard entry's advertised parameters. These observations grant no permissions. Missing evidence is `null`.
+
+With `basis: "step"`, `names` and `tools` contain the calling step's direct declarations that still resolve to the same objects. Replacements and newly loaded tools need a fresh step. Program-only bindings stay in the program SDK. Standalone queries without a step use `basis: "registry"` and list the Agent's scoped root entries, including deferred tools. Approval and execution checks apply at dispatch.
 
 The `Config` provider lists live Loader entries in pages (`offset`, `limit` up to 100, optional exact plugin `name`; `total` and `nextOffset` bound the walk) with each entry's Loader id, the tree-local id patches address, and its Config status (`schema`, `absent`, `unsupported`, `tree` for group and include carriers, `inactive` for disabled, never imported, or disposed entries), and projects one entry's native Config into a self-contained JSON Schema document beside the entry's `packageDir`, the resolved directory holding the package README and built `lib/`, when the profile package lookup resolves it. The `Runtime` version is the exact running DSH version that plugin `engines.dsh` ranges and DSH peer dependencies are checked against. A `Config` query on a Host without a Loader fails with `ToolContextUnavailableError`; a malformed `Config` paging field fails with `ToolArgsError`; and an unknown entry id fails with `InspectError` `INSPECT_TARGET_NOT_FOUND`.
 
@@ -125,8 +136,8 @@ The runner is built on two separations. **Registry and sandbox are one service.*
 Read these pages when the package-level contract is not enough. They move from the runner to the tools that call it, the browser half that answers it, and the generated surface.
 
 - [Tool package](../tool-cordis/README.md) — the read-only tool that queries its inspection registry.
-- [Client runner](../cordis-client-runner/README.md) — the browser half that answers run requests and loads browser-half code.
-- [UI package](../ui-cordis/README.md) — the panel users approve and operate runs with.
+- Client runner — the browser half that answers run requests and loads browser-half code.
+- UI package — the panel users approve and operate runs with.
 - [Generated configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-cordis-host-runner) — every accepted config field.
 - [Extensions subsystem](../../../docs/subsystems/extensions.md) — the generated `ctx.cordisInspect` and `ctx.dynamicCordisRunner` API and `cordis/*` events.
 - [historical Self-referential Cordis toolset Agent Note](../../../.agents/notes/archived/feature/2026-07-08-self-referential-cordis-toolset.md) — sandbox semantics, lifecycle, and composition rationale.

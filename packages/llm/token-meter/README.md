@@ -94,7 +94,7 @@ Provider usage anchors a measurement only when its canonical envelope matches an
 | [`src/surface-projection.ts`](src/surface-projection.ts) | Shadow-price protocol for the O(1) projection units |
 | [`src/usage-projection.ts`](src/usage-projection.ts) | `tokenUsage` and `contextPressure` projection definitions |
 | [`src/breakdown-projection.ts`](src/breakdown-projection.ts) | `contextBreakdown` projection definition |
-| [`src/client.ts`](src/client.ts) | Browser-safe client surface for projection consumers |
+| `src/client.ts` | Browser-safe client surface for projection consumers |
 | [`src/turn-usage.ts`](src/turn-usage.ts) | Pure fold for exact per-attempt and per-Turn usage |
 
 ### Fold flow

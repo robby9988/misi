@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   describeOmitted,
@@ -9,8 +10,78 @@ import {
   truncateWithoutSplittingSurrogatePair,
 } from '@deepseek-ai/dsh-output-retention'
 
-/** Decode a RetainedText via a round-trip helper for readable UTF-8 assertions. */
 const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s)
+const characters = fc.array(fc.constantFrom('a', '\n', 'é', '中', '😀'), { maxLength: 50 })
+
+it('keeps independent item snapshots in input order across later pushes and caller edits', () => {
+  fc.assert(fc.property(fc.array(fc.integer()), fc.nat(12), (items, maxItems) => {
+    const retainer = new ItemRetainer<number>({ kind: 'head', maxItems })
+    for (const item of items) retainer.push(item)
+    const first = retainer.finish()
+    first.items.reverse()
+    retainer.push(42)
+    const expected = [...items, 42].slice(0, maxItems)
+    const omitted = items.length + 1 - expected.length
+    expect(first.items).toEqual(items.slice(0, maxItems).reverse())
+    expect(retainer.finish()).toEqual({
+      items: expected, kept: expected.length, seen: items.length + 1, truncated: omitted > 0,
+      omitted: omitted > 0 ? { kind: 'exact', count: omitted } : { kind: 'none' },
+    })
+  }), { examples: [[[], 1], [[1, 2], 2]] })
+})
+
+it('retains complete code points in either byte window across arbitrary splits and buffer reuse', () => {
+  fc.assert(fc.property(characters, fc.nat(16), fc.nat(16), fc.array(fc.nat(12)), (points, headBytes, tailBytes, sizes) => {
+    const retainer = new TextRetainer({ kind: 'headTail', headBytes, tailBytes })
+    const input = utf8(points.join(''))
+    let offset = 0
+    for (const size of [...sizes, input.length]) {
+      const chunk = input.slice(offset, offset + size)
+      offset += chunk.length
+      const truncated = offset > headBytes + tailBytes
+      expect(retainer.push(chunk)).toEqual({ kept: !truncated || chunk.length === 0, truncated })
+      chunk.fill(0)
+    }
+
+    // A character survives a gap only if its entire byte interval lies on one side.
+    let end = 0
+    const text = points.filter((point) => {
+      const start = end
+      end += utf8(point).length
+      return input.length <= headBytes + tailBytes || end <= headBytes || start >= input.length - tailBytes
+    }).join('')
+    const omitted = input.length - utf8(text).length
+    expect(retainer.finish()).toEqual({
+      text, truncated: omitted > 0,
+      omittedBytes: omitted > 0 ? { kind: 'exact', count: omitted } : { kind: 'none' },
+    })
+  }), {
+    numRuns: 500,
+    examples: [
+      [['é'], 1, 1, [1]],
+      [['😀'], 0, 1, []],
+      [['a'], 1, 0, []],
+      [['a', '中', '😀', 'é'], 2, 5, [3, 4, 0, 2]],
+    ],
+  })
+})
+
+it('bounds storage and replaces the suffix after oversized chunks with nonzero byte offsets', () => {
+  fc.assert(fc.property(fc.nat(63), fc.nat(63), fc.nat(63), fc.nat(4096), (headBytes, tailBytes, padding, excess) => {
+    const budget = headBytes + tailBytes
+    const retainer = new TextRetainer({ kind: 'headTail', headBytes, tailBytes })
+    const data = Buffer.alloc(padding + budget + excess + 1, 97)
+    const input = data.subarray(padding)
+    retainer.push(input)
+    expect(retainer['buffer'].buffer.byteLength).toBeLessThanOrEqual(budget)
+    expect(retainer['buffer'].buffer).not.toBe(data.buffer)
+    data.fill(0)
+    expect(retainer.finish().text).toBe('a'.repeat(budget))
+    retainer.push('b')
+    const kept = Math.max(0, tailBytes - 1)
+    expect(retainer.finish().text).toBe('a'.repeat(headBytes + kept) + (tailBytes === 0 ? '' : 'b'))
+  }), { examples: [[0, 1, 5, 4096], [0, 0, 0, 0], [3, 3, 7, 32]] })
+})
 
 describe('ItemRetainer — head retention', () => {
   it('keeps the first maxItems while callers keep draining for an exact omitted count', () => {
@@ -307,15 +378,18 @@ describe('TextRetainer — UTF-8 boundary handling', () => {
     expect(result.omittedBytes).toEqual<Omitted>({ kind: 'exact', count: 1 })
   })
 
-  it('leaves a head cut ending on an invalid lead byte untouched', () => {
-    // 0xF8 is not a valid UTF-8 lead byte (only 0x00–0xF7 lead). The trimmer
-    // recognizes it as "not a lead" (expected length 0) and leaves the byte in
-    // place rather than trimming a phantom partial sequence.
-    const r = new TextRetainer({ kind: 'head', maxBytes: 1 })
-    r.push(new Uint8Array([0xf8, 0x61])) // 0xF8 kept, 'a' dropped by the 1-byte cap
-    const result = r.finish()
-    expect(result.omittedBytes).toEqual<Omitted>({ kind: 'exact', count: 1 })
-  })
+  it.each([0xc0, 0xc1, 0xf5, 0xf6, 0xf7, 0xf8])(
+    'leaves invalid lead byte %i at the head cut for the decoder',
+    (lead) => {
+      const r = new TextRetainer({ kind: 'head', maxBytes: 1 })
+      r.push(new Uint8Array([lead, 0x61]))
+      expect(r.finish()).toEqual({
+        text: '\uFFFD',
+        truncated: true,
+        omittedBytes: { kind: 'exact', count: 1 },
+      })
+    },
+  )
 })
 
 describe('describeOmitted — false precision safety', () => {
@@ -397,13 +471,14 @@ describe('truncateWithoutSplittingSurrogatePair', () => {
     expect(truncateWithoutSplittingSurrogatePair('😀😀', 3)).toBe('😀')
   })
 
-  it('never ends in a lone high surrogate at any cap', () => {
-    const text = 'a😀b😀c'
-    for (let maxChars = 0; maxChars <= text.length; maxChars++) {
-      const capped = truncateWithoutSplittingSurrogatePair(text, maxChars)
-      expect(capped.length).toBeLessThanOrEqual(maxChars)
-      expect(capped).not.toMatch(/[\uD800-\uDBFF]$/)
-      expect(capped).toBe(text.slice(0, capped.length))
-    }
+  it('returns the longest whole-code-point prefix within a UTF-16 limit', () => {
+    fc.assert(fc.property(characters, fc.nat(50), (points, limit) => {
+      let expected = ''
+      for (const point of points) {
+        if (expected.length + point.length > limit) break
+        expected += point
+      }
+      expect(truncateWithoutSplittingSurrogatePair(points.join(''), limit)).toBe(expected)
+    }))
   })
 })

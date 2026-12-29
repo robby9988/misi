@@ -3,7 +3,6 @@
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import { dirname, extname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { JSDOM } from 'jsdom'
 import ts from 'typescript'
 import { applyEntryPatches, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
@@ -12,14 +11,12 @@ import type { DshBundleManifest } from '../packages/util/package-manifest/src/ty
 import { assertNever } from '../packages/util/values/src/index.ts'
 import { isAgentPresetEntry, isCordisGroupEntry, loadCordisYaml } from './cordis-yaml.ts'
 import { PRODUCT_PACKAGE_POLICY, type ProductPackagePolicy } from './product-package-policy.ts'
-import { collectRuntimeLocalSourceSpecifiers, collectRuntimeSourceSpecifiers } from './verify-client-packages.ts'
+import { collectRuntimeLocalSourceSpecifiers, collectRuntimeSourceSpecifiers } from './source-parse-uses.ts'
 
 const PROFILE_SOURCE = 'packages/util/official-bundles/src/bundles.ts'
-const PROFILES = ['web', 'headless', 'sdk', 'sdk-minimal']
-const PICKER_SOURCE = 'packages/host/directory-picker-auto/src/index.ts'
-const DYNAMIC_MOUNTS: Readonly<Record<string, readonly string[]>> = {
-  [PICKER_SOURCE]: ['BACKEND_PACKAGES', 'SURFACE_PACKAGES'],
-}
+const PROFILES = ['headless', 'sdk', 'sdk-minimal']
+const DESKTOP_BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-app']
+const DYNAMIC_MOUNTS: Readonly<Record<string, readonly string[]>> = {}
 
 interface Package {
   directory: string
@@ -74,7 +71,7 @@ export function verifyProductUse(
   if (converted.errors.length > 0) throw new Error(converted.errors.map(error => ts.flattenDiagnosticMessageText(error.messageText, '\n')).join('\n'))
   const host: ts.ModuleResolutionHost = { ...ts.sys, getCurrentDirectory: () => root }
   const resolutionCache = ts.createModuleResolutionCache(root, path => path, converted.options)
-  for (const path of globSync(['apps/*/package.json', 'packages/*/*/package.json', 'vendor/*/package.json', 'vendor/im/*/package.json'], { cwd: root }).map(path => path.replaceAll('\\', '/')).sort()) {
+  for (const path of globSync(['apps/*/package.json', 'packages/*/*/package.json', 'vendor/*/package.json'], { cwd: root }).map(path => path.replaceAll('\\', '/')).sort()) {
     const manifest = JSON.parse(readFileSync(resolve(root, path), 'utf8')) as {
       name: string
       exports?: Record<string, unknown>
@@ -114,8 +111,7 @@ export function verifyProductUse(
     const source = readFileSync(path, 'utf8')
     for (const specifier of collectRuntimeSourceSpecifiers(path, source)) reference(specifier, path, reach)
     for (const specifier of collectRuntimeLocalSourceSpecifiers(path, source, true)) {
-      const resolved = specifier.startsWith('/')
-        ? sourceFile(resolve(root, 'apps/web', `.${specifier}`)) : resolveModule(specifier, path)
+      const resolved = resolveModule(specifier, path)
       if (resolved !== undefined) scanSource(resolved, reach)
       else if (/\.[cm]?[jt]sx?$/.test(specifier)) failures.push(`${display(path)}: source import ${specifier} does not resolve to source`)
     }
@@ -205,29 +201,13 @@ export function verifyProductUse(
   const profiles = [...Object.entries(templates).map(([name, value]) => {
     if (!isRecord(value)) throw new Error(`${PROFILE_SOURCE}: invalid ${name} profile`)
     return stringList(value.bundles, `${PROFILE_SOURCE} ${name}`)
-  }), fallback]
+  }), DESKTOP_BUNDLES, fallback]
   for (const names of profiles) {
     if (names.length === 0) failures.push(`${PROFILE_SOURCE}: shipped profile has no bundles`)
     scanEntries(composeEntries(layers(names, defaults)), profilePath, defaults)
   }
-  const web = templates.web
-  if (isRecord(web)) {
-    const webBundles = stringList(web.bundles, `${PROFILE_SOURCE} web`)
-    for (const bundle of optionals) scanEntries(composeEntries(layers([...webBundles, bundle], optional)), profilePath, optional)
-  }
-  for (const path of ['apps/cli/src/bin.ts', 'apps/desktop/src/main.ts']) scanSource(resolve(root, path), defaults)
-  const htmlPath = resolve(root, 'apps/web/index.html')
-  const dom = new JSDOM(readFileSync(htmlPath, 'utf8'))
-  try {
-    const scripts = [...dom.window.document.querySelectorAll('script[type="module"]')]
-    if (scripts.length === 0) failures.push('apps/web/index.html: missing product module entry')
-    for (const script of scripts) {
-      const path = script.getAttribute('src')
-      if (path === null || /^(?:https?:)?\/\//.test(path)) {
-        failures.push('apps/web/index.html: product module entries must name local source files')
-      } else scanSource(resolve(root, 'apps/web', path.replace(/^\//, '')), defaults)
-    }
-  } finally { dom.window.close() }
+  for (const bundle of optionals) scanEntries(composeEntries(layers([...DESKTOP_BUNDLES, bundle], optional)), profilePath, optional)
+  for (const path of ['apps/cli/src/bin.ts', 'apps/desktop-host/src/index.ts']) scanSource(resolve(root, path), defaults)
   for (const [path, entry] of Object.entries(policy)) {
     const pkg = directories.get(resolve(root, path))
     if (!/^packages\/[^/]+\/[^/]+$/.test(path) || path.startsWith('packages/experimental/') || pkg === undefined) {
@@ -236,11 +216,8 @@ export function verifyProductUse(
     }
     if (entry.reason.trim() === '') failures.push(`${path} (${pkg.name}): package policy requires a reason`)
     if (!validCategory(path, entry.category)) failures.push(`${path} (${pkg.name}): invalid policy category ${entry.category}`)
-    if (entry.category !== 'web-distribution' && defaults.packages.has(path)) {
+    if (defaults.packages.has(path)) {
       failures.push(`${path} (${pkg.name}): stale ${entry.category} policy; default runtime use requires removing this declaration`)
-    }
-    if (entry.category === 'web-distribution' && !defaults.packages.has(path)) {
-      failures.push(`${path} (${pkg.name}): stale web-distribution policy; restore its product source entry or correct its role`)
     }
   }
   for (const pkg of packages.values()) {
@@ -260,8 +237,7 @@ function validCategory(path: string, category: ProductPackagePolicy['category'])
     case 'test': return path.startsWith('packages/test-support/')
     case 'sdk': return path === 'packages/sdk/client'
     case 'build': return path === 'packages/typert/generator'
-    case 'web-distribution': return path === 'packages/client/web' || path === 'packages/client/ui-dockkit'
-    case 'declarations': return path === 'packages/util/package-manifest' || path === 'packages/client/config'
+    case 'declarations': return path === 'packages/util/package-manifest'
     default: return assertNever(category)
   }
 }

@@ -494,7 +494,10 @@ describe('compactNow transaction and failure classification', () => {
     const seed = buildForkSeed(original.snapshotEvents(), original.snapshotEvents().at(-1)!.seq)
     expect(seed.filter(event => event.type === 'compaction/end')).toEqual([])
     expect(seed.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'forked' } } })
-    const child = Session.create(brandString<SessionId>('forked-orphan'), seed)
+    const childId = brandString<SessionId>('forked-orphan')
+    const child = Session.create(childId, seed, {
+      ...original.header, id: childId, parentSession: original.id, isSeeded: true,
+    }, original.seq)
     const agent = fakeAgent(child, () => () => undefined)
 
     await expect(compact.compactNow(agent, SIGNAL)).resolves.not.toBeNull()

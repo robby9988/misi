@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -55,17 +56,31 @@ describe('ordered mixed-content retention', () => {
     expect(result).toEqual({ head: [], tail: [], omittedBytes: 3, omittedImages: 0 })
   })
 
-  it('drops an incomplete surrogate pair at the retained prefix', () => {
-    const result = retainContent([text('A😀middleZ')], 4, price)
-    expect(result.head).toEqual([text('A')])
-    expect(result.tail).toEqual([text('eZ')])
-    expect(result.omittedBytes).toBe(Buffer.byteLength('😀middl'))
-  })
-
-  it('does not split a surrogate pair at either retained end', () => {
-    const result = retainContent([text('A😀middle😀Z')], 5, price)
-    expect(result.head).toEqual([text('A😀')])
-    expect(result.tail).toEqual([text('Z')])
-    expect(result.omittedBytes).toBe(Buffer.byteLength('middle😀'))
+  it('retains exactly the whole code points and images inside each end budget', () => {
+    const words = fc.array(fc.constantFrom('A', 'é', '雪', '😀'), { minLength: 1 }).map(chars => text(chars.join('')))
+    const blocks = fc.array(fc.oneof(words, fc.constantFrom(image('a'), image('b'))), { minLength: 1 })
+    const units = (items: RetainableBlock[]) => items.flatMap(block =>
+      block.type === 'text' ? Array.from(block.text, text) : [block])
+    fc.assert(fc.property(blocks, fc.nat(), (items, size) => {
+      const total = items.reduce((sum, item) => sum + price(item), 0)
+      const budget = size % total
+      const kept = retainContent(items, budget, price)
+      const head: RetainableBlock[] = []
+      const tail: RetainableBlock[] = []
+      let offset = 0
+      let omittedBytes = 0
+      let omittedImages = 0
+      for (const unit of units(items)) {
+        const end = offset + price(unit)
+        if (end <= Math.ceil(budget / 2)) head.push(unit)
+        else if (offset >= total - Math.floor(budget / 2)) tail.push(unit)
+        else if (unit.type === 'image') omittedImages++
+        else omittedBytes += Buffer.byteLength(unit.text)
+        offset = end
+      }
+      expect(units(kept.head)).toEqual(head)
+      expect(units(kept.tail)).toEqual(tail)
+      expect(kept).toMatchObject({ omittedBytes, omittedImages })
+    }), { examples: [[[text('A😀middleZ')], 4], [[text('A😀middle😀Z')], 5], [[text('雪'), image('a')], 2]] })
   })
 })

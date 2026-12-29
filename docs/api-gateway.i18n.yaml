@@ -9,11 +9,11 @@
   en: 008d81750e966b5d
   zh: c31ca07da77ffdcc
 /api-gateway/component-responsibilities:
-  en: fe382a9bcc768cc2
-  zh: 78e3d50d59780c3d
+  en: dac739e6964b9deb
+  zh: b82c21ae639d2ee1
 /api-gateway/strict-generation-pipeline:
-  en: 593bf01ffc9116fa
-  zh: 9cb42d9c708ccda7
+  en: 8a04f778c976ce16
+  zh: 57f36cbf47ab3cc2
 /api-gateway/runtime-invocation:
   en: 37b4858fa48a61b6
   zh: 9a296a2171f1ab7d
@@ -24,8 +24,8 @@
   en: 56f37b64ddd8ab68
   zh: e1cbf07fb425bb85
 /api-gateway/boundaries:
-  en: e6befc5f8c90f97b
-  zh: 4ace4a493fd2b41f
+  en: c2b3adb78ca57fd2
+  zh: f2482eea2beea7fd
 /api-gateway/boundaries/business-ownership:
   en: 980ef04e501a3896
   zh: d2f6db14e5135b68

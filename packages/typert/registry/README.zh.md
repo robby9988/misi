@@ -87,7 +87,7 @@ Remote 调用通过 `ctx.typert.lookups` 与 `ctx.typert.contexts` 解析 Host �
 |---|---|
 | [`src/service.ts`](src/service.ts) | `TypertRegistry` 服务、存储、校验、effect 接线 |
 | [`src/types.ts`](src/types.ts) | 贡献、记录与过滤器类型 |
-| [`src/client/index.ts`](src/client/index.ts) | 安装同一注册表的 Client face |
+| `src/client/index.ts` | 安装同一注册表的 Client face |
 
 </details>
 

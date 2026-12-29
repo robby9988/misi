@@ -6,14 +6,20 @@
 
 import type { ApplyHunksResult, PatchHunk } from './types.ts'
 
-type ApplyHunksFn = (before: string, hunks: readonly PatchHunk[]) => ApplyHunksResult
+type TextDiff = { oldText: string | null; newText: string }
+
+interface NativePatch {
+  applyHunks(before: string, hunks: readonly PatchHunk[]): ApplyHunksResult
+  diffHunks?(before: string, after: string, context: number): TextDiff[]
+}
+
 type NodeProcess = { env?: Record<string, string | undefined>; getBuiltinModule?: (id: string) => unknown }
 
 function getNodeProcess(): NodeProcess | undefined {
   return (globalThis as { process?: NodeProcess }).process
 }
 
-function loadNativeApplyHunks(): ApplyHunksFn | undefined {
+function loadNativePatch(): NativePatch | undefined {
   const proc = getNodeProcess()
   if (!proc || typeof proc.getBuiltinModule !== 'function') {
     return undefined
@@ -37,13 +43,13 @@ function loadNativeApplyHunks(): ApplyHunksFn | undefined {
     '../native/dsh_fs_patch_native.node',
     '../../../../.fast/lib/fa_packages_fs_fs_patch_lib_index_applyhunks.node',
   ]) {
-    let mod: { applyHunks?: ApplyHunksFn } | undefined
+    let mod: NativePatch | undefined
     try {
-      mod = req(candidate) as { applyHunks?: ApplyHunksFn }
+      mod = req(candidate) as NativePatch
     } catch (_nativeCandidateUnavailable) {
       // Missing or ABI-incompatible native binary: try next candidate or fall back to pure TypeScript.
     }
-    if (typeof mod?.applyHunks === 'function') return mod.applyHunks
+    if (typeof mod?.applyHunks === 'function') return mod
   }
   return undefined
 }
@@ -59,7 +65,21 @@ function isWellFormedInput(before: string, hunks: readonly PatchHunk[]): boolean
   return true
 }
 
-const nativeApplyHunks = loadNativeApplyHunks()
+const nativePatch = loadNativePatch()
+
+/**
+ * Compute contextual changed text with the optional native addon.
+ * @param before - Original file text.
+ * @param after - Replacement file text.
+ * @param context - Unsigned 32-bit number of common lines to keep on each side of a change.
+ * @returns Ordered hunks with null old text for a pure insertion, or undefined when
+ *   the addon lacks diff support, is disabled, or cannot preserve the input's UTF-16.
+ */
+export function tryDiffHunks(before: string, after: string, context: number): TextDiff[] | undefined {
+  if (typeof nativePatch?.diffHunks !== 'function' || getNodeProcess()?.env?.FAST_ANYTHING_DISABLE
+    || !before.isWellFormed() || !after.isWellFormed()) return undefined
+  return nativePatch.diffHunks(before, after, context)
+}
 
 const WHITE_SPACE = /\p{White_Space}/u
 const PUNCTUATION_NORMALIZE = /[\u2010-\u2015\u2212\u2018-\u201B\u201C-\u201F\u00A0\u2002-\u200A\u202F\u205F\u3000]/gu
@@ -286,8 +306,8 @@ export function applyHunksJs(before: string, hunks: readonly PatchHunk[]): Apply
  * @returns new text or the first unmatched hunk, without throwing for a match failure.
  */
 export function applyHunks(before: string, hunks: readonly PatchHunk[]): ApplyHunksResult {
-  if (nativeApplyHunks !== undefined && !getNodeProcess()?.env?.FAST_ANYTHING_DISABLE && isWellFormedInput(before, hunks)) {
-    return nativeApplyHunks(before, hunks)
+  if (nativePatch !== undefined && !getNodeProcess()?.env?.FAST_ANYTHING_DISABLE && isWellFormedInput(before, hunks)) {
+    return nativePatch.applyHunks(before, hunks)
   }
   return applyHunksJs(before, hunks)
 }

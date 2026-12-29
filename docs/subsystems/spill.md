@@ -91,6 +91,21 @@ type SpillLocator = Branded<'SpillLocator'>
 
 The local backend ([dsh-spill-local](../../packages/spill/spill-local)) writes under `<root>/session-<hash>/<random>-<safeName>` — a configured or lazily-created private (0700) root, a `sha256(sessionId)` session subdir, and an exclusive owner-only (`open(path, 'wx', 0o600)`) write so a planted symlink cannot redirect it. Its `locator` is the local path and its `retrievalHint` tells the model to use `read` or `grep` on that path. The policy consumer ([dsh-spill-policy](../../packages/spill/spill-policy)) replaces an over-`maxInlineTokens` text/image result with ordered head/tail content and a spill address, best-effort: a save failure keeps the original inline result rather than turning a successful call into an `isError`.
 
+## Structure-aware output compaction
+
+`@deepseek-ai/dsh-spill-policy` ships an optional compaction stage that runs after post-execute policy accepts a result and before head/tail retention. Its plugin schema defaults `compaction.enabled` and `compaction.stripTerminalControl` to `false`, and `maxInlineTokens` is omitted by default, so retention and compaction are both off unless configured. The shipped `packages/bundle/base/cordis.patch.yml` explicitly overrides this for every `dsh-base` profile (Web, Desktop, Headless, and SDK derivatives): it sets `maxInlineTokens: 12500`, `compaction.enabled: true`, `stripTerminalControl: true`, `minBytes: 4096`, `minSavingsRatio: 0.3`, all four strategy switches `true`, `jsonMaxArrayItems: 6`, `jsonMaxStringChars: 512`, `diffMaxHunkLines: 120`, and `duplicateMinRepeat: 3`. Package schema defaults for the other limits match those numbers.
+
+The preparation ladder runs in order on each accepted text/image result. First, when `stripTerminalControl` is true, text blocks lose ANSI/C1 control sequences, backspaces, and carriage-return redraw frames while ordinary line feeds stay. Next, when `enabled` is true and the cleaned text is at least `minBytes` UTF-8 bytes, each text block runs the structure-aware strategies in fixed priority order — `git-diff`, `test-output`, `json`, `duplicate-lines` — taking the first strategy that strictly shortens that block; a strategy can be toggled through `compaction.strategies` (omitted switches default to `true`). The compaction is accepted only when at least one block shrank and the total byte savings reach `minSavingsRatio` (an exclusive ratio between 0 and 1). Otherwise the cleaned content is the candidate. Returned inline content merges adjacent text blocks so framing overhead is paid once.
+
+| Strategy | What it folds |
+|---|---|
+| `git-diff` | Lockfiles and generated diff paths (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `bun.lock`, `cargo.lock`, `uv.lock`, `go.sum`, `*.min.js`, `*.min.css`, `*.map`, `*.snap`, and peers) and the middle of hunks exceeding `diffMaxHunkLines`; normal source diffs below that stay verbatim. |
+| `test-output` | Contiguous runs of unambiguous passing test lines (at least two lines in a run and four folded lines overall), never folding lines with failure indicators, stack traces, or assertion diffs. |
+| `json` | Redundant whitespace, oversized arrays (head and tail kept around `jsonMaxArrayItems` with an omission marker), and strings longer than `jsonMaxStringChars` (tail truncated), bounded at depth 64. |
+| `duplicate-lines` | Repeated lines or repeated multiline blocks (up to 8 lines) appearing at least `duplicateMinRepeat` times consecutively, replaced by the first occurrence and a count marker. |
+
+When structural compaction is accepted, the full raw original is saved to spill at most once even if the compacted candidate fits `maxInlineTokens`, and the inline result carries the banner `[Compacted (<strategies>): <raw> -> <compacted> bytes]` plus the spill notice pointing at that raw original. When only lossless cleanup applied and the result fits, cleaned content replaces the original inline without a spill save. If the compacted candidate still exceeds the budget, head/tail retention runs over the candidate with the same banner and spill notice; a missing spill backend or image pricing keeps the original inline content and logs the reason.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>

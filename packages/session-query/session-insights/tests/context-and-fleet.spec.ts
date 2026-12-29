@@ -16,9 +16,9 @@ import {
   createToolResultMessage,
   createUserMessage,
 } from '@deepseek-ai/dsh-llm'
-import type { ContentBlock, ToolCallId, ToolSchema } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, ImageBlock, ToolCallId, ToolSchema } from '@deepseek-ai/dsh-llm'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import SessionStore, { type SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { canonicalHeader, SessionSeq, type SessionId } from '@deepseek-ai/dsh-session'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
 import { estimateMessage, estimateToolsTokens } from '@deepseek-ai/dsh-token-meter/estimate'
 import SessionInsightsService from '@deepseek-ai/dsh-session-insights'
@@ -96,12 +96,167 @@ function toolTokens(tool: ToolSchema): number {
 }
 
 describe('inspectContext', () => {
+  it('attributes declarations to the header and loaded names at the selected attempt', async () => {
+    const { ctx, persistence } = await mount({ tokenMeter: false })
+    const loader: ToolSchema = {
+      name: 'load_tools', description: 'Private tool instructions',
+      parameters: { properties: { tools: { items: { enum: ['read_file', 'grep', 'later'] } } } },
+    }
+    const log = new LogBuilder().header(MONDAY, DEEPSEEK, [loader, TOOLS[0]!])
+      .step(MONDAY + 1, 1, 1, usage(30, 4), 'load', { name: 'load_tools', callId: 'load', result: 'Loaded.' })
+      .header(MONDAY + 200, DEEPSEEK, [loader, ...TOOLS])
+      .step(MONDAY + 201, 1, 2, usage(40, 4))
+    const loaded = log.events.find(event => event.type === 'tool/result')!
+    loaded.data.meta = { loadedTools: ['grep'] }
+    persistence.store('loaded', log)
+    const id = sid('loaded')
+    const first = await ctx.sessionInsights.inspectContext(id, { requestSeq: 4 })
+    expect(first.requestInput?.items[0]).toMatchObject({
+      declarations: [{ name: 'load_tools', loading: 'eager' }, { name: 'read_file', loading: 'auto' }],
+      pendingTools: ['grep', 'later'],
+    })
+    const last = await ctx.sessionInsights.inspectContext(id)
+    expect(last.requestInput?.items[0]).toMatchObject({
+      declarations: [
+        { name: 'load_tools', loading: 'eager' }, { name: 'read_file', loading: 'auto' },
+        { name: 'grep', loading: 'model', estimatedTokens: toolTokens(TOOLS[1]!) },
+      ],
+      pendingTools: ['later'],
+      toolTokenDelta: last.breakdown.toolsTokens - first.requestInput!.items[0]!.estimatedTokens,
+    })
+    expect(JSON.stringify(last.requestInput)).not.toContain('Private tool instructions')
+    await ctx.fiber.dispose()
+  })
+
+  it('ends model attribution after release even if automatic activation reuses the header', async () => {
+    const { ctx, persistence } = await mount({ tokenMeter: false })
+    const loader: ToolSchema = {
+      name: 'load_tools', description: 'Adjust tools',
+      parameters: { properties: { tools: { items: { enum: ['grep'] } } } },
+    }
+    const log = new LogBuilder().header(MONDAY, DEEPSEEK, [loader])
+      .step(MONDAY + 1, 1, 1, usage(30, 4), 'load', { name: 'load_tools', callId: 'load', result: 'Loaded.' })
+      .header(MONDAY + 200, DEEPSEEK, [loader, TOOLS[1]!])
+      .step(MONDAY + 201, 1, 2, usage(40, 4), 'release', { name: 'load_tools', callId: 'release', result: 'Released.' })
+      .step(MONDAY + 401, 2, 1, usage(40, 4))
+    const results = log.events.filter(event => event.type === 'tool/result')
+    results[0]!.data.meta = { loadedTools: ['grep'] }
+    results[1]!.data.meta = { releasedTools: ['grep'] }
+    persistence.store('reused', log)
+    const id = sid('reused')
+    const earlier = await ctx.sessionInsights.inspectContext(id, { requestSeq: 10 })
+    expect(earlier.requestInput?.items[0]).toHaveProperty('declarations.1.loading', 'model')
+    const latest = await ctx.sessionInsights.inspectContext(id)
+    expect(latest.requestInput?.items[0]).toHaveProperty('declarations.1.loading', 'auto')
+    await ctx.fiber.dispose()
+  })
+
+  it('uses the input and route before each settlement, including a retry after a replacement', async () => {
+    const { ctx, persistence } = await mount({ tokenMeter: false })
+    const log = new LogBuilder().header(MONDAY, DEEPSEEK, TOOLS)
+      .sectionedSystem(MONDAY + 1, [['persona', 'Be terse']])
+      .user(MONDAY + 2, USER_TEXT, 1)
+    const snapshot = createUserMessage({
+      source: { kind: 'test', form: 'snapshot', sections: [{ name: 'cwd', text: 'private directory' }] },
+      content: [{ type: 'text', text: 'private directory' }],
+    })
+    const answer = createAssistantMessage({ source: MODEL, content: [{ type: 'text', text: 'reply' }] })
+    log.events.push(
+      { type: 'user/message', seq: SessionSeq(3), time: MONDAY + 3, surfaceOp: 'append', data: snapshot },
+      { type: 'assistant/attempt', seq: SessionSeq(4), time: MONDAY + 4, data: {
+        turn: 1, step: 1, stream: [{ type: 'chunk', time: MONDAY + 4, chunk: { type: 'usage', usage: usage(10, 1, 2, 3) } }],
+      } },
+      { type: 'user/message', seq: SessionSeq(5), time: MONDAY + 5,
+        surfaceOp: { op: 'replace', startSeq: SessionSeq(3), endSeq: SessionSeq(3) },
+        sourceEventSeqs: [SessionSeq(3)],
+        data: createUserMessage({ source: { kind: 'test', form: 'notice', summary: 'Updated' }, content: [{ type: 'text', text: 'updated' }] }),
+      },
+      { type: 'assistant/message', seq: SessionSeq(6), time: MONDAY + 6, surfaceOp: 'append', data: {
+        turn: 1, step: 1, stream: [], message: answer,
+      } },
+      { type: 'request/header', seq: SessionSeq(7), time: MONDAY + 7,
+        data: { reason: 'change', header: canonicalHeader({ config: UNPRICED }) } },
+      { type: 'assistant/message', seq: SessionSeq(8), time: MONDAY + 8, surfaceOp: 'append', data: {
+        turn: 1, step: 2, stream: [], message: createAssistantMessage({ source: UNPRICED, content: [{ type: 'text', text: 'final' }] }),
+      } },
+    )
+    persistence.store('attempts', log)
+    const id = sid('attempts')
+    const first = await ctx.sessionInsights.inspectContext(id, { requestSeq: 4, topItemsLimit: 0 })
+    expect(first.largestItems).toEqual([])
+    expect(first.requestInput).toMatchObject({
+      seq: 4, previousSeq: null, nextSeq: 6, turn: 1, step: 1, attempt: 1, ...MODEL, reportedTokens: 15,
+      items: [
+        { seq: 0, names: ['read_file', 'grep'], reason: 'declaration' },
+        { seq: 1, names: ['persona'], source: 'system-prompt' },
+        { seq: 2, source: 'user', role: 'user', estimatedTokens: estimateMessage(USER_MESSAGE) },
+        { seq: 3, source: 'test', role: 'user', names: ['cwd'], form: 'snapshot', time: MONDAY + 3, reason: 'added' },
+      ],
+    })
+    expect(JSON.stringify(first.requestInput)).not.toContain('private directory')
+    const retry = await ctx.sessionInsights.inspectContext(id, { requestSeq: 6 })
+    expect(retry.requestInput).toMatchObject({
+      seq: 6, previousSeq: 4, nextSeq: 8, attempt: 2, reportedTokens: null,
+      items: [{ seq: 0 }, { seq: 1, reason: 'history' }, { seq: 2 }, { seq: 5, form: 'notice', reason: 'replacement' }],
+    })
+    const last = await ctx.sessionInsights.inspectContext(id)
+    expect(last.requestInput).toMatchObject({
+      seq: 8, previousSeq: 6, nextSeq: null, attempt: 1, ...UNPRICED,
+      items: [
+        { seq: 7, declarations: [], toolTokenDelta: -estimateToolsTokens({ config: DEEPSEEK, tools: [...TOOLS] }) },
+        { seq: 1 }, { seq: 2 }, { seq: 5 }, { seq: 6, source: 'model', reason: 'added' },
+      ],
+    })
+    await expect(ctx.sessionInsights.inspectContext(id, { requestSeq: 5 })).rejects.toMatchObject(failure('INSIGHTS_INVALID_REQUEST'))
+    await ctx.fiber.dispose()
+  })
+
+  it('applies an image offload only to requests after the projection', async () => {
+    const { ctx, persistence } = await mount()
+    const image: ImageBlock = {
+      type: 'image',
+      attachment: {
+        attachmentId: brandString<ImageBlock['attachment']['attachmentId']>(`sha256:${'a'.repeat(64)}`),
+        mediaType: 'image/png', bytes: 1, width: 1, height: 1,
+      },
+    }
+    const log = new LogBuilder().header(MONDAY)
+    log.events.push(
+      { type: 'user/message', seq: SessionSeq(1), time: MONDAY + 1, surfaceOp: 'append',
+        data: createUserMessage({ source: { kind: 'user' }, content: [image] }) },
+      { type: 'assistant/attempt', seq: SessionSeq(2), time: MONDAY + 2, data: { turn: 1, step: 1, stream: [] } },
+      { type: 'image/offload', seq: SessionSeq(3), time: MONDAY + 3, data: { targets: [{ seq: SessionSeq(1), imageIndexes: [0] }] } },
+      { type: 'assistant/message', seq: SessionSeq(4), time: MONDAY + 4, surfaceOp: 'append',
+        data: { turn: 1, step: 1, stream: [], message: ASSISTANT_MESSAGE } },
+    )
+    persistence.store('images', log)
+    const first = await ctx.sessionInsights.inspectContext(sid('images'), { requestSeq: 2 })
+    expect(first.requestInput?.items).toMatchObject([{ seq: 1, blocks: ['image'], reason: 'added' }])
+    const retry = await ctx.sessionInsights.inspectContext(sid('images'))
+    expect(retry.requestInput?.items).toMatchObject([{ seq: 1, blocks: ['image'], reason: 'projection' }])
+    expect(JSON.stringify(retry.requestInput)).not.toContain(image.attachment.attachmentId)
+    await ctx.fiber.dispose()
+  })
+
+  it('retains the name at each tool result when a later call reuses its id', async () => {
+    const { ctx, persistence } = await mount()
+    persistence.store('reuse', new LogBuilder().header(MONDAY)
+      .step(MONDAY + 1, 1, 1, usage(3, 1), 'one', { callId: 'same', name: 'read', result: 'first' })
+      .step(MONDAY + 200, 1, 2, usage(4, 1), 'two', { callId: 'same', name: 'write', result: 'last' }))
+    const latest = await ctx.sessionInsights.inspectContext(sid('reuse'))
+    expect(latest.requestInput?.items.filter(item => item.role === 'tool').map(item => item.names)).toEqual([['read'], ['write']])
+    persistence.store('unrouted', new LogBuilder().turn(MONDAY, 1, usage(1, 1)))
+    expect((await ctx.sessionInsights.inspectContext(sid('unrouted'))).requestInput).toBeNull()
+    await ctx.fiber.dispose()
+  })
+
   it('itemizes the surface, the system sections, the tool schemas, and the compactions of a cold session', async () => {
     const { ctx, persistence } = await mount({ tokenMeter: false })
     const log = inspectableLog()
     persistence.store('cold', log, { cwd: ALPHA_CWD })
     const headerEvent = log.events.find(event => event.type === 'request/header')!
     const result = await ctx.sessionInsights.inspectContext(sid('cold'))
+    expect(result.requestInput?.items.at(-1)).toMatchObject({ seq: 6, names: ['read_file'], blocks: ['text'] })
     expect(result).toMatchObject({
       sessionId: 'cold',
       provider: DEEPSEEK.provider,
@@ -170,6 +325,7 @@ describe('inspectContext', () => {
     const sections: readonly (readonly [string, string])[] = [['core', 'You are terse.'], ['skills', 'Use the dsh skills when relevant.']]
     persistence.store('sections', new LogBuilder().header(MONDAY).sectionedSystem(MONDAY + 1, sections))
     const result = await ctx.sessionInsights.inspectContext(sid('sections'))
+    expect(result.requestInput).toBeNull()
     expect(result.systemSections).toEqual([
       { seq: 1, source: 'core', chars: 14, estimatedTokens: Math.ceil(14 / 4) + 4, preview: 'You are terse.' },
       { seq: 1, source: 'skills', chars: 33, estimatedTokens: Math.ceil(33 / 4) + 4, preview: 'Use the dsh skills when relevant.' },

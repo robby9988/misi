@@ -348,7 +348,7 @@ export class PerRecordJsonUnit implements KvUnit {
     return join(this.dir, table)
   }
 
-  /** Durably replace one document, creating its parent directory. */
+  /** Sync a matching document in place or atomically publish its replacement. */
   private async writeDocument(path: string, value: unknown): Promise<void> {
     const text = serializeRecord(this.descriptor.version, value)
     await mkdir(dirname(path), { recursive: true, mode: 0o700 })

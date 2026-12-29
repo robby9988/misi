@@ -1283,7 +1283,7 @@ describe('server row schema', () => {
 
   it('resolves the registration defaults beside the server name, without the dictionary entry\'s enabled field', () => {
     expect(McpServerRow.Config({ serverName: 'a', transport: 'stdio', command: 'echo', startupTimeoutMs: 5_000 })).toEqual({
-      serverName: 'a', transport: 'stdio', command: 'echo', args: [], env: {}, cwd: '', url: '', headers: {}, startupTimeoutMs: 5_000, connectionMode: 'eager', toolLoading: 'eager',
+      serverName: 'a', transport: 'stdio', command: 'echo', args: [], env: {}, cwd: '', url: '', headers: {}, startupTimeoutMs: 5_000,
     })
   })
 })
@@ -1308,6 +1308,24 @@ describe('entry schema bounds', () => {
     expect(() => {
       McpServerManager.Config({ servers: { a: { transport: 'stdio', command: 'echo', startupTimeoutMs: 5_000 } } })
     }).not.toThrow()
+  })
+
+  it('applies manager-level defaultConnectionMode, defaultToolLoading, and defaultToolMetadataCacheTtlMs when entries omit them', () => {
+    const config = McpServerManager.Config({
+      defaultConnectionMode: 'on-demand',
+      defaultToolLoading: 'search',
+      defaultToolMetadataCacheTtlMs: 300_000,
+      servers: { a: { transport: 'stdio', command: 'echo' } },
+    })
+    expect(config.defaultConnectionMode).toBe('on-demand')
+    expect(config.defaultToolLoading).toBe('search')
+    expect(config.defaultToolMetadataCacheTtlMs).toBe(300_000)
+    const server = config.servers.get().a
+    if (server === undefined) throw new Error('Expected configured MCP server a')
+    expect(server.connectionMode).toBeUndefined()
+    expect(server.toolLoading).toBeUndefined()
+    expect(server.toolMetadataCacheTtlMs).toBeUndefined()
+    expect(() => new McpServerManager(new Context(), config)).not.toThrow()
   })
 })
 

@@ -1,15 +1,15 @@
 ---
-description: "Web GUI Host 侧的包映射：HTTP 与 SPA 服务器、工作区目录选择实现、open-in-app 启动路由、插件清单投影。"
+description: "Desktop GUI Host 侧的包映射：HTTP 服务器、连接与文件上传服务、身份认证提供方与插件清单投影。"
 kind: "package-group"
 ---
 
-# host/ — Web GUI 宿主侧
+# host/ — Desktop GUI 宿主侧
 
 [English](README.md) | 中文
 
 ## 概述
 
-`host/` 组提供 Web GUI 的 HTTP(S) 服务器、服务已构建 Web 壳的 SPA dist 服务器、带原生／浏览／自适应组合包的工作区目录选择 seam、open-in-app 的应用探测与启动路由，以及只读的插件清单投影。这些包都是产品包；浏览器传输位于 [`client/`](../client/README.zh.md)，组合应用是 [`apps/cli`](../../apps/cli/README.zh.md)，它启动 [`dsh-base` 组合包](../bundle/base/cordis.patch.yml) 来提供 `apps/web/` 下的 Web 应用。选择器后端可在共享 seam 后互相替换。
+`host/` 组提供 Desktop Host 的 HTTP(S) 服务器、经身份认证的 RPC 与流式连接路由、按智能体暂存附件上传的服务、默认令牌与 Desktop 私有通道认证提供方，以及只读的插件清单投影。这些包都是产品包，通过 `apps/desktop-host` 与 [`dsh-desktop-app`](../bundle/desktop-app/README.zh.md) 为 WinUI 3 客户端提供服务。
 
 ## 目录
 
@@ -26,13 +26,11 @@ kind: "package-group"
 
 | 包 | 职责 | ctx 键 |
 |---|---|---|
-| [`webserver/`](webserver/README.zh.md) | 浏览器 HTTP 服务器：具名路由、upgrade、index 转换与回退席位 | `ctx.webServer` |
-| [`frontend-static/`](frontend-static/README.zh.md) | 占据 webserver 回退席位的 SPA dist 服务器 | 消费 `ctx.webServer` |
-| [`directory-picker/`](directory-picker/README.zh.md) | 工作区目录选择 seam：能力约定与错误词汇 | `ctx.directoryPicker` |
-| [`directory-picker-native/`](directory-picker-native/README.zh.md) | 面向宿主屏幕前操作者的原生 OS 选择器后端 | 注册 `ctx.directoryPicker` |
-| [`directory-picker-browse/`](directory-picker-browse/README.zh.md) | 应用内目录浏览器后端，也服务于远程客户端 | 注册 `ctx.directoryPicker` |
-| [`directory-picker-auto/`](directory-picker-auto/README.zh.md) | 在启动时挂载匹配后端的宿主自适应选择器 | 挂载一个后端 |
-| [`open-in-app/`](open-in-app/README.zh.md) | 在已安装应用中打开 workspace 目录的应用探测、图标与启动路由 | 消费 `ctx.webServer` |
+| [`webserver/`](webserver/README.zh.md) | HTTP 服务器：具名路由、upgrade、index 转换与回退席位 | `ctx.webServer` |
+| [`connection/`](connection/README.zh.md) | `/api` 下经过身份认证的 RPC 与流式 HTTP 路由 | `ctx.connection` |
+| [`file-upload/`](file-upload/README.zh.md) | 按智能体暂存上传附件的回执服务 | `ctx.fileUploads` |
+| [`authentication-token/`](authentication-token/README.zh.md) | 面向 `/connect` API 客户端的启动令牌认证与 Cookie 交换 | 注入 `ctx.connection`、`ctx.connection.authentication`、`ctx.credentials` |
+| [`authentication-desktop/`](authentication-desktop/README.zh.md) | 作为 Connection 认证提供方注册的 Desktop 私有通道凭据校验器 | 注入 `ctx.connection`、`ctx.connection.authentication` |
 | [`plugin-inventory/`](plugin-inventory/README.zh.md) | 当前 Loader 条目的只读投影 | Remote `pluginInventory/list` |
 
 -----

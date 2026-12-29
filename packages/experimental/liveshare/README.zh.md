@@ -89,7 +89,7 @@ Web 和桌面端的对话框都向 Host 轮询登录状态。Host 直接从 Rela
 | 两档均可 | 管理源会话的目标：创建、编辑、暂停、恢复、完成或清除 | 档位之外没有额外限制：目标是会话数据，不是工作区内容 |
 | `write` | 还可修改该工作区内的文件 | 有上限的可写沙箱：读取与检索面加上有界 `edit` 与 `write`，同样作用于查看者发起的轮次 |
 
-两档都会驱动共享会话，区别在于能否写入。沙箱挂在会话上，只要该会话还有分享活跃就会安装，但它只约束分享查看者发起的轮次：所有者自己发起的轮次保留会话原生工具，包括 `bash` 与不受限的文件工具；所有者在查看者轮次中追加的输入仍留在该受限轮次内。该判定只存在于 Host 内存、按轮次重算，不写入会话日志；所有分享停止或全部过期后执行层被释放，会话恢复自己的工具。分叉会话不是一个档位：分享自带独立开关，与档位无关；被允许的查看者可从已完成的源前缀分叉出会话，分叉会话运行在只读上限下；分享处于 `write` 档时改为受约束的写上限。与档位无关，读者还可以列出并跟随该会话的后台任务、管理其目标、列出 `@` 会话候选、用自己的录音调用宿主的语音识别、回答会话中待处理的问题，并上报自己的产品分析事件。设置、凭据、提供方配置与后台任务的停止控件仍仅限所有者：`job/kill` 不会授予读者。
+两档都会驱动共享会话，区别在于能否写入。沙箱挂在会话上，只要该会话还有分享活跃就会安装，但它只约束分享查看者发起的轮次：所有者自己发起的轮次保留会话原生工具，包括 `bash` 与不受限的文件工具；所有者在查看者轮次中追加的输入仍留在该受限轮次内。该判定只存在于 Host 内存、按轮次重算，不写入会话日志；所有分享停止或全部过期后执行层被释放，会话恢复自己的工具。分叉会话不是一个档位：分享自带独立开关，与档位无关；被允许的查看者可从已完成的源前缀分叉出会话，分叉会话运行在只读上限下；分享处于 `write` 档时改为受约束的写上限。与档位无关，读者还可以列出并跟随该会话的后台任务、管理其目标、列出 `@` 会话候选、用自己的录音调用宿主的语音识别，并回答会话中待处理的问题。设置、凭据、提供方配置与后台任务的停止控件仍仅限所有者：`job/kill` 不会授予读者。
 
 携带多个源会话的分享仍以第一个源会话作为 Relay 注册与页面目标。新增的源会话由 `share-viewer` 策略绑定，读者的会话列表因此会提供它们；页面刷新后仍打开第一个源会话。停止该分享会结束全部源会话，并撤销它们授权过的 fork。
 
@@ -121,11 +121,29 @@ Fork 请求绑定主体、分享、源会话、操作身份和已完成前缀。
 | 登录、凭据存储及网关生命周期 | [share-host.ts](src/host/share-host.ts) |
 | 分享管理操作及其 `liveshareShares` Remote | [share-operations.ts](src/host/share-operations.ts), [share-remote.ts](src/host/share-remote.ts) |
 | Fork 记录与运行时限制 | [fork-registry.ts](src/host/fork-registry.ts)、[fork-enforcement.ts](src/host/fork-enforcement.ts)、[shared-tools.ts](src/host/shared-tools.ts) |
-| 页面载体、查看页界面和页面资源读取 | [viewer-carrier.ts](../liveshare-protocol/src/viewer-carrier.ts)、[client/index.ts](src/client/index.ts)、[viewer-session-plugin.ts](src/client/viewer-session-plugin.ts)、[viewer-assets.ts](src/host/viewer-assets.ts) |
+| 页面载体、查看页界面和页面资源读取 | [viewer-carrier.ts](../liveshare-protocol/src/viewer-carrier.ts)、client/index.ts、viewer-session-plugin.ts、[viewer-assets.ts](src/host/viewer-assets.ts) |
 | 共享身份和帧定义 | [协议包](../liveshare-protocol/README.zh.md) |
 | 注册与 socket 范围请求关联 | [registration-url.ts](src/owner-gateway/registration-url.ts)、[pending-rpc.ts](src/owner-gateway/pending-rpc.ts) |
 
 注册声明线路版本与可选能力。声明的版本不匹配时返回 HTTP 426；不做版本转换。IPC 请求使用绑定原始 socket 和 worker generation 的唯一 token；响应与取消匹配 token、分享 ID 和 Liveshare 服务端 ID。可关联的不支持请求会收到作用域内拒绝。
+
+发布版 Host 为所有分享启动一个 Node 网关。在已构建的源码工作区中，可将新建的 [`GoTunnelWorker`](gateway-go/transport.mjs) 传给 [`mountShareHost(ctx, config, worker)`](src/host/share-host.ts)。Host 持有并释放这个监督器，解析帧并管理权限与会话状态。唯一的 [Go 子进程](gateway-go/main.go) 使用 [`coder/websocket`](gateway-go/go.mod) 收发消息，并管理心跳与重试。
+
+每台设备为自己跟随的每个会话打开独立的流。同一份分享的轮询可以共用一次 Relay 权限读取，读取开始后到达的轮询会发起新的读取。Host 逐一核对查看者身份和原始流。取消一个轮询时，其他轮询继续。流被替换后需重新取得首份快照。
+
+Go 适配器单独放行 `stream-next` 轮询。每条连接仍有两个普通请求名额，等待空闲会话更新时其他轮询和调用都能继续。在 Windows 上，同一连接的各条流共用一个 4 毫秒的 [Go 定时器](gateway-go/poll.go)收集就绪事件。若通知迟到，Host 定时器会结束等待。
+
+Host 最多等待一次事件循环，将同一连接上已获准、状态相同且序列化正文相同的相邻轮询响应合并，通过本地管道发送一份。Go 按请求 ID 分别写回 Relay。授权更新和 RPC 取消直接处理。
+
+Windows 实验使用 `new GoTunnelWorker({ command: { executable, args: [] }, secure: true })`，其中 `executable` 为本地构建产物的绝对路径。Windows 默认使用 `GOMAXPROCS=2`，可用 `parallelism` 覆盖。此模式要求 HTTPS Relay，按 Host 默认 CA 集合验证 WSS，并拒绝重定向。额外 CA 通过 `NODE_EXTRA_CA_CERTS` 在 Host 启动时加载。构造工作进程前先安装启动器的代理策略，启动配置快照与进程环境的传输设置必须一致。工作进程按每个 Relay 源地址解析 CONNECT 和 `NO_PROXY`。代理认证要求使用域名作为地址的 HTTPS 代理。策略改变后需重启 Host。省略 `secure` 时使用独立的 `127.0.0.1` 明文测试模式。
+
+使用 Go 1.26 或更高版本及已构建的 Host 和协议产物，在仓库根目录运行[跨进程测试](tests/go-gateway.test.mjs)。Windows 上需在输出文件名末尾加上 `.exe`。构建时设置 `GOFIPS140=v1.0.0`，并保留 [main.go](gateway-go/main.go) 中的 `//go:debug fips140=off` 默认值：该已认证快照不含 Go 1.26 的 32 MiB DRBG 熵临时缓冲区，同时保持非 FIPS 的运行时行为。
+
+```sh
+go -C packages/experimental/liveshare/gateway-go test -p=2 .
+GOFIPS140=v1.0.0 go -C packages/experimental/liveshare/gateway-go build -mod=readonly -p=2 -trimpath -buildvcs=false -ldflags='-s -w' -o ../.dsh-build/gateway-go/gateway .
+node --test --test-concurrency=1 packages/experimental/liveshare/tests/go-gateway.test.mjs
+```
 
 可选 `share-access-state` 帧及鉴权请求列表响应提供完整、带版本的 Liveshare 服务端授权。Host 独立保留 Owner 选择的模式，执行时使用两者中较窄的模式。所有完整请求列表读取，包括管理读取，都应用同一版本与 generation 校验；缺失授权使准入失效。首次发现撤权的请求收到 `403 viewer-not-authorized`，其它已撤权工作被取消。`share-viewer` 策略及 `agent/pre-step` 将接收 Session 绑定到分享源会话或该主体记录的分叉会话。排队外部输入在重启后仍刷新授权；已删除分享不能授权恢复的 Inbox 输入。快照字段见 [共享协议参考](../liveshare-protocol/README.zh.md)。
 
@@ -143,7 +161,7 @@ Fork 请求绑定主体、分享、源会话、操作身份和已完成前缀。
 - [LiveShare 子系统](../../../docs/subsystems/liveshare.zh.md)
 - [Owner 决策记录](../../../.agents/notes/implemented/feature/2026-09-13-liveshare-protocol-and-owner-surfaces.zh.md)
 - [单一宿主认领房主状态](../../../.agents/notes/implemented/feature/2026-11-11-liveshare-owner-state-host-claim.zh.md)
-- [Web 组合包](../../bundle/web-app/README.zh.md)
+- [Web 组合包](../../bundle/desktop-app/README.zh.md)
 
 -----
 
@@ -173,6 +191,7 @@ viewer 的 prompt 以普通用户输入进入共享会话，因此扩展的是�
 - 工作区不再包含读者可见的会话后，要到该工作区或工作区顺序下次变化时才离开读者的工作区订阅（[remote access 限制](../../api/remote-access/README.zh.md#known-limitations-and-deferred-work)）。
 - 注册表文件锁防止并发文件写入丢失持久条目，但每个注册表读取自身内存快照。一个正在运行的 Host 通过 `owner-host.json` 认领 owner 状态目录，因此同一 home 上的第二个 Host 只读取分享、不再注册或修改它们，任何会改动记录或为该记录联系 Liveshare 服务端的 `liveshareShares` 操作都以 `liveshareShares/owner-state-held` 拒绝，包括在分享对话框里添加源 Session、分享列表和审计读取。它仍可导入凭据，因为那是它自己的登录，但该导入不再认领分享、也不再重新注册任何分享。被后继者取代的 Host 会在下一次分享操作时发现这一点，并以同样的方式拒绝。该认领是建议性的，持有进程消失后会被回收，也仍不是多宿主授权服务。
 - 不发布运行时 invariant 配套模块：授权在操作本身检查，本包没有单独的 invariant 观察器。
+- Go 实验最多承载 256 个分享，注册包上限为 16 KiB，每个 IPC 包连同包头上限为 1 MiB。每条连接的请求和排队中的轮询响应分别以 256 项、2 MiB 为限。轮询响应按接收端计数，共用包只计一次字节数，写完后释放。超限或写入超时五秒时关闭该连接。重连恢复注册，查看端重新开流。使用 IPC v6 时需配套重建子进程。自定义 TLS 设置、其他代理配置或更大的帧使用 Node 入口。
 - Worker 重启会重新注册保留分享，但不重放查看流；查看者通过传输层恢复。注册被 401、403、404、410 或 426 拒绝时，该分享的重连就此停止，直到有别的操作把它重新注册：重新发布或改档位都会重新注册，为该 Liveshare 服务端存入凭据也会，它会把该地址下未在线的分享重新注册。握手暂时失败时按倍增间隔重试，最长间隔为三分钟。连续失败二十次，或从首次拨号起一小时仍未注册成功，就停止自动重连。管理分享页面会区分「自动重连已停止」与仍在重试的离线分享。恢复分享时出示的是本机为该分享所属 Liveshare 服务端保存的凭据，与本机自己对凭据过期的判断无关，因为 Liveshare 服务端会在背后为登录续期，凭据是否仍然授权只由 Liveshare 服务端决定；新建分享时仍按本机这一判断拒绝。
 - 访问档位授予 `view` 准入，有效 fork/write 权限来自分享模式。尚未建立逐查看者执行级别或立即跨实例停止／取消完成保证；取消不能撤回已提交写入。分享结束只停止各来源会话中由查看者发起的正在运行轮次，所有者自己的轮次会继续运行；本机无法归因的轮次随分享一起停止。写入降为只读的快照会拒绝后续写入，但不承诺立即取消正在运行的分叉会话轮次。
 - 功能达到发布条件前，仍须完成最终装配快照验证。

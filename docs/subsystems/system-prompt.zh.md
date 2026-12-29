@@ -137,6 +137,13 @@ Registry service for the prompt inputs assembled before each model step.
 
 ```ts cordis-catalog
 /**
+ * Inspect contributions without rendering sections or invoking providers.
+ * @param scope - viewer, defaulting to the calling context's scope.
+ * @returns live registrations on the selected scope chain.
+ */
+inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): PromptRegistrationView[]
+
+/**
  * Register a section; the nearest scope wins, then the latest registration
  * within that scope. Disposal reveals the next live definition. Retirement
  * is admitted only after no registration remains in the visible scope chain.
@@ -218,6 +225,8 @@ refreshContext(assembly: PromptAssembly, context: AssembleContext = {}): PromptA
  */
 async assemble(context: AssembleContext = {}): Promise<PromptAssembly>
 ```
+
+Types: [PromptRegistrationView](core.zh.md) · [ScopeKey](scope.zh.md)
 
 Source: [`packages/core/system-prompt/src/index.ts`](../../packages/core/system-prompt/src/index.ts)
 

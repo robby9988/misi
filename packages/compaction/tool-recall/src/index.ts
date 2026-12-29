@@ -111,7 +111,7 @@ export function apply(ctx: Context, config: ToolRecallConfig = {}): void {
     isConcurrencySafe: () => true,
     execute: (args, exec) => executeHistoryRead(ctx, resolved, args, exec),
     presentCall: args => ({ card: 'generic', title: 'Read checkpoint history', kind: 'read', rawInput: args }),
-  }))
+  }), 'tool-recall:tool:history_read')
 
   ctx.tools.register(defineTool({
     name: 'history_search',
@@ -153,5 +153,5 @@ export function apply(ctx: Context, config: ToolRecallConfig = {}): void {
     isConcurrencySafe: () => true,
     execute: (args, exec) => executeHistorySearch(ctx, resolved, args, exec),
     presentCall: args => ({ card: 'generic', title: 'Search checkpoint history', kind: 'read', rawInput: args }),
-  }))
+  }), 'tool-recall:tool:history_search')
 }

@@ -2,7 +2,7 @@
 
 [English](client-components.md) | 中文
 
-关于客户端组件、其状态与 effect 的规则。详细纪律见 [packages/client/AGENTS.md](../../packages/client/AGENTS.md)；Slot 设计正家是 [slots.zh.md](../subsystems/slots.zh.md)，样式规则正家是 [web-styling.zh.md](../web-styling.zh.md)。以下每一节给出要求、评审判定方式、边界与例外，以及一正一反两个例子。
+关于客户端组件、其状态与 effect 的规则。Slot 设计正家是 [slots.zh.md](../subsystems/slots.zh.md)，样式规则正家是 [web-styling.zh.md](../web-styling.zh.md)。以下每一节给出要求、评审判定方式、边界与例外，以及一正一反两个例子。
 
 ## 状态经 Injection 到达
 
@@ -421,9 +421,9 @@ const HUGE = '...several KB of text...'   // large text inline in the module
 
 选择器最右侧的复合选择器通过 class、id、属性或标签名指明它所设置样式的元素；设计需要的状态由组件设置成对应的 class 或属性。Chromium 按该复合选择器的键把每条规则归类，只拿带有该键的元素来测试它。没有键的规则会对每个需要重算样式的元素都测试一遍，其中的 `:not()`、`:empty`、`:has()` 也会在每个元素上完整求值；写在祖先上的 `:has()` 则使祖先内部任何变化都重算其整棵子树。在长会话里，一条这样的规则就能把每段流式内容或每一帧滚动变成整文档的工作，而单看任何一处 diff 都发现不了。诸如"非空行之后的间距""行获得焦点时的标签"这类视觉需求都有结构化的写法：组件知道这个状态，就把它命名出来。
 
-- 判定方式：hygiene 检查组中的 [`verify-css-selectors`](../../scripts/verify-css-selectors.ts) 拒绝三类写法：最右侧复合选择器没有键、却通过 `:not()`、`:empty` 或 `:has()` 匹配（`:empty:not([class])`、`.row > :not(.nav)`）；整个选择器没有任何 class、id 或属性（`*`、`body *`、`:hover`）；`:has()` 不在最右侧复合选择器上（`.row:has(.x) .label`）。评审同样拒绝换一种写法绕过检查、表达同一条件的规则。
+- 判定方式：hygiene 检查组中的 `verify-css-selectors` 拒绝三类写法：最右侧复合选择器没有键、却通过 `:not()`、`:empty` 或 `:has()` 匹配（`:empty:not([class])`、`.row > :not(.nav)`）；整个选择器没有任何 class、id 或属性（`*`、`body *`、`:hover`）；`:has()` 不在最右侧复合选择器上（`.row:has(.x) .label`）。评审同样拒绝换一种写法绕过检查、表达同一条件的规则。
 - 不在范围内：带键的复合选择器可以使用 `:not()` 或 `:empty`（`.reasoning:empty`、`.row:not([hidden])`），因为键已限定候选元素；以 class 限定的通配和位置选择器（`.card *`、`.list > :first-child`、`.list > * + *`）以及写在被设置样式元素自身上的 `:has()`（`.row:has(> .icon)`）都允许使用。检查列出的基础样式表不受前两类限制。其余选择器写法由[组件规则](../web-styling.zh.md#component-rules)负责。
-- 例外：无法加键的规则在紧邻其上一行写 `/* css-selector-gate: <理由> */` 说明原因，并由评审认可该理由。现有选择器记录在[检查的基线](../../scripts/css-selectors.baseline.json)中；基线只减不增，修掉一处后运行 `pnpm run verify-css-selectors --prune`。
+- 例外：无法加键的规则在紧邻其上一行写 `/* css-selector-gate: <理由> */` 说明原因，并由评审认可该理由。现有选择器记录在检查的基线中；基线只减不增，修掉一处后运行 `pnpm run verify-css-selectors --prune`。
 - 修法：写 `:not`、`:empty` 或 `:has` 之前，先问设计指的是哪个元素、哪种状态，再把两者都命名出来。给规则所设置样式的元素加 class 或 `data-*` 属性；"有状态""已展开""为空"之类的状态在组件中算出，渲染成 class、`aria-*` 或 `data-*` 属性；"位于可见行之后"用带键复合选择器之间的兄弟组合符表达；父元素需要改变子元素样式时，在父元素上设置 CSS 自定义属性，由子元素带键的规则读取。
 
 组件命名状态，每条规则最右侧的复合选择器都带键：
@@ -493,14 +493,14 @@ export function TurnList({ turns }: Props) {
 
 - 判定方式：diff 是否把业务专属的分支、字段或概念放进了功能自己包以外的任何一层。
 - 不在范围内：功能自己拥有的代码；以及确实属于通用需求、而不是某一个功能需要的共享层改动。
-- 例外：共享层的改动要带上所属领域专家的确认，并回归所有使用方；GUI 改动按 [packages/client/AGENTS.md](../../packages/client/AGENTS.md) 的最低检查自验。
+- 例外：共享层的改动要带上所属领域专家的确认，并回归所有使用方。
 - 修法：把诉求吸收进功能包；确属通用需求时，在独立改动中连同 owner 的确认一起提升到共享层。
 
 功能自己拥有行渲染与排序规则，基座组件按原样消费：
 
 ```tsx
 // The feature owns its rows; the base is consumed, not edited.
-// packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx
+// WorkspaceBrowser.tsx
 export function WorkspaceBrowser({ rows, onArchive }: Props) {
   const ordered = [...rows].sort((a, b) => Number(b.archived) - Number(a.archived))
   return (

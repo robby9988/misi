@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-scope` lets plugin authors give each agent or group an isolated contribution set with a shared lifetime. Child scopes inherit ancestor contributions, with the nearest definition taking precedence, while ancestor scopes can observe descendant activity; neither relationship works in reverse. Disposing a scope removes everything owned by it. Use this dependency-free library when per-agent or per-group isolation must work without depending on the agent loop or presets.
+`dsh-scope` gives each agent or group an isolated contribution set with a shared lifetime. Children inherit ancestor contributions, with the nearest definition taking precedence. Ancestors can observe descendant activity. Disposing a scope removes its contributions. Registries can use the library independently of the agent loop and presets.
 
 ## Table of Contents
 
@@ -23,6 +23,10 @@ English | [中文](README.zh.md)
 
 <a id="use-this-package"></a>
 ## Use this package
+
+`registerParticipation(ctx, definitionId, surface)` publishes an installed effect through `contribution/inspect`. `inspectParticipations` applies the Agent or tools service filter and scope ancestry. See [effect observations](../../../docs/subsystems/core.md#participation).
+
+`observationContext(viewer, step)` shares the host identity sequence with registrations. Pass a `descriptor` to `ScopedLayers.effect()` to include a successful insertion in `inspect()`. Each row carries its position on the current scope chain and a live [registration lifetime](../../../docs/subsystems/core.md#registrations).
 
 Plugin authors use `dsh-scope` to give one agent (or one group) its own registration world. The registries in the core group build on it — a tool registered through `agent.ctx` is visible only to that agent — and the same primitive serves any custom registry or scope-filtered event.
 

@@ -80,12 +80,8 @@ function policyEvents(events: readonly SessionEvent[]) {
   return events.filter(event => event.type === 'sandbox/mode' || event.type === 'approval/policy')
 }
 
-function foldedSandboxMode(ctx: Context, id: SessionId, events: readonly SessionEvent[]): unknown {
-  return ctx.sandboxPolicy.overrideOf(Session.create(id, events)) ?? null
-}
-
-function foldedApprovalPolicy(ctx: Context, id: SessionId, events: readonly SessionEvent[]): unknown {
-  return ctx.approval.overrideOf(Session.create(id, events))
+function storedSession(loaded: Awaited<ReturnType<typeof loadStoredSession>>): Session {
+  return Session.create(loaded.meta.id, loaded.events, loaded.meta, loaded.inheritedEventCount)
 }
 
 describe('continuable policy inheritance', () => {
@@ -181,8 +177,8 @@ describe('continuable policy inheritance', () => {
       { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } },
     ])
     // Durable: a reload folds the same effective policy.
-    expect(foldedSandboxMode(ctx, started.childId, loaded.events)).toBe('danger-full-access')
-    expect(foldedApprovalPolicy(ctx, started.childId, loaded.events)).toBe('never')
+    expect(ctx.sandboxPolicy.overrideOf(storedSession(loaded)) ?? null).toBe('danger-full-access')
+    expect(ctx.approval.overrideOf(storedSession(loaded))).toBe('never')
     expect(ctx.approval.overrideOf(parent.session)).toBeUndefined()
     const runtimeContext = loaded.events.find(
       (event): event is SessionEvent<'user/message'> => event.type === 'user/message'
@@ -207,7 +203,7 @@ describe('continuable policy inheritance', () => {
     await waitNoActivation(ctx, started.childId)
     const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
     expect(ctx.sandboxPolicy.overrideOf(parent.session)).toBe('danger-full-access')
-    expect(foldedSandboxMode(ctx, started.childId, loaded.events)).toBe('read-only')
+    expect(ctx.sandboxPolicy.overrideOf(storedSession(loaded)) ?? null).toBe('read-only')
   })
 
   it('leaves an unswitched sandbox on the deployment default while still pinning approval', { timeout: 20_000 }, async () => {
@@ -220,7 +216,7 @@ describe('continuable policy inheritance', () => {
     expect(policyEvents(loaded.events)).toMatchObject([
       { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } },
     ])
-    expect(foldedSandboxMode(ctx, started.childId, loaded.events)).toBeNull()
+    expect(ctx.sandboxPolicy.overrideOf(storedSession(loaded)) ?? null).toBeNull()
   })
 
   it('pins approval after the fork prefix of an unswitched fork child', { timeout: 20_000 }, async () => {
@@ -239,7 +235,7 @@ describe('continuable policy inheritance', () => {
     expect(policyEvents(loaded.events)).toMatchObject([
       { type: 'approval/policy', data: { policy: 'never', source: 'delegation' } },
     ])
-    expect(foldedSandboxMode(ctx, started.childId, loaded.events)).toBeNull()
+    expect(ctx.sandboxPolicy.overrideOf(storedSession(loaded)) ?? null).toBeNull()
   })
 
   it('lets a later child-side switch win over the delegation snapshot', { timeout: 20_000 }, async () => {
@@ -259,7 +255,7 @@ describe('continuable policy inheritance', () => {
 
     await waitNoActivation(ctx, started.childId)
     const loaded = await loadStoredSession(ctx.sessionPersistence, started.childId)
-    expect(foldedSandboxMode(ctx, started.childId, loaded.events)).toBe('read-only')
+    expect(ctx.sandboxPolicy.overrideOf(storedSession(loaded)) ?? null).toBe('read-only')
   })
 
   it('cold-resumes on the persisted snapshot without re-capturing the parent', { timeout: 20_000 }, async () => {
@@ -280,7 +276,7 @@ describe('continuable policy inheritance', () => {
     expect(loaded.events.filter(event => event.type === 'sandbox/mode')).toMatchObject([
       { data: { mode: 'read-only', source: 'delegation' } },
     ])
-    expect(foldedSandboxMode(ctx, started.childId, loaded.events)).toBe('read-only')
+    expect(ctx.sandboxPolicy.overrideOf(storedSession(loaded)) ?? null).toBe('read-only')
     // The approval pin is seeded once at creation, never re-appended on resume.
     expect(loaded.events.filter(event => event.type === 'approval/policy')).toMatchObject([
       { data: { policy: 'never', source: 'delegation' } },
@@ -307,6 +303,6 @@ describe('continuable policy inheritance', () => {
       { data: { mode: 'workspace-write' } },
       { data: { mode: 'read-only', source: 'delegation' } },
     ])
-    expect(foldedSandboxMode(ctx, started.childId, loaded.events)).toBe('read-only')
+    expect(ctx.sandboxPolicy.overrideOf(storedSession(loaded)) ?? null).toBe('read-only')
   })
 })

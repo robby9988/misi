@@ -189,5 +189,6 @@ export class TerminalSanitizer {
  * @returns Line-normalized text with BEL removed.
  */
 export function normalizeTerminalText(text: string): string {
+  if (!text.includes('\r') && !text.includes('\x07')) return text
   return text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').replaceAll('\x07', '')
 }

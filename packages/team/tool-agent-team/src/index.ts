@@ -252,7 +252,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     },
   })), 'tool-agent-team.team_task_update')
   // Including after registration lets a name conflict fail this plugin at load.
-  ctx.tools.include(tools)
+  ctx.tools.include(tools, 'tool-agent-team')
   // Agents created before this plugin loaded receive no creation event.
   syncAll()
 }

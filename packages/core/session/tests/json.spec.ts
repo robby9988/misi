@@ -1,6 +1,7 @@
+import fc from 'fast-check'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
-import { isJsonValue, snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
+import { deepEqualJson, isJsonValue, snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 
 function objectWithForgedIntrinsicPrototype(revoked = false): Record<string, unknown> {
   const prototype = Object.create(null) as Record<string, unknown>
@@ -14,22 +15,21 @@ function objectWithForgedIntrinsicPrototype(revoked = false): Record<string, unk
 }
 
 describe('snapshotJsonValue and isJsonValue', () => {
-  it('copies the complete JSON scalar vocabulary and rejects unsupported scalars', () => {
-    const unsupportedFunction = (): void => {}
-
-    expect(snapshotJsonValue(null)).toBeNull()
-    expect(snapshotJsonValue(true)).toBe(true)
-    expect(snapshotJsonValue('text')).toBe('text')
-    expect(snapshotJsonValue(1.25)).toBe(1.25)
-    expect(snapshotJsonValue(-0)).toBeUndefined()
-    expect(isJsonValue(-0)).toBe(false)
-    expect(snapshotJsonValue(Number.NaN)).toBeUndefined()
-    expect(snapshotJsonValue(Number.POSITIVE_INFINITY)).toBeUndefined()
-    expect(snapshotJsonValue(1n)).toBeUndefined()
-    expect(snapshotJsonValue(unsupportedFunction)).toBeUndefined()
-    expect(snapshotJsonValue(Symbol('value'))).toBeUndefined()
-    const unsupportedUndefined: unknown = undefined
-    expect(snapshotJsonValue(unsupportedUndefined)).toBeUndefined()
+  it('copies lossless scalars and rejects lossy ones in both modes', () => {
+    fc.assert(fc.property(fc.double(), (number) => {
+      const roundTrip: unknown = JSON.parse(JSON.stringify(number))
+      const exact = Object.is(roundTrip, number)
+      expect(isJsonValue(number)).toBe(exact)
+      expect(snapshotJsonValue(number)).toBe(exact ? number : undefined)
+    }), { examples: [[-0], [0], [Number.MIN_VALUE], [Number.MAX_VALUE], [NaN], [Infinity], [-Infinity]] })
+    for (const scalar of [null, false, true, 'text']) {
+      expect(isJsonValue(scalar)).toBe(true)
+      expect(snapshotJsonValue(scalar)).toBe(scalar)
+    }
+    for (const invalid of [1n, () => {}, Symbol('value'), undefined]) {
+      expect(isJsonValue(invalid)).toBe(false)
+      expect(snapshotJsonValue(invalid)).toBeUndefined()
+    }
   })
 
   it('recursively detaches dense arrays and plain or null-prototype objects', () => {
@@ -48,20 +48,37 @@ describe('snapshotJsonValue and isJsonValue', () => {
     expect(Object.getPrototypeOf(snapshot.list[0])).toBe(Object.prototype)
   })
 
-  it('accepts intrinsic plain containers from another JavaScript realm', () => {
-    const foreign = runInNewContext('({ object: { nested: [1] }, array: [2, { ok: true }] })') as {
-      object: { nested: number[] }
-      array: JsonValue[]
-    }
+  it('detaches foreign JSON and preserves literal keys with local intrinsic prototypes', () => {
+    const parse = runInNewContext('JSON.parse') as (text: string) => { nested: JsonValue[] }
+    fc.assert(fc.property(fc.jsonValue(), (value) => {
+      const text = JSON.stringify({ nested: [value], ['__proto__']: { safe: true } })
+      const foreign = parse(text)
+      expect(isJsonValue(foreign)).toBe(true)
+      expect(isJsonValue(foreign.nested)).toBe(true)
+      const snapshot = snapshotJsonValue(foreign)!
+      expect(Object.getPrototypeOf(snapshot)).toBe(Object.prototype)
+      expect(Object.getPrototypeOf(snapshot.nested)).toBe(Array.prototype)
+      expect(Object.hasOwn(snapshot, '__proto__')).toBe(true)
+      expect(deepEqualJson(snapshot, foreign)).toBe(true)
+      foreign.nested.length = 0
+      expect(deepEqualJson(snapshot, foreign)).toBe(false)
+      expect(JSON.stringify(snapshot)).toBe(text)
+    }), { examples: [[{ ok: true }], [[1, 2]]] })
+  })
 
-    expect(isJsonValue(foreign.object)).toBe(true)
-    expect(isJsonValue(foreign.array)).toBe(true)
-    const objectSnapshot = snapshotJsonValue(foreign.object)!
-    const arraySnapshot = snapshotJsonValue(foreign.array)!
-    expect(objectSnapshot).toEqual({ nested: [1] })
-    expect(arraySnapshot).toEqual([2, { ok: true }])
-    expect(Object.getPrototypeOf(objectSnapshot)).toBe(Object.prototype)
-    expect(Object.getPrototypeOf(arraySnapshot)).toBe(Array.prototype)
+  it('rejects extra own data and forged prototypes anywhere inside a JSON value', () => {
+    const keys = fc.oneof(fc.string(), fc.string().map(name => Symbol(name)))
+    fc.assert(fc.property(keys, fc.jsonValue(), fc.nat(8), (key, value, depth) => {
+      const record = Object.defineProperty({}, key, { value })
+      const array = Object.defineProperty([value], typeof key === 'symbol' ? key : `field${key}`, { value })
+      const forged = objectWithForgedIntrinsicPrototype()
+      let invalid: unknown[] = [record, array, forged]
+      for (let i = 0; i < depth; i++) invalid = invalid.map(child => ({ nested: [child] }))
+      for (const entry of invalid) {
+        expect(isJsonValue(entry)).toBe(false)
+        expect(snapshotJsonValue(entry)).toBeUndefined()
+      }
+    }), { examples: [['hidden', 1, 0], [Symbol('extra'), 1, 0]] })
   })
 
   it('accepts intrinsic containers with WebKit native constructor formatting across realms', () => {
@@ -78,12 +95,15 @@ describe('snapshotJsonValue and isJsonValue', () => {
       return originalToString.call(this)
     })
     try {
-      for (const value of [{ nested: [1] }, [1], foreign.value, foreign.value.nested]) {
-        expect(isJsonValue(value)).toBe(true)
-        const snapshot = snapshotJsonValue(value)
-        expect(snapshot).toEqual(value)
-        expect(snapshot).not.toBe(value)
-      }
+      fc.assert(fc.property(fc.array(fc.integer()), (items) => {
+        const remote = new foreign.Array(...items.map(item => ({ item })))
+        for (const value of [{ nested: items }, items, foreign.value, foreign.value.nested, remote]) {
+          expect(isJsonValue(value)).toBe(true)
+          const snapshot = snapshotJsonValue(value)
+          expect(snapshot).toEqual(value)
+          expect(snapshot).not.toBe(value)
+        }
+      }), { numRuns: 16, examples: [[[1]]] })
       const forged = objectWithForgedIntrinsicPrototype()
       expect(isJsonValue(forged)).toBe(false)
       expect(snapshotJsonValue(forged)).toBeUndefined()
@@ -190,24 +210,26 @@ describe('snapshotJsonValue and isJsonValue', () => {
     }
   })
 
-  it.each([false, true])('does not read an array slot outside a fractional Proxy length, throwing slot=%s', (throwing) => {
-    let reads = 0
-    const source = new Proxy([42], {
-      get(target, key): unknown {
-        if (key === 'length') return 1 - Number.EPSILON / 2
-        if (key === '0') {
-          reads += 1
-          if (throwing) throw new Error('array slot must not be read')
-        }
-        const value: unknown = Reflect.get(target, key)
-        return value
-      },
-    })
+  it('ignores a slot beyond a fractional Proxy length in both modes', () => {
+    fc.assert(fc.property(fc.boolean(), fc.integer(), (throwing, value) => {
+      let reads = 0
+      const source = new Proxy([value], {
+        get(target, key): unknown {
+          if (key === 'length') return 1 - Number.EPSILON / 2
+          if (key === '0') {
+            reads += 1
+            if (throwing) throw new Error('array slot must not be read')
+          }
+          const value: unknown = Reflect.get(target, key)
+          return value
+        },
+      })
 
-    expect(JSON.stringify(source)).toBe('[]')
-    expect(snapshotJsonValue(source)).toEqual([])
-    expect(isJsonValue(source)).toBe(true)
-    expect(reads).toBe(0)
+      expect(JSON.stringify(source)).toBe('[]')
+      expect(snapshotJsonValue(source)).toEqual([])
+      expect(isJsonValue(source)).toBe(true)
+      expect(reads).toBe(0)
+    }), { examples: [[true, 42], [false, 42]] })
   })
 
   it('detaches every occurrence of a shared child in a wide array', () => {
@@ -225,17 +247,18 @@ describe('snapshotJsonValue and isJsonValue', () => {
     expect(snapshot.at(-1)?.nested[0]?.value).toBe(1)
   })
 
-  it('accepts deeply nested valid JSON without using the JavaScript call stack', () => {
-    let value: JsonValue = 'leaf'
-    for (let depth = 0; depth < 5_000; depth++) value = [value]
-
-    expect(isJsonValue(value)).toBe(true)
-    let cursor: JsonValue | undefined = snapshotJsonValue(value)
-    for (let depth = 0; depth < 5_000; depth++) {
-      expect(Array.isArray(cursor)).toBe(true)
-      cursor = Array.isArray(cursor) ? cursor[0] : undefined
-    }
-    expect(cursor).toBe('leaf')
+  it('detaches deep arrays and records without consuming the JavaScript call stack', () => {
+    fc.assert(fc.property(fc.nat(128), fc.boolean(), (depth, arrays) => {
+      let value: JsonValue = 'leaf'
+      for (let i = 0; i < depth; i++) value = arrays ? [value] : { child: value }
+      expect(isJsonValue(value)).toBe(true)
+      let cursor: JsonValue | undefined = snapshotJsonValue(value)
+      for (let i = 0; i < depth; i++) {
+        if (cursor === null || typeof cursor !== 'object') throw new Error('missing nested container')
+        cursor = Array.isArray(cursor) ? cursor[0] : cursor.child
+      }
+      expect(cursor).toBe('leaf')
+    }), { numRuns: 24, examples: [[5_000, true], [10_000, false]] })
   })
 
   it('rejects exotic containers, sparse or decorated arrays, cycles, and invalid children', () => {
@@ -268,24 +291,16 @@ describe('snapshotJsonValue and isJsonValue', () => {
       return [new Box(), new List(1)]
     })()`) as [object, unknown[]]
 
-    expect(snapshotJsonValue(new ExoticObject())).toBeUndefined()
-    expect(snapshotJsonValue(new Map([['value', 1]]))).toBeUndefined()
-    expect(snapshotJsonValue(new ExoticArray(1))).toBeUndefined()
-    expect(snapshotJsonValue(foreignExotics[0])).toBeUndefined()
-    expect(snapshotJsonValue(foreignExotics[1])).toBeUndefined()
-    expect(snapshotJsonValue(sparse)).toBeUndefined()
-    expect(snapshotJsonValue(compensatedSparse)).toBeUndefined()
-    expect(snapshotJsonValue(decorated)).toBeUndefined()
-    expect(snapshotJsonValue(symbolDecorated)).toBeUndefined()
-    expect(snapshotJsonValue(hiddenObject)).toBeUndefined()
-    expect(snapshotJsonValue(symbolObject)).toBeUndefined()
-    expect(snapshotJsonValue(customPrototypeObject)).toBeUndefined()
-    expect(snapshotJsonValue(forgedIntrinsicObject)).toBeUndefined()
-    expect(snapshotJsonValue(revokedIntrinsicObject)).toBeUndefined()
-    expect(snapshotJsonValue(forgedArray)).toBeUndefined()
-    expect(snapshotJsonValue(cyclic)).toBeUndefined()
-    expect(snapshotJsonValue([undefined])).toBeUndefined()
-    expect(snapshotJsonValue({ value: undefined })).toBeUndefined()
+    const invalid = [
+      new ExoticObject(), new Map([['value', 1]]), new ExoticArray(1), ...foreignExotics,
+      sparse, compensatedSparse, decorated, Object.assign([1], { extra: true }), symbolDecorated,
+      hiddenObject, symbolObject, customPrototypeObject, forgedIntrinsicObject, revokedIntrinsicObject,
+      forgedArray, cyclic, [undefined], { value: undefined },
+    ]
+    for (const value of invalid) {
+      expect(isJsonValue(value)).toBe(false)
+      expect(snapshotJsonValue(value)).toBeUndefined()
+    }
   })
 
   it('preserves a literal __proto__ JSON key without changing the snapshot prototype', () => {
@@ -316,68 +331,11 @@ describe('snapshotJsonValue and isJsonValue', () => {
 })
 
 describe('isJsonValue', () => {
-  it('recognizes supported scalars and rejects every lossy scalar case', () => {
-    const unsupportedFunction = (): void => {}
-    const unsupportedUndefined: unknown = undefined
-
-    expect(isJsonValue(null)).toBe(true)
-    expect(isJsonValue(false)).toBe(true)
-    expect(isJsonValue('text')).toBe(true)
-    expect(isJsonValue(1.25)).toBe(true)
-    expect(isJsonValue(-0)).toBe(false)
-    expect(isJsonValue(Number.NaN)).toBe(false)
-    expect(isJsonValue(1n)).toBe(false)
-    expect(isJsonValue(unsupportedFunction)).toBe(false)
-    expect(isJsonValue(Symbol('value'))).toBe(false)
-    expect(isJsonValue(unsupportedUndefined)).toBe(false)
-  })
-
   it('accepts dense arrays and plain objects, including null-prototype records', () => {
     const nullPrototype = Object.assign(Object.create(null) as Record<string, unknown>, { value: true })
 
     expect(isJsonValue([1, { nested: null }, nullPrototype])).toBe(true)
     expect(isJsonValue({ value: [1, 2] })).toBe(true)
     expect(isJsonValue(nullPrototype)).toBe(true)
-  })
-
-  it('rejects sparse or decorated arrays, invalid children, exotic objects, and cycles', () => {
-    class Exotic {
-      readonly value = 1
-    }
-    class ExoticArray extends Array<number> {}
-    const sparse = new Array<number>(1)
-    const compensatedSparse = new Array<number>(1)
-    Object.defineProperty(compensatedSparse, 'extra', { value: true })
-    const decorated = Object.assign([1], { extra: true })
-    const symbolDecorated = [1]
-    Object.defineProperty(symbolDecorated, Symbol('extra'), { value: true })
-    const hiddenObject = Object.defineProperty({}, 'hidden', { value: true })
-    const symbolObject = { [Symbol('extra')]: true }
-    const customPrototype = Object.create(null) as Record<string, unknown>
-    const customPrototypeObject = Object.assign(Object.create(customPrototype) as Record<string, unknown>, { value: 1 })
-    const forgedIntrinsicObject = objectWithForgedIntrinsicPrototype()
-    const revokedIntrinsicObject = objectWithForgedIntrinsicPrototype(true)
-    const forgedPrototype: unknown[] = []
-    Object.setPrototypeOf(forgedPrototype, null)
-    const forgedArray = [1]
-    Object.setPrototypeOf(forgedArray, forgedPrototype)
-    const cyclic: Record<string, unknown> = {}
-    cyclic.self = cyclic
-
-    expect(isJsonValue(sparse)).toBe(false)
-    expect(isJsonValue(compensatedSparse)).toBe(false)
-    expect(isJsonValue(decorated)).toBe(false)
-    expect(isJsonValue(symbolDecorated)).toBe(false)
-    expect(isJsonValue(hiddenObject)).toBe(false)
-    expect(isJsonValue(symbolObject)).toBe(false)
-    expect(isJsonValue(customPrototypeObject)).toBe(false)
-    expect(isJsonValue(forgedIntrinsicObject)).toBe(false)
-    expect(isJsonValue(revokedIntrinsicObject)).toBe(false)
-    expect(isJsonValue(forgedArray)).toBe(false)
-    expect(isJsonValue(new ExoticArray(1))).toBe(false)
-    expect(isJsonValue([undefined])).toBe(false)
-    expect(isJsonValue({ value: undefined })).toBe(false)
-    expect(isJsonValue(new Exotic())).toBe(false)
-    expect(isJsonValue(cyclic)).toBe(false)
   })
 })

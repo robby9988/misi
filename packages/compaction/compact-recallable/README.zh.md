@@ -70,7 +70,7 @@ kind: "package-reference"
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | `RecallableCompactionEngine` 服务、自动压力/切模/溢出监听器及入口分发 |
+| [`src/index.ts`](src/index.ts) | `RecallableCompactionEngine` 分派入口，投影就绪后注册[自动压缩监听器](../compaction/README.zh.md#understand-the-implementation) |
 | [`src/config.ts`](src/config.ts) | 加载期校验与路由模型策略解析 |
 | [`src/projection.ts`](src/projection.ts) | 增量 `recallableCompaction` 会话投影 |
 | [`src/planner.ts`](src/planner.ts) | 冻结感知范围选择、平衡且对齐轮次边界的分块及纯召回检测 |

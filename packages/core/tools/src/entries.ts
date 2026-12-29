@@ -7,7 +7,28 @@ import type { ToolDefinition } from './contracts.ts'
 import type { ToolRegistry } from './registry.ts'
 
 /** The read methods of a registry that another registry includes. */
-export type ToolSource = Pick<ToolRegistry, 'get' | 'getAll'>
+export type ToolSource = Pick<ToolRegistry, 'get' | 'getAll' | 'capturedProgram' | 'programEntry'> & {
+  [traceEntries]?(scope?: ScopeKey): EntryPath[] | undefined
+}
+
+/** Internal traversal hook for native registries that retain their inclusion structure. */
+export const traceEntries = Symbol('traceEntries')
+
+/** One route through included registries, before merging equal definitions. */
+export interface EntryPath {
+  readonly tool: ToolDefinition
+  readonly via: readonly string[]
+}
+
+/**
+ * Follow native inclusions and stop at the public listing of other sources.
+ * @param source - live included registry.
+ * @param scope - viewing key.
+ * @returns one path per offered entry.
+ */
+export function traceSource(source: ToolSource, scope?: ScopeKey): EntryPath[] {
+  return source[traceEntries]?.(scope) ?? source.getAll(scope).map(tool => ({ tool, via: ['external'] }))
+}
 
 /** Several different definitions that one place offers under one name. */
 class AmbiguousCandidate {
@@ -238,6 +259,20 @@ export class ToolEntries {
    */
   getAll(scope?: ScopeKey): readonly ToolDefinition[] {
     return listToolCandidates(this.candidates(scope))
+  }
+
+  /** Retain distinct inclusion positions even when they lead to the same object. */
+  [traceEntries](scope?: ScopeKey): EntryPath[] {
+    if (this.getAll !== ToolEntries.prototype.getAll) return this.getAll(scope).map(tool => ({ tool, via: [this.owner] }))
+    return this.resolve(() => {
+      const paths: EntryPath[] = [...this.own.values()].map(tool => ({ tool, via: [this.owner] }))
+      for (const [index, source] of [...this.sources.values()].entries()) {
+        for (const { tool, via } of traceSource(source, scope)) {
+          paths.push({ tool, via: [this.owner, `include[${index}]`, ...via] })
+        }
+      }
+      return paths
+    })
   }
 
   /**

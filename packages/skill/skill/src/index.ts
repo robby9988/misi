@@ -15,7 +15,7 @@ import type {} from '@deepseek-ai/dsh-llm'
 import { SkillError } from './error.ts'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { NamedEntries, ScopedLayers, scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
-import type { ScopeKey, ScopeLayer } from '@deepseek-ai/dsh-scope'
+import type { ScopeKey, ScopeLayer, ScopedRegistration } from '@deepseek-ai/dsh-scope'
 import z from '@deepseek-ai/schemastery'
 import type Schema from '@deepseek-ai/schemastery'
 
@@ -344,6 +344,12 @@ interface CollectResult {
   cacheable: boolean
 }
 
+/** Runtime skill, catalog provider or policy installed on a scope chain. */
+export interface SkillRegistrationView extends ScopedRegistration {
+  readonly kind: 'provider' | 'skill' | 'policy'
+  readonly name: string
+}
+
 /** One scope's complete skill-registry contribution. */
 class SkillLayer implements ScopeLayer {
   /** Providers registered through contexts carrying this scope, insertion-ordered. */
@@ -387,7 +393,7 @@ export class SkillRegistry extends Service {
   })
 
   private readonly collectCacheMaxEntries: number
-  private readonly layers = new ScopedLayers<SkillLayer>(
+  private readonly layers = new ScopedLayers<SkillLayer, Pick<SkillRegistrationView, 'kind' | 'name'>>(
     scope => new SkillLayer(scope),
     () => { this.invalidateCache() },
   )
@@ -402,6 +408,15 @@ export class SkillRegistry extends Service {
     super(ctx, 'skills')
     this.collectCacheMaxEntries = config.collectCacheMaxEntries ?? DEFAULT_COLLECT_CACHE_ENTRIES
     assertPositiveInteger('collectCacheMaxEntries', this.collectCacheMaxEntries)
+  }
+
+  /**
+   * Inspect installations without loading provider catalogs or evaluating policies.
+   * @param scope - viewer, defaulting to the calling context's scope.
+   * @returns live registrations on the selected scope chain.
+   */
+  inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): SkillRegistrationView[] {
+    return this.layers.inspect(scope, row => row)
   }
 
   /**
@@ -447,7 +462,7 @@ export class SkillRegistry extends Service {
             lifecycle.abort(new Error(`skill provider "${name}" disposed`))
           }
         },
-        { label: 'skills.registerProvider()' },
+        { label: 'skills.registerProvider()', descriptor: { kind: 'provider', name } },
       )
     } catch (error) {
       lifecycle.abort(error)
@@ -483,7 +498,7 @@ export class SkillRegistry extends Service {
         layer.runtime.set(definition.name, definition)
         return () => { layer.runtime.delete(definition.name) }
       },
-      { label: 'skills.register()' },
+      { label: 'skills.register()', descriptor: { kind: 'skill', name: definition.name } },
     )
   }
 
@@ -506,7 +521,7 @@ export class SkillRegistry extends Service {
         const undo = layer.policies.insert(policy.name, policy)
         return () => { undo() }
       },
-      { label: 'skills.registerPolicy()' },
+      { label: 'skills.registerPolicy()', descriptor: { kind: 'policy', name: policy.name } },
     )
   }
 

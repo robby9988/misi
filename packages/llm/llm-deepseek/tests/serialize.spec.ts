@@ -8,9 +8,9 @@ import type { ImageAttachmentRef, RequestImageAttachment } from '@deepseek-ai/ds
 import { resolveAdapterOptions } from '../src/config.ts'
 import { modelInfo } from '../src/model-info.ts'
 import type { Options as Config } from '../src/config.ts'
-import { imagePricing, inlineImages, prepareImages } from '../src/images.ts'
+import { imagePricing, inlineImages, prepareImages } from '../src/input/images.ts'
 import { readReplay, replayState } from '../src/replay.ts'
-import { serialize } from '../src/serialize.ts'
+import { serialize } from '../src/input/serialize.ts'
 import { MODEL, options, user, requestImageStore } from './helpers.ts'
 
 const connection = resolveAdapterOptions({})

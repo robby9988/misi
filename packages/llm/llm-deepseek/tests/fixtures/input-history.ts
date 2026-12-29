@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import { resolveAdapterOptions } from '../../src/config.ts'
-import { serialize } from '../../src/serialize.ts'
+import { serialize } from '../../src/input/serialize.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {

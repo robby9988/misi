@@ -11,7 +11,6 @@ import { readPluginMeta } from '../packages/boot/app-boot/src/package-meta.ts'
 import { bundlePatchPaths, composeEntries, initProfile, readProfileManifest } from '../packages/boot/app-boot/src/profile.ts'
 import { OPTIONAL_BUNDLES, PROFILE_TEMPLATES } from '../packages/util/official-bundles/src/bundles.ts'
 import type { DshBundleManifest } from '../packages/util/package-manifest/src/types.ts'
-import { createPluginProfile } from '../apps/desktop/src/project-manager.ts'
 
 const root = resolve(import.meta.dirname, '..')
 
@@ -47,21 +46,46 @@ function flattenRows(entries: EntryOptions[]): EntryOptions[] {
   return entries.flatMap(entry => [entry, ...entry.group && Array.isArray(entry.config) ? flattenRows(entry.config as EntryOptions[]) : []])
 }
 
-function profileLayers(surface: 'web' | 'desktop'): ReturnType<typeof loadOverlayPatches>[] {
+const DESKTOP_BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-app'] as const
+
+function profileLayers(): ReturnType<typeof loadOverlayPatches>[] {
   const directory = mkdtempSync(join(tmpdir(), 'dsh-bundle-compatibility-'))
   onTestFinished(() => { rmSync(directory, { recursive: true, force: true }) })
-  if (surface === 'desktop') createPluginProfile(directory)
-  else initProfile(directory, PROFILE_TEMPLATES.web!.bundles)
+  initProfile(directory, [...DESKTOP_BUNDLES])
   const names = readProfileManifest('test', directory).dsh?.profile?.bundles
-  if (names === undefined) throw new Error(`${surface} profile has no bundle list`)
+  if (names === undefined) throw new Error('desktop profile has no bundle list')
   return names.map(name => bundle(name).patches)
 }
 
-describe.each(['web', 'desktop'] as const)('%s optional bundle overrides', (surface) => {
+describe('desktop optional bundle overrides', () => {
   const selectedNames = ['@deepseek-ai/dsh-experimental-ralph-bundle']
 
+  it('keeps timed questions available in every desktop preset', () => {
+    const entries = composeEntries(profileLayers())
+    for (const id of ['preset-adaptive', 'preset-standard', 'preset-ptc', 'preset-cordis', 'preset-minimal']) {
+      expect(presetRows(entries, id).find(row => row.id === 'tool-ask-user')).toMatchObject({
+        name: '@deepseek-ai/dsh-tool-ask-user', config: { mode: 'timed' },
+      })
+    }
+  })
+
+  it('provides the persistent PowerShell backend and profile management in adaptive', () => {
+    const entries = composeEntries(profileLayers())
+    const adaptive = presetRows(entries, 'preset-adaptive')
+    const rows = flattenRows(adaptive)
+    expect(rows.find(row => row.id === 'tool-registry-native')?.config).toMatchObject({
+      initialTools: ['bash', 'pwsh', 'read', 'read_image', 'skill'],
+    })
+    expect(rows.filter(row => row.name?.startsWith('@deepseek-ai/dsh-tool-pwsh')).map(row => row.name))
+      .toEqual(['@deepseek-ai/dsh-tool-pwsh-persistent'])
+    expect(rows.find(row => row.id === 'terminal-pwsh')?.config).toMatchObject({ shellDialect: 'pwsh' })
+    const manager = adaptive.find(row => row.id === 'tool-plugin-manager')
+    expect(manager?.name).toBe('@deepseek-ai/dsh-plugin-manager/tools')
+    expect(manager?.disabled).toEqual(presetRows(entries, 'preset-standard').find(row => row.id === 'tool-plugin-manager')?.disabled)
+  })
+
   it('keeps established selectors for later configuration and disabled overrides', () => {
-    const shipped = profileLayers(surface)
+    const shipped = profileLayers()
     const config = { subagentProvider: 'spawn', maxRounds: 3 }
     const warnings: string[] = []
     const entries = composeEntries([...shipped, ...selectedNames.map(name => bundle(name).patches), [
@@ -75,7 +99,7 @@ describe.each(['web', 'desktop'] as const)('%s optional bundle overrides', (surf
 
   it('does not select absent bundles through enable-only row overrides', () => {
     const warnings: string[] = []
-    const entries = composeEntries([...profileLayers(surface), [
+    const entries = composeEntries([...profileLayers(), [
       { id: 'tool-ralph', disabled: false },
     ]], warning => warnings.push(warning))
     expect(warnings).toHaveLength(1)
@@ -85,19 +109,15 @@ describe.each(['web', 'desktop'] as const)('%s optional bundle overrides', (surf
 })
 
 describe('optional bundles', () => {
-  const shipped = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'].map(name => bundle(name).patches)
+  const shipped = DESKTOP_BUNDLES.map(name => bundle(name).patches)
 
   it('ships at least one bundle switched off', () => {
     expect(OPTIONAL_BUNDLES.length).toBeGreaterThan(0)
   })
 
-  it('keeps the Inspector out of the default plugin list', () => {
-    expect(OPTIONAL_BUNDLES).not.toContain('@deepseek-ai/dsh-experimental-inspector')
-  })
-
-  it.each(['web', 'desktop'] as const)('requires explicit selection of Timeline on %s', (surface) => {
+  it('requires explicit selection of Timeline on desktop', () => {
     const name = '@deepseek-ai/dsh-timeline'
-    const layers = profileLayers(surface)
+    const layers = profileLayers()
     expect(OPTIONAL_BUNDLES).toContain(name)
     expect(flattenRows(composeEntries(layers)).some(row => row.name === name)).toBe(false)
     expect(flattenRows(composeEntries([...layers, bundle(name).patches])))
@@ -153,7 +173,6 @@ describe('optional bundles', () => {
       '@deepseek-ai/dsh-experimental-forge-github',
       '@deepseek-ai/dsh-forge-gitlab',
       '@deepseek-ai/dsh-experimental-forge-session',
-      '@deepseek-ai/dsh-experimental-client-ui-forge',
       '@deepseek-ai/dsh-experimental-tool-worktree',
     ]) {
       expect(flattenRows(composeEntries(shipped)).some(row => row.name === moduleName)).toBe(false)
@@ -163,18 +182,16 @@ describe('optional bundles', () => {
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-experimental-worktree')).toHaveLength(1)
   })
 
-  it('keeps the existing tool and panel row overrides addressable in the unified bundle', () => {
+  it('keeps the existing tool row overrides addressable in the unified bundle', () => {
     const config = { directory: '.agents/custom-worktrees' }
     const warnings: string[] = []
     const composed = composeEntries([...shipped, bundle('@deepseek-ai/dsh-experimental-forge-bundle').patches, [
       { id: 'worktree', config },
       { id: 'tool-worktree', disabled: true },
-      { id: 'forge-panel', disabled: true },
     ]], message => warnings.push(message))
     expect(warnings).toEqual([])
     expect(composed.find(row => row.id === 'worktree')?.config).toEqual(config)
     expect(composed.find(row => row.id === 'tool-worktree')?.disabled).toBe(true)
-    expect(composed.find(row => row.id === 'forge-panel')?.disabled).toBe(true)
   })
 
   it('ships all five lightweight bundles without selecting them in a default template', () => {
@@ -216,20 +233,19 @@ describe('optional bundles', () => {
       { id: 'optional-session-query-sqlite', name: '@deepseek-ai/dsh-session-query-sqlite', config: { path: ':memory:', openAt: 'first-search' } },
       { id: 'optional-tool-session-query', name: '@deepseek-ai/dsh-tool-session-query' },
     ])
-    expect(composed.find(row => row.id === 'session-query-sqlite')?.config).toEqual({ path: ':memory:', openAt: 'never' })
+    expect(composed.find(row => row.id === 'session-query-sqlite')?.config).toEqual({ path: ':memory:', openAt: 'first-search' })
     expect(composed.find(row => row.id === 'session-title-llm')).toMatchObject({
       name: '@deepseek-ai/dsh-session-title-first-prompt-llm',
     })
     expect(composed.find(row => row.id === 'session-title-llm')?.disabled).not.toBe(true)
   })
 
-  it('delivers the Schedule service and task page without a Host clock row', () => {
+  it('delivers the Schedule service without a Host clock row', () => {
     const composed = composeEntries(shipped)
-    // The delivered composition carries the Host Schedule service and its task
-    // page enabled; the clock stays preset-level, so no Host row declares it.
+    // The delivered composition carries the Host Schedule service enabled;
+    // the clock stays preset-level, so no Host row declares it.
     for (const row of [
       { id: 'schedule', name: '@deepseek-ai/dsh-schedule' },
-      { id: 'ui-schedule', name: '@deepseek-ai/dsh-client-ui-schedule' },
     ]) {
       expect(composed.filter(entry => entry.id === row.id && entry.name === row.name && entry.disabled !== true))
         .toHaveLength(1)

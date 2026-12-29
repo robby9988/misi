@@ -41,10 +41,19 @@ type Entry =
     text: StringRead | undefined
     prefixes: Map<number, StringRead> | undefined
   }
-  | { readonly kind: 'value'; readonly start: number; end: number; parsed: JsonValue | undefined; invalid: boolean }
+  | {
+    readonly kind: 'value'
+    readonly start: number
+    end: number
+    parsed: JsonValue | undefined
+    invalid: boolean
+    prefixEnd?: number
+    records?: number
+    batchEnd?: number
+  }
 
 type ReadKind = 'closed' | 'keys' | 'has' | 'complete' | 'text' | 'value'
-  | `length:${number}:${number}` | `prefix:${number}` | `exceeds:${number}`
+  | `length:${number}:${number}` | `prefix:${number}` | `exceeds:${number}` | `records:${number}` | `batches:${number}`
 
 /** One answered question, kept to detect whether later text changes the answer. */
 interface Read {
@@ -288,6 +297,36 @@ export class PartialArguments {
    */
   value(key: string): JsonValue | undefined {
     return this.remember('value', key, () => this.valueNow(key))
+  }
+
+  /**
+   * Read a provisional array of records or object containing such an array.
+   * An open field publishes only at complete record boundaries. A completed
+   * field uses its authoritative value. Invalid prefixes leave other readers intact.
+   * @param key - Top-level argument name.
+   * @param limit - Maximum UTF-16 source length to materialize.
+   * @param batched - Publish open prefixes at powers of two to bound repeated decoding work.
+   * @returns JSON through the last complete record, or undefined without a usable prefix.
+   */
+  recordPrefix(key: string, limit: number, batched = false): JsonValue | undefined {
+    const end = this.remember(batched ? `batches:${limit}` : `records:${limit}`, key, () => {
+      const entry = this.#entries.get(key)
+      if (this.#mode === 'invalid' || entry?.kind !== 'value') return undefined
+      const prefix = batched ? entry.batchEnd : entry.prefixEnd
+      const boundary = entry.end < 0 ? prefix : entry.end
+      if (boundary === undefined || boundary - entry.start > limit) return undefined
+      return boundary
+    })
+    const entry = this.#entries.get(key)
+    if (end === undefined || entry?.kind !== 'value') return undefined
+    if (entry.end >= 0) return this.value(key)
+    const prefix = this.slice(entry.start, end)
+    try {
+      return JSON.parse(prefix + (prefix.startsWith('[') ? ']' : ']}')) as JsonValue
+    } catch (_error) {
+      // Only a complete argument can establish a permanent parse failure.
+      return undefined
+    }
   }
 
   /** Answer a question and, on a streaming view, remember it for change detection. */
@@ -651,6 +690,14 @@ export class PartialArguments {
     if (c === '{' || c === '[') { this.#nestedEnds.push(c === '{' ? '}' : ']'); return }
     if (c === '}' || c === ']') {
       if (this.#nestedEnds.pop() !== c) { this.fail(); return }
+      if (c === '}' && this.#current?.kind === 'value'
+        && (this.#nestedEnds.length === 1 && this.#nestedEnds[0] === ']'
+          || this.#nestedEnds.length === 2 && this.#nestedEnds[0] === '}' && this.#nestedEnds[1] === ']')) {
+        this.#current.prefixEnd = at + 1
+        const count = (this.#current.records ?? 0) + 1
+        this.#current.records = count
+        if ((count & (count - 1)) === 0) this.#current.batchEnd = at + 1
+      }
       if (this.#nestedEnds.length === 0) {
         this.closeValue(at + 1)
         this.#mode = 'comma-or-end'

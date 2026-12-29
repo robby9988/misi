@@ -83,6 +83,7 @@ async function setup({ knownForeground = true, exactProbeAfterMs = 100 }: {
   const config: ResolvedConfig = {
     backendType: 'shell', shellDialect: 'pwsh', shellPath: 'pwsh', shellArgs: [], rows: 24, cols: 80,
     scrollbackLines: 100, scrollbackMaxBytes: 8192, maxReadBytes: 4096,
+    emulatorBacklogBytes: 1024 * 1024, emulatorChunkBytes: 64 * 1024,
     pollIntervalMs: 50, exactProbeAfterMs, idleSilenceMs: 200, handoffGraceMs: 50,
     promptTailGraceMs: 0, timeoutMs: 1000, disposeGraceMs: 50,
   }

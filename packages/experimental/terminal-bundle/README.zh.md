@@ -25,7 +25,7 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用此包
 
-打开**插件 → 更多**，在**时间线**下方开启**持久终端**。开启后它也会出现在插件主列表，关闭后仍保留在“更多”中。[minimal 预设](../../bundle/web-app/presets/minimal.patch.yml) 独立加载自己的持久 shell，不依赖此组合包。
+打开**插件 → 更多**，在**时间线**下方开启**持久终端**。开启后它也会出现在插件主列表，关闭后仍保留在“更多”中。[minimal 预设](../../bundle/desktop-app/presets/minimal.patch.yml) 独立加载自己的持久 shell，不依赖此组合包。
 
 选中的配置层为 Host 中的每个智能体添加全局工具，覆盖所有预设（包括 minimal）。
 

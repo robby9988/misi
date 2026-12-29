@@ -27,5 +27,3 @@
       name: '@deepseek-ai/dsh-speech-to-text-deepseek'
     - id: api-speech-to-text
       name: '@deepseek-ai/dsh-experimental-api-speech-to-text'
-    - id: ui-voice-input
-      name: '@deepseek-ai/dsh-experimental-client-ui-voice-input'

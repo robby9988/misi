@@ -24,7 +24,7 @@ import { symbols } from '@deepseek-ai/cordis'
 import type { Context } from '@deepseek-ai/cordis'
 import { spawnRipgrep } from '@deepseek-ai/dsh-util-ripgrep'
 export { resolveRgPath } from '@deepseek-ai/dsh-util-ripgrep'
-import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import { ItemRetainer, TextRetainer } from '@deepseek-ai/dsh-output-retention'
 import type { RetainedItems } from '@deepseek-ai/dsh-output-retention'
 import type { SubprocessHandle, SubprocessOutcome, SubprocessOutputRead, SubprocessSpawnSpec, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
@@ -352,8 +352,12 @@ export interface GrepMatch {
  * @param line - the matched line text (trailing newline already stripped).
  * @param maxBytes - the preview budget in bytes.
  * @returns the preview, suffixed with ` (line truncated)` when bytes were cut.
+ * @throws If the byte budget is negative or not an integer.
  */
 export function previewLine(line: string, maxBytes: number): string {
+  // The UTF-8 round trip strips a leading BOM and replaces lone surrogates.
+  if (Number.isInteger(maxBytes) && line.length <= maxBytes && line.charCodeAt(0) !== 0xfeff
+    && line.isWellFormed() && Buffer.byteLength(line) <= maxBytes) return line
   const retainer = new TextRetainer({ kind: 'head', maxBytes })
   retainer.push(line)
   const kept = retainer.finish()
@@ -361,22 +365,33 @@ export function previewLine(line: string, maxBytes: number): string {
 }
 
 /**
- * Apply the shared inline cap to a canonical `grep` match list: preview each
- * retained line to `maxLineBytes` and keep the first `maxMatches`. The single
- * retention pass both the model-facing render ({@link module:@deepseek-ai/dsh-tool-fs-search/grep}
- * `formatGrepOutput`) and the search-card projection
- * ({@link module:@deepseek-ai/dsh-tool-fs-search/presentation} `grepSearchMeta`)
- * consume, so text and card never disagree about which matches survived.
+ * Preview only the first `maxMatches` for the inline text and search card.
+ * The canonical array length supplies the exact total and omitted count.
  *
  * @param matches - every match the search parsed (the canonical value's matches).
  * @param maxMatches - the inline match cap (the `grepMaxMatches` config).
  * @param maxLineBytes - the per-matched-line preview budget in bytes.
  * @returns the retention outcome over the previewed matches.
+ * @throws If the match cap is invalid or a nonempty list has an invalid byte budget.
  */
 export function retainGrepMatches(matches: GrepMatch[], maxMatches: number, maxLineBytes: number): RetainedItems<GrepMatch> {
-  const retainer = new ItemRetainer<GrepMatch>({ kind: 'head', maxItems: maxMatches })
-  for (const match of matches) retainer.push({ ...match, line: previewLine(match.line, maxLineBytes) })
-  return retainer.finish()
+  const seen = matches.length
+  if (!Number.isInteger(maxMatches) || maxMatches < 0) throw new Error('maxItems must be a non-negative integer')
+  if (seen > 0 && (!Number.isInteger(maxLineBytes) || maxLineBytes < 0)) throw new Error('maxBytes must be a non-negative integer')
+  const items: GrepMatch[] = []
+  const limit = Math.min(seen, maxMatches)
+  for (let i = 0; i < limit; i++) {
+    const match = matches[i] as GrepMatch
+    items.push({ ...match, line: previewLine(match.line, maxLineBytes) })
+  }
+  const omitted = seen - items.length
+  return {
+    items,
+    truncated: omitted > 0,
+    seen,
+    kept: items.length,
+    omitted: omitted > 0 ? { kind: 'exact', count: omitted } : { kind: 'none' },
+  }
 }
 
 /**
@@ -408,14 +423,15 @@ export function retainGlobPaths(paths: string[], maxResults: number): RetainedIt
  * @param ctx - the plugin context; `spillStore` is looked up opportunistically.
  * @param exec - the tool-execution context; supplies the owning session, tool name, and call id.
  * @param suggestedName - the backend-sanitized filename hint (e.g. `grep-results.txt`).
- * @param content - the complete formatted result to persist.
+ * @param content - the complete text or a formatter called once only when the session and store are available.
  * @returns the saved spill reference, or `undefined` when the result could not be saved.
+ * @throws Rejects if the formatter throws.
  */
 export async function trySaveFormattedResult(
   ctx: Context,
   exec: ToolExecution,
   suggestedName: string,
-  content: string,
+  content: string | (() => string),
 ): Promise<SpillRef | undefined> {
   const sessionId = exec.agent?.session.header.id
   if (sessionId === undefined) {
@@ -431,7 +447,7 @@ export async function trySaveFormattedResult(
     owner: { sessionId },
     source: { kind: 'tool', toolName: exec.name, callId: exec.callId, label: 'result' },
     suggestedName,
-    content,
+    content: typeof content === 'string' ? content : content(),
   }
   try {
     return await spillStore.saveText(save)

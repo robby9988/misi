@@ -589,14 +589,19 @@ describe('WorkspaceController follow', () => {
 describe('first-use Remote', () => {
   it('reuses an initialized Workspace without looking up system Documents', async () => {
     const { controller, ctx, root } = await harness({ systemDocuments: true })
+    const lookup = vi.fn(async () => root)
+    ctx.provide('windowsDocumentsDirectory', lookup)
     const workspace = await ctx.workspaceRegistry.initializeDefault(async () => root)
     const signal = AbortSignal.abort()
     await expect(controller.initializeDefault(signal))
       .resolves.toMatchObject({ workspace: { workspaceId: workspace!.id, path: root, title: basename(root) } })
+    expect(lookup).not.toHaveBeenCalled()
   })
 
   it('returns a durable Workspace named after its fixed directory without allocating a Session', async () => {
     const { controller, ctx, root } = await harness()
+    const lookup = vi.fn(async () => join(root, 'alternate'))
+    ctx.provide('windowsDocumentsDirectory', lookup)
     const signal = new AbortController().signal
     const result = await controller.initializeDefault(signal)
     expect(result!.workspace.path).toBe(join(root, 'deepseek-harness', DEFAULT_WORKSPACE_DIRECTORY))
@@ -604,6 +609,7 @@ describe('first-use Remote', () => {
     expect(existsSync(result!.workspace.path)).toBe(true)
     expect(ctx.sessions.list()).toEqual([])
     expect(await controller.initializeDefault(signal)).toEqual(result)
+    expect(lookup).not.toHaveBeenCalled()
   })
 
   it('skips ineligible first use and propagates preparation failures', async () => {

@@ -1,31 +1,7 @@
 /**
- * A dependency-light **retention** library: bounded model-facing output for
- * tools that must cap how much context they return. A caller feeds items or
- * text chunks into a bounded object, then gets the retained content plus exact
- * omission metadata ({@link RetainedItems} / {@link RetainedText}).
- *
- * The library owns ONLY the mechanical question "what did we keep, what did we
- * omit?". Tool-specific code still owns
- * business semantics: file grouping, line numbering, exit codes, provider error
- * states, per-line preview truncation, spill files, and the model-facing prose.
- * In particular {@link RetainedText.truncated}/{@link RetainedItems.truncated}
- * means "the retainer omitted otherwise-available content because of a budget" —
- * NOT "the upstream was incomplete". Permission failures, skipped binaries,
- * provider partial failures, and unreadable candidates stay in tool-domain
- * fields, never folded into `truncated`.
- *
- * This is deliberately a library, not a cordis service or plugin: it takes no
- * `ctx`, registers nothing, and emits no events. The two retainers are the only
- * stateful pieces and their state is per-instance (one accumulation), never
- * cross-call. Tool packages import it directly when they need bounded output.
- *
- * The two retainers differ in resource model, which is why they are two names
- * rather than one generic collector:
- * - {@link ItemRetainer} bounds ordered logical units (paths, grep matches,
- *   search sources). `head` retention only in v1.
- * - {@link TextRetainer} bounds byte-oriented text streams (bash stdout/stderr,
- *   web bodies). `head` / `tail` / `headTail`, preserving UTF-8 boundaries at
- *   {@link TextRetainer.finish}.
+ * Budget tool output by count or UTF-8 byte length. Omission counts describe
+ * the input observed here. Callers report upstream failures separately and
+ * own any grouping, spill files, and recovery guidance.
  *
  * @module @deepseek-ai/dsh-output-retention
  */
@@ -46,7 +22,7 @@ export type Omitted =
  * The caller receives this after each `push()`.
  */
 export interface PushDecision {
-  /** Was this whole unit / all of this chunk's bytes retained (nothing dropped)? */
+  /** Did this push avoid discarding any bytes or items, including earlier ones? */
   kept: boolean
   /** Cumulative: has the retainer omitted anything due to the budget yet? */
   truncated: boolean
@@ -147,7 +123,6 @@ export class ItemRetainer<T> {
   private readonly maxItems: number
   private readonly items: T[] = []
   private seen = 0
-  private omittedCount = 0
 
   /** @param strategy Head strategy: `maxItems` (non-negative integer). */
   constructor(strategy: ItemRetentionStrategy) {
@@ -165,17 +140,9 @@ export class ItemRetainer<T> {
    */
   push(item: T): PushDecision {
     this.seen++
-    if (this.items.length < this.maxItems) {
-      // Reached only below the cap, before any omission (items only grow, the
-      // cap is fixed), so nothing has been dropped yet: truncated is always false.
-      this.items.push(item)
-      return { kept: true, truncated: false }
-    }
-    this.omittedCount++
-    return {
-      kept: false,
-      truncated: true,
-    }
+    const kept = this.items.length < this.maxItems
+    if (kept) this.items.push(item)
+    return { kept, truncated: !kept }
   }
 
   /**
@@ -184,15 +151,13 @@ export class ItemRetainer<T> {
    * @returns The {@link RetainedItems} snapshot (safe to group/sort downstream).
    */
   finish(): RetainedItems<T> {
-    const truncated = this.omittedCount > 0
+    const omitted = this.seen - this.items.length
     return {
-      items: this.items,
-      truncated,
+      items: this.items.slice(),
+      truncated: omitted > 0,
       seen: this.seen,
       kept: this.items.length,
-      omitted: truncated
-        ? { kind: 'exact', count: this.omittedCount }
-        : { kind: 'none' },
+      omitted: omitted > 0 ? { kind: 'exact', count: omitted } : { kind: 'none' },
     }
   }
 }
@@ -215,7 +180,7 @@ function trimTrailingPartialUtf8(bytes: Uint8Array): Uint8Array {
   while (i >= 0 && ((bytes[i] as number) & 0xc0) === 0x80 && bytes.length - i <= 3) i--
   if (i < 0) return bytes
   const lead = bytes[i] as number
-  const expected = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : lead < 0xf8 ? 4 : 0
+  const expected = lead < 0x80 ? 1 : lead < 0xc2 ? 0 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : lead < 0xf5 ? 4 : 0
   // expected 0 → not a lead byte (stray continuation / invalid): leave it.
   if (expected === 0) return bytes
   return bytes.length - i < expected ? bytes.subarray(0, i) : bytes
@@ -233,25 +198,16 @@ function trimLeadingContinuationUtf8(bytes: Uint8Array): Uint8Array {
 }
 
 /**
- * Bounds a byte-oriented text stream, keeping a prefix, a suffix, or both
- * ({@link TextRetentionStrategy}). All three strategies share one prefix/suffix
- * accumulator: `head` is prefix-only, `tail` is suffix-only, `headTail` is both.
- *
- * Bytes, not characters: caps and `omittedBytes` are byte counts for process/
- * body safety. Chunks that straddle a codepoint are handled — {@link finish}
- * trims a partial codepoint at each cut so the returned text never introduces a
- * replacement char at the boundary. The retainer holds at most
- * `prefixCap + tailBytes + one chunk` in memory (old suffix chunks are dropped
- * as they slide out), so a large stream does not accumulate unbounded.
+ * Retain a fixed prefix and a rolling suffix in one owned byte buffer.
+ * Storage grows with input up to the combined budget. Both cuts preserve
+ * complete UTF-8 code points when the middle is omitted.
  */
 export class TextRetainer {
   private readonly prefixCap: number
   private readonly suffixCap: number
-  private readonly prefixChunks: Uint8Array[] = []
-  private prefixHeld = 0
-  private readonly suffixChunks: Uint8Array[] = []
-  private suffixHeld = 0
+  private buffer: Uint8Array = new Uint8Array(0)
   private total = 0
+  private cursor = 0
 
   /** @param strategy One {@link TextRetentionStrategy} variant; byte budgets must be non-negative integers. */
   constructor(strategy: TextRetentionStrategy) {
@@ -276,127 +232,84 @@ export class TextRetainer {
   }
 
   /**
-   * Offer one chunk (a `Uint8Array`, or a `string` encoded as UTF-8). Prefix
-   * bytes fill up to the prefix cap then stop; suffix bytes roll so only the
-   * last `suffixCap` bytes are retained. `kept` is `true` only when no byte of
-   * this chunk was dropped.
-   *
-   * @param chunk The next bytes of the stream (`Uint8Array` or UTF-8 `string`).
-   * @returns The per-push {@link PushDecision}.
+   * Append UTF-8 bytes. The caller can immediately reuse the input buffer.
+   * @param chunk The next bytes or string in stream order.
+   * @returns Whether this push discarded anything and whether the stream has been truncated.
    */
   push(chunk: Uint8Array | string): PushDecision {
     const bytes = typeof chunk === 'string' ? encoder.encode(chunk) : chunk
-    const before = this.total
-    this.total += bytes.length
-
-    // Prefix: take only up to the cap; the rest of this chunk is "not prefixed".
-    const room = this.prefixCap - this.prefixHeld
-    const take = Math.max(0, Math.min(room, bytes.length))
-    if (take > 0) {
-      this.prefixChunks.push(bytes.subarray(0, take))
-      this.prefixHeld += take
-    }
-
-    // Suffix: append the whole chunk, then drop whole leading chunks that have
-    // fully slid out of the last `suffixCap` bytes (bounded memory).
-    if (this.suffixCap > 0) {
-      this.suffixChunks.push(bytes)
-      this.suffixHeld += bytes.length
-      let head = this.suffixChunks[0]
-      while (head !== undefined && this.suffixHeld - head.length >= this.suffixCap) {
-        this.suffixChunks.shift()
-        this.suffixHeld -= head.length
-        head = this.suffixChunks[0]
+    const limit = this.prefixCap + this.suffixCap
+    const total = this.total + bytes.length
+    if (total > this.buffer.length && this.buffer.length < limit) {
+      if (this.total === 0 && typeof chunk === 'string' && total <= limit) {
+        // The encoder already owns a complete, contiguous first window.
+        this.buffer = bytes
+        this.total = total
+        this.cursor = total === limit ? this.prefixCap : total
+        return { kept: true, truncated: false }
       }
-      // The head chunk can still hold leading bytes beyond the last `suffixCap`
-      // — a single chunk LARGER than the window is retained whole by the loop
-      // above (dropping the only chunk would leave < cap). Trim those leading
-      // bytes so the accumulator (and finish()'s concat) stays bounded by
-      // `suffixCap` instead of allocating/copying the full chunk again;
-      // finish() only ever reads the last `suffixLen ≤ suffixCap` bytes, so this
-      // drops nothing it would return. (head.length > excess by the loop
-      // invariant `suffixHeld - head.length < suffixCap`, so the slice is non-empty.)
-      if (head !== undefined && this.suffixHeld > this.suffixCap) {
-        const excess = this.suffixHeld - this.suffixCap
-        this.suffixChunks[0] = head.subarray(excess)
-        this.suffixHeld -= excess
-      }
+      this.grow(total, limit)
     }
-
-    // Dropped = bytes that no side can keep. Compute cumulative omission the
-    // SAME way finish() does (via omittedAt), so push and finish never disagree;
-    // per-push we only need whether THIS chunk pushed the total past what the
-    // two caps hold.
-    const droppedThisChunk = this.omittedAt(this.total) > this.omittedAt(before)
-    return {
-      kept: !droppedThisChunk,
-      truncated: this.omittedAt(this.total) > 0,
+    const room = limit - this.cursor
+    if (bytes.length <= room) {
+      this.buffer.set(bytes, this.cursor)
+      this.cursor = bytes.length === room ? this.prefixCap : this.cursor + bytes.length
+    } else {
+      this.wrap(bytes, room)
     }
+    this.total = total
+    const truncated = total > limit
+    return { kept: !truncated || bytes.length === 0, truncated }
   }
 
-  /** Bytes omitted once `total` bytes have been seen: `total − keptPrefix − keptSuffix`. */
-  private omittedAt(total: number): number {
-    const prefixLen = Math.min(total, this.prefixCap)
-    const suffixLen = Math.min(total - prefixLen, this.suffixCap)
-    return total - prefixLen - suffixLen
+  private grow(total: number, limit: number): void {
+    const next = new Uint8Array(Math.min(limit, Math.max(total, this.buffer.length * 2)))
+    next.set(this.buffer)
+    this.buffer = next
+  }
+
+  /** A full replacement resets the cursor. Shorter writes cross the end at most once. */
+  private wrap(bytes: Uint8Array, room: number): void {
+    if (bytes.length >= this.suffixCap) {
+      if (this.cursor < this.prefixCap) {
+        this.buffer.set(bytes.subarray(0, this.prefixCap - this.cursor), this.cursor)
+      }
+      if (this.suffixCap > 0) this.buffer.set(bytes.subarray(bytes.length - this.suffixCap), this.prefixCap)
+      this.cursor = this.prefixCap
+      return
+    }
+    const rest = bytes.length - room
+    this.buffer.set(new Uint8Array(bytes.buffer, bytes.byteOffset, room), this.cursor)
+    this.buffer.set(new Uint8Array(bytes.buffer, bytes.byteOffset + room, rest), this.prefixCap)
+    this.cursor = this.prefixCap + rest
   }
 
   /**
-   * Finalize: decode the retained prefix and suffix (each trimmed to a UTF-8
-   * boundary at its cut) and report the exact omitted byte count.
-   *
-   * @returns The {@link RetainedText} snapshot (safe to hand to a formatter).
+   * Decode adjacent windows together so a code point may span their split.
+   * @returns A snapshot counting both omitted middle bytes and partial code points at each cut.
    */
   finish(): RetainedText {
-    const prefixLen = Math.min(this.total, this.prefixCap)
-    const suffixLen = Math.min(this.total - prefixLen, this.suffixCap)
+    if (this.total <= this.buffer.length) {
+      const text = decoder.decode(this.buffer.subarray(0, this.total))
+      return { text, truncated: false, omittedBytes: { kind: 'none' } }
+    }
 
-    const prefix = concat(this.prefixChunks) // exactly prefixLen bytes (prefixHeld === prefixLen)
-    const suffix = concat(this.suffixChunks).subarray(this.suffixHeld - suffixLen)
-
-    // With nothing omitted by budget, prefix and suffix are ADJACENT slices of
-    // one stream (prefixLen + suffixLen === total), so the head|tail split is
-    // artificial: a codepoint may span it. Decode the contiguous whole as one
-    // buffer — trimming or decoding the halves separately here would corrupt a
-    // boundary-spanning codepoint though no content was dropped. Only a real
-    // omitted gap makes each side a true cut: trim each to a UTF-8 boundary and
-    // decode separately so a codepoint is never reconstructed across the gap.
-    const budgetOmitted = this.omittedAt(this.total)
-    const [keptPrefix, keptSuffix] = budgetOmitted > 0
-      ? [trimTrailingPartialUtf8(prefix), trimLeadingContinuationUtf8(suffix)]
-      : [prefix, suffix]
-    const text = budgetOmitted > 0
-      ? decoder.decode(keptPrefix) + decoder.decode(keptSuffix)
-      : decoder.decode(concat([prefix, suffix]))
-
-    // Report omission against the bytes ACTUALLY returned, not the pre-trim
-    // budget: a boundary trim drops partial-codepoint bytes too, so an exact
-    // count derived from the budget alone would overstate the retained text (and
-    // any "Omitted N bytes" notice built from it would be a lie).
-    const omitted = this.total - keptPrefix.length - keptSuffix.length
-    const truncated = omitted > 0
-
+    const prefix = trimTrailingPartialUtf8(this.buffer.subarray(0, this.prefixCap))
+    const ring = this.buffer.subarray(this.prefixCap)
+    const start = this.cursor - this.prefixCap
+    let suffix = ring
+    if (start !== 0) {
+      suffix = new Uint8Array(ring.length)
+      suffix.set(ring.subarray(start))
+      suffix.set(ring.subarray(0, start), ring.length - start)
+    }
+    const kept = trimLeadingContinuationUtf8(suffix)
     return {
-      text,
-      truncated,
-      omittedBytes: truncated
-        ? { kind: 'exact', count: omitted }
-        : { kind: 'none' },
+      text: decoder.decode(prefix) + decoder.decode(kept),
+      truncated: true,
+      omittedBytes: { kind: 'exact', count: this.total - prefix.length - kept.length },
     }
   }
-}
-
-/** Concatenate chunks into one contiguous buffer (their exact total length). */
-function concat(chunks: readonly Uint8Array[]): Uint8Array {
-  let length = 0
-  for (const chunk of chunks) length += chunk.length
-  const out = new Uint8Array(length)
-  let offset = 0
-  for (const chunk of chunks) {
-    out.set(chunk, offset)
-    offset += chunk.length
-  }
-  return out
 }
 
 /**

@@ -14,6 +14,87 @@ import type { DesktopConfig, DesktopCapabilities, DesktopInvoke } from './types.
 export const name = 'windows-desktop'
 /** Services used for managed processes and model-facing tool registration. */
 export const inject = ['tools', 'subprocess']
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Optional Desktop Host native Office COM registration probe bypassing PowerShell startup. */
+    windowsOfficeCapabilities?: (signal: AbortSignal) => Promise<DesktopCapabilities | undefined>
+  }
+}
+
+interface SharedCapabilityEntry {
+  promise: Promise<DesktopCapabilities>
+  refs: number
+}
+
+const sharedCapabilityProbes = new WeakMap<object, Map<string, SharedCapabilityEntry>>()
+
+async function probeCapabilitiesViaWorker(
+  ctx: Context,
+  resolved: DesktopConfig,
+  signal: AbortSignal,
+): Promise<DesktopCapabilities> {
+  const probe = new DesktopWorker(ctx.subprocess, resolved)
+  ctx.effect(() => () => probe.dispose())
+  try {
+    const value = await probe.request('capabilities', {}, signal)
+    if (typeof value.excel !== 'boolean' || typeof value.word !== 'boolean' || typeof value.outlook !== 'boolean') {
+      throw new WindowsDesktopError('Invalid Office capability response.', 'WINDOWS_DESKTOP_PROTOCOL_ERROR')
+    }
+    return { excel: value.excel, word: value.word, outlook: value.outlook }
+  } finally {
+    await probe.dispose()
+  }
+}
+
+async function resolveCapabilities(
+  ctx: Context,
+  resolved: DesktopConfig,
+  signal: AbortSignal,
+): Promise<DesktopCapabilities> {
+  const nativeProbe = ctx.get('windowsOfficeCapabilities')
+  if (nativeProbe !== undefined) {
+    try {
+      const value = await nativeProbe(signal)
+      if (value !== undefined
+        && typeof value.excel === 'boolean'
+        && typeof value.word === 'boolean'
+        && typeof value.outlook === 'boolean') {
+        return { excel: value.excel, word: value.word, outlook: value.outlook }
+      }
+    } catch {
+      signal.throwIfAborted()
+    }
+  }
+  const subprocessKey = ctx.subprocess as object
+  const cacheKey = resolved.executable
+  let byExec = sharedCapabilityProbes.get(subprocessKey)
+  if (byExec === undefined) {
+    byExec = new Map()
+    sharedCapabilityProbes.set(subprocessKey, byExec)
+  }
+  let entry = byExec.get(cacheKey)
+  if (entry === undefined) {
+    const created: SharedCapabilityEntry = {
+      promise: probeCapabilitiesViaWorker(ctx, resolved, signal),
+      refs: 0,
+    }
+    void created.promise.catch(() => {
+      if (byExec.get(cacheKey) === created) byExec.delete(cacheKey)
+    })
+    byExec.set(cacheKey, created)
+    entry = created
+  }
+  entry.refs++
+  const held = entry
+  ctx.effect(() => () => {
+    held.refs--
+    if (held.refs <= 0 && byExec.get(cacheKey) === held) {
+      byExec.delete(cacheKey)
+    }
+  })
+  return await held.promise
+}
 /** Settings validated before acquiring desktop access. */
 export interface Config extends DesktopConfig {}
 /** Loader settings schema; desktop writes are disabled by default. */
@@ -38,18 +119,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     throw new WindowsDesktopError('Native desktop notifications require host-local Node workers.', 'WINDOWS_DESKTOP_UNAVAILABLE')
   }
 
-  const probe = new DesktopWorker(ctx.subprocess, resolved)
-  ctx.effect(() => () => probe.dispose())
-  let capabilities: DesktopCapabilities
-  try {
-    const value = await probe.request('capabilities', {}, lifecycle.signal)
-    if (typeof value.excel !== 'boolean' || typeof value.word !== 'boolean' || typeof value.outlook !== 'boolean') {
-      throw new WindowsDesktopError('Invalid Office capability response.', 'WINDOWS_DESKTOP_PROTOCOL_ERROR')
-    }
-    capabilities = { excel: value.excel, word: value.word, outlook: value.outlook }
-  } finally {
-    await probe.dispose()
-  }
+  const capabilities = await resolveCapabilities(ctx, resolved, lifecycle.signal)
   lifecycle.signal.throwIfAborted()
 
   await registerNotifications(ctx, resolved, lifecycle.signal)

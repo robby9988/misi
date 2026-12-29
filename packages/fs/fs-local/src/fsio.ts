@@ -275,6 +275,22 @@ export async function probe(absolutePath: string): Promise<PathInfo | null> {
 }
 
 /**
+ * Recheck the entry after comparison. A replacement must detach hard links.
+ * @param target - resolved path compared under the mutation lock.
+ * @param version - file identity observed before reading.
+ * @param signal - cancels before acknowledging a matching file.
+ * @returns whether the verified file can stay in place.
+ */
+export async function canReuseFile(target: LocalTarget, version: FsVersion, signal?: AbortSignal): Promise<boolean> {
+  const info = await probeStats(target.targetKey, path => lstat(path, { bigint: true }))
+  throwIfAborted(signal, 'write')
+  if (!info?.isFile() || versionOf(info) !== version) {
+    throw new FsError(`cannot write "${target.displayPath}": file changed since it was read`, 'FS_STALE_VERSION')
+  }
+  return info.nlink === 1n
+}
+
+/**
  * Probe a path without following the final symlink component.
  * @param absolutePath - the path entry to inspect with `lstat` semantics.
  * @returns path-entry metadata, or null when the entry is absent.
@@ -810,19 +826,19 @@ function countOccurrences(content: string, needle: string): number {
  * @param absolutePath - the file to read (typically a target key).
  * @param displayPath - the caller-facing path used in error messages.
  * @param signal - aborts the read (`FS_ABORTED`).
- * @returns the LF-normalized content and the detected style to restore on write-back.
+ * @returns decoded text, its LF-normalized form and the style to restore on write-back.
  */
 export async function readForEdit(
   absolutePath: string,
   displayPath: string,
   signal?: AbortSignal,
-): Promise<{ content: string; lineEndings: LineEndings }> {
+): Promise<{ raw: string; content: string; lineEndings: LineEndings }> {
   throwIfAborted(signal, 'edit')
   const buffer = await readFileAbortable(absolutePath, displayPath, 'edit', signal)
   throwIfAborted(signal, 'edit')
   if (buffer.includes(0)) throw new FsError(`cannot edit "${displayPath}": binary file`, 'FS_NOT_TEXT')
   const raw = decodeUtf8(buffer, 'edit', displayPath)
-  return { content: normalizeLineEndings(raw), lineEndings: detectLineEndings(raw) }
+  return { raw, content: normalizeLineEndings(raw), lineEndings: detectLineEndings(raw) }
 }
 
 /**
@@ -842,6 +858,24 @@ export async function readTextForDiff(
   maxBytes: number,
   signal?: AbortSignal,
 ): Promise<string | null> {
+  return (await readForOverwrite(absolutePath, maxBytes, undefined, signal)).before
+}
+
+/**
+ * Compare decoded UTF-8 before removing a BOM or normalizing newlines for display.
+ * @param absolutePath - resolved path of the previous file.
+ * @param maxBytes - exclusive byte limit for the previous file.
+ * @param replacement - exact text proposed for storage, omitted for diff-only callers.
+ * @param signal - cancels the bounded read.
+ * @returns the optional diff and whether the original bytes already encode the replacement.
+ */
+export async function readForOverwrite(
+  absolutePath: string,
+  maxBytes: number,
+  replacement: string | undefined,
+  signal?: AbortSignal,
+): Promise<{ before: string | null; identical: boolean }> {
+  const unavailable = { before: null, identical: false }
   throwIfAborted(signal, 'read')
   try {
     const handle = await open(absolutePath, 'r')
@@ -852,8 +886,8 @@ export async function readTextForDiff(
       throwIfAborted(signal, 'read')
       const info = await handle.stat()
       throwIfAborted(signal, 'read')
-      if (!info.isFile()) return null
-      if (info.size >= maxBytes) return null
+      if (!info.isFile()) return unavailable
+      if (info.size >= maxBytes) return unavailable
       openedSize = info.size
       // One extra byte detects growth after stat without retaining per-read backing buffers.
       buffer = Buffer.allocUnsafe(openedSize + 1)
@@ -868,16 +902,18 @@ export async function readTextForDiff(
       await handle.close()
     }
     throwIfAborted(signal, 'read')
-    if (total !== openedSize) return null
+    if (total !== openedSize) return unavailable
     const basis = buffer.subarray(0, total)
-    if (basis.includes(0)) return null
+    const binary = basis.includes(0)
+    if (binary && !replacement?.includes('\0')) return unavailable
     try {
-      return normalizeLineEndings(new TextDecoder('utf-8', { fatal: true }).decode(basis))
+      const raw = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(basis)
+      return { before: binary ? null : normalizeLineEndings(raw.replace(/^\uFEFF/, '')), identical: raw === replacement }
     } catch (error: unknown) {
       /* v8 ignore next 2 -- TextDecoder({fatal}) only throws TypeError on invalid bytes;
        * any other throw is an unreachable runtime fault. */
       if (!(error instanceof TypeError)) throw error
-      return null
+      return unavailable
     }
   } catch (error: unknown) {
     // Cancellation is the caller's intent and still propagates.
@@ -885,7 +921,41 @@ export async function readTextForDiff(
     // A descriptor-phase errno — deleted or made unreadable after the caller's
     // preflight, or a faulted read — costs only the optional basis: a committed
     // write must not fail for a presentation-only pre-read.
-    if (error instanceof Error && 'code' in error) return null
+    if (error instanceof Error && 'code' in error) return unavailable
+    throw error
+  }
+}
+
+/**
+ * Compare equal-sized bytes or text outside the diff budget, stopping at the first difference.
+ * @param absolutePath - resolved regular file.
+ * @param data - exact proposed content.
+ * @param byteLength - expected file length in bytes.
+ * @param signal - cancels comparison before publication.
+ * @returns whether the bounded read matched, with unreadable files left for the normal write path.
+ */
+export async function matchesFileContent(
+  absolutePath: string, data: string | Uint8Array, byteLength: number, signal?: AbortSignal,
+): Promise<boolean> {
+  throwIfAborted(signal, 'write')
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  let offset = 0
+  try {
+    const input = createReadStream(absolutePath, { end: byteLength, signal })
+    for await (const chunk of input as AsyncIterable<Buffer>) {
+      if (typeof data === 'string') {
+        const text = decoder.decode(chunk, { stream: true })
+        if (!data.startsWith(text, offset)) return false
+        offset += text.length
+      } else {
+        if (!chunk.equals(data.subarray(offset, offset + chunk.length))) return false
+        offset += chunk.length
+      }
+    }
+    return offset === data.length && decoder.decode() === ''
+  } catch (error) {
+    if (isAbortError(error)) throw new FsError('write aborted', 'FS_ABORTED')
+    if (error instanceof Error && 'code' in error) return false
     throw error
   }
 }

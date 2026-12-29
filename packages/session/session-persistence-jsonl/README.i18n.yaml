@@ -18,8 +18,8 @@
   en: d6112142a705ec43
   zh: f0914d9e37216f97
 /deepseek-ai-dsh-session-persistence-jsonl/use-this-package/when-to-choose-it:
-  en: 8fca7647035f8795
-  zh: 0bfb12da95611091
+  en: 8d8d75f49c5ae36a
+  zh: cd1c3f3ad4354269
 /deepseek-ai-dsh-session-persistence-jsonl/use-this-package/minimal-configuration:
   en: ee6b7741ed61f1d8
   zh: e13b6554d1770f0f
@@ -27,11 +27,11 @@
   en: e20cf32540d7c785
   zh: 67e182529e9211ca
 /deepseek-ai-dsh-session-persistence-jsonl/use-this-package/durability-and-crash-semantics:
-  en: 96498792672f6d50
-  zh: d767a9c69dced889
+  en: f4de71314f4a049d
+  zh: 73757d251e042de3
 /deepseek-ai-dsh-session-persistence-jsonl/use-this-package/reading-the-logs:
-  en: c9aff3ce6e32f790
-  zh: 1748bb565a366db6
+  en: 863dc6b48f03f576
+  zh: 7ac1a5fe01419f86
 /deepseek-ai-dsh-session-persistence-jsonl/understand-the-implementation:
   en: a35407bb25671e7e
   zh: 6a00f9510c85adcb
@@ -39,11 +39,11 @@
   en: a422bd0f74a5b31a
   zh: edc47e9530c87f67
 /deepseek-ai-dsh-session-persistence-jsonl/understand-the-implementation/physical-encoding:
-  en: 5aaf80115840318f
-  zh: 0b0fb2b2e085a111
+  en: 1ea60ef471a2f291
+  zh: 973463725e78a8df
 /deepseek-ai-dsh-session-persistence-jsonl/understand-the-implementation/source-map:
-  en: 2a4fd4bde1da0a1b
-  zh: d7a8cbdad7beee09
+  en: d40e408f01e8a653
+  zh: 1f7625ea2140a00b
 /deepseek-ai-dsh-session-persistence-jsonl/further-exploration:
   en: 71fbff06a098440a
   zh: d3c07db42668ea18

@@ -456,6 +456,13 @@ Layered registry of skill providers, the host+per-scope shape the tools registry
 
 ```ts cordis-catalog
 /**
+ * Inspect installations without loading provider catalogs or evaluating policies.
+ * @param scope - viewer, defaulting to the calling context's scope.
+ * @returns live registrations on the selected scope chain.
+ */
+inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): SkillRegistrationView[]
+
+/**
  * Register a borrowed same-process provider synchronously during plugin
  * apply, into the calling context's layer: a scoped context (an agent
  * preset's standing mount) registers for that scope alone, an unscoped
@@ -532,31 +539,9 @@ async snapshot(options: SkillViewOptions = {}): Promise<SkillCatalogSnapshot>
 async get(name: string, options: SkillViewOptions = {}): Promise<SkillDefinition | undefined>
 ```
 
+Types: [ScopeKey](scope.zh.md) · [SkillRegistrationView](core.zh.md)
+
 Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
-
-<a id="ctxupstreamskills--upstreamskills"></a>
-
-### `ctx.upstreamSkills` — `UpstreamSkills`
-
-Holds what CLI app plugins register: for each plugin, the entry skill and the download of the upstream files it indexes.
-
-```ts cordis-catalog
-/**
- * Register the calling plugin's entry skill and start downloading the upstream files unless they are in place. The
- * download starts at load so that a session without a client also gets the skill; a failure is logged as a warning
- * and the files stay missing until a call of `install()` downloads them. In a profile, the files go to that
- * profile's own directory for the plugin, and the registration deletes the other pins there once, the first time its
- * own pin is in place. The registration belongs to the calling plugin: unloading that plugin aborts the download and
- * removes the entry skill.
- * @param registration - the plugin's provider name, entry, pinned files, and optional skills directory.
- * @returns the handle the plugin reads the files' presence from and waits for the download through.
- * @throws when the entry has no skill name or description in its frontmatter, `skillsDir` is not a directory, or a
- *   skill provider named `name` is already registered.
- */
-register(registration: UpstreamSkillsRegistration): UpstreamSkillsHandle
-```
-
-Source: [`packages/connector/upstream-skills/src/index.ts`](../../packages/connector/upstream-skills/src/index.ts)
 
 <a id="skill-manager-events"></a>
 

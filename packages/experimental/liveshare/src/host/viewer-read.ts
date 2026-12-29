@@ -10,7 +10,7 @@
  */
 
 import type { TypertGatewayWireStream } from '@deepseek-ai/dsh-api-gateway/types'
-import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
+import type { HostConnectionHandle } from '@deepseek-ai/dsh-host-connection'
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type { ViewerAnswer, ViewerRequest } from '../viewer-channel.ts'
 import type { ForkRegistry } from './fork-registry.ts'
@@ -45,6 +45,13 @@ export interface ViewerReadDeps {
   /** Typert gateway; absent in profiles without the api gateway. */
   readonly gateway?: ViewerReadGateway
   /**
+   * Finish collecting ready stream values on one socket's shared deadline.
+   * @param shareId - Share carrying this stream.
+   * @param ms - Maximum collection window in milliseconds.
+   * @returns A deadline for this socket, or undefined to use the Host timer.
+   */
+  readonly batchWindow?: (shareId: string, ms: number) => Promise<void> | undefined
+  /**
    * Source Sessions the named share currently serves.
    * @param shareId - Share the Relay addressed.
    * @returns The source Session ids, primary first, or undefined when the share is gone.
@@ -72,7 +79,10 @@ export interface ViewerReadDeps {
    * @returns True while that identity still holds access to that share.
    */
   readonly viewerStillAdmitted?: (shareId: string, viewer: ShareRpcActor) => boolean
-  /** Refresh authoritative admission at request ingress and immediately before execution dispatch. */
+  /**
+   * Refresh admission on arrival and before execution. Concurrent polls of
+   * one share may join a read until it starts. Each poll checks its own actor.
+   */
   readonly refreshAdmission?: (shareId: string, signal?: AbortSignal) => Promise<void>
   /**
    * The refusal the `share-viewer` policy's write rules give one reader prompt or cancel, read before

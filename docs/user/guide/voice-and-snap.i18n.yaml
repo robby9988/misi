@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for voice-and-snap.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/user/guide/voice-and-snap.md
+/voice-input-and-desktop-snap:
+  en: ec69631b21432e29
+  zh: c4c0da3f1a20932b
+/voice-input-and-desktop-snap/turn-on-voice-input:
+  en: a0572cb88dc98e2a
+  zh: cc2d2782537b0d84
+/voice-input-and-desktop-snap/desktop-voice-capsule:
+  en: cd7dbba7925be383
+  zh: ae19a19a03374ee6
+/voice-input-and-desktop-snap/desktop-global-shortcuts-and-windows-push-to-talk:
+  en: 31613dcbfeb62e10
+  zh: aac65ebf054290ac
+/voice-input-and-desktop-snap/desktop-snap:
+  en: 2cf5f6a928d16e16
+  zh: ae03d93cc1354b13
+/voice-input-and-desktop-snap/further-exploration:
+  en: 8372b018055de7ed
+  zh: 0afe9eb49591f57b

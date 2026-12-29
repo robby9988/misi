@@ -25,6 +25,8 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
+Elevated calls obtain executable selection and encoding from [the shell package](../shell/src/pwsh.ts). The configured `ctx.shell` provider owns pipe fallback.
+
 A new shell starts in the Session's current working directory. Once created, its directory and environment remain independent of later Session directory changes.
 
 Load this plugin in any composition where the agent should keep PowerShell state between commands — the persistent counterpart of `dsh-tool-pwsh` for work that needs cross-call state. It registers the `pwsh` tool and requires the `ctx.tools` and `ctx.terminals` services plus an owning agent session at execution time.

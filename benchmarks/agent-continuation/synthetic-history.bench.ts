@@ -4,14 +4,12 @@ import { createSystemMessage } from '@deepseek-ai/dsh-llm'
 import { parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { Session, type SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
-import { syntheticHistory as browserHistory } from '../long-session-browser/synthetic-history.ts'
 import { syntheticHistory } from './workload.ts'
 
 const header = { type: 'session', version: SESSION_FORMAT_VERSION, id: 'benchmark-seed-check', createdAt: 1_700_000_000_000, cwd: '/bench', isSeeded: false, delegationDepth: 0 }
 
 for (const [name, generate] of [
   ['continuation', () => [JSON.stringify(header), ...syntheticHistory(2).map(event => JSON.stringify(event))].join('\n')],
-  ['browser', browserHistory],
 ] as const) {
   it(name + ' seed preserves a protected head when the next prompt replaces it', () => {
     const events = parseSessionLog(generate())

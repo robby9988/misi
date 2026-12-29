@@ -86,6 +86,12 @@ export const inject = ['tools', 'pluginManager', 'sandboxPolicy']
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'plugin_manager',
+    loading: {
+      mode: 'auto',
+      summary: 'Manage plugins and bundles. Requires permission or approval.',
+      matches: text => /(?:安装|卸载|移除|启用|禁用|列出|管理).{0,20}插件|\bplugin_manager\b/iu.test(text)
+        || /\b(?:install|uninstall|remove|enable|disable|list|manage)\b.{0,40}\b(?:plugins?|bundles?)\b/iu.test(text),
+    },
     description: 'List plugins or bundles in the current profile, enable or disable them, install a bundle, or remove an installed bundle. Every action requires danger-full-access permission or approval for this call. Approval does not change the session permission mode. Changes affect every session in this profile. List first to obtain exact identifiers. Package installation can execute allowed build scripts. The application field of a change result is authoritative: applied means the change is in effect and needs no restart; any other value carries nextStep, which says what to do or tell the user. Unmet DSH version requirements (engines.dsh, else DSH peer dependencies) block installation and activation. Version exemptions risk crashes and data loss: warn the user and obtain explicit permission for the exact plugin and runtime versions before granting one.',
     parameters: {
       action: { type: 'string', required: true, enum: ['list_plugins', 'list_bundles', 'set_plugin', 'set_bundle', 'install_bundle', 'remove_bundle', 'list_version_exemptions', 'set_version_exemption'], description: 'Management operation.' },
@@ -160,5 +166,5 @@ export function apply(ctx: Context): void {
       }
     },
     presentCall: args => ({ card: 'generic', title: 'Manage profile plugins', kind: args.action.startsWith('list_') ? 'read' : 'other', rawInput: args }),
-  }))
+  }), 'plugin-manager:tool:plugin_manager')
 }

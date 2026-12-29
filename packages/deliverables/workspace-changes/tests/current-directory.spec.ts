@@ -9,7 +9,6 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
-import * as StrReplaceEditor from '@deepseek-ai/dsh-tool-str-replace-editor'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import * as WorkspaceChanges from '../src/index.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -20,7 +19,7 @@ afterEach(async () => {
   cleanups.length = 0
 })
 
-it.each(['write', 'edit', 'str_replace_editor'] as const)('captures the resolved %s target before mutation, without a repository', async (name) => {
+it.each(['write', 'edit'] as const)('captures the resolved %s target before mutation, without a repository', async (name) => {
   const origin = await realpath(await mkdtemp(join(tmpdir(), 'dsh-workspace-directory-')))
   cleanups.push(() => rm(origin, { recursive: true, force: true }))
   const current = join(origin, 'current')
@@ -33,13 +32,10 @@ it.each(['write', 'edit', 'str_replace_editor'] as const)('captures the resolved
   const harness = await mountAgentLoopTestHarness(ctx)
   await ctx.plugin(LocalSubprocessRuntime)
   await ctx.plugin(ToolFs)
-  await ctx.plugin(StrReplaceEditor)
   await ctx.plugin(WorkspaceChanges)
   const args = name === 'write'
     ? { file_path: 'witness.txt', content: 'after\n' }
-    : name === 'edit'
-      ? { file_path: 'witness.txt', old_string: 'before', new_string: 'after' }
-      : { command: 'str_replace', path: join(current, 'witness.txt'), old_str: 'before', new_str: 'after' }
+    : { file_path: 'witness.txt', old_string: 'before', new_string: 'after' }
   ctx.llm.registerAdapter(['mock'], new MockAdapter([toolCallResponse('mutation', name, args), textResponse('done')]))
   const agent = await harness.create(brandString<SessionId>('capture-current'), { provider: 'mock', model: 'mock' }, { cwd: origin })
   await ctx.workingDirectory.set(agent, current)
@@ -58,8 +54,7 @@ it.each(['write', 'edit', 'str_replace_editor'] as const)('captures the resolved
   expect(ctx.workingDirectory.get(agent.session)).toBe(origin)
   const events = agent.session.snapshotEvents()
   const result = events.find(event => event.type === 'tool/result')
-  expect(result).toMatchObject({ data: { message: { isError: false } } })
-  if (name !== 'str_replace_editor') expect(result).toMatchObject({ data: { meta: { path: join(current, 'witness.txt') } } })
+  expect(result).toMatchObject({ data: { message: { isError: false }, meta: { path: join(current, 'witness.txt') } } })
   const announcement = events.findLast(event => event.type === 'workspace/changes')
   expect(announcement).toBeDefined()
   const summary = ctx.workspaceChanges.summary(agent.id, announcement!.seq)

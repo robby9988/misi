@@ -4,6 +4,6 @@
   "include": ["src"],
   "references": [
     { "path": "../../../vendor/cordis" },
-    { "path": "../../client/connection/tsconfig.host.json" }
+    { "path": "../../host/connection" }
   ]
 }

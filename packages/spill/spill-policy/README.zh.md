@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`spill-policy:policy:retention` 标识工具结果与程序调用日志的保留策略。参见[贡献项观察](../../../docs/subsystems/core.zh.md#participation)。
+
 将策略与 spill 后端一起挂载。执行后策略接受结果之后，文字和图片共享配置的预算。
 
 ### 最小配置
@@ -100,7 +102,7 @@ PTC 程序收到完整的规范值。含图片的子结果在转发给模型前�
 | [`src/notice.ts`](src/notice.ts) | 浏览器安全的通知格式化与识别，以 `./notice` 发布 |
 | [`src/retention.ts`](src/retention.ts) | 有序图文首尾保留的纯函数 |
 | [`src/compact/config.ts`](src/compact/config.ts) | 压缩配置类型、默认值与加载期校验 |
-| [`src/compact/normalize.ts`](src/compact/normalize.ts) | 单遍线性时间终端控制序列与回车覆写清洗 |
+| [`src/compact/normalize.ts`](src/compact/normalize.ts) | 线性时间清理终端控制序列，按段处理普通文本，每行保留最后一个非空进度帧 |
 | [`src/compact/compactors.ts`](src/compact/compactors.ts) | 确定性 `git-diff`、`test-output`、`json`、`duplicate-lines` 压缩器 |
 | [`src/compact/pipeline.ts`](src/compact/pipeline.ts) | 内容预处理、节省率门控与压缩摘要标记格式化 |
 

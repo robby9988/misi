@@ -58,9 +58,10 @@ async function fixture(beforeWatch?: (profile: ProfileContext) => void, overlays
   writeFileSync(profile.patchPath, JSON.stringify(rows))
   let commit: (() => void) | undefined
   const start = watchers.length
-  const ctx = await boot('test', join(dir, 'cordis.yml'), readProfilePatches('test', profile), (host) => {
+  const startupPatches = readProfilePatches('test', profile)
+  const ctx = await boot('test', join(dir, 'cordis.yml'), startupPatches, (host) => {
     beforeWatch?.(profile)
-    host.provide('profileContext', profile)
+    host.provide('profileContext', { ...profile, startupPatches })
     host.provide('appReady', { onReady(listener) { commit = listener; return () => { commit = undefined } } })
     host.loader.builtins.timer = Timer
     host.loader.builtins.hmr = Hmr
@@ -211,6 +212,15 @@ it('logs unchanged inactive entries while applying an unrelated file edit', asyn
   await f.drain()
   expect(f.ctx.get('profileProbe')).toBe('edited')
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('missing ('))
+})
+
+it('skips the initial patch notification when the launch inputs still match', async () => {
+  const f = await fixture()
+  const reconcile = vi.spyOn(f.ctx.hmr, 'reconcileProfile')
+  f.emit(0, f.profile.patchPath)
+  f.commit()
+  await f.drain()
+  expect(reconcile).not.toHaveBeenCalled()
 })
 
 it('applies a patch edited after boot parsing but before watcher registration', async () => {

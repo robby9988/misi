@@ -40,11 +40,11 @@ Shell 探测结果首先列出执行环境声明的默认 shell。仅当 provide
 | `maxBufferedBytes` | `2097152` | 单个订阅者输出及 Client 输入帧的缓存上限 |
 | `maxInputBytes` | `65536` | 每条输入命令及 Client 未确认输入总量的原始 UTF-8 字节上限 |
 | `disposeGraceMs` | `1000` | provider 终止宽限期，单位毫秒 |
-| `unattendedTimeoutMs` | `7200000` | 无窗口持有且持续确认空闲后开始清理的时长；`0` 禁用自动回收 |
+| `unattendedTimeoutMs` | `900000` | 无窗口持有且持续确认空闲后开始清理的时长；`0` 禁用自动回收 |
 | `activityPollIntervalMs` | `30000` | 无窗口持有时的活动观察间隔 |
 | `cleanupRetryMs` | `60000` | 清理失败后的重试间隔 |
 
-任何已连接窗口中的打开标签页都会持有其终端，包括隐藏标签和非当前 Session。最后一个持有关系消失后，只有明确确认空闲的时间才计入回收期限。运行中、停止、等待输入和后台执行的任务都会受到保护；活动状态未知时清除空闲截止时间。任务完成后重新给予完整宽限期。Host 使用单调时钟，在清理前重新检查持有关系和当前活动；观察间隔超过轮询周期的两倍时丢弃旧证据。时间字段使用毫秒和安全整数，轮询及重试间隔必须为正数。
+正在分配和尚未释放的终端通过 `agent/retain-idle` 让所属 Agent 常驻，直到终端清理完成。可见侧栏中的前台终端标签页会立即持有对应终端。折叠侧栏或切换 Session 后，已有持有关系在配置的后台宽限期内保持，超时后释放以便 Host 执行空闲回收；未访问过的休眠 Session 在启动时不建立持有关系。最后一个持有关系消失后，只有明确确认空闲的时间才计入回收期限。运行中、停止、等待输入和后台执行的任务都会受到保护；活动状态未知时清除空闲截止时间。任务完成后重新给予完整宽限期。Host 使用单调时钟，在清理前重新检查持有关系和当前活动；观察间隔超过轮询周期的两倍时丢弃旧证据。时间字段使用毫秒和安全整数，轮询及重试间隔必须为正数。
 
 ### Agent 终端
 
@@ -82,7 +82,7 @@ Client 在分配前将每条 Session/内容与终端身份的关联保存到独�
 ## 延伸阅读
 
 - [Subprocess](../../subprocess/subprocess/README.zh.md)
-- [Right Sidebar](../../client/ui-sidebar-right/README.zh.md)
+- Right Sidebar
 - [用户终端权限](../../../.agents/notes/implemented/architecture/2026-09-16-user-terminal-permissions.zh.md)
 - [Web terminal decision](../../../.agents/notes/implemented/feature/2026-09-09-web-sidebar-terminal.zh.md)
 

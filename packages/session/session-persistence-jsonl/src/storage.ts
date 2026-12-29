@@ -84,6 +84,7 @@ export interface StorageHandleState {
  * window and drain through the same chain as explicit appends.
  */
 export class JsonlSessionHandle implements SessionHandle {
+  private storage: JsonlHandleStorage | undefined
   private chain: Promise<unknown> = Promise.resolve()
   private closing: Promise<void> | undefined
   private observedLength = 0
@@ -95,14 +96,16 @@ export class JsonlSessionHandle implements SessionHandle {
   private draining: Promise<void> | undefined
 
   constructor(
-    private readonly storage: JsonlHandleStorage,
+    storage: JsonlHandleStorage,
     readonly id: SessionId,
     readonly header: SessionHeader,
     readonly access: SessionAccess,
     private readonly state: StorageHandleState,
     /** The cross-process write lock; a create handle acquires it lazily at first materialization. */
     private lease?: SessionWriteLease,
-  ) {}
+  ) {
+    this.storage = storage
+  }
 
   /** Exact fork-inherited prefix length stored with this session's log. */
   get inheritedEventCount(): SessionLogOffset {
@@ -122,7 +125,7 @@ export class JsonlSessionHandle implements SessionHandle {
   async read(offset = 0, length = Number.MAX_SAFE_INTEGER, options?: SessionHandleReadOptions): Promise<SessionHandleReadResult> {
     // Closed-handle refusal precedes argument validation: a closed handle
     // rejects SessionHandleClosedError regardless of the arguments.
-    this.assertOpen('read')
+    const storage = this.storageFor('read')
     if (!Number.isSafeInteger(offset) || offset < 0) {
       throw new TypeError(`read offset must be a non-negative safe integer, got ${String(offset)}`)
     }
@@ -136,21 +139,21 @@ export class JsonlSessionHandle implements SessionHandle {
       if (this.access === 'write') {
         result = this.readPrimed(primed, offset, length)
       } else {
-        const currentPath = await this.storage.resolveCurrentLog(this.id, options?.signal)
+        const currentPath = await storage.resolveCurrentLog(this.id, options?.signal)
         if (currentPath === undefined) {
           result = this.readPrimed(primed, offset, length)
         } else {
           this.state.primed = undefined
-          result = await this.readCurrent(currentPath, offset, length, options?.signal)
+          result = await this.readCurrent(storage, currentPath, offset, length, options?.signal)
         }
       }
     } else if (this.access === 'write' && !this.state.materialized) {
       result = { eventState: 'detached', events: [] }
     } else {
-      const currentPath = await this.storage.resolveCurrentLog(this.id, options?.signal)
+      const currentPath = await storage.resolveCurrentLog(this.id, options?.signal)
       if (currentPath !== undefined) {
-        result = await this.readCurrent(currentPath, offset, length, options?.signal)
-      } else if (this.storage.hasPendingSession(this.id)) {
+        result = await this.readCurrent(storage, currentPath, offset, length, options?.signal)
+      } else if (storage.hasPendingSession(this.id)) {
         result = { eventState: 'detached', events: [] }
       } else {
         throw new SessionPersistenceNotFoundError(this.id)
@@ -167,12 +170,13 @@ export class JsonlSessionHandle implements SessionHandle {
 
   /** Read one current physical generation and enforce this handle's monotonic view. */
   private async readCurrent(
+    storage: JsonlHandleStorage,
     path: string,
     offset: number,
     length: number,
     signal?: AbortSignal,
   ): Promise<SessionHandleReadResult> {
-    const source = await this.storage.readStoredLog(path, this.id, signal)
+    const source = await storage.readStoredLog(path, this.id, signal)
     if (source.events.length < this.observedLength) {
       throw new Error(`session "${this.id}": stored log shrank below a previously observed prefix (${source.events.length} < ${this.observedLength})`)
     }
@@ -189,13 +193,13 @@ export class JsonlSessionHandle implements SessionHandle {
    * @param options - optional cancellation observed before the write starts.
    */
   async append(events: readonly SessionEvent[], options?: SessionHandleAppendOptions): Promise<void> {
-    this.assertOpen('append')
+    this.storageFor('append')
     // Validate and deep-snapshot the batch HERE, before queueing behind the
     // chain, so the checked value is exactly the value persisted.
     const batch = materializeAppendBatch(events)
-    return this.run('append', async () => {
+    return this.run('append', async (storage) => {
       options?.signal?.throwIfAborted()
-      await this.persistContiguous(batch)
+      await this.persistContiguous(storage, batch)
     })
   }
 
@@ -205,12 +209,12 @@ export class JsonlSessionHandle implements SessionHandle {
    * @param options - optional cancellation observed before the barrier starts.
    */
   flush(options?: SessionHandleFlushOptions): Promise<void> {
-    return this.run('flush', async () => {
+    return this.run('flush', async (storage) => {
       options?.signal?.throwIfAborted()
       if (this.access !== 'write') throw new SessionReadOnlyError(this.id, 'flush')
       if (this.state.materialized) return // appends are durable on resolution
-      await this.ensureLease()
-      await this.storage.persistHeader(this.header, this.state.inheritedEventCount)
+      await this.ensureLease(storage)
+      await storage.persistHeader(this.header, this.state.inheritedEventCount)
       this.state.materialized = true
     })
   }
@@ -221,11 +225,13 @@ export class JsonlSessionHandle implements SessionHandle {
    * storage, so backend teardown loses nothing regardless of which fiber
    * unwinds first; a drain or lock-release failure still frees the in-process
    * claim, then rejects — both failures together reject as one
-   * `AggregateError`.
+   * `AggregateError`. The closed handle drops the backend and restored log.
+   * Reads already in progress keep their own references until settlement.
    * @returns settlement of the release.
    */
   close(): Promise<void> {
     return this.closing ??= (async () => {
+      const storage = this.storageFor('close')
       let drainFailure: unknown
       // Producers on other fibers may still publish while close waits for
       // in-flight mutations (root disposal is concurrent), so drain again
@@ -257,7 +263,10 @@ export class JsonlSessionHandle implements SessionHandle {
         /* v8 ignore next -- lock releases reject with Error */
         failures.push(releaseFailure instanceof Error ? releaseFailure : new Error(errorChain(releaseFailure)))
       }
-      this.storage.releaseHandle(this, this.state.materialized)
+      storage.releaseHandle(this, this.state.materialized)
+      this.storage = undefined
+      this.state.primed = undefined
+      this.state.recoveredTail = undefined
       if (failures.length > 1) throw new AggregateError(failures, `session "${this.id}": close failed to drain and to release its write lock`)
       if (failures[0] !== undefined) throw failures[0]
     })()
@@ -309,7 +318,7 @@ export class JsonlSessionHandle implements SessionHandle {
         // while-guard saw is still here when the chained turn runs.
         const batch = this.buffered.splice(0)
         try {
-          await this.persistContiguous(materializeAppendBatch(batch))
+          await this.persistContiguous(this.storageFor('drain'), materializeAppendBatch(batch))
         } catch (error: unknown) {
           this.buffered = batch.concat(this.buffered)
           this.drainPaused = true
@@ -320,26 +329,26 @@ export class JsonlSessionHandle implements SessionHandle {
   }
 
   /** The shared durable-append body: contiguity, ownership, torn-tail repair, storage write, state advance. */
-  private async persistContiguous(batch: readonly SessionEvent[]): Promise<void> {
+  private async persistContiguous(storage: JsonlHandleStorage, batch: readonly SessionEvent[]): Promise<void> {
     if (this.access !== 'write') throw new SessionReadOnlyError(this.id, 'append')
     if (batch.length === 0) return
-    await this.ensureLease()
+    await this.ensureLease(storage)
     assertContiguous(this.id, batch, this.state.cursor)
     // Commit any pending torn-tail repair first, clearing each step's state
     // only once it lands so a failed step retries on the next mutation:
     // truncate the torn bytes, then durably rewrite the complete events
     // recovered from them (already counted in the primed cursor).
     if (this.state.tornTruncateTo !== undefined) {
-      await this.storage.truncateTornTail(this.header, this.state.tornTruncateTo)
+      await storage.truncateTornTail(this.header, this.state.tornTruncateTo)
       this.state.tornTruncateTo = undefined
     }
     if (this.state.recoveredTail !== undefined) {
       if (this.state.recoveredTail.length > 0) {
-        await this.storage.persistBatch(this.header, this.state.recoveredTail, this.state.materialized, this.state.inheritedEventCount)
+        await storage.persistBatch(this.header, this.state.recoveredTail, this.state.materialized, this.state.inheritedEventCount)
       }
       this.state.recoveredTail = undefined
     }
-    await this.storage.persistBatch(this.header, batch, this.state.materialized, this.state.inheritedEventCount)
+    await storage.persistBatch(this.header, batch, this.state.materialized, this.state.inheritedEventCount)
     this.state.materialized = true
     this.state.cursor += batch.length
     this.state.primed = undefined
@@ -353,8 +362,8 @@ export class JsonlSessionHandle implements SessionHandle {
    * keeps it through close even when materialization then fails, so a
    * materializing session stays exclusively owned across retries.
    */
-  private async ensureLease(): Promise<void> {
-    this.lease ??= await this.storage.acquireWriteLease(this.header)
+  private async ensureLease(storage: JsonlHandleStorage): Promise<void> {
+    this.lease ??= await storage.acquireWriteLease(this.header)
   }
 
   /** Serialize one operation onto the chain without the closed-handle refusal (drain-from-close). */
@@ -365,16 +374,17 @@ export class JsonlSessionHandle implements SessionHandle {
   }
 
   /** Serialize one public mutating operation onto this handle's chain. */
-  private async run(operation: string, op: () => Promise<void>): Promise<void> {
-    this.assertOpen(operation)
-    return this.enqueueChain(async () => {
-      this.assertOpen(operation)
-      return op()
-    })
+  private async run(operation: 'append' | 'flush', op: (storage: JsonlHandleStorage) => Promise<void>): Promise<void> {
+    this.storageFor(operation)
+    return this.enqueueChain(() => op(this.storageFor(operation)))
   }
 
-  private assertOpen(operation: string): void {
-    if (this.closing !== undefined) throw new SessionHandleClosedError(this.id, operation)
+  /** Only the internal drain can start a mutation while close is settling. */
+  private storageFor(operation: 'read' | 'append' | 'flush' | 'close' | 'drain'): JsonlHandleStorage {
+    if (this.storage === undefined || (this.closing !== undefined && operation !== 'drain')) {
+      throw new SessionHandleClosedError(this.id, operation)
+    }
+    return this.storage
   }
 }
 

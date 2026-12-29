@@ -2,7 +2,7 @@
 
 English | [中文](client-components.zh.md)
 
-Rules for client components, their state, and their effects. [packages/client/AGENTS.md](../../packages/client/AGENTS.md) carries the detailed discipline; [slots.md](../subsystems/slots.md) owns the Slot design and [web-styling.md](../web-styling.md) the styling rules. Each section below states the requirement, how a reviewer judges it, where its boundary and exception sit, and a correct and a wrong example.
+Rules for client components, their state, and their effects. [slots.md](../subsystems/slots.md) owns the Slot design and [web-styling.md](../web-styling.md) the styling rules. Each section below states the requirement, how a reviewer judges it, where its boundary and exception sit, and a correct and a wrong example.
 
 ## State arrives through injection
 
@@ -419,9 +419,9 @@ The bundle carries text and binary data that belong in CSS and assets, diffs car
 
 A selector's rightmost compound names the element it styles through a class, an id, an attribute, or a type; the component sets that class or attribute for the state the design needs. Chromium files each rule under the key of that compound and tests it only against elements carrying the key. A rule without a key is tested against every element whose style it recalculates, and `:not()`, `:empty`, and `:has()` are evaluated in full on each of them; a `:has()` on an ancestor makes every change inside the ancestor restyle its subtree. In a long Session one such rule turns each streamed delta or scroll frame into whole-document work, and no single diff shows it. A visual requirement such as "the gap after a non-empty row" or "the label while the row is focused" has a structural answer: the component knows the state and names it.
 
-- Judged by: [`verify-css-selectors`](../../scripts/verify-css-selectors.ts) in the hygiene gates rejects a rightmost compound without a key that matches through `:not()`, `:empty`, or `:has()` (`:empty:not([class])`, `.row > :not(.nav)`), a selector that names no class, id, or attribute anywhere (`*`, `body *`, `:hover`), and `:has()` outside the rightmost compound (`.row:has(.x) .label`). A reviewer also rejects a rule that works around the check by spelling the same condition differently.
+- Judged by: `verify-css-selectors` in the hygiene gates rejects a rightmost compound without a key that matches through `:not()`, `:empty`, or `:has()` (`:empty:not([class])`, `.row > :not(.nav)`), a selector that names no class, id, or attribute anywhere (`*`, `body *`, `:hover`), and `:has()` outside the rightmost compound (`.row:has(.x) .label`). A reviewer also rejects a rule that works around the check by spelling the same condition differently.
 - Not covered: a keyed compound may use `:not()` or `:empty` (`.reasoning:empty`, `.row:not([hidden])`), because the key limits the candidates; class-scoped universal and positional selectors (`.card *`, `.list > :first-child`, `.list > * + *`) and `:has()` on the styled element itself (`.row:has(> .icon)`) are allowed. The base stylesheets the gate lists are exempt from the first two rules. [Component rules](../web-styling.md#component-rules) own the remaining selector style.
-- Exception: a rule that cannot be keyed states why in a `/* css-selector-gate: <reason> */` comment on the line directly above it, and review accepts the reason. Existing selectors are recorded in [the gate's baseline](../../scripts/css-selectors.baseline.json); it only shrinks, and a fix runs `pnpm run verify-css-selectors --prune`.
+- Exception: a rule that cannot be keyed states why in a `/* css-selector-gate: <reason> */` comment on the line directly above it, and review accepts the reason. Existing selectors are recorded in the gate's baseline; it only shrinks, and a fix runs `pnpm run verify-css-selectors --prune`.
 - Fix: before writing `:not`, `:empty`, or `:has`, ask which element and which state the design means, then name both. Put a class or `data-*` attribute on the element the rule styles; derive state such as "has a status", "expanded", or "empty" in the component and render it as a class, `aria-*`, or `data-*` attribute; express "after a visible row" with a sibling combinator between keyed compounds; when a parent must restyle a child, set a custom property on the parent and read it in the child's keyed rule.
 
 The component names the state, and each rule's rightmost compound is keyed:
@@ -491,14 +491,14 @@ A feature absorbs its requirement in its own package, and how much separation it
 
 - Judged by: whether the diff puts a feature-specific branch, field, or concept into any layer but the feature's own package.
 - Not covered: code the feature owns, and a change to a shared layer that is genuinely general rather than one feature's need.
-- Exception: a shared-layer change carries the owning domain expert's confirmation and regresses every consumer; a GUI change runs the minimum check in [packages/client/AGENTS.md](../../packages/client/AGENTS.md).
+- Exception: a shared-layer change carries the owning domain expert's confirmation and regresses every consumer.
 - Fix: absorb the requirement in the feature package, or, when the need is genuinely general, promote it to the shared layer in its own change with the owner's sign-off.
 
 The feature owns its row rendering and its ordering rule, and the base component is consumed unchanged:
 
 ```tsx
 // The feature owns its rows; the base is consumed, not edited.
-// packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx
+// WorkspaceBrowser.tsx
 export function WorkspaceBrowser({ rows, onArchive }: Props) {
   const ordered = [...rows].sort((a, b) => Number(b.archived) - Number(a.archived))
   return (

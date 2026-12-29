@@ -25,6 +25,8 @@ kind: "package-group"
 | 包 | 用途 | ctx 键 |
 |---|---|---|
 | [`settings`](settings/README.zh.md) | Config 投影及带修订号的表单编辑 | `settings` |
+| [`locale-settings`](locale-settings/README.zh.md) | 界面语言偏好设置行 | — |
+| [`theme-settings`](theme-settings/README.zh.md) | 配色与字体偏好设置行 | — |
 
 <a id="related-documentation"></a>
 ## 相关文档

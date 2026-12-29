@@ -130,6 +130,7 @@ it('reuses a short-lived metadata snapshot on reconnect and refreshes it on list
 
   expect(reconnectClient.listTools).not.toHaveBeenCalled()
   expect(ctx.tools.get('mcp__srv__cached')).toBeDefined()
+  const cached = ctx.tools.inspectRegistrations().find(row => row.name === 'mcp__srv__cached')!
   expect(ctx.tools.get('mcp__srv__unexpected-network-tool')).toBeUndefined()
   expect(metadataCacheSet).not.toHaveBeenCalled()
 
@@ -142,6 +143,7 @@ it('reuses a short-lived metadata snapshot on reconnect and refreshes it on list
   expect(metadataCacheClear).toHaveBeenCalledOnce()
   expect(metadataCacheSet).toHaveBeenCalledWith(refreshedTools, 0)
   expect(ctx.tools.get('mcp__srv__cached')).toBeUndefined()
+  expect(cached.registration.state).toBe('disposed')
   expect(ctx.tools.get('mcp__srv__fresh')).toBeDefined()
 })
 
@@ -248,11 +250,19 @@ it('registers loaded tools in the calling agent\'s own scope', async () => {
   })).toMatchObject({ isError: false, value: { content: [{ type: 'text', text: 'called search' }] } })
   // One definition loaded by two Agents stays recorded until both registrations end.
   await load(ctx, second.agent, ['search'])
+  const firstRow = ctx.tools.inspectRegistrations(first.agent).find(row => row.name === search.name)!
+  const secondRow = ctx.tools.inspectRegistrations(second.agent).find(row => row.name === search.name)!
+  expect(firstRow).toMatchObject({ definitionId: 'mcp-client:factory:remote-tools', placement: 'local' })
+  expect(firstRow.registration.instanceId).not.toBe(secondRow.registration.instanceId)
+  expect(firstRow.registration.scopeId).not.toBe(secondRow.registration.scopeId)
   await first.dispose()
   await vi.waitFor(() => { expect(ctx.tools.get('mcp__srv__search', first.agent)).toBeUndefined() })
+  expect(firstRow.registration.state).toBe('disposed')
+  expect(secondRow.registration.state).toBe('active')
   expect(server.status.registers(search)).toBe(true)
   await second.dispose()
   await vi.waitFor(() => { expect(server.status.registers(search)).toBe(false) })
+  expect(secondRow.registration.state).toBe('disposed')
 })
 
 it('rejects a load that names no agent, no tool, or a tool the server does not offer', async () => {

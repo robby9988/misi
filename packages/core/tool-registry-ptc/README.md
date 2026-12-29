@@ -25,6 +25,8 @@ Use this root registry when models should call tools through `run_code` programs
 <a id="use-this-package"></a>
 ## Use this package
 
+`capturedProgram(step)` reports the existing SDK bindings for a declared program. Inspection leaves an uncaptured step available for its first SDK assembly.
+
 Add this row to a composition with `dsh-tools` mounted. The plugin installs a PTC root in the mounting scope: its only entry, `run_code`, runs programs that call every tool the scope's Agents see, and the system prompt declares those tools as a generated SDK. Agents use the nearest root, and each scope allows one; the [tools package](../tools/README.md#compose-registries) owns root selection and unavailable roots.
 
 ```yaml
@@ -56,6 +58,8 @@ The caller owns a fixed `runtime` and must keep it available until the registry'
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
+
+`inspectProvisionPaths` records the program root lifetime. `pendingProgram` marks bindings awaiting the first SDK capture. Inspection never triggers capture.
 
 <details>
 <summary>Implementation internals — click to expand</summary>
@@ -145,7 +149,7 @@ Prefix-stable while the root selection, generated SDK, transport schema, and vis
 
 #### What the model sees
 
-The entry of an included PTC registry presents its caller-supplied name and description with the same program parameters, runtime instructions, and result rendering as `run_code`. Its bindings do not produce direct tool schemas or an SDK prompt section. The consumer owns its binding guidance.
+A nonempty `programBindings` list adds `run_program` to the native root. Its SDK appears only on steps declaring that entry. Each binding must be listed, declared on that step and still resolve to the same tool at execution. Programs cannot bind themselves or `load_tools`. Manually included registries own their binding guidance.
 
 #### Token effect
 

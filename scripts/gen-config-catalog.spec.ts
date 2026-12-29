@@ -86,6 +86,13 @@ export function apply(ctx: unknown, config: Config): void {}
       .toEqual(new Set(['enabled', 'nested', 'nested.current']))
   })
 
+  it('reads typed configuration when an emitted JavaScript entry sits beside the source', () => {
+    const { root, write } = fixture()
+    write('packages/test/provider/src/index.js', 'export function apply(ctx, config) {}\n')
+    expect(collectConfigCatalog(root).find(entry => entry.pkg === '@test/provider')?.entry)
+      .toBe('packages/test/provider/src/index.ts')
+  })
+
   it('classifies a package by its hand-written src/index.js Host entry', () => {
     const { root, write } = fixture()
     write('packages/test/library/package.json', JSON.stringify({

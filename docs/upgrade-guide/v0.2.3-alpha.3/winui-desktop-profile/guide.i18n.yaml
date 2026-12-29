@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.3-alpha.3/winui-desktop-profile/guide.md
+/:
+  en: 5e1371750593103c
+  zh: 17e8572878033f75
+/winui-desktop-profile-and-device-pairing:
+  en: 25939fb98d5665e1
+  zh: a9a7059d6106a47d
+/winui-desktop-profile-and-device-pairing/change:
+  en: 351d5720f71bd946
+  zh: 7ef03ab366594ab1
+/winui-desktop-profile-and-device-pairing/migration:
+  en: c5a87f7dc60d6281
+  zh: 34d4d4c7304e2f84

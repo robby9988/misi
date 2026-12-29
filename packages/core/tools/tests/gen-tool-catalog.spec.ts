@@ -27,23 +27,21 @@ describe('gen-tool-catalog collectToolCatalog', () => {
     const catalog = await collectToolCatalog()
     const names = catalog.flatMap(entry => entry.schemas.map(s => s.name)).sort()
     expect(names).toEqual([
-      'apply_patch', 'ask_user_question', 'bash', 'bash', 'cordis_inspect',
-      'create_goal', 'device_act', 'device_capture', 'device_inspect', 'device_list', 'document_convert', 'document_recalculate', 'document_render', 'edit', 'enter_worktree', 'exit_plan_mode', 'exit_worktree', 'file_history', 'file_metadata', 'get_goal', 'glob', 'grep',
-      'im_history', 'im_members', 'im_read', 'im_read_file', 'im_read_image', 'im_reply', 'im_send', 'im_send_file',
-      'interrupt_agent', 'job_kill', 'job_list', 'job_output',
-      'list_agents', 'list_mcp_resource_templates', 'list_mcp_resources', 'list_session',
-      'list_subagent_models', 'list_workspace', 'load_workspace_dependencies', 'lsp', 'mcp__example__load_tools', 'mcp__example__search_tools',
-      'plugin_manager', 'plugin_market', 'present', 'pwsh', 'pwsh', 'pwsh_sudo', 'ralph',
-      'read', 'read_image', 'read_mcp_resource', 'run_code', 'schedule_create', 'schedule_edit',
-      'schedule_list', 'schedule_view', 'send_message', 'session_event_read', 'session_event_search',
-      'session_event_trace', 'session_search', 'session_send_message', 'session_trace', 'skill',
-      'str_replace_editor', 'subagent', 'subagent_oar', 'team_task_create',
-      'team_task_get', 'team_task_list', 'team_task_update', 'terminal_close', 'terminal_list',
-      'terminal_open', 'terminal_read', 'terminal_send', 'terminal_signal', 'todo_write',
-      'update_goal', 'user_terminal_list', 'user_terminal_read', 'wait_agent', 'web_fetch', 'web_search',
-      'windows_clipboard_write', 'windows_desktop_query', 'windows_excel_read', 'windows_excel_write',
-      'windows_office_list', 'windows_outlook_draft',
-      'windows_word_outline', 'workflow', 'write',
+      'apply_patch', 'ask_user_question', 'bash', 'bash', 'cordis_inspect', 'create_goal', 'describe_ui', 'device_act',
+      'device_capture', 'device_inspect', 'device_list', 'document_convert', 'document_recalculate', 'document_render',
+      'edit', 'enter_worktree', 'exit_plan_mode', 'exit_worktree', 'file_history', 'file_metadata', 'get_goal', 'glob',
+      'grep', 'history_read', 'history_search', 'interrupt_agent', 'job_kill', 'job_list', 'job_output', 'list_agents',
+      'list_mcp_resource_templates', 'list_mcp_resources', 'list_session', 'list_subagent_models', 'list_workspace',
+      'load_workspace_dependencies', 'lsp', 'mcp__example__load_tools', 'mcp__example__search_tools', 'memory_delete',
+      'memory_read', 'memory_search', 'memory_write', 'plugin_manager', 'plugin_market', 'present', 'pwsh', 'pwsh',
+      'pwsh_sudo', 'ralph', 'read', 'read_image', 'read_mcp_resource', 'render_ui', 'run_code', 'schedule_create',
+      'schedule_edit', 'schedule_list', 'schedule_view', 'send_message', 'session_event_read', 'session_event_search',
+      'session_event_trace', 'session_search', 'session_send_message', 'session_trace', 'skill', 'skill_market',
+      'subagent', 'subagent_oar', 'team_task_create', 'team_task_get', 'team_task_list', 'team_task_update',
+      'terminal_close', 'terminal_list', 'terminal_open', 'terminal_read', 'terminal_send', 'terminal_signal',
+      'todo_write', 'update_goal', 'update_ui', 'user_terminal_list', 'user_terminal_read', 'wait_agent', 'web_fetch',
+      'web_search', 'windows_clipboard_write', 'windows_desktop_query', 'windows_excel_read', 'windows_excel_write',
+      'windows_office_list', 'windows_outlook_draft', 'windows_word_outline', 'workflow', 'write',
     ])
     // Every tool carries a JSON-Schema `parameters` object (what the model sees).
     for (const entry of catalog) {

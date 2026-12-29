@@ -1,5 +1,52 @@
+import fc from 'fast-check'
 import { describe, expect, it, vi } from 'vitest'
 import { type JsonValue, PartialArguments } from '../src/index.ts'
+
+describe('record prefix publication', () => {
+  it('publishes doubling batches and the complete tail without losing individual record reads', () => {
+    const args = new PartialArguments()
+    args.recordPrefix('rows', 256, true)
+    args.append('{"rows":[')
+    const counts = []
+    for (let index = 0; index < 7; index++) {
+      args.append((index ? ',' : '') + JSON.stringify({ index }))
+      if (args.refresh()) counts.push(index + 1)
+    }
+    expect(counts).toEqual([1, 2, 4])
+    expect(args.recordPrefix('rows', 256, true)).toHaveLength(4)
+    expect(args.recordPrefix('rows', 256)).toHaveLength(7)
+    args.append(']}')
+    expect(args.refresh()).toBe(true)
+    expect(args.recordPrefix('rows', 256, true)).toEqual(args.value('rows'))
+  })
+
+  it.each(['tree', 'components'])('publishes complete %s records independently of fragment boundaries', (key) => {
+    const first = { text: '汉字"}]\\😀' }
+    const second = { rows: [{ n: 1 }] }
+    const wrap = (items: object[]) => key === 'tree' ? { type: 'Column', children: items } : items
+    const full = JSON.stringify({ [key]: wrap([first, second]) })
+    const args = new PartialArguments()
+    expect(args.recordPrefix(key, 512)).toBeUndefined()
+    const published: unknown[] = []
+    for (const character of full.split('')) {
+      args.append(character)
+      if (args.refresh()) published.push(args.recordPrefix(key, 512))
+    }
+    expect(published).toEqual([wrap([first]), wrap([first, second]), wrap([first, second])])
+    expect(args.recordPrefix(key, 1)).toBeUndefined()
+    expect(args.settle(full).value(key)).toEqual(wrap([first, second]))
+  })
+
+  it('isolates malformed prefixes and replaces a conflicting stream at settlement', () => {
+    const args = new PartialArguments()
+    args.append('{"x":[{"v":bad}')
+    expect(args.recordPrefix('x', 128)).toBeUndefined()
+    expect(args.invalid).toBe(false)
+    args.append('}')
+    expect(args.recordPrefix('x', 128)).toBeUndefined()
+    expect(args.settle('{"x":[{}]}').recordPrefix('x', 128)).toEqual([{}])
+  })
+})
 
 /** Complete, valid objects exercising strings, escapes, scalars, nested values, and whitespace. */
 const CLOSED_TEXTS = [
@@ -94,19 +141,24 @@ function appendAndRefresh(view: PartialArguments, fragment: string): boolean {
 
 describe('PartialArguments', () => {
   describe('sealed views', () => {
-    it('reports sealing independently of object closure and preserves append rejection', () => {
-      const view = streamed(['{"a":"value"}'])
-      expect(view.closed()).toBe(true)
-      expect(view.isSealed).toBe(false)
-      view.append(' ')
-      expect(view.settle('{"a":"value"} ')).toBe(view)
-      expect(view.isSealed).toBe(true)
-      expect(() => { view.append('') }).toThrow('cannot append to a sealed view')
+    it('seals exactly the matching stream and returns a separate view for a different final text', () => {
+      fc.assert(fc.property(fc.string(), fc.nat(), fc.boolean(), (value, cut, matches) => {
+        const text = JSON.stringify({ a: value })
+        const split = cut % (text.length + 1)
+        const view = streamed([text.slice(0, split), text.slice(split)])
+        expect(view.closed()).toBe(true)
+        expect(view.isSealed).toBe(false)
+        view.append(' ')
+        const final = matches ? text + ' ' : JSON.stringify({ a: value + '!' })
+        const settled = view.settle(final)
+        expect(settled === view).toBe(matches)
+        expect(view.isSealed).toBe(matches)
+        expect(settled.isSealed).toBe(true)
+        expect(settled.text('a')).toBe(matches ? value : value + '!')
+        expect(() => { settled.append('') }).toThrow('cannot append to a sealed view')
+      }), { examples: [['a', 1, true], ['😀', 7, false]] })
       expect(PartialArguments.EMPTY.isSealed).toBe(true)
       expect(PartialArguments.fromText('{"a":"unfinished').isSealed).toBe(true)
-      const partial = streamed(['{"a":"old'])
-      expect(partial.settle('{"a":"new"}').isSealed).toBe(true)
-      expect(partial.isSealed).toBe(false)
     })
 
     it('reads sealing without scanning or observing streamed text', () => {

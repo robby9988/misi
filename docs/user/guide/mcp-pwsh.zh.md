@@ -2,19 +2,19 @@
 
 [English](mcp-pwsh.md) | 中文
 
-可选的 PowerShell 适配器允许 agent（智能体）通过 `mcp:` 浏览 MCP 工具，并仅读取任务所需的 schema。它使用现有的持久化 `pwsh` 工具。应在已配置 MCP 服务器的标准原生工具配置档中启用；适配器不会代你安装服务器或授予服务器访问权限。
+Windows PowerShell MCP 适配器（`@deepseek-ai/dsh-mcp-pwsh`）已在内置 Windows Web 与 Desktop 配置中默认启用，让使用持久化 `pwsh` 的 agent（智能体）可通过 `mcp:` 浏览 MCP 工具并仅读取任务所需的 schema；适配器不会代你安装服务器或授予服务器访问权限。
 
-## 启用适配器
+## 追加持久化 PowerShell（可选覆盖配置）
 
-在 Windows 上启动 Web 配置档时，传入[可选覆盖配置](../../../apps/cli/config/examples/mcp-pwsh.cordis.yml)：
+在 Windows 上启动 Web 配置档时，传入[持久化 PowerShell 覆盖配置](../../../apps/cli/config/examples/mcp-pwsh.cordis.yml)，即可为默认已挂载的 `mcp-pwsh` 适配器配对持久化 `pwsh` 终端：
 
 ```powershell
-dsh web --patch "$PWD/apps/cli/config/examples/mcp-pwsh.cordis.yml"
+misi web --patch "$PWD/apps/cli/config/examples/mcp-pwsh.cordis.yml"
 ```
 
-请为会话选择 **Standard**。本示例整体替换发行包中的 Standard preset 声明，保留其其他工具并替换 PowerShell 行；Creator、PTC 和 Minimal 继续使用各自定义。补丁格式不会递归合并 `config.plugins` 列表。若已自定义 Standard，请先将修改的行合入自己的完整声明。MCP 专用覆盖配置与 Windows 自动化覆盖配置各自挂载一个终端服务，请勿叠加使用。
+新建会话即可使用。本示例整体替换 `adaptive` 声明并启用带 `eventDrivenReadiness: true` 的持久化 PowerShell 工具。启动前请将自定义行合入完整的 `config.plugins` 列表。每份覆盖配置都会挂载自己的终端服务，每次只选一份。
 
-覆盖配置选择 PowerShell 终端后端和持久化工具，再启用 MCP 文件系统发现。它保留已配置的文件沙箱和审批策略。为相关 MCP 服务器行或 manager 条目设置 `toolLoading: search`，避免注入全部 schema。`eager` 服务器保留原有的工具定义开销。
+覆盖配置在 Web 配置默认已启用的 `mcp-pwsh` 文件系统发现之上选择 PowerShell 终端后端和持久化工具，并保留已配置的文件沙箱和审批策略。Web 配置中的受管 MCP 服务器默认从 `mcp-manager` 继承 `defaultConnectionMode: on-demand`、`defaultToolLoading: search` 与 `defaultToolMetadataCacheTtlMs: 300000`，避免提前注入全部 schema；显式设为 `eager` 的服务器保留原有工具定义开销。
 
 所选 Shell 必须允许 `FullLanguage`、`Add-Type` 和本地管道。ConstrainedLanguage、缺失组件或初始化失败会产生明确的回退提示；此时使用服务器现有的 `search_tools` 和 `load_tools` 工具。在将适配器用于无人值守工作之前，需在目标 Windows 机器上验证 Windows PowerShell 5.1 和原生受限令牌管道行为。
 

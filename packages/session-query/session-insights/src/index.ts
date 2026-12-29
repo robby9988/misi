@@ -222,9 +222,9 @@ export default class SessionInsightsService extends Service {
   /**
    * Inspect the context of one session.
    * @param sessionId - the live or persisted session to inspect.
-   * @param options - the largest-items limit.
+   * @param options - the largest-items limit and optional assistant settlement sequence.
    * @returns the inspection with every contributor's sections appended.
-   * @throws {InsightsError} `INSIGHTS_SESSION_NOT_FOUND` when the session is not in the logical corpus.
+   * @throws {InsightsError} `INSIGHTS_SESSION_NOT_FOUND` for a missing session or `INSIGHTS_INVALID_REQUEST` for an unknown settlement.
    */
   async inspectContext(sessionId: SessionId, options?: InspectContextOptions): Promise<ContextInspectionResult> {
     const result = await inspectContext({

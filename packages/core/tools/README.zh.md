@@ -25,6 +25,16 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+可在工具实现旁声明 `discovery.summary` 与 `discovery.keywords`。`toolDiscoverySummary` 优先采用该短说明，其次采用加载策略的摘要，最后取描述首行。检索词只在宿主内使用。
+
+宿主可以独立装配 `ctx.tools`。注册表测试通过开发依赖 `dsh-agent-loop` 验证实际循环。
+
+`ctx.tools.inspectContributions(agent, step)` 在一次采样中返回工具路径和可见的插件贡献。参见[贡献项观察](../../../docs/subsystems/core.zh.md#participation)。
+
+用 `ctx.tools.register(tool, definitionId, providerName?)` 标记定义及可选后端。`ctx.tools.inspectProvisionPaths(agent, step)` 一次返回同一查看者和步骤的直接注册、纳入项及程序根入口。参见[路径语义](../../../docs/subsystems/core.zh.md#provision-paths)。
+
+`ctx.tools.inspectRegistrations(agent)` 列出作用域链上的直接注册。纳入的其他注册表会影响可见性。后续访问还取决于根注册表、步骤声明和执行检查。参见[注册实例](../../../docs/subsystems/core.zh.md#registrations)。
+
 `ctx.tools.execute()` 针对 Agent 选中的根注册表的条目运行完整的原始调用批次；每条调用记录都携带其解析出的 `definition`。独立服务调用没有 `agent`；模型步骤之外的程序调用（包括初始化钩子）没有 `log`。没有 `log` 的 Agent 仍提供工具作用域，但不会产生根调用／结果事件。
 
 在任何 agent 调用工具的地方挂载 `dsh-tools` 和一个根注册表：`ctx.tools` 把每个注册送达作用域选中的根注册表。注册一个工具就足以让它可见：根注册表会把它直接声明给模型，或在程序中绑定它。用工具的描述与参数描述向模型说明该工具。
@@ -62,7 +72,7 @@ ctx.tools.register(defineTool({
 }))
 ```
 
-定义中的 `guidance` 是既有工具只在该工具可用时显示的系统提示词段：`ctx.tools.register()` 在注册工具的同一个 effect 中注册该段，并且只有当查看方作用域的注册项解析出该定义时才原样渲染它；在随附的 Native 与 PTC 根注册表下，这意味着该作用域可以直接或在程序中调用该工具，因此限制或更近的同名定义会隐藏该段。以同一 `section` 命名的多个工具共享一个段，该段的文本会带上该作用域解析出的工具名称；这些工具必须声明相同的使用指引，因为由最近的注册作用域中最新的注册决定它。新增使用指引不被鼓励（[理由](../../../.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.zh.md)）；使用指引可以提及另一个插件的工具，而无需检查该工具是否存在。
+定义中的 `guidance` 是既有工具只在该工具可用时显示的系统提示词段：`ctx.tools.register()` 在注册工具的同一个 effect 中注册该段，并且只有当查看方作用域的注册项解析出该定义时才原样渲染它；在随附的 Native 与 PTC 根注册表下，这意味着该作用域可以直接或在程序中调用该工具，因此限制或更近的同名定义会隐藏该段。以同一 `section` 命名的多个工具共享一个段，该段的文本会带上该作用域解析出的工具名称；这些工具必须声明相同的使用指引，因为由最近的注册作用域中最新的注册决定它。新增使用指引不被鼓励（[理由](../../../.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.zh.md)）；使用指引可以提及另一个插件的工具，而无需检查该工具是否存在。 根注册表启用选择性声明时，只有当前模型步骤声明了同一工具定义，才显示该工具的指引。
 
 统一 schema DSL 支持 `string`、`number`、`integer`、`boolean`、`null`、`array`、`object`、仅供作者使用的 `json` 与恰好匹配一个分支的 `oneOf`；`InferValue` 在 16 层容器内保留精确类型，之后加宽为 `JsonValue`。原始 JSON Schema（`JsonSchemaNode`）是与 subagent、工作流和 MCP 共享的协议级对应类型。
 
@@ -83,7 +93,9 @@ ctx.tools.register(defineTool({
 <a id="per-agent-tools"></a>
 ### 按 Agent 提供工具
 
-在每个模型步骤之前，AgentLoop 把 `ctx.tools.getAll(agent)` 捕获为 `ToolStep`。该步骤的提示词声明这些条目，其批次调用与程序调用只执行这些确切的定义；模型响应期间注册或替换的工具从下一个步骤起生效，而对已声明、但其提供方已将其移除或为该 Agent 撤下的工具的调用以 `UNKNOWN_TOOL` 失败。模型直接调用根注册表只在程序中绑定的工具时，该调用会在 `tools/pre-execute`、审批、守卫和执行包装层之前以 `UNKNOWN_TOOL` 失败，其消息会列出该步骤可以调用的条目。调用任何地方都未注册的名称，或调用因限制或其提供方而未向该 Agent 提供的工具时，策略照常运行，调用随后在分发时失败。分发恰好运行准备该调用时捕获的定义。请求重试保留该步骤的工具。
+`ctx.tools.getDeclarations(agent)` 选择本次模型可用的工具。原生根注册表启用 `onDemand` 时，`loading.mode` 可取 `eager`（默认）、`on-demand` 或 `auto`。后两者提供简短的 `summary`，`auto` 还提供 `matches(text)`。宿主通过 `getAll()` 仍可查询作用域内的完整注册项。
+
+在每个模型步骤之前，AgentLoop 把 `ctx.tools.getDeclarations(agent)` 捕获为 `ToolStep`。该步骤的提示词声明这些条目，其批次调用与程序调用只执行这些确切的定义；模型响应期间注册或替换的工具从下一个步骤起生效，而对已声明、但其提供方已将其移除或为该 Agent 撤下的工具的调用以 `UNKNOWN_TOOL` 失败。模型直接调用根注册表只在程序中绑定的工具时，该调用会在 `tools/pre-execute`、审批、守卫和执行包装层之前以 `UNKNOWN_TOOL` 失败，其消息会列出该步骤可以调用的条目。调用任何地方都未注册的名称，或调用因限制或其提供方而未向该 Agent 提供的工具时，策略照常运行，调用随后在分发时失败。分发恰好运行准备该调用时捕获的定义。请求重试保留该步骤的工具。
 
 工具依赖 Agent 状态的提供方会引入一个 `AgentToolRegistry`（与 `ToolStep`、`NativeToolRegistry` 一起从 `@deepseek-ai/dsh-tools/pipeline` 导出），把该工具注册在其中，并在状态变化时调用 `set(agent, names)`：Agent 创建或恢复时、插件加载时（针对已存在的 Agent）、状态本身变化时，以及空白会话的预设变化（`agent-preset/selected`）把活跃 Agent 移入该提供方所属预设时。步骤使用的是它开始之前已设置的工具。不限作用域的视图列出每个已注册工具，因此限制与 `toolOrder` 可以在 Agent 看到该工具之前指名它；不带 Agent 的调用会到达工具主体，工具主体在需要 Agent 时检查 `exec.agent`。Web 工具在该 Agent 的模型路由、某个凭据或 Web 提供方变化时调用 `set()`；Plan、Office 与 Team 在各自的状态变化时调用它。按 Agent 提供工具的提供方依据自己的注册表为每个 Agent 决定其使用指引，例如 `registry.get(name, agent)`。
 
@@ -138,6 +150,10 @@ ctx.tools.register(defineTool({
 
 -----
 
+### 观察工具分派
+
+用 `using` 声明持有 pipeline 入口导出的 `traceToolBindings(step)`。其 `snapshot()` 列出通过最终身份核验后进入工具的记录。`inspectDispatch(step, definition)` 按实际对象匹配并复制注册状态。唯一可见路径标识一次注册，多条路径保留歧义，缺少证据时保留未知。共享读取保留各调用方和共同的获取 ID。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
@@ -156,7 +172,7 @@ ctx.tools.register(defineTool({
 - [`src/contracts.ts`](src/contracts.ts) — 工具定义、调用结果、守卫与策略决策.
 - [`src/registry.ts`](src/registry.ts) — `ToolRegistry` 与批量输入输出。
 - [`src/entries.ts`](src/entries.ts) — 不带作用域的注册与对注册表的实时引入。
-- [`src/step.ts`](src/step.ts) — `ToolStep`，即一个模型步骤声明的条目。
+- [`src/step.ts`](src/step.ts) — `ToolStep` 捕获本步的直接声明。`remaining(resolve)` 按当前定义身份筛选这些条目，供查询和分派诊断共用。
 - [`src/agent-tools.ts`](src/agent-tools.ts) — `AgentToolRegistry`，即按 Agent 添加的工具。
 - [`src/native-registry.ts`](src/native-registry.ts) — `NativeToolRegistry`，其条目是可由模型调用的工具。
 - [`src/pipeline.ts`](src/pipeline.ts) — 共享的 `prepare`、`dispatch`、`complete` 阶段、阶段结果类型与批次入口。
@@ -172,6 +188,8 @@ ctx.tools.register(defineTool({
 ### 执行与取消
 
 每次类型化调用都会实体化并冻结解析后的参数、分配不透明关联 token，再运行策略与分发。pre-execute 拒绝可以在模型可见原因旁附带 `ToolErrorInfo`；原生与 PTC 持久投影会保留结构化名称、代码与可选用户可见原因，但不会把该详情加入模型内容。取消采用协作式并等待完全停稳：每个工具主体都收到调用方拥有的 `exec.signal` 且必须观测它；调用主体前的取消为 `ABORTED_BEFORE_DISPATCH`，调用主体后的取消只能把成功结果替换为 `ABORTED`，抛出的 signal reason，或不具备 `HarnessError` 身份、name 为 `AbortError` 的 `Error`，保留其 message 并携带 `ABORTED`。`tools/execute` 包装层在调用方取消后抛出这类值时按同样方式归类，工具主体尚未开始时为 `ABORTED_BEFORE_DISPATCH`。拒绝、其他包装层失败、工具失败、后置策略失败与超时产生的 `TOOL_TIMEOUT` 仍保留更具体的结果。未知工具与抛出异常的工具都会变成结构化错误（`UNKNOWN_TOOL`），因此调用会失败而不会结束轮次。
+
+流水线为每次成功执行的输出创建快照，按 schema 校验并递归冻结后再渲染。更新内容和元数据时会复用这个冻结值。替换输出值时，新值也经过相同的校验和冻结步骤。
 
 ### PTC mode
 

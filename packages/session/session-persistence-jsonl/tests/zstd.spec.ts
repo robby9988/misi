@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { appendFile, mkdir, mkdtemp, open, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises'
@@ -455,15 +456,44 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
     await expect(readFile(currentPath)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-
-  it('a read rejects a present zstd artifact that carries no frame', async () => {
+  it('isolates damaged compressed headers and reloads their repaired revisions', async () => {
     const root = await freshRoot()
     const ctx = await mount(root)
-    const header = meta('raw-zero-frame', '/work')
-    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
-    // The path still exists, so zero frames is corruption rather than absence.
-    await writeFile(logPath(root, '/work', header.id, 'zstd'), Buffer.alloc(0))
-    await expect(readAll(ctx.sessionPersistence, header.id)).rejects.toThrow()
+    const store = ctx.sessionPersistence
+    const good = meta('healthy')
+    const other = meta('replaced')
+    for (const header of [good, other]) await writeLog(store, header, oneTurnLog())
+    const path = logPath(root, other.cwd, other.id, 'zstd')
+    const original = await readFile(path)
+    const frame = scanZstdFrames(original).frames[0]!
+    const visible = async () => (await store.list()).map(entry => entry.header.id).sort()
+    let revision = 0
+    const replace = async (contents: Buffer) => {
+      await writeFile(path, contents)
+      revision++
+      const time = new Date(1_700_000_000_000 + revision * 10_000)
+      await utimes(path, time, time)
+    }
+
+    const partial = fc.nat(frame.end - 1)
+    const checksum = fc.integer({ min: 1, max: 255 })
+    await fc.assert(fc.asyncProperty(partial, checksum, async (length, xor) => {
+      await readAll(store, other.id)
+      const corrupt = Buffer.from(original)
+      const last = frame.end - 1
+      corrupt[last] = corrupt[last]! ^ xor
+      await replace(corrupt)
+      expect(await visible()).toEqual([good.id])
+      await expect(store.stat(other.id)).rejects.toMatchObject({ name: 'SessionPersistenceCorruptionError' })
+      await expect(readAll(store, other.id)).rejects.toThrow(/frame at byte 0 failed validation/)
+
+      await replace(original.subarray(0, length))
+      expect(await visible()).toEqual([good.id])
+      await expect(readAll(store, other.id)).rejects.toThrow(/empty or header-less Zstandard session log/)
+      await replace(original)
+      expect(await visible()).toEqual([good.id, other.id])
+      expect((await readAll(store, other.id)).events).toEqual(oneTurnLog())
+    }), { numRuns: 6, examples: [[0, 1], [frame.end - 1, 255]] })
   })
 
   it('resolves the default when a programmatic wrapper bypasses Loader schema normalization', async () => {
@@ -528,6 +558,35 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
     await expect(readAll(ctx.sessionPersistence, header.id)).rejects.toThrow(/frame at byte .* failed validation/)
   })
 
+  it('keeps split UTF-8 rows and checksums across batches of independent frames', async () => {
+    const root = await freshRoot()
+    const ctx = await mount(root)
+    const header = meta('batch-zstd')
+    const path = logPath(root, header.cwd, header.id, 'zstd')
+    await mkdir(sessionDir(root, header.cwd, header.id), { recursive: true })
+    const event = { type: 'plugin/future', ignorable: true, seq: 0, time: 1, data: { text: '雪' } }
+    const row = Buffer.from(`${JSON.stringify(event)}\n`)
+    const split = row.indexOf('雪') + 1
+    const empty = await compressZstdFrame('')
+    const frames = [
+      await compressZstdFrame(`${JSON.stringify(toHeaderLine(header))}\n`),
+      ...Array<Buffer>(510).fill(empty),
+      await compressZstdFrame(row.subarray(0, split)),
+      await compressZstdFrame(row.subarray(split)),
+      ...Array<Buffer>(3583).fill(empty),
+    ]
+    const stream = Buffer.concat(frames)
+    await writeFile(path, stream)
+    await expect(readAll(ctx.sessionPersistence, header.id)).resolves.toMatchObject({ events: [event] })
+    const corrupt = Buffer.from(stream)
+    const last = scanZstdFrames(stream).frames.at(-1)!
+    corrupt[last.end - 1] = corrupt[last.end - 1]! ^ 0xff
+    await writeFile(path, Buffer.concat([corrupt, MAGIC.subarray(0, 2)]))
+    await expect(ctx.sessionPersistence.open(header.id, 'write'))
+      .rejects.toThrow(`frame at byte ${last.start} failed validation`)
+    expect(await readFile(path)).toEqual(Buffer.concat([corrupt, MAGIC.subarray(0, 2)]))
+  })
+
   it('stops multi-frame inspection when cancellation arrives at a slice deadline', async () => {
     const root = await freshRoot()
     const ctx = await mount(root)
@@ -535,7 +594,7 @@ describe('JsonlSessionPersistence: default Zstandard encoding', () => {
     const headerFrame = await compressZstdFrame(`${JSON.stringify(toHeaderLine(header))}\n`)
     const eventFrame = await compressZstdFrame(`${JSON.stringify(oneTurnLog()[0])}\n`)
     const laterFrame = await compressZstdFrame(`${JSON.stringify(oneTurnLog()[1])}\n`)
-    const stream = Buffer.concat([headerFrame, eventFrame, laterFrame])
+    const stream = Buffer.concat([headerFrame, eventFrame, laterFrame, ...Array<Buffer>(4093).fill(await compressZstdFrame(''))])
     const controller = new AbortController()
     const reason = new Error('cancel after Zstandard decode starts')
     const reader = ctx.sessionPersistence as unknown as ZstdReaderInternals

@@ -62,6 +62,8 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 Read regular UTF-8 files whole or as streams, read bounded bytes, and list one directory level. Writes, literal edits, patches, and deletions serialize per target. Moves lock both targets in lexical order. `patchText` checks the version before calling `applyHunks`; `deleteFile` removes only a regular file. Missing sources use `FS_STALE_VERSION`, unmatched hunks use `FS_PATCH_MISMATCH`, and identical move targets use `FS_SAME_TARGET`.
 
+Saving the same bytes to a verified single-link file keeps its version and modification time. This applies to text and byte writes, literal edits and patches. A repeated save still checks the write intent and returns the usual update result. It takes no backup and uses no undo slot. A capture evicts older history for capacity only when it retains a new record.
+
 Patch and move text is LF-normalized internally and restored using the source line-ending style; outcome text uses LF. Delete bases and overwritten destination bases follow `diffBasisMaxBytes`. A move checks cancellation before staging the destination, then completes both effects; a source-removal failure returns the published destination with `sourceDeleted: false`. Atomic write failures map denied directory or staging creation to `FS_PERMISSION_DENIED` and other Node I/O errors to `FS_IO_ERROR`. Resolution, metadata, read, and listing failures pass through `fsErrorFromErrno` from `dsh-fs`, so every errno becomes an `FsError` code; a thrown value without an errno code is a defect and propagates unchanged.
 
 Read, listing, and mutation failures are typed `FsError`s with stable codes — `FS_NOT_FOUND`, `FS_NOT_TEXT` (binary content), `FS_STALE_VERSION` (changed since observation), `FS_EDIT_NOT_FOUND` or `FS_AMBIGUOUS_EDIT` (no unique literal match), and others — so callers branch on the code, never on message text. A missing target on an edit reports `FS_STALE_VERSION` whether or not the version guard is supplied.
@@ -73,7 +75,7 @@ Chokidar observes one file or a directory's direct entries through OS events, wi
 
 Enable `checkpoints.enabled` on the provider and `checkpoints` on `dsh-tool-fs` to expose `file_history`. For a shipped profile, patch the existing `fs-sandbox` and `tool-fs` entries; `fs-sandbox` inherits these limits and rechecks current write permissions before restoration. Existing compositions remain unchanged when checkpoints are disabled. When enabled, every mutation through this provider requires a live `captureChanges(owner, action)` scope; uncaptured writes reject with `FS_CHECKPOINT_REQUIRED`.
 
-The current automatic capture consumers are `dsh-tool-fs`'s `write`, `edit`, and `apply_patch`. Other direct `ctx.fs` consumers, including `tool-str-replace-editor`, SSH helpers, and experimental connectors, must wrap their mutations in `captureChanges` before enabling checkpoints on their provider. Their existing writes otherwise reject with `FS_CHECKPOINT_REQUIRED`; switching the provider does not automatically adapt those consumers.
+The current automatic capture consumers are `dsh-tool-fs`'s `write`, `edit`, and `apply_patch`. Other direct `ctx.fs` consumers, including SSH helpers and experimental connectors, must wrap their mutations in `captureChanges` before enabling checkpoints on their provider. Their existing writes otherwise reject with `FS_CHECKPOINT_REQUIRED`; switching the provider does not automatically adapt those consumers.
 
 Plugin callers pass a stable owner object, normally the current Agent, to `captureChanges`. The callback's return value remains under `value`; a changed group also returns a checkpoint summary. The provider captures original bytes or original absence inside the mutation locks for `writeText`, `writeBytes`, `editText`, `patchText`, `deleteFile`, and both ends of `moveFile`. Repeated changes to one path retain its first original. Nested captures with the same owner join the group. The entire capture is serialized with other captures through this provider, including different owners.
 
@@ -113,8 +115,8 @@ This section explains the design decisions behind the local backend and points a
 The backend builds on three ideas:
 
 - **Realpath identity.** The `targetKey` is the file's `realpath`, so two input paths reaching the same file through symlinks share one identity, and writes land on the link target while preserving the link.
-- **Atomic publication.** Writes stage into an exclusive temp file inside a private staging directory next to the target, fsync, then publish; an existing file's mode is preserved and Windows DACLs survive replacement.
-- **One mutation critical section.** A per-target FIFO lock serializes read→guard→write windows, so concurrent writes and edits are deterministically ordered — one wins, the rest see the new version and reject as stale.
+- **Atomic publication.** Changes go through a synced exclusive file in a private sibling directory. Replacement preserves the file mode and Windows DACL.
+- **One mutation critical section.** A per-target FIFO lock orders checks, comparisons, backups and publication. A change invalidates later guards based on the old version.
 
 ### Source map
 
@@ -130,11 +132,11 @@ The backend builds on three ideas:
 
 ### Write path
 
-Each write probes the target, enforces the optional guard (`createIfAbsent` or `replaceIfVersion`), captures a bounded `before` diff basis when both sides are small enough, stages the new content next to the target, fsyncs, and publishes atomically. Guarded creation uses a hard-link publication that never replaces a concurrent creator, rejecting it with `FS_NOT_OBSERVED` instead.
+Writes check `createIfAbsent` or `replaceIfVersion` before comparing content. Small text overwrites use the bounded diff read before newline and BOM normalization. Equal-sized byte writes and larger text overwrites compare in chunks until the first difference. A match requires a fresh identity and version check. Unreadable comparison data and multiple hard links use atomic replacement. Guarded creation publishes by hard link and rejects a competing creator with `FS_NOT_OBSERVED`.
 
 ### Edit path
 
-Each edit probes, verifies the version guard before literal matching (so stale edits report `FS_STALE_VERSION`, never a misleading no-match), reads the file, applies the literal replacement with LF normalization, restores the file's dominant line-ending style, and republishes — all inside the per-target lock.
+An edit checks the version before literal matching so a stale edit reports `FS_STALE_VERSION`. Edits and patches operate on LF-normalized text and compare the final bytes after restoring the dominant line endings.
 
 ### Ownership and invariants
 

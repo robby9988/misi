@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -9,14 +10,17 @@ function message(text: string) {
 }
 
 describe('multiple Session appends', () => {
-  it('rejects sparse arrays before changing the log or surface', () => {
-    const session = Session.create(brandString<SessionId>('sparse-append'))
-    const inputs = new Array<SessionEventInput>(3)
-    inputs[0] = ['turn/start', { turn: 1 }]
-    inputs[2] = ['user/message', message('last'), { surfaceOp: 'append' }]
-    expect(() => session.append(inputs)).toThrow(/empty member at index 1/)
-    expect(session.seq).toBe(0)
-    expect(session.surface.nodes).toEqual([])
+  it('rejects a hole at any batch position before publishing the log or surface', () => {
+    fc.assert(fc.property(fc.nat(12), fc.nat(12), (before, after) => {
+      const session = Session.create(brandString<SessionId>('sparse-append'))
+      const inputs = new Array<SessionEventInput>(before + after + 1)
+      for (let i = 0; i < inputs.length; i++) {
+        if (i !== before) inputs[i] = ['user/message', message(String(i)), { surfaceOp: 'append' }]
+      }
+      expect(() => session.append(inputs)).toThrow(`empty member at index ${before}`)
+      expect(session.seq).toBe(0)
+      expect(session.surface.nodes).toEqual([])
+    }), { numRuns: 32, examples: [[1, 1], [0, 2], [1, 0]] })
   })
 
   it('reads only surface metadata from event options', () => {
@@ -91,19 +95,23 @@ describe('multiple Session appends', () => {
     expect(session.seq).toBe(0)
   })
 
-  it('assigns consecutive sequences after a candidate getter appends an event', () => {
-    const session = Session.create(brandString<SessionId>('getter-append'))
-    const events = session.append([
-      ['turn/start', {
-        get turn() {
-          session.append('request/context', { provider: 'mock', model: 'mock' })
-          return 1
-        },
-      }],
-      ['step/start', { turn: 1, step: 1 }],
-    ])
-    expect(events.map(event => event.seq)).toEqual([1, 2])
-    expect(session.snapshotEvents().map(event => event.type)).toEqual(['request/context', 'turn/start', 'step/start'])
+  it('assigns batch sequences after all payload getters finish appending events', () => {
+    fc.assert(fc.property(fc.nat(8), fc.nat(8), (first, second) => {
+      const session = Session.create(brandString<SessionId>('getter-append'))
+      function appendContext(count: number) {
+        for (let i = 0; i < count; i++) session.append('request/context', { provider: 'mock', model: 'mock' })
+        return 1
+      }
+      const events = session.append([
+        ['turn/start', { get turn() { return appendContext(first) } }],
+        ['step/start', { turn: 1, get step() { return appendContext(second) } }],
+      ])
+      const count = first + second
+      expect(events.map(event => event.seq)).toEqual([count, count + 1])
+      expect(session.snapshotEvents().map(event => event.type)).toEqual([
+        ...Array.from({ length: count }, () => 'request/context'), 'turn/start', 'step/start',
+      ])
+    }), { numRuns: 32, examples: [[1, 0], [0, 2], [3, 4]] })
   })
 
   it('contains a reentrant append while publishing the remaining members', async () => {
@@ -185,32 +193,43 @@ describe('multiple Session appends', () => {
     expect(session.surface.nodes).toEqual([0])
   })
 
-  it('rejects the entire group when dispatch validation vetoes its last event', async () => {
+  it('rolls back a veto at any position and reuses the event sequences on retry', async () => {
     const ctx = new Context()
     onTestFinished(async () => { await ctx.fiber.dispose() })
     await ctx.plugin(SessionStore)
-    const session = ctx.sessions.create(brandString<SessionId>('veto-batch'))
-    const observed: number[] = []
-    ctx.on('session/event', (current, event) => {
-      if (current === session) observed.push(event.seq)
-    })
-    const stop = ctx.on('internal/dispatch', (_mode, name, args) => {
-      if (name !== 'session/event') return
-      const [current, event] = args as [Session, { seq: number }]
-      if (current === session && event.seq === 1) throw new Error('veto final event')
-    })
-    expect(() => session.append([
-      ['turn/start', { turn: 1 }],
-      ['user/message', message('candidate'), { surfaceOp: 'append' }],
-    ])).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('veto final event') as unknown })]) as unknown,
-    }))
-    expect(session.seq).toBe(0)
-    expect(session.surface.nodes).toEqual([])
-    expect(observed).toEqual([])
-    stop()
-    session.append('turn/start', { turn: 1 })
-    expect(observed).toEqual([0])
+    let index = 0
+    fc.assert(fc.property(fc.nat(8), fc.nat(8), (before, after) => {
+      const session = ctx.sessions.create(brandString<SessionId>(`veto-${index++}`))
+      const observed: number[] = []
+      const stop = ctx.on('session/event', (current, event) => {
+        if (current === session) observed.push(event.seq)
+      })
+      const veto = new Error('veto batch member')
+      const allow = ctx.on('internal/dispatch', (_mode, name, args) => {
+        if (name !== 'session/event') return
+        const [current, event] = args as [Session, { seq: number }]
+        if (current === session && event.seq === before) throw veto
+      })
+      const inputs: SessionEventInput[] = [['turn/start', { turn: 1 }]]
+      for (let i = 0; i < before + after; i++) {
+        inputs.push(['user/message', message(String(i)), { surfaceOp: 'append' }])
+      }
+      try {
+        const errors: unknown = expect.arrayContaining([veto])
+        expect(() => session.append(inputs)).toThrow(expect.objectContaining({ errors }))
+        expect(session.seq).toBe(0)
+        expect(session.surface.nodes).toEqual([])
+        expect(observed).toEqual([])
+      } finally {
+        allow()
+      }
+      try {
+        session.append(inputs)
+        expect(observed).toEqual(inputs.map((_, i) => i))
+        expect(session.surface.nodes).toEqual(observed.slice(1))
+      } finally {
+        stop()
+      }
+    }), { numRuns: 16, examples: [[1, 0], [0, 0], [2, 3]] })
   })
-
 })

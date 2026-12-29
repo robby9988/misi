@@ -19,14 +19,13 @@
 
 | 工具包 | 模型可见名称 | 依赖 | 写入／影响 | 随产品发布的别名 | 部署说明 |
 | --- | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-im` | `im_history`, `im_members`, `im_read`, `im_read_file`, `im_read_image`, `im_reply`, `im_send`, `im_send_file` | `ctx.tools`, `ctx.im`, `ctx.systemPrompt`, `ctx.fs + ctx.workingDirectory (im_send_file)` | `tool/call`, `IM send receipts for publication`, `tool/result` | - | 读取调用方可使用的聊天中的消息、历史页与媒体，显式发布 markdown 消息、回复或文件，并读取消息中的一张图片或一个文件。`tools.readOnly` 只注册读取工具。除非会话以流式方式回复，否则助手输出保持私有；结果不确定的发送绝不会自动重试。 |
-| `@deepseek-ai/dsh-tool-session-control` | `session_send_message` | `ctx.tools`、`ctx.sessionController`、`ctx.workspaceRegistry`、调用 Agent | `tool/call`、接收方的 `agent/inbox/spliced`、`tool/result` | - | dsh-web-app bundle 以禁用行挂载本包；Web Session controller 负责激活每个目标。 |
+| `@deepseek-ai/dsh-tool-session-control` | `session_send_message` | `ctx.tools`、`ctx.sessionController`、`ctx.workspaceRegistry`、调用 Agent | `tool/call`、接收方的 `agent/inbox/spliced`、`tool/result` | - | dsh-desktop-app bundle 以禁用行挂载本包；Session controller 负责激活每个目标。 |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-skill-market` | `skill_market` | `ctx.tools`, `ctx.skillMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-client` | `mcp__example__load_tools`, `mcp__example__search_tools` | `ctx.tools`, `a calling Agent (load_tools)` | `tool/call`, `tool/result`, `calling Agent tool registrations (load_tools)` | - | example 服务器名代表配置中的 serverName；这些工具使用该服务器的命名空间。`toolLoading: search` 提供 search_tools、load_tools 与固定的发现说明。`on-demand` 只提供 load_tools 与提示词目录；`eager` 直接提供远程工具。搜索返回有界元数据页面，不调用远程工具；加载只将选定定义加入调用方 Agent 的下一次模型步骤。 |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
-| `@deepseek-ai/dsh-tool-a2ui` | `render_ui`, `update_ui` | `ctx.tools`、`ctx.a2ui` | `tool/call`、`tool/result`、`a2ui/create, a2ui/update, or a2ui/delete per call`、`user/message when a dispatched action resolves no foreground wait` | - | render_ui 写入一个 a2ui/create 事件，并可挂起本次调用直到用户动作；update_ui 写入 a2ui/update 或 a2ui/delete。已渲染的界面在用户动作前不向模型上下文添加内容。 |
+| `@deepseek-ai/dsh-tool-a2ui` | `describe_ui`, `render_ui`, `update_ui` | `ctx.tools`、`ctx.a2ui` | `tool/call`、`tool/result`、`a2ui/create, a2ui/update, or a2ui/delete per call`、`user/message when a dispatched action resolves no foreground wait` | - | render_ui 写入一个 a2ui/create 事件，并可挂起本次调用直到用户动作；update_ui 写入 a2ui/update 或 a2ui/delete。已渲染的界面在用户动作前不向模型上下文添加内容。 |
 | `@deepseek-ai/dsh-tool-ask-user` | `ask_user_question` | `ctx.tools`、`ctx.userQuestions` | `tool/call`、`tool/result after an answer or timeout`、`late user/message` | - | ask_user_question 默认保持原有阻塞行为；设置 `mode: timed` 后才启用前台超时与 pending 结果，同时问题仍可回答；timed 模式内 `timeout: -1` 让本次调用无限期阻塞。 |
 | `@deepseek-ai/dsh-tool-registry-ptc` | `run_code` | `ctx.workingDirectory (Agent executions)`、`ctx.tools`、`ctx.ptcRuntime`、`ctx.systemPrompt` | `tool/call`、`one tool/ptc-dispatch-start + tool/ptc-dispatch pair per bridged sub-call`、`tool/result` | - | PTC 根注册表只向模型公开 run_code，并在生成的 TypeScript SDK 中声明其作用域提供的其他工具。程序绑定按提交顺序进入共享的受守卫工具流水线；并行安全的函数体最多重叠 maxParallelSubCalls 个，嵌套结果保持与外层程序关联。最终超时时间与 maxSubCallsPerMinute 决定调用总额度；超限会终止程序。 |
 | `@deepseek-ai/dsh-plan-mode` | `exit_plan_mode` | `ctx.tools`、`ctx.systemPrompt`、`ctx.agents`、`ctx.userQuestions (execution time, opportunistic)` | `tool/call`、`plan/mode inactive on an approved review`、`tool/result` | - | 规划未激活时，exit_plan_mode 仍保留在面向模型的 schema 中，这样状态转换不会在规划策略变更之外额外造成工具目录变动。其执行路径会拒绝规划模式之外的调用；在规划模式下，它通过用户交互 seam 提交计划（批准／根据反馈继续规划），批准后会在步骤边界记录规划模式已停用。 |
@@ -37,7 +36,6 @@
 | `@deepseek-ai/dsh-tool-cordis` | `cordis_inspect` | `ctx.tools`, `ctx.cordisInspect` | `tool/call`, `tool/result` | - | Desktop 标准模式、创造模式和 SDK profile 提供一个只读运行时检查工具。省略 query 获取 provider 目录；传入 query 查询已声明的方法。Cordis host runner 提供检查注册表；Client 查询需要已连接页面。持久化变更编写为组合包，再通过 plugin_manager 安装。 |
 | `@deepseek-ai/dsh-tool-bash-persistent` | `bash` | `ctx.workingDirectory`、`ctx.tools`、`ctx.terminals`、`an owning Agent at execution time` | `tool/call`、`PTY shell state`、`tool/result` | - | 一个按所有者隔离的持久 bash 工具；部署组合提供 PTY 后端，并可覆盖面向模型的环境描述。 |
 | `@deepseek-ai/dsh-tool-pwsh-persistent` | `pwsh`、`pwsh_sudo` | `ctx.workingDirectory`、`ctx.tools`、`ctx.terminals`、`an owning Agent at execution time` | `tool/call`、`PTY shell state`、`tool/result` | - | 一个按所有者隔离的持久 pwsh 工具，持久 bash 工具的 Windows 对应物；部署组合提供 pwsh 方言的 PTY 后端，并可覆盖面向模型的环境描述。本目录提取可选 pwsh_sudo 的定义时不执行原生能力探测；实际注册要求运行于 Windows、启用 enableSudo，并提供存活的 approval、subprocess 和 policy 服务。每次提权调用都要求会话采用 full-access 策略、原生 inline 模式和一次性审批；UAC 仍然生效。 |
-| `@deepseek-ai/dsh-tool-str-replace-editor` | `str_replace_editor` | `ctx.tools`、`ctx.fs` | `tool/call`、`fs/observed after view presence/absence, edit absence, or successful mutation`、`tool/result` | - | 基于文件系统 seam 的独立查看／创建／唯一字面量替换／按行插入工具；可与任何 shell 或终端接口组合。 |
 | `@deepseek-ai/dsh-tool-fs` | `apply_patch`、`edit`、`file_history`、`file_metadata`、`read`、`read_image`、`write` | `ctx.workingDirectory`、`ctx.tools`、`ctx.fs`、`ctx.systemPrompt`、`ctx.attachments (image-tool registration)`、`ctx.llm + an image-capable route (image-tool execution)` | `tool/call`、`fs/write-intent, fs/edit-intent, or fs/delete-intent for mutations`、`fs/observed after read presence/absence or successful file operation`、`durable attachment (read_image)`、`tool/result` | - | 先读后写／编辑策略由 `@deepseek-ai/dsh-fs-observation-policy` 添加；它是一个 `fs/*` 事件门禁插件，不会改变 schema。随发行版交付的组合保持该行禁用，因此除非部署启用它，修改都是无条件的。没有 `ctx.attachments` 时图片工具不会注册；其 schema 与路由无关，执行时除非确切路由的模型声明图片输入，否则拒绝。`applyPatch` 解析为 true 时注册 `apply_patch`；未设置时它跟随 `edit`，因此每个保留 `edit` 的内置组合都提供它，包括 Web 的 `standard`、`ptc`、`cordis` preset。 本目录启用可选 `file_history`；部署必须显式启用提供方检查点和工具开关，恢复始终按拥有者隔离、检查版本并顺序执行。 |
 | `@deepseek-ai/dsh-tool-fs-search` | `glob`、`grep` | `ctx.workingDirectory`、`ctx.tools`、`ctx.subprocess`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | glob 和 grep 是无条件可用的发现工具，通过 ctx.subprocess spawn 随包提供的 ripgrep 二进制文件（`@vscode/ripgrep`），并作为普通前台调用运行，绝不作为后台任务；无需在宿主机安装 `rg`，也不经过 shell 层。本目录使用 `sampleOverCapGlobResults: true`；部署必须显式选择该行为。结果超过上限时，会通过可选的 ctx.spillStore 后端保存完整的格式化列表；在共置部署中，如果后端公开本地路径，返回的定位信息可供后续读取／搜索。 |
 | `@deepseek-ai/dsh-tool-terminal` | `terminal_close`、`terminal_list`、`terminal_open`、`terminal_read`、`terminal_send`、`terminal_signal` | `ctx.workingDirectory`、`ctx.tools`、`ctx.terminals`、`ctx.systemPrompt`、`ctx.jobs at call time for run_in_background` | `tool/call`、`tool/result` | - | 这 6 个终端工具需要选择启用，用于补充一次性 bash／文件系统工具。`terminal_send(run_in_background: true)` 会注册到 `ctx.jobs`；schema 不包含 TUI、具名按键序列、BEL、调整尺寸、自动启动和跨 agent 共享。 |
@@ -63,231 +61,6 @@
 | `@deepseek-ai/dsh-tool-web` | `web_fetch`、`web_search` | `ctx.tools`、`ctx.web`、`ctx.systemPrompt`、`ctx.agents` | `tool/call`、`tool/result` | - | web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可见 schema 在更换后端时保持稳定。 |
 | `@deepseek-ai/dsh-tool-device-control` | `device_act`, `device_capture`, `device_inspect`, `device_list` | `ctx.tools`, `ctx.deviceControl`, `a calling Agent`, `ctx.llm (capture)` | `tool/call`, `tool/result`, `approval/asked + approval/decided (high-risk actions)`, `device-control/action` | - | 在 ctx.deviceControl 上提供四个紧凑工具（device_list、device_inspect、device_capture、device_act）。GUI 自动化已从 @deepseek-ai/dsh-windows-desktop 迁移至此。 |
 | `@deepseek-ai/dsh-windows-desktop` | `windows_clipboard_write`, `windows_desktop_query`, `windows_excel_read`, `windows_excel_write`, `windows_office_list`, `windows_outlook_draft`, `windows_word_outline` | `ctx.tools`, `ctx.subprocess`, `a calling Agent`, `ctx.approval (writes)` | `tool/call`, `tool/result`, `approval/asked + approval/decided (writes)`, `attached Excel cells, Outlook drafts, or Windows clipboard (approved writes)` | - | 可选的 Windows 连接器，提供已连接 Office COM 文档、剪贴板写入、CIM 系统查询和通知能力。写入操作默认禁用且需要宿主审批；已安装的 COM 注册信息决定可用 Office 工具。GUI 自动化位于 @deepseek-ai/dsh-device-control、@deepseek-ai/dsh-device-win32 和 @deepseek-ai/dsh-tool-device-control。 |
-
-<a id="deepseek-aidsh-im"></a>
-
-## `@deepseek-ai/dsh-im`
-
-### `im_history`
-
-Read a bounded page of one IM chat you may read. Page older messages with before or newer ones with after, both cursors being seq numbers.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "before": {
-      "type": "integer",
-      "description": "Only messages with a lower seq than this cursor."
-    },
-    "after": {
-      "type": "integer",
-      "description": "Only messages with a higher seq than this cursor."
-    },
-    "limit": {
-      "type": "integer",
-      "description": "Page size, within the operator-configured history limit."
-    }
-  }
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_members`
-
-List the people a chat you may read has as members, each with the markdown that mentions them: a mention addresses the platform user id and shows the name. Filter with query rather than paging by hand.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "query": {
-      "type": "string",
-      "description": "Keep only members whose name carries this text; use it instead of paging a large chat by hand."
-    }
-  }
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_read`
-
-Read one message of an IM chat you may read: its sender, time, text, quote and media labels.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "message": {
-      "type": "string",
-      "description": "Message key (bot|id) or the per-chat seq number shown as #12."
-    },
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    }
-  },
-  "required": [
-    "message"
-  ]
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_read_file`
-
-Save the file of one media label such as [文件 #12.2 report.pdf] into your workspace and get the path to open with your file tools.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "id": {
-      "type": "string",
-      "description": "Stable media id such as 12.2 from [文件 #12.2 report.pdf]."
-    }
-  },
-  "required": [
-    "id"
-  ]
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_read_image`
-
-Read the image of one media label such as [图片 #12.1] and see it.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "id": {
-      "type": "string",
-      "description": "Stable media id such as 12.1 from [图片 #12.1]."
-    }
-  },
-  "required": [
-    "id"
-  ]
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_reply`
-
-Publish one markdown reply to a message of an IM chat you may write; a reply to a message inside a thread or topic stays there.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "message": {
-      "type": "string",
-      "description": "Message to answer, by key (bot|id) or seq."
-    },
-    "text": {
-      "type": "string",
-      "description": "Complete markdown reply."
-    },
-    "thread": {
-      "type": "boolean",
-      "description": "Also answer inside that message thread."
-    }
-  },
-  "required": [
-    "message",
-    "text"
-  ]
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_send`
-
-Publish one markdown message into an IM chat you may write. Returns the delivery status: confirmed, failed, uncertain or partial.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "text": {
-      "type": "string",
-      "description": "Complete markdown to publish as one message."
-    },
-    "thread": {
-      "type": "string",
-      "description": "Thread id to publish into; omit to answer in the thread this session answered last, or the chat itself when none."
-    }
-  },
-  "required": [
-    "text"
-  ]
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-### `im_send_file`
-
-Publish one local file into an IM chat you may write as an image, video, audio or file message; the extension picks the platform message kind.
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "chat": {
-      "type": "string",
-      "description": "Chat key (bot|chatId) or bare chat id; omit to use your home chat."
-    },
-    "path": {
-      "type": "string",
-      "description": "Local path of the file to publish."
-    },
-    "quote": {
-      "type": "string",
-      "description": "Message to answer, by key or seq; omit to publish in the thread this session answered last, or the chat itself when none."
-    }
-  },
-  "required": [
-    "path"
-  ]
-}
-```
-
-Source: [`packages/experimental/im/src/tools.ts`](../packages/experimental/im/src/tools.ts)
-
-Read messages, history pages and images of the chats the caller may use, explicitly publish markdown messages, replies, or files, and read one image of a message. `tools.readOnly` registers only the reads. Assistant output remains private unless the session streams replies; uncertain sends are never automatically repeated.
 
 <a id="deepseek-aidsh-tool-session-control"></a>
 
@@ -319,7 +92,7 @@ Read messages, history pages and images of the chats the caller may use, explici
 
 来源：[`packages/session/tool-session-control/src/index.ts`](../packages/session/tool-session-control/src/index.ts)
 
-dsh-web-app bundle 以禁用行挂载本包；Web Session controller 负责激活每个目标。
+dsh-desktop-app bundle 以禁用行挂载本包；Session controller 负责激活每个目标。
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 
@@ -621,6 +394,31 @@ example 服务器名代表配置中的 serverName；这些工具使用该服务�
 <a id="deepseek-aidsh-tool-a2ui"></a>
 
 ## `@deepseek-ai/dsh-tool-a2ui`
+
+### `describe_ui`
+
+Look up built-in component signatures and example tree nodes before using render_ui or update_ui.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "components": {
+      "type": "array",
+      "description": "Component names, e.g. Table and Slider.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "expressions": {
+      "type": "boolean",
+      "description": "Include local function signatures, visibility, validation, reset and list editing examples."
+    }
+  }
+}
+```
+
+来源：[`packages/interaction/tool-a2ui/src/index.ts`](../packages/interaction/tool-a2ui/src/index.ts)
 
 ### `render_ui`
 
@@ -1290,114 +1088,6 @@ Desktop 标准模式、创造模式和 SDK profile 提供一个只读运行时�
 来源：[`packages/shell/tool-pwsh-persistent/src/windows-sudo.ts`](../packages/shell/tool-pwsh-persistent/src/windows-sudo.ts)
 
 一个按所有者隔离的持久 pwsh 工具，持久 bash 工具的 Windows 对应物；部署组合提供 pwsh 方言的 PTY 后端，并可覆盖面向模型的环境描述。本目录提取可选 pwsh_sudo 的定义时不执行原生能力探测；实际注册要求运行于 Windows、启用 enableSudo，并提供存活的 approval、subprocess 和 policy 服务。每次提权调用都要求会话采用 full-access 策略、原生 inline 模式和一次性审批；UAC 仍然生效。
-
-<a id="deepseek-aidsh-tool-str-replace-editor"></a>
-
-## `@deepseek-ai/dsh-tool-str-replace-editor`
-
-### `str_replace_editor`
-
-用于查看、创建和编辑文件的自定义编辑工具：
-
-* 状态会在命令调用以及与用户的讨论之间持久保留
-* 如果 `path` 是文件，`view` 会显示应用 `cat -n` 后的结果。如果 `path` 是目录，`view` 会列出最多向下 2 层的非隐藏文件和目录
-* 如果指定的 `create` 命令目标 `path` 已作为文件存在，则不能使用该命令
-* 如果 `command` 产生较长输出，输出会被截断并标记为 `<response clipped>`
-* 当前命令不使用某个参数时，值为 `null` 的占位参数视为未提供。必填参数仍须提供值；删除匹配内容时应省略 `str_replace.new_str`，而不是将其设为 `null`
-
-使用 `str_replace` 命令时请注意：
-
-* `old_str` 参数应与原文件中一行或多行连续内容**完全**匹配。请留意空白字符！
-* 如果 `old_str` 参数在文件中不唯一，则不会执行替换。请确保在 `old_str` 中包含足够的上下文，使其唯一
-* `new_str` 参数应包含用于替换 `old_str` 的已编辑行
-
-```json
-{
-  "type": "object",
-  "properties": {
-    "command": {
-      "type": "string",
-      "description": "The commands to run. Allowed options are: `view`, `create`, `str_replace`, `insert`.",
-      "enum": [
-        "view",
-        "create",
-        "str_replace",
-        "insert"
-      ]
-    },
-    "path": {
-      "type": "string",
-      "description": "Absolute path to file or directory, e.g. `/repo/file.py` or `/repo`."
-    },
-    "file_text": {
-      "oneOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Required string parameter of `create` command, with the content of the file to be created. A null placeholder is treated as omitted by commands that do not use this parameter."
-    },
-    "insert_line": {
-      "oneOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Required integer parameter of `insert` command. The `new_str` will be inserted AFTER the line `insert_line` of `path`. A null placeholder is treated as omitted by commands that do not use this parameter."
-    },
-    "new_str": {
-      "oneOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Optional string parameter of `str_replace` command containing the new string (if omitted, no string will be added). Required string parameter of `insert` command containing the string to insert. A null placeholder is accepted only by commands that do not use this parameter."
-    },
-    "old_str": {
-      "oneOf": [
-        {
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Required string parameter of `str_replace` command containing the string in `path` to replace. A null placeholder is treated as omitted by commands that do not use this parameter."
-    },
-    "view_range": {
-      "oneOf": [
-        {
-          "type": "array",
-          "items": {
-            "type": "integer"
-          }
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "description": "Optional parameter of `view` command when `path` points to a file. If omitted or null, the full file is shown. If provided, the file will be shown in the indicated line number range, e.g. [11, 12] will show lines 11 and 12. Indexing at 1 to start. Setting `[start_line, -1]` shows all lines from `start_line` to the end of the file."
-    }
-  },
-  "required": [
-    "command",
-    "path"
-  ]
-}
-```
-
-来源：[`packages/fs/tool-str-replace-editor/src/index.ts`](../packages/fs/tool-str-replace-editor/src/index.ts)
-
-基于文件系统 seam 的独立查看／创建／唯一字面量替换／按行插入工具；可与任何 shell 或终端接口组合。
 
 <a id="deepseek-aidsh-tool-fs"></a>
 
@@ -2200,7 +1890,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 }
 ```
 
-来源：[`packages/memory/tool-memory/src/tools.ts`](../packages/memory/tool-memory/src/tools.ts)
+来源：[`packages/memory/tool-memory/src/output/tools.ts`](../packages/memory/tool-memory/src/output/tools.ts)
 
 ### `memory_read`
 
@@ -2221,7 +1911,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 }
 ```
 
-来源：[`packages/memory/tool-memory/src/tools.ts`](../packages/memory/tool-memory/src/tools.ts)
+来源：[`packages/memory/tool-memory/src/output/tools.ts`](../packages/memory/tool-memory/src/output/tools.ts)
 
 ### `memory_search`
 
@@ -2272,7 +1962,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 }
 ```
 
-来源：[`packages/memory/tool-memory/src/tools.ts`](../packages/memory/tool-memory/src/tools.ts)
+来源：[`packages/memory/tool-memory/src/output/tools.ts`](../packages/memory/tool-memory/src/output/tools.ts)
 
 ### `memory_write`
 
@@ -2338,7 +2028,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 }
 ```
 
-来源：[`packages/memory/tool-memory/src/tools.ts`](../packages/memory/tool-memory/src/tools.ts)
+来源：[`packages/memory/tool-memory/src/output/tools.ts`](../packages/memory/tool-memory/src/output/tools.ts)
 
 为 `memory_search`、`memory_read`、`memory_write` 与 `memory_delete` 暴露静态 schema，使对话中途不会触发 KV 缓存前缀失效；在会话首步与压缩后各注入一次冻结的 `MEMORY.md` 基线，并按压缩和空闲轮次间隔运行可选双轨自动提取。
 
@@ -2478,7 +2168,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 }
 ```
 
-来源：[`packages/skill/tool-skill/src/index.ts`](../packages/skill/tool-skill/src/index.ts)
+来源：[`packages/skill/tool-skill/src/output/skill.ts`](../packages/skill/tool-skill/src/output/skill.ts)
 
 <a id="deepseek-aidsh-tool-session-list"></a>
 

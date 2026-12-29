@@ -1,4 +1,5 @@
 import { imageOffloadProjection } from '@deepseek-ai/dsh-compaction-image-offload/projection'
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -122,6 +123,41 @@ describe('tool-result pruning configuration', () => {
 })
 
 describe('ToolResultPruner content transform', () => {
+  it('matches per-code-point pruning across text blocks and unpaired surrogates', () => {
+    const prune = service()
+    const { thresholdChars, headChars, tailChars } = prune.config
+    const point = fc.constantFrom('a', '字', '😀', '\ud800', '\udfff', '\n')
+    const text = fc.oneof(fc.array(point), fc.array(point, { minLength: 60, maxLength: 100 }))
+      .map(points => points.join(''))
+    const block = fc.oneof(
+      text.map(value => ({ type: 'text', text: value } as const)),
+      fc.constant({ type: 'reasoning', text: 'untouched' } as const),
+    )
+    fc.assert(fc.property(fc.array(block, { minLength: 1, maxLength: 6 }), (blocks) => {
+      const total = blocks.reduce((sum, item) => sum + (item.type === 'text' ? Array.from(item.text).length : 0), 0)
+      expect(prune.measureContent(blocks)).toBe(total)
+      const expected: ContentBlock[] = []
+      let cursor = 0
+      for (const item of blocks) {
+        if (item.type !== 'text') {
+          expected.push(item)
+          continue
+        }
+        let kept = ''
+        for (const character of Array.from(item.text)) {
+          if (cursor === headChars) kept += PRUNE_MARKER
+          if (cursor < headChars || cursor >= total - tailChars) kept += character
+          cursor++
+        }
+        if (kept.length > 0) expected.push({ ...item, text: kept })
+      }
+      expect(prune.pruneContent(blocks)).toEqual(total > thresholdChars ? expected : null)
+    }), { examples: [
+      [[{ type: 'text', text: '\udfff😀字\ud800' + 'a'.repeat(60) + '\udfff😀\ud800' }]],
+      [[{ type: 'text', text: 'abc\ud800' }, { type: 'text', text: '\udfff' + '字'.repeat(60) }, { type: 'text', text: '😀' }]],
+    ] })
+  })
+
   it('measures text code points only and skips content within threshold', () => {
     const prune = service()
     const blocks = [

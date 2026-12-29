@@ -52,7 +52,7 @@ All `webserver/*` events use the corresponding WebServer as their dispatch subje
 
 Match order is exact, longest prefix, then the single-owner fallback; upgrades match exact paths. After matching, `auth` resolves to `anonymous`, `required` (default), or `deny`, either directly or through a synchronous request selector. `deny` returns 403 without an authorization event. Other policies emit synchronous `webserver/authorize`; the first decision wins. Without a decision, `anonymous` allows and `required` returns 503. Connection checks sources for both and calls ConnectionAuthentication only for authenticated routes. Anonymous assets are therefore credential-free, not exempt from active Connection source policy.
 
-Handlers receive the admitted Peer as their trailing parameter; resources receive it through the existing `resource(request, peer?)` argument. Authenticated routes require a live Peer; anonymous routes may omit it. After admission, resources accept only GET/HEAD. Trusted `readResource(request, peer)` follows the same match order and reaches only resources, bypassing source and credential checks but still returning 403 for a resolved `deny`. The [frontend fallback](../../packages/host/frontend-static/README.md) selects authenticated index access and anonymous static assets, then renders index startup data for the supplied Peer.
+Handlers receive the admitted Peer as their trailing parameter; resources receive it through the existing `resource(request, peer?)` argument. Authenticated routes require a live Peer; anonymous routes may omit it. After admission, resources accept only GET/HEAD. Trusted `readResource(request, peer)` follows the same match order and reaches only resources, bypassing source and credential checks but still returning 403 for a resolved `deny`. The frontend fallback selects authenticated index access and anonymous static assets, then renders index startup data for the supplied Peer.
 
 `webserver/request(request, response, next)` remains an HTTP waterfall before route selection and admission; a listener owns the response or awaits `next()`. The [Token plugin](../../packages/host/authentication-token/README.md) uses it for root Token exchange and registers `/connect` with anonymous auth, verifying the launch token after Connection source checks. Page resources consume their admitted Peer without repeating authentication.
 
@@ -115,9 +115,9 @@ No composition can bind every interface at once: the unspecified address is reje
 
 ## The service
 
-The nested `connection.authentication` service selects a Peer through registered Providers; Connection applies source policy and WebServer passes the selected Peer to each call. The [Token plugin](../../packages/host/authentication-token/README.md) contributes its signed login URL; WebApp owns startup printing and browser opening. [Desktop](../../apps/desktop/README.md#application-overview) registers a separate Provider using a credential delivered over its private parent–Host IPC channel; its ready message carries the ordinary Host address and startup injections.
+The nested `connection.authentication` service selects a Peer through registered Providers; Connection applies source policy and WebServer passes the selected Peer to each call. The [Token plugin](../../packages/host/authentication-token/README.md) contributes its signed login URL; WebApp owns startup printing and browser opening. [Desktop](../../apps/desktop-winui/README.md) registers a separate Provider using a credential delivered over its private parent–Host IPC channel; its ready message carries the ordinary Host address and startup injections.
 
-`WebServer` (`ctx.webServer`) listens immediately on activation; a listen failure (EADDRINUSE…) rejects initialization, and the boot process reports the failed fiber. The `tls` pair is read once before the listener binds, and an unreadable, empty, or mismatched pair rejects initialization the same way instead of falling back to HTTP. `register(route)` adds one named route and returns its disposer; a duplicate `(kind, path)` throws because route patterns are a composition-level contract and a collision is a misconfiguration. Gzip wraps eligible socket-backed responses inside the server, so handlers keep direct `ServerResponse` ownership, and a resource hands the service a `Response` to write back. Existing content encodings, `Cache-Control: no-transform`, ranges, SSE, ZIP, and the packaged `.gz` Worker image remain identity responses. `collectIndexInjections(peer)` gathers structured `IndexInjection` rows over one `webserver/index-inject` emit that passes the Peer the page speaks for, and `renderIndex(html, peer)` renders them into successful root and configured index responses before applying the raw `tapIndex(transform)` escape-hatch transforms in registration order; [dsh-client-modules](../../packages/client/modules) answers the event with the boot manifest rows. `port` reads the listening port, including the port assigned by the OS when `config.port` is 0, and `protocol` reports the scheme the listener serves (`http:` or `https:`).
+`WebServer` (`ctx.webServer`) listens immediately on activation; a listen failure (EADDRINUSE…) rejects initialization, and the boot process reports the failed fiber. The `tls` pair is read once before the listener binds, and an unreadable, empty, or mismatched pair rejects initialization the same way instead of falling back to HTTP. `register(route)` adds one named route and returns its disposer; a duplicate `(kind, path)` throws because route patterns are a composition-level contract and a collision is a misconfiguration. Gzip wraps eligible socket-backed responses inside the server, so handlers keep direct `ServerResponse` ownership, and a resource hands the service a `Response` to write back. Existing content encodings, `Cache-Control: no-transform`, ranges, SSE, ZIP, and the packaged `.gz` Worker image remain identity responses. `collectIndexInjections(peer)` gathers structured `IndexInjection` rows over one `webserver/index-inject` emit that passes the Peer the page speaks for, and `renderIndex(html, peer)` renders them into successful root and configured index responses before applying the raw `tapIndex(transform)` escape-hatch transforms in registration order; dsh-client-modules answers the event with the boot manifest rows. `port` reads the listening port, including the port assigned by the OS when `config.port` is 0, and `protocol` reports the scheme the listener serves (`http:` or `https:`).
 
 A request whose handling throws (a malformed %-escape hitting `decodeURIComponent`, a client dropping mid-body) is logged as a warning and answered 400 — or the socket destroyed when headers are already out — never a process exit. Disposal pairs `close()` with `closeAllConnections()` because a handler may hold its response open (SSE) and such connections never end on their own; without the force-close, teardown would hang. A TLS socket counts as a connection only after its handshake, so the server tracks raw TLS sockets beside upgraded ones and destroys both at disposal. WebApp owns entry-URL printing and browser opening; this server owns HTTP delivery. Per-package operational detail, including the dev-mode bundle watch pipeline, stays in the [README](../../packages/host/webserver/README.md).
 
@@ -160,7 +160,7 @@ createPeer(options: { readonly principal: Principal; readonly interactions?: 'an
 
 Types: [Principal](typert.md)
 
-Source: [`packages/client/connection/src/rpc.ts`](../../packages/client/connection/src/rpc.ts)
+Source: [`packages/host/connection/src/rpc.ts`](../../packages/host/connection/src/rpc.ts)
 
 <a id="ctxconnectionauthentication--connectionauthentication"></a>
 
@@ -184,77 +184,9 @@ register(provider: AuthenticationProvider): () => Promise<void>
 authenticate(request: ConnectionTrustRequest): PeerAdmission
 ```
 
-Types: [AuthenticationProvider](../../packages/client/connection/README.md#browser-authentication-and-request-trust)
+Types: [AuthenticationProvider](../../packages/host/connection/README.md#use-this-package)
 
-Source: [`packages/client/connection/src/authentication.ts`](../../packages/client/connection/src/authentication.ts)
-
-<a id="ctxremoteconnection--remoteconnection"></a>
-
-### `ctx.remoteConnection` — `RemoteConnection`
-
-Owner-authorized browser login through QR codes, private links, or pairing requests.
-
-```ts cordis-catalog
-/**
- * Read prerequisites and the state of one invitation without disclosing its credential.
- * @param id - invitation to inspect, or null to inspect only deployment prerequisites.
- * @returns deployment availability and invitation state, with the polling interval.
- */
-@Remote status(id: RemoteLoginId | null): RemoteConnectionStatus
-
-/**
- * Authorize a new browser by generating a one-use login invitation; replaces any older invitation.
- * @returns the invitation credential and its fixed expiry.
- */
-@Remote create(): RemoteLoginTicket
-
-/**
- * Read the advertised URL carrying the process launch token; QR invitations are unchanged.
- * @returns owner-only login URL, reusable until the Host process restarts; never persist or log it.
- */
-@Remote loginUrl(): string
-
-/**
- * Cancel an unused invitation; this never revokes a browser session already issued.
- * @param id - invitation being cancelled; an older ID cannot cancel a replacement.
- * @returns the invitation's final state, including used when a redemption won the race.
- */
-@Remote cancel(id: RemoteLoginId): RemoteLoginState
-
-/**
- * Read pending requests without the credentials used to collect their sessions.
- * @param signal - current Remote call's cancellation.
- * @returns pending codes and the deployment's refresh interval.
- */
-@Remote pairingRequests(signal: AbortSignal): PairingRequestsValue
-
-/**
- * Approve or deny one displayed code; the first decision is retained across retries.
- * @param id - request selected after comparing its code with the applicant's screen.
- * @param decision - allow or deny full owner access for the requesting browser.
- * @param signal - current Remote call's cancellation before the decision commits.
- * @returns committed decision, or unavailable after cancellation, expiry, or collection.
- */
-@Remote decidePairing(id: PairingRequestId, decision: PairingDecision, signal: AbortSignal): PairingDecisionResult
-```
-
-Source: [`packages/client/remote-connection/src/index.ts`](../../packages/client/remote-connection/src/index.ts)
-
-<a id="ctxwebapp--webapp"></a>
-
-### `ctx.webApp` — `WebApp`
-
-The Web GUI this process serves, provided by the `web-runtime` row.
-
-```ts cordis-catalog
-/**
- * The URL this GUI advertises, also used for `DSH_WEB_URL` and the startup URL line.
- * @returns the configured `publicUrl`, otherwise the listener origin.
- */
-getAdvertisedUrl(): string
-```
-
-Source: [`packages/bundle/web-app/src/index.ts`](../../packages/bundle/web-app/src/index.ts)
+Source: [`packages/host/connection/src/authentication.ts`](../../packages/host/connection/src/authentication.ts)
 
 <a id="ctxwebserver--webserver"></a>
 
@@ -377,7 +309,7 @@ Admit or wrap an authenticated shared API request, including body transfer. Exis
 'connection/request'(request: IncomingMessage, response: ServerResponse, next: () => Promise<void>): Promise<void>
 ```
 
-Source: [`packages/client/connection/src/index.ts`](../../packages/client/connection/src/index.ts)
+Source: [`packages/host/connection/src/index.ts`](../../packages/host/connection/src/index.ts)
 
 <a id="webserver-events"></a>
 
@@ -397,24 +329,6 @@ Admit a matched request synchronously; the first decision wins.
  * @mode bail
  */
 'webserver/authorize'(request: WebAuthRequest, policy: WebAuthPolicy): WebAdmission | undefined
-```
-
-Source: [`packages/host/webserver/src/index.ts`](../../packages/host/webserver/src/index.ts)
-
-<a id="webserverentry-url--emit"></a>
-
-#### `webserver/entry-url` — emit
-
-Collect complete entry URLs for an advertised server address.
-
-```ts cordis-catalog
-/**
- * Collect complete entry URLs for an advertised server address.
- * @param baseUrl - advertised server base URL without provider credentials.
- * @param entries - entries appended synchronously in listener order.
- * @mode emit
- */
-'webserver/entry-url'(baseUrl: string, entries: WebEntryUrl[]): void
 ```
 
 Source: [`packages/host/webserver/src/index.ts`](../../packages/host/webserver/src/index.ts)

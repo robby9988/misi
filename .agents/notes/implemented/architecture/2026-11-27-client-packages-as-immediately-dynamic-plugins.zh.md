@@ -16,9 +16,9 @@ Status: implemented
 
 ### `immediately` 动态插件包
 
-三个包都声明带 `platform: 'web'` 与 `immediately: true` 的 `dsh.client`，与 `ui-renderer`、`client-connection` 等其他 `immediately` 包相同，[`packages/bundle/web-app/cordis.patch.yml`](../../../../packages/bundle/web-app/cordis.patch.yml) 按纯包名列出它们的 row。`src/client/index.ts` 构建出 `./client` 导出 `lib/client.js`，其 `apply` 不登记任何东西。`immediately` 层在其他插件实例化之前登记这些 factory，因此任何 bundle 都可以 require 它们的导出，每个动态 bundle 也不必声明就会把这三个名字留给模块表（[共享模块表](../../../../packages/client/web/README.zh.md#the-shared-module-table)）。
+三个包都声明带 `platform: 'web'` 与 `immediately: true` 的 `dsh.client`，与 `ui-renderer`、`client-connection` 等其他 `immediately` 包相同，[`packages/bundle/web-app/cordis.patch.yml`](../../../../packages/bundle/desktop-app/cordis.patch.yml) 按纯包名列出它们的 row。`src/client/index.ts` 构建出 `./client` 导出 `lib/client.js`，其 `apply` 不登记任何东西。`immediately` 层在其他插件实例化之前登记这些 factory，因此任何 bundle 都可以 require 它们的导出，每个动态 bundle 也不必声明就会把这三个名字留给模块表（共享模块表）。
 
-它们与其他 `immediately` 包只有两点不同。它们的包根带有下文的兼容调整。它们的 `/client` 入口仍导出供其他 bundle require 的实体值，例如组件、类和函数；这是会逐步缩减的历史例外，不是新增实体导出的先例（[导出规则](../../../../packages/client/AGENTS.md#export-discipline-client-plugin-packages)）。
+它们与其他 `immediately` 包只有两点不同。它们的包根带有下文的兼容调整。它们的 `/client` 入口仍导出供其他 bundle require 的实体值，例如组件、类和函数；这是会逐步缩减的历史例外，不是新增实体导出的先例（导出规则）。
 
 ### `client-store` 是静态链接的库
 
@@ -30,11 +30,11 @@ Status: implemented
 
 ### `X` 与 `X/client` 指向同一个模块
 
-模块表在没有精确登记 `<specifier>/client` 时，会把它解析到 `<specifier>` 那一行（[`stripClientSuffix`](../../../../packages/client/modules/src/client/manifest.ts)），所以 `require('<包名>')` 与 `require('<包名>/client')` 返回同一个导出对象。动态构建预设通过 [`tsdown.client.ts`](../../../../packages/client/tsdown.client.ts) 中的 `coversRequest` 采用同一规则：当 `<specifier>` 是基线、预加载或 `dsh.client.external` 请求时，import `<specifier>/client` 的 bundle 会生成模块表 `require`，而不是内联一份私有副本。
+模块表在没有精确登记 `<specifier>/client` 时，会把它解析到 `<specifier>` 那一行（`stripClientSuffix`），所以 `require('<包名>')` 与 `require('<包名>/client')` 返回同一个导出对象。动态构建预设通过 `tsdown.client.ts` 中的 `coversRequest` 采用同一规则：当 `<specifier>` 是基线、预加载或 `dsh.client.external` 请求时，import `<specifier>/client` 的 bundle 会生成模块表 `require`，而不是内联一份私有副本。
 
 ### 仓库通过 `/client` 引用这些包
 
-仓库代码从 `<包名>/client` import 值和类型，也扩展 `<包名>/client`；[`verify-client-packages`](../../../../scripts/verify-client-packages.ts) 拒绝对这样一类工作区包的任何包根引用：包的根 `types` 等于它自己的 `./client` types，这个集合从 manifest 中读出。仓库里的包根解析到 Host 入口：Vite 和 Rolldown 会找到 `src/index.js`，所以从包根 import 值会读到 `undefined`；编译器在那里也找不到声明。要让仓库里的包根带上声明，就得另写一个文件，而 TypeScript 只有在先处理 `/client` 扩展时，才会把同一接口的包根扩展与 `/client` 扩展合并。全部改用 `/client` 后，每个扩展都直接落在声明接口的那个模块上。`/client` 路径在所有工具中都解析到 `src/client/index.ts`，所以 Vitest 各 lane 不需要别名，benchmark worker 也从源码打包声明了 `dsh.client` 的工作区包的 `/client` 子路径（[`benchmarks/tsdown.config.ts`](../../../../benchmarks/tsdown.config.ts)）。
+仓库代码从 `<包名>/client` import 值和类型，也扩展 `<包名>/client`；`verify-client-packages` 拒绝对这样一类工作区包的任何包根引用：包的根 `types` 等于它自己的 `./client` types，这个集合从 manifest 中读出。仓库里的包根解析到 Host 入口：Vite 和 Rolldown 会找到 `src/index.js`，所以从包根 import 值会读到 `undefined`；编译器在那里也找不到声明。要让仓库里的包根带上声明，就得另写一个文件，而 TypeScript 只有在先处理 `/client` 扩展时，才会把同一接口的包根扩展与 `/client` 扩展合并。全部改用 `/client` 后，每个扩展都直接落在声明接口的那个模块上。`/client` 路径在所有工具中都解析到 `src/client/index.ts`，所以 Vitest 各 lane 不需要别名，benchmark worker 也从源码打包声明了 `dsh.client` 的工作区包的 `/client` 子路径（[`benchmarks/tsdown.config.ts`](../../../../benchmarks/tsdown.config.ts)）。
 
 `/client` 也是对所有使用方推荐的写法。
 
@@ -44,10 +44,10 @@ Status: implemented
 
 | 承诺 | 由谁保证 |
 | --- | --- |
-| TypeScript 使用方可以从包根导入类型、写 `declare module '<包名>'`，并在同一文件或不同文件中按任意顺序混用两种写法；在 NodeNext 与 Bundler 解析下，每个使用方读到的都是同一个合并后的接口 | `pnpm run hygiene` 中的 [`verify-client-package-consumer-types`](../../../../scripts/verify-client-package-consumer-types.ts)，它针对构建出的 `lib/types` 编译[外部消费者 fixture](../../../../scripts/fixtures/client-package-consumer/)；其负对照要求混用程序在转发型包根上编译失败 |
-| 已构建插件的 `require('<包名>')` 与 `require('<包名>/client')` 返回相同的导出 | [`loader.client.spec.ts`](../../../../packages/client/modules/tests/loader.client.spec.ts)，以及使用手写预构建 fixture 插件的浏览器测试 [`client-package-specifiers.e2e.ts`](../../../../apps/web/tests/client-package-specifiers.e2e.ts) |
+| TypeScript 使用方可以从包根导入类型、写 `declare module '<包名>'`，并在同一文件或不同文件中按任意顺序混用两种写法；在 NodeNext 与 Bundler 解析下，每个使用方读到的都是同一个合并后的接口 | `pnpm run hygiene` 中的 `verify-client-package-consumer-types`，它针对构建出的 `lib/types` 编译外部消费者 fixture；其负对照要求混用程序在转发型包根上编译失败 |
+| 已构建插件的 `require('<包名>')` 与 `require('<包名>/client')` 返回相同的导出 | `loader.client.spec.ts`，以及使用手写预构建 fixture 插件的浏览器测试 `client-package-specifiers.e2e.ts` |
 
-无论 import 哪种写法，动态 bundle 都生成模块表 `require`，且不内联这三个包中的任何模块（[`client-bundle-purity.spec.ts`](../../../../scripts/client-bundle-purity.spec.ts)）。不支持在 Node 中从包根取得值，不支持 `__$dsh_client_module_manifest` 导出，也不保证这些包导出的 API 稳定。
+无论 import 哪种写法，动态 bundle 都生成模块表 `require`，且不内联这三个包中的任何模块（`client-bundle-purity.spec.ts`）。不支持在 Node 中从包根取得值，不支持 `__$dsh_client_module_manifest` 导出，也不保证这些包导出的 API 稳定。
 
 ## Alternatives considered
 

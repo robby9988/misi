@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.3-alpha.3/remove-electron-and-web/guide.md
+/:
+  en: 9040304eca815be3
+  zh: cc7f55632a24d580
+/removal-of-electron-desktop-web-ui-and-browser-client-packages:
+  en: 9eebbc98b6fa6248
+  zh: 5b9ed3b15ec89e72
+/removal-of-electron-desktop-web-ui-and-browser-client-packages/change:
+  en: 3a30a1a1e6e83ed3
+  zh: 8f7bd1c5a1375669
+/removal-of-electron-desktop-web-ui-and-browser-client-packages/migration:
+  en: f1313dd9a15825a3
+  zh: 3b83115b957c4181

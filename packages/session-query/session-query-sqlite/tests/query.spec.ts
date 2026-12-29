@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -5,6 +6,7 @@ import type { SessionSearchCursor, SessionQueryErrorCode } from '@deepseek-ai/ds
 import {
   buildEventWhere,
   buildSessionWhere,
+  countCodePoints,
   FTS_HIGHLIGHT_END,
   FTS_HIGHLIGHT_START,
   makeSnippet,
@@ -12,6 +14,7 @@ import {
   normalizeSessionRequest,
   quoteFtsData,
   requestFingerprint,
+  sanitizeFtsText,
   SQLITE_FTS5_OUTER_PREDICATE_LIMIT,
   SQLITE_MAX_PAGE_LIMIT,
   type NormalizedEventRequest,
@@ -23,6 +26,13 @@ const limits = { defaultLimit: 2, maxLimit: 3 }
 function expectCode(code: SessionQueryErrorCode): Error {
   return expect.objectContaining({ code }) as Error
 }
+
+it('counts Unicode code points like string iteration even with unpaired surrogates', () => {
+  const text = fc.array(fc.constantFrom('a', '字', '😀', '\ud800', '\udfff', '\u0000')).map(points => points.join(''))
+  fc.assert(fc.property(text, (value) => {
+    expect(countCodePoints(value)).toBe(Array.from(value).length)
+  }), { examples: [[''], ['\udfff😀\ud800'], ['\ud800\udfff']] })
+})
 
 describe('SQLite search request normalization', () => {
   it('normalizes both scopes, defaults arrays and limits, and preserves cursors', () => {
@@ -249,6 +259,51 @@ describe('SQLite query identity and presentation', () => {
     expect(requestFingerprint(eventA)).not.toBe(requestFingerprint({ ...eventB, sessionId: brandString<SessionId>('other') }))
   })
 
+  it('keeps the same fingerprint for permutations of values and clauses that collate equally', () => {
+    const permute = <T>(items: T[]) => fc.shuffledSubarray(items, { minLength: items.length })
+    const values = ['a', 'a\u200b', 'é', 'e\u0301', null, null]
+    const clauses = (list: (string | null)[]) => [list, ['a'], ['a\u200b']]
+      .map(values => ({ kind: 'cwd' as const, values }))
+    const fingerprint = (sessionFilters: NormalizedSessionRequest['sessionFilters']) =>
+      requestFingerprint({ query: 'needle', limit: 2, sessionFilters, eventFilters: [] })
+    const expected = fingerprint(clauses(values))
+
+    fc.assert(fc.property(
+      permute(values).chain(shuffled => permute(clauses(shuffled))),
+      (filters) => { expect(fingerprint(filters)).toBe(expected) },
+    ), { examples: [[clauses(values.toReversed()).toReversed()]] })
+  })
+
+  it('keeps the first highlighted code point within the Unicode snippet budget', () => {
+    const side = fc.array(fc.constantFrom('a', '🙂', '中', 'é'), { maxLength: 24 }).map(chars => chars.join(''))
+    fc.assert(fc.property(side, side, fc.integer({ min: 1, max: 32 }), (left, right, budget) => {
+      const text = `${left}🌍${right}`
+      const marked = `${left}${FTS_HIGHLIGHT_START}🌍${FTS_HIGHLIGHT_END}${right}`
+      const snippet = makeSnippet(marked, budget)
+      expect(Array.from(snippet).length).toBeLessThanOrEqual(budget)
+      expect(snippet.isWellFormed()).toBe(true)
+      if (Array.from(text).length <= budget) expect(snippet).toBe(text)
+      else if (budget === 1) expect(snippet).toBe('…')
+      else expect(snippet).toContain('🌍')
+    }), { examples: [['ab', 'defghij', 3], ['🙂🙂', '', 2], ['', '🙂', 1]] })
+  })
+
+  it('keeps document and query text distinct from FTS highlight delimiters', () => {
+    const unit = fc.constantFrom('a', '🙂', '"', '雪', '\0', FTS_HIGHLIGHT_START, FTS_HIGHLIGHT_END)
+    fc.assert(fc.property(fc.array(unit), (parts) => {
+      const input = 'word' + parts.join('')
+      const clean = 'word' + parts.map(part => ['\0', '\ufdd0', '\ufdd1'].includes(part) ? '\uFFFD' : part).join('')
+      expect(sanitizeFtsText(input)).toBe(clean)
+      expect(sanitizeFtsText(clean)).toBe(clean)
+      if (input.includes('\0')) {
+        expect(() => normalizeSessionRequest({ query: input }, limits)).toThrow(expectCode('SESSION_QUERY_INVALID_QUERY'))
+      } else {
+        expect(normalizeSessionRequest({ query: input }, limits).query).toBe(clean)
+        expect(makeSnippet(clean, input.length)).toBe(clean)
+      }
+    }), { examples: [[['🙂', '\ufdd0', '"', '\ufdd1']], [['\0']]] })
+  })
+
   it('normalizes, bounds, and positions snippets by Unicode code point', () => {
     expect(makeSnippet('  short\ntext  ', 20)).toBe('short text')
     expect(makeSnippet(`abcde${FTS_HIGHLIGHT_START}f${FTS_HIGHLIGHT_END}`, 1)).toBe('…')
@@ -259,5 +314,13 @@ describe('SQLite query identity and presentation', () => {
     expect(makeSnippet(`abcde${FTS_HIGHLIGHT_START}f${FTS_HIGHLIGHT_END}`, 5)).toBe('…cdef')
     expect(makeSnippet(`  x—${FTS_HIGHLIGHT_START}café${FTS_HIGHLIGHT_END}\n y  `, 20))
       .toBe('x—café y')
+  })
+
+  it('keeps the first match after repeated whitespace and long Unicode prefixes', () => {
+    const prefix = '雪\t  🙂\n'.repeat(2_000)
+    const match = `${FTS_HIGHLIGHT_START}🌍${FTS_HIGHLIGHT_END}`
+    expect(makeSnippet(prefix + match + ' z', 7)).toBe('… 🙂 🌍 z')
+    expect(makeSnippet(prefix + match + ' a b c '.repeat(2_000) + match, 7)).toBe('…🙂 🌍 a…')
+    expect(makeSnippet(match + ' abc\n\t   ', 5)).toBe('🌍 abc')
   })
 })

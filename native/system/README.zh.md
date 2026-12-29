@@ -1,5 +1,5 @@
 ---
-description: "为 Linux 隔离、POSIX 会话锁、Windows UI Automation、窗口捕获、受控输入与防捕获浮层提供预编译系统原语。"
+description: "为 Linux 隔离、POSIX 会话锁、Windows UI Automation、窗口捕获、CPU OCR、通知读取、受控输入、防捕获浮层与物理按键通话钩子提供预编译系统原语。"
 kind: "package-library"
 ---
 # @deepseek-ai/node-addon-system
@@ -8,7 +8,7 @@ kind: "package-library"
 
 ## Summary
 
-使用 Linux `landlock-run` 可执行文件限制子进程，通过 `./flock` 获取 POSIX 写锁，通过 `./uia` 有界检查 Windows 控件并执行显式操作，或通过 `./capture` 获取指定窗口图像。平台包包含预编译二进制；消费方安装时不会构建原生代码。Landlock 策略与会话生命周期仍由调用方负责。
+使用 Linux `landlock-run` 可执行文件限制子进程，通过 `./flock` 获取 POSIX 写锁，通过 `./uia` 有界检查 Windows 控件并执行显式操作，通过 `./capture` 获取指定窗口图像，通过 `./ocr` 与 `./notifications` 进行 CPU 文本识别和感知权限的通知订阅，通过 `./input` 执行受控输入，通过 `./overlay` 提供点击穿透的防捕获 HUD，或通过 `./ptt` 使用物理按键通话键盘钩子。平台包包含预编译二进制；消费方安装时不会构建原生代码。Landlock 策略与会话生命周期仍由调用方负责。
 
 ## Table of Contents
 
@@ -35,6 +35,10 @@ kind: "package-library"
 独立的 `@deepseek-ai/node-addon-system/input` 入口提供失效关闭的 UIPI 完整性级别检查（`queryIntegrityLevel`）、有界的 Tier-2 `postClick`，以及与物理 `WH_MOUSE_LL`/`WH_KEYBOARD_LL` 急停钩子和 `interruptInput` 绑定的前台 Tier-3 `SendInput` 操作。
 
 独立的 `@deepseek-ai/node-addon-system/overlay` 入口提供点击穿透的双主题（`day` 克莱因蓝 / `night` 机甲红）分层 HUD 浮层；除非 Windows 接受 `WDA_EXCLUDEFROMCAPTURE`，否则构造会失效关闭。
+
+独立的 `@deepseek-ai/node-addon-system/ptt` 入口提供 Windows 低级物理按键通话键盘钩子：`pttSupported()`、对 `right_alt`（默认）或 `right_ctrl` 的 `startPttHook({ key })`、按 FIFO 排空 `down`、`up`（带 `durationMs`）与 `cancelled`（`altgr` 或 `combo`）转换的 `pollPttEvents()`，以及同时丢弃排队事件的 `stopPttHook()`。它延迟加载 Windows 的 `uia.node` 载荷；预期失败抛出带 `PttErrorCode` 的 `PttError`，非 Windows 平台支持为 false 且轮询返回空列表。
+
+三个包内自有的 Rust Node-API 加速器索引在 [native/README.md](../README.zh.md#rust-accelerators)；本 workspace 自身只构建 Windows `uia.node` 绑定。
 
 ## Support
 

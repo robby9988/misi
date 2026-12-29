@@ -18,12 +18,11 @@
 import type { Volatile } from '@deepseek-ai/cordis'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { ShellExecutor } from '@deepseek-ai/dsh-shell'
+import { ENCODING_PREAMBLE, resolvePwshPath, ShellExecutor } from '@deepseek-ai/dsh-shell'
 import type { CollectedOutput, ShellExecRequest, ShellExecSpec, ShellExecution, ShellProcess, ShellProcessRead, ShellRunResult } from '@deepseek-ai/dsh-shell'
 import type { SubprocessCollect, SubprocessHandle, SubprocessOutputReader, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { clampTimeout, deadline, MAX_TIMER_DELAY_MS, timeoutOf } from '@deepseek-ai/dsh-timeout'
 /* jscpd:ignore-end */
-import { resolvePwshPath } from './resolve.ts'
 
 /* jscpd:ignore-start -- deliberate call-for-call mirror of dsh-bash-local (Agent Note: pwsh-tool-and-executor). */
 /**
@@ -36,17 +35,6 @@ export const ENV_OVERRIDES = {
   PAGER: 'cat',
   GIT_PAGER: 'cat',
 } as const
-
-/**
- * FullLanguage pins output to the collector's UTF-8 encoding, including on
- * Windows PowerShell 5.1. ConstrainedLanguage forbids these .NET operations
- * and keeps the host encoding. The prefix shares line 1 with the command
- * to preserve PowerShell error line numbers.
- */
-export const ENCODING_PREAMBLE =
-  "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { "
-  + '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); '
-  + '$OutputEncoding = [System.Text.UTF8Encoding]::new($false) }; '
 
 /** Default SIGTERM→SIGKILL grace period (the `graceMs` config). */
 const DEFAULT_GRACE_MS = 3_000
@@ -79,7 +67,7 @@ export interface Config {
 
 // Resolution lives in its own dependency-free module so the repository's
 // coverage-gate probe shares the exact definition the suites use.
-export { candidatePwshPaths, resolvePwshPath } from './resolve.ts'
+export { candidatePwshPaths, ENCODING_PREAMBLE, resolvePwshPath } from '@deepseek-ai/dsh-shell'
 
 /** Project a settled collect-mode reader into the final CollectedOutput shape. */
 function finalOutput(reader: SubprocessOutputReader): CollectedOutput {

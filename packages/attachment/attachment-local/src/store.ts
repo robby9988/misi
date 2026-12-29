@@ -2,7 +2,9 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
-import { chmod, link, mkdir, open, readFile, unlink } from 'node:fs/promises'
+import { chmod, link, lstat, mkdir, open, readFile, unlink } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
+import { platform } from 'node:os'
 import { dirname, join, parse, resolve } from 'node:path'
 import { AttachmentError } from '@deepseek-ai/dsh-attachment'
 import type { AttachmentId } from '@deepseek-ai/dsh-attachment/types'
@@ -201,10 +203,8 @@ export async function commitPreparedImageFile(
 }
 
 /**
- * Publish one immutable content-addressed object below a versioned attachment
- * root: staged write, fsync, hard-link into place, digest-verified EEXIST
- * deduplication, read-only mode, and durable directory entries from the
- * target's parent up to (excluding) `root`.
+ * Reuse a verified immutable object or publish it by linking a synced staging file.
+ * Both paths establish read-only access and durable directory entries.
  * @param root - absolute `DSH_HOME/attachments/v1` root.
  * @param target - absolute final object path below `root`.
  * @param data - exact object bytes whose digest is `sha256`.
@@ -216,49 +216,176 @@ export async function publishImmutableObject(
   data: Uint8Array,
   sha256: string,
 ): Promise<void> {
-  const staged = await stageImmutableObject(root, (function* (): Iterable<Uint8Array> {
-    yield data
-  })())
-  if (staged.sha256 !== sha256) {
-    await removeTemporary(staged.path)
-    throw new AttachmentError('Attachment bytes do not match their publication digest.', 'ATTACHMENT_CORRUPT')
-  }
-  await publishStagedObject(root, target, staged)
+  if (await reuseObject(root, target, sha256, data.byteLength, data)) return
+  await publishImmutableObjectStream(root, [data], (actual) => {
+    if (actual !== sha256) throw new AttachmentError('Attachment bytes do not match their publication digest.', 'ATTACHMENT_CORRUPT')
+    return target
+  })
 }
 
-/** Digest and byte count produced while streaming one immutable object to disk. */
+/** An upload may share another writer's first publication only after verifying the stored bytes. */
+async function reuseObject(
+  root: string, target: string, sha256: string, bytes: number, input?: Uint8Array, signal?: AbortSignal,
+): Promise<boolean> {
+  try {
+    const existing = await lstat(target)
+    if (!existing.isFile()) throw new AttachmentError('Attachment target is not a regular file.', 'ATTACHMENT_WRITE_FAILED')
+    if (existing.size !== bytes || (input && digest(input) !== sha256) || await digestFile(target, signal) !== sha256) {
+      throw new AttachmentError('Stored attachment failed integrity verification.', 'ATTACHMENT_CORRUPT')
+    }
+    const boundary = await ensureDurableHome(dirname(dirname(resolve(root))))
+    await ensureDurableDirectory(dirname(target), boundary)
+    await finishPublication(root, target, existing.mode)
+    return true
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false
+    if (error instanceof AttachmentError) throw error
+    throw new AttachmentError('Unable to persist attachment.', 'ATTACHMENT_WRITE_FAILED', { cause: error })
+  }
+}
+
+/** The previous upload is an optional source of matching bytes, never an authority for the new digest. */
+interface PreviousUpload {
+  file: FileHandle
+  buffer: Buffer
+}
+
+async function openPrevious(path: string): Promise<PreviousUpload | undefined> {
+  try {
+    if (!(await lstat(path)).isFile()) return undefined
+    return { buffer: Buffer.allocUnsafe(64 * 1024), file: await open(path, 'r') }
+  } catch (error) {
+    if (error instanceof Error && 'code' in error) return undefined
+    throw error
+  }
+}
+
+/** Read a previously published range with one scratch buffer, including short reads. */
+async function* previousBytes(
+  { file, buffer }: PreviousUpload, offset: number, length: number, signal?: AbortSignal,
+): AsyncIterable<Buffer> {
+  while (length > 0) {
+    signal?.throwIfAborted()
+    const { bytesRead } = await file.read(buffer, 0, Math.min(buffer.length, length), offset)
+    if (bytesRead === 0) return
+    yield buffer.subarray(0, bytesRead)
+    offset += bytesRead
+    length -= bytesRead
+  }
+}
+
+async function matchesChunk(
+  previous: PreviousUpload, offset: number, chunk: Uint8Array, signal?: AbortSignal,
+): Promise<boolean> {
+  let compared = 0
+  for await (const part of previousBytes(previous, offset, chunk.length, signal)) {
+    if (!part.equals(chunk.subarray(compared, compared + part.length))) return false
+    compared += part.length
+  }
+  return compared === chunk.length
+}
+
+/** Digest and byte count produced while streaming one immutable object. */
 export interface StreamedImmutableObject {
   readonly sha256: string
   readonly bytes: number
 }
 
+interface StagingFile {
+  path: string
+  boundary: string
+  handle: FileHandle
+}
+
+async function openStagingFile(root: string): Promise<StagingFile> {
+  const boundary = await ensureDurableHome(dirname(dirname(resolve(root))))
+  const staging = join(root, 'tmp')
+  await ensureDurableDirectory(staging, boundary)
+  const path = join(staging, randomUUID())
+  const handle = await open(path, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600)
+  return { path, boundary, handle }
+}
+
 /**
- * Stream one immutable object from bounded chunks into a staging file, then
- * publish it at a digest-derived target without collecting the complete object in memory.
+ * Compare a possible retry in bounded chunks. On divergence, stage the verified prefix and the remaining input.
  * @param root - absolute `DSH_HOME/attachments/v1` root.
  * @param data - exact object bytes in order.
  * @param targetFor - derive the final absolute target from the completed digest and byte count.
  * @param signal - optional cancellation for source reads and storage writes.
+ * @param previousPath - canonical object of the store's previous upload, if available.
  * @returns digest and exact byte count of the published object.
  */
 export async function publishImmutableObjectStream(
   root: string,
-  data: AsyncIterable<Uint8Array>,
+  data: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
   targetFor: (sha256: string, bytes: number) => string,
   signal?: AbortSignal,
+  previousPath?: string,
 ): Promise<StreamedImmutableObject> {
-  const staged = await stageImmutableObject(root, data, signal)
-  let target: string
-  try {
-    target = targetFor(staged.sha256, staged.bytes)
-  } catch (error) {
-    /* v8 ignore start -- The local target callback constructs a validated reference from this function's digest. */
-    await removeTemporary(staged.path)
-    throw error
-    /* v8 ignore stop */
+  const hash = createHash('sha256')
+  let bytes = 0
+  let staged: StagingFile | undefined
+  let previous: PreviousUpload | undefined
+
+  async function copyPrefix(output: FileHandle, source: PreviousUpload): Promise<void> {
+    if (bytes > 0) {
+      const copied = createHash('sha256')
+      for await (const part of previousBytes(source, 0, bytes, signal)) {
+        await output.writeFile(part, { signal })
+        copied.update(part)
+      }
+      if (copied.digest('hex') !== hash.copy().digest('hex')) {
+        throw new AttachmentError('Previous attachment changed during upload. Retry the upload.', 'ATTACHMENT_CORRUPT')
+      }
+    }
+    await source.file.close()
+    previous = undefined
   }
-  await publishStagedObject(root, target, staged)
-  return { sha256: staged.sha256, bytes: staged.bytes }
+
+  try {
+    signal?.throwIfAborted()
+    if (previousPath !== undefined) previous = await openPrevious(previousPath)
+    for await (const chunk of data) {
+      signal?.throwIfAborted()
+      if (!staged && !(previous && await matchesChunk(previous, bytes, chunk, signal))) {
+        staged = await openStagingFile(root)
+        if (previous) await copyPrefix(staged.handle, previous)
+      }
+      if (staged) await staged.handle.writeFile(chunk, { signal })
+      hash.update(chunk)
+      bytes += chunk.byteLength
+    }
+    signal?.throwIfAborted()
+    const sha256 = hash.copy().digest('hex')
+    const target = targetFor(sha256, bytes)
+    if (!staged) {
+      if (await reuseObject(root, target, sha256, bytes, undefined, signal)) return { sha256, bytes }
+      staged = await openStagingFile(root)
+      if (previous) await copyPrefix(staged.handle, previous)
+    }
+    const { path, handle, boundary } = staged
+    signal?.throwIfAborted()
+    await handle.sync()
+    signal?.throwIfAborted()
+    await handle.close()
+    staged = undefined
+    await publishStagedObject(root, target, { path, boundary, sha256, bytes })
+    return { sha256, bytes }
+  } catch (error) {
+    if (staged) {
+      await staged.handle.close().catch(
+        /* v8 ignore next -- Close failure is superseded by the operation that entered cleanup. */
+        () => {},
+      )
+      await removeTemporary(staged.path)
+    }
+    signal?.throwIfAborted()
+    if (error instanceof AttachmentError) throw error
+    throw new AttachmentError('Unable to persist attachment.', 'ATTACHMENT_WRITE_FAILED', { cause: error })
+  } finally {
+    await previous?.file.close()
+  }
 }
 
 /**
@@ -287,13 +414,7 @@ export async function publishImmutableAlias(
         throw new AttachmentError('Stored attachment failed integrity verification.', 'ATTACHMENT_CORRUPT')
       }
     }
-    await chmod(target, 0o400)
-    const stop = resolve(root)
-    for (let level = parent; level !== stop; level = dirname(level)) {
-      await syncDirectory(level)
-      /* v8 ignore next -- filesystem-root guard: targets sit below root, so the walk reaches `stop` first. */
-      if (dirname(level) === level) break
-    }
+    await finishPublication(root, target)
   } catch (error) {
     if (error instanceof AttachmentError) throw error
     throw new AttachmentError('Unable to persist attachment.', 'ATTACHMENT_WRITE_FAILED', { cause: error })
@@ -303,47 +424,6 @@ export async function publishImmutableAlias(
 interface StagedImmutableObject extends StreamedImmutableObject {
   readonly path: string
   readonly boundary: string
-}
-
-async function stageImmutableObject(
-  root: string,
-  data: AsyncIterable<Uint8Array> | Iterable<Uint8Array>,
-  signal?: AbortSignal,
-): Promise<StagedImmutableObject> {
-  const staging = join(root, 'tmp')
-  // Establish DSH_HOME itself against the filesystem root once per process.
-  // Every process performs that proof independently, so observing a directory
-  // another process created can never be mistaken for durable publication.
-  const boundary = await ensureDurableHome(dirname(dirname(resolve(root))))
-  await ensureDurableDirectory(staging, boundary)
-  const temporary = join(staging, randomUUID())
-  let handle
-  try {
-    handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600)
-    const hash = createHash('sha256')
-    let bytes = 0
-    for await (const chunk of data) {
-      signal?.throwIfAborted()
-      await handle.writeFile(chunk)
-      hash.update(chunk)
-      bytes += chunk.byteLength
-    }
-    signal?.throwIfAborted()
-    await handle.sync()
-    signal?.throwIfAborted()
-    await handle.close()
-    handle = undefined
-    return { path: temporary, boundary, sha256: hash.digest('hex'), bytes }
-  } catch (error) {
-    /* v8 ignore next -- A descriptor remains open only when write, sync, or close fails. */
-    if (handle !== undefined) await handle.close().catch(
-      /* v8 ignore next -- Close failure is superseded by the storage operation that entered cleanup. */
-      () => {},
-    )
-    await removeTemporary(temporary)
-    if (error instanceof AttachmentError || signal?.aborted === true) throw error
-    throw new AttachmentError('Unable to persist attachment.', 'ATTACHMENT_WRITE_FAILED', { cause: error })
-  }
 }
 
 async function publishStagedObject(
@@ -366,19 +446,7 @@ async function publishStagedObject(
     // Windows shares the read-only attribute across hard links and refuses to
     // unlink either name once it is set, so discard the staging name first.
     await unlink(staged.path)
-    // The target remains the sole link for a new object; this also restores
-    // read-only mode when the deduplication path observes an existing object.
-    await chmod(target, 0o400)
-    // Persist the target entry and close every concurrent parent-creation
-    // window before the reference can reach a session checkpoint. The dedup
-    // path repeats these syncs because it may observe another writer's link
-    // before that writer reaches its own durability boundary.
-    const stop = resolve(root)
-    for (let level = parent; level !== stop; level = dirname(level)) {
-      await syncDirectory(level)
-      /* v8 ignore next -- filesystem-root guard: targets sit below root, so the walk reaches `stop` first. */
-      if (dirname(level) === level) break
-    }
+    await finishPublication(root, target)
   } catch (error) {
     await removeTemporary(staged.path)
     if (error instanceof AttachmentError) throw error
@@ -386,9 +454,21 @@ async function publishStagedObject(
   }
 }
 
-async function digestFile(path: string): Promise<string> {
+/** Another writer's link can be visible before it has synced the directory. */
+async function finishPublication(root: string, target: string, mode?: number): Promise<void> {
+  const readOnly = platform() === 'win32' ? 0o444 : 0o400
+  if (mode === undefined || (mode & 0o7777) !== readOnly) await chmod(target, 0o400)
+  const stop = resolve(root)
+  for (let level = dirname(target); level !== stop; level = dirname(level)) {
+    await syncDirectory(level)
+    /* v8 ignore next -- filesystem-root guard: targets sit below root, so the walk reaches `stop` first. */
+    if (dirname(level) === level) break
+  }
+}
+
+async function digestFile(path: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) hash.update(chunk)
+  for await (const chunk of createReadStream(path, { signal }) as AsyncIterable<Buffer>) hash.update(chunk)
   return hash.digest('hex')
 }
 

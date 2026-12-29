@@ -299,6 +299,14 @@ declare module '@deepseek-ai/cordis' {
      */
     'agent/disposed'(this: Scoped<Agent>, payload: { agent: Agent }): void
     /**
+     * A resource owner returns true while automatic idle disposal would lose live state.
+     * Explicit disposal still closes the Agent and its resources.
+     * @param payload.agent - idle Agent being considered for automatic release.
+     * @returns true to keep the Agent resident, or undefined to consult other owners.
+     * @mode bail
+     */
+    'agent/retain-idle'(this: Scoped<Agent>, payload: { agent: Agent }): true | undefined
+    /**
      * Agent status changed (`idle` ⇄ `running`). A waking delivery enters
      * `running` synchronously after reserving cancellation; `idle` means no
      * driver remains scheduled or active.

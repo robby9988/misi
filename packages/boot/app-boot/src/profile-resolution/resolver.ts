@@ -100,13 +100,8 @@ interface ParentRoutes {
 
 type ResolutionRoutes = Map<string, ParentRoutes | false>
 
-/** A published entry with the real directory its modules load from. */
-interface CompiledEntry extends RuntimeResolutionEntry {
-  readonly realDir: string
-}
-
 interface CompiledResolution {
-  readonly entries: ReadonlyMap<string, CompiledEntry>
+  readonly entries: ReadonlyMap<string, RuntimeResolutionEntry>
   readonly bundlePlugins: ReadonlyMap<string, string>
   readonly profilesDir: string
   readonly profileDir: string | undefined
@@ -205,18 +200,30 @@ function prefixes(path: string, cache?: Map<string, string>): readonly string[] 
   return canonical === configured ? [configured] : [configured, canonical]
 }
 
+/** Capture profile targets for successor checks and bundle anchors for row imports at publication time. */
 function compileResolution(resolution: RuntimeResolution): CompiledResolution {
   const canonicalPaths = new Map<string, string>()
+  const entries = new Map<string, RuntimeResolutionEntry>()
+  const bundlePlugins = new Map((resolution.bundlePlugins ?? []).map(plugin => [plugin.name, plugin.bundleDir]))
+  const bundleDirs = new Set(bundlePlugins.values())
+  const installationPaths = new Set<string>()
+  for (const entry of resolution.entries) {
+    entries.set(entry.name, { ...entry })
+    // Only linked importers need to exclude the installation from their interception layer.
+    if (entry.scope === 'installation' && resolution.linkedRoots.length > 0) {
+      for (const prefix of prefixes(entry.packageDir, canonicalPaths)) installationPaths.add(prefix)
+    } else if (entry.scope === 'profile' || bundleDirs.has(entry.packageDir)) {
+      canonicalPath(entry.packageDir, canonicalPaths)
+    }
+  }
   return {
-    entries: new Map(resolution.entries.map(entry => [entry.name, { ...entry, realDir: canonicalPath(entry.packageDir, canonicalPaths) }])),
-    bundlePlugins: new Map((resolution.bundlePlugins ?? []).map(plugin => [plugin.name, plugin.bundleDir])),
+    entries,
+    bundlePlugins,
     profilesDir: resolution.profilesDir,
     profileDir: resolution.profileDir,
     profilePaths: prefixes(resolution.profilesDir, canonicalPaths),
     profile: resolution.profileDir === undefined ? [] : prefixes(resolution.profileDir, canonicalPaths),
-    installationPaths: [...new Set(resolution.entries
-      .filter(entry => entry.scope === 'installation')
-      .flatMap(entry => prefixes(entry.packageDir, canonicalPaths)))],
+    installationPaths: [...installationPaths],
     linkedPaths: resolution.linkedRoots.flatMap(root => prefixes(root.realPath, canonicalPaths)),
     localPackageNames: new Set(resolution.localPackageNames),
     esmRoutes: new Map(),
@@ -439,11 +446,15 @@ class MovedDirectories {
 
   /**
    * Forget the previous directories that are current again, in any spelling, and records that lead to themselves.
-   * @param current The real directories the published resolution maps.
+   * @param current Published resolution with its generation's canonical paths.
+   * @param linkedRoots Current external link targets.
    */
-  forget(current: readonly string[]): void {
+  forget(current: CompiledResolution, linkedRoots: RuntimeResolution['linkedRoots']): void {
+    if (this.targets.size === 0) return
+    const directories = [...current.entries.values()].map(entry => canonicalPath(entry.packageDir, current.canonicalPaths))
+    for (const root of linkedRoots) directories.push(root.realPath)
     const active = new Set<string>()
-    for (const dir of current) for (const spelling of spellings(dir)) active.add(spelling)
+    for (const dir of directories) for (const spelling of spellings(dir)) active.add(spelling)
     for (const [key, value] of [...this.targets]) {
       if (active.has(key) || key === value) this.targets.delete(key)
     }
@@ -492,7 +503,7 @@ class ResolutionRouter {
       if (next === undefined && current.scope === 'profile') continue
       if (next !== undefined && current.scope === 'profile' && next.scope === 'profile') {
         // Real directories are compared: a link keeps its path when its target changes.
-        if (current.realDir === canonicalPath(next.packageDir)) continue
+        if (this.current.canonicalPaths.get(current.packageDir) === canonicalPath(next.packageDir)) continue
         rejected.push(`profile resolution: replacing ${JSON.stringify(name)} requires a process restart`)
         continue
       }
@@ -526,10 +537,7 @@ class ResolutionRouter {
     for (const { name, realPath } of successor.linkedRoots) targets.set(name, realPath)
     this.linkedTargets = targets
     for (const [from, to] of moves) this.moved.record(from, to)
-    const current: string[] = []
-    for (const entry of next.entries.values()) current.push(entry.realDir)
-    for (const root of successor.linkedRoots) current.push(root.realPath)
-    this.moved.forget(current)
+    this.moved.forget(next, successor.linkedRoots)
     this.current = next
   }
 

@@ -22,7 +22,7 @@ import {
   type RetryBackoff,
 } from '../owner-gateway/retry-backoff.ts'
 
-/** A Node executable plus argv used to start the worker in source or built mode. */
+/** Executable and arguments for the supervisor's sole worker process. */
 export interface TunnelProcessCommand {
   readonly executable: string
   readonly args: readonly string[]
@@ -37,6 +37,9 @@ export type TunnelWorkerInput = TunnelWorkerCommand extends infer Command
 export interface TunnelWorkerOptions {
   readonly command: TunnelProcessCommand
 }
+
+type TunnelChild = Pick<ChildProcess,
+  'on' | 'once' | 'send' | 'kill' | 'stdout' | 'stderr' | 'connected' | 'exitCode' | 'signalCode'>
 
 /**
  * Own one long-lived tunnel process and multiplex all shares over IPC.
@@ -63,7 +66,7 @@ export class TunnelWorker {
     version: number | undefined
     connected: boolean
   }>()
-  private child: ChildProcess | undefined
+  private child: TunnelChild | undefined
   private out: WriteStream | undefined
   private ready = false
   private stopping = false
@@ -72,6 +75,17 @@ export class TunnelWorker {
   private restartTimer: ReturnType<typeof setTimeout> | undefined
 
   constructor(private readonly options: TunnelWorkerOptions) {}
+
+  /**
+   * Start the sole child for this supervisor generation. A transport adapter
+   * must report exit only after the process has released its connections.
+   * @param command Worker executable and arguments.
+   * @param env Host-selected worker environment, including transport settings.
+   * @returns A worker channel owned and stopped by this supervisor.
+   */
+  protected launch(command: TunnelProcessCommand, env: NodeJS.ProcessEnv): TunnelChild {
+    return spawn(command.executable, [...command.args], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] })
+  }
 
   /** Start the worker and its private log file. */
   start(): void {
@@ -82,14 +96,11 @@ export class TunnelWorker {
     }
     const logDir = mkdtempSync(join(tmpdir(), 'liveshare-worker-'))
     this.out = createWriteStream(join(logDir, 'tunnel.log'), { flags: 'a', mode: 0o600 })
-    const child = spawn(this.options.command.executable, [...this.options.command.args], {
-      env: {
-        NODE_ENV: process.env.NODE_ENV,
-        LIVESHARE_TUNNEL_MODE: 'gateway',
-        ...workerNodeModeEnv(process.env),
-        ...workerTransportEnv(process.env),
-      },
-      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    const child = this.launch(this.options.command, {
+      NODE_ENV: process.env.NODE_ENV,
+      LIVESHARE_TUNNEL_MODE: 'gateway',
+      ...workerNodeModeEnv(process.env),
+      ...workerTransportEnv(process.env),
     })
     this.child = child
     child.stdout?.pipe(this.out)
@@ -203,7 +214,7 @@ export class TunnelWorker {
     this.out = undefined
   }
 
-  private onMessage(child: ChildProcess, value: unknown): void {
+  private onMessage(child: TunnelChild, value: unknown): void {
     if (this.stopping || this.child !== child) return
     const event = parseTunnelWorkerEvent(value)
     if (event === undefined) {

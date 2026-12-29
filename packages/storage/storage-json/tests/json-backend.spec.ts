@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it, onTestFinished } from 'vitest'
@@ -50,6 +50,24 @@ describe('json backend specifics', () => {
     await backend.kv.open(descriptor)
     await expect(readFile(join(root, 'shape.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
     await backend.close()
+  })
+
+  it('reuses a whole-unit save only after publishing the current version', async () => {
+    const root = await freshRoot()
+    const backend = new JsonStorageBackend(root)
+    onTestFinished(() => backend.close())
+    const original = await backend.kv.open(descriptor)
+    const path = join(root, 'shape.json')
+    await original.setGlobal({ active: 'work' })
+    await original.close()
+    const unit = await backend.kv.open({ ...descriptor, version: 2, compatibleVersions: [1] })
+    await unit.setGlobal({ active: 'work' })
+    expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ unit: { version: 2 } })
+    const published = await stat(path, { bigint: true })
+    await unit.setGlobal({ active: 'work' })
+    expect((await stat(path, { bigint: true })).ino).toBe(published.ino)
+    await unit.setGlobal({ active: 'home' })
+    expect(JSON.parse(await readFile(path, 'utf8'))).toMatchObject({ global: { active: 'home' } })
   })
 
   it('rejects a malformed medium', async () => {
@@ -258,6 +276,45 @@ describe('json backend specifics', () => {
 describe('per-record layout', () => {
   const descriptor = { name: 'recs', version: 2, layout: 'per-record' as const, tables: ['t'], hasGlobal: true }
   const recordPath = (root: string, key: string): string => join(root, 'recs', 't', `${key}.json`)
+
+  it('reuses an exact record on reopen and repairs same-sized external changes', async () => {
+    const root = await freshRoot()
+    const backend = new JsonStorageBackend(root)
+    onTestFinished(() => backend.close())
+    const first = await backend.kv.open(descriptor)
+    const data = { text: '🙂'.repeat(17000) + 'a' }
+    await first.putRecord('t', 'k', data)
+    await first.close()
+    const path = recordPath(root, 'k')
+    const initial = await stat(path, { bigint: true })
+    const saved = await readFile(path)
+    const second = await backend.kv.open(descriptor)
+    await second.putRecord('t', 'k', data)
+    expect((await stat(path, { bigint: true })).ino).toBe(initial.ino)
+    await writeFile(path, saved.toString().replace('a"', 'b"'))
+    await second.putRecord('t', 'k', data)
+    expect(await readFile(path)).toEqual(saved)
+    await rm(path)
+    await second.putRecord('t', 'k', data)
+    expect(await readFile(path)).toEqual(saved)
+  })
+
+  it('restores a private independent record even when its bytes match', async () => {
+    const root = await freshRoot()
+    const backend = new JsonStorageBackend(root)
+    onTestFinished(() => backend.close())
+    const unit = await backend.kv.open(descriptor)
+    const path = recordPath(root, 'k')
+    await unit.putRecord('t', 'k', 'value')
+    await link(path, join(root, 'other'))
+    await unit.putRecord('t', 'k', 'value')
+    expect((await stat(path)).nlink).toBe(1)
+    if (process.platform !== 'win32') {
+      await chmod(path, 0o644)
+      await unit.putRecord('t', 'k', 'value')
+      expect((await stat(path)).mode & 0o777).toBe(0o600)
+    }
+  })
 
   it('stores one version-stamped document per record and defers materialization', async () => {
     const root = await freshRoot()

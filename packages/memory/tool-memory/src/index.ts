@@ -7,8 +7,6 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-compaction'
 import type {} from '@deepseek-ai/dsh-memory'
@@ -17,9 +15,11 @@ import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { MemoryAutoExtractor, type AutoExtractOptions } from './extractor.ts'
+
+import { registerMemoryBaseline, registerMemoryGuidance } from './input/baseline.ts'
+import { MemoryAutoExtractor, type AutoExtractOptions } from './output/extractor.ts'
+import { createMemoryTools } from './output/tools.ts'
 import { memoryBaselineProjectionDefinition } from './projection.ts'
-import { createMemoryTools } from './tools.ts'
 
 /** Cordis plugin name. */
 export const name = 'tool-memory'
@@ -74,12 +74,6 @@ export const Config: Schema<Config> = Schema.object({
   }).default({}),
 })
 
-const STATIC_GUIDANCE = [
-  'Persistent memory tools are available: `memory_search`, `memory_read`, `memory_write`, and `memory_delete`.',
-  'Frozen baseline memory entries may appear once at session start or after compaction; treat `[stale: ...]` entries as unverified and check the underlying files before relying on them.',
-  'Use `memory_write` only for durable cross-session facts (user preferences, explicit corrections, stable project conventions, external references). Do not store transient errors, ports, session ids, or temporary progress notes.',
-].join('\n')
-
 /** Validate a positive integer config field. */
 function assertPositiveInt(label: string, value: number): number {
   if (!Number.isSafeInteger(value) || value < 1) {
@@ -109,15 +103,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
 
   const projection = await ctx.sessionProjections.register(memoryBaselineProjectionDefinition)
 
-  ctx.systemPrompt.section({
-    name: 'tool:memory',
-    order: ctx.systemPrompt.getSectionOrder('TOOL_MEMORY'),
-    interpolate: false,
-    text: STATIC_GUIDANCE,
-    retirement: 'Persistent memory tools are no longer available in this session.',
-  })
+  registerMemoryGuidance(ctx)
 
-  const checkedBaselines = new WeakMap<Session, { compactionSeq: number; memoryVersion: number }>()
   let localMemoryVersion = 0
   const bumpLocalVersion = (): void => {
     localMemoryVersion += 1
@@ -128,57 +115,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   }
 
   for (const tool of createMemoryTools(ctx, maxSearchResults, bumpLocalVersion)) {
-    ctx.tools.register(tool)
+    ctx.tools.register(tool, `tool-memory:tool:${tool.name}`)
   }
 
-  ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
-    const decision = await next()
-    if (!injectBaseline || decision.kind === 'reject') return decision
-    const state = projection.stateOf(agent.session)
-    if (!state.needsBaseline) return decision
-    const memoryVersion = readMemoryVersion()
-    const prevCheck = checkedBaselines.get(agent.session)
-    if (
-      prevCheck !== undefined
-      && prevCheck.compactionSeq === state.lastCompactionSeq
-      && prevCheck.memoryVersion === memoryVersion
-    ) {
-      return decision
-    }
-    const cwd = await ctx.workingDirectory.ensure(agent, signal)
-    const snapshot = await ctx.memory.buildBaseline(cwd, signal)
-    if (snapshot.text.length === 0) {
-      checkedBaselines.set(agent.session, {
-        compactionSeq: state.lastCompactionSeq,
-        memoryVersion: readMemoryVersion(),
-      })
-      return decision
-    }
-    const reminder = createUserMessage({
-      content: [{
-        type: 'text',
-        text: [
-          '<system-reminder>',
-          'The following persistent memory index is a frozen session baseline. Verify any entry marked `[stale: ...]` before acting on it. Use `memory_search`/`memory_read` for details and `memory_write`/`memory_delete` to update.',
-          '',
-          snapshot.text,
-          '</system-reminder>',
-        ].join('\n'),
-      }],
-      source: {
-        kind: 'memory-baseline',
-        form: 'instructions',
-        baseline: true,
-        workspaceKey: snapshot.workspaceKey,
-        digest: snapshot.digest,
-        entryCount: snapshot.userEntryIds.length + snapshot.projectEntryIds.length,
-      },
-    })
-    return {
-      ...decision,
-      messages: [reminder, ...decision.messages],
-    }
-  })
+  registerMemoryBaseline(ctx, projection, injectBaseline, readMemoryVersion)
 
   const extractor = new MemoryAutoExtractor(ctx, autoExtract, projection)
   extractor.mount()

@@ -105,20 +105,14 @@ const GROUP_ORDER = [
   'ui',
 ]
 
-const SERVICE_ROLES: ServiceRole[] = [
-  {
-    key: 'remoteConnection',
-    pkg: 'client-remote-connection',
-    title: 'Remote browser login',
-    mode: 'service',
-    note: 'Owns QR invitations, approved pairing requests, Remote browser credentials and the anonymous login document; its Client provides approval controls and an independent Token-link shortcut.',
-  },
+/** Service declarations, known implementations and consumers shared by the architecture catalogs. */
+export const SERVICE_ROLES: readonly ServiceRole[] = [
   {
     key: 'deepseekChatImport',
     pkg: 'deepseek-chat-import',
     title: 'DeepSeek chat export import',
     mode: 'service',
-    note: 'Serves the owner-only upload route that imports each conversation of a DeepSeek chat export as a Session, and the upload limits the browser checks first.',
+    note: 'Serves the owner-only upload route that imports each conversation of a DeepSeek chat export as a Session, and the upload limits callers check first.',
   },
   {
     key: 'headlessStartup',
@@ -129,14 +123,6 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Supplies parsed task and run options to the headless runner and its sandbox-policy configuration.',
   },
   {
-    key: 'im',
-    pkg: 'im',
-    title: 'Persistent IM automation',
-    mode: 'service',
-    consumers: ['im-session-commands'],
-    note: 'Owns durable intake, the hosted sessions of every admitted chat, and explicitly authorized reads and publications.',
-  },
-  {
     key: 'hmr',
     pkg: 'hmr',
     title: 'Serialized module and configuration reloads',
@@ -145,48 +131,33 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns module and exact configuration watchers; application mutations share its queue and automatic reloads await the application file lock.',
   },
   {
-    key: 'pluginRegistryProbe',
-    pkg: 'client-ui-plugin-manager',
-    title: 'Host registry response comparison',
-    mode: 'core',
-    consumers: ['client-ui-plugin-manager'],
-    note: 'Races public registry responses on the Host; the Client owns the initial registry recommendation.',
-  },
-  {
     key: 'pluginManager',
     pkg: 'plugin-manager',
     title: 'Current-profile plugin and bundle management',
     mode: 'core',
     consumers: ['plugin-manager'],
-    note: 'Shares profile package operations with the CLI and reports persisted and running state to Web and agent callers.',
+    note: 'Shares profile package operations with the CLI and reports persisted and running state to Desktop and agent callers.',
   },
   {
     key: 'connectorAccounts',
-    pkg: 'client-ui-connector-account',
-    title: 'Connector accounts on the Plugins page',
+    pkg: 'connector-accounts',
+    title: 'Connector accounts',
     mode: 'service',
-    note: 'Holds the accounts CLI app plugins and MCP connectors register and serves their Host-computed displays to the Plugins page through one Remote; authorization pages and notices stay in the browser that started the operation.',
-  },
-  {
-    key: 'cliAccounts',
-    pkg: 'cli-account',
-    title: 'Vendor CLIs and accounts of CLI app plugins',
-    mode: 'service',
-    note: 'Holds what each CLI app plugin registers: adds the CLI\'s absolute path to required runtime context, runs the plugin\'s account operations one at a time through bounded commands, and registers the account with `ctx.connectorAccounts` while that registry is loaded.',
+    note: 'Holds the accounts CLI app plugins and MCP connectors register and serves their Host-computed displays through one Remote.',
   },
   {
     key: 'connectors',
-    pkg: 'client-ui-connectors',
-    title: 'Custom MCP servers on the Connectors tab',
+    pkg: 'connectors',
+    title: 'Custom MCP server management',
     mode: 'service',
-    note: 'Streams the MCP server rows of the profile\'s composition to the Connectors tab and runs each save, removal, and switch as one Host operation over the configuration editor, the plugin manager, credentials, and the MCP manager; registers the account of each OAuth server row that is on with `ctx.mcpAccounts` while that service is loaded.',
+    note: 'Streams the MCP server rows of the profile\'s composition and runs each save, removal, and switch as one Host operation over the configuration editor, the plugin manager, credentials, and the MCP manager; registers the account of each OAuth server row that is on with `ctx.mcpAccounts` while that service is loaded.',
   },
   {
     key: 'pluginMarket',
     pkg: 'plugin-market',
     title: 'Plugin market index reader',
     mode: 'core',
-    consumers: ['client-ui-plugin-market', 'plugin-market'],
+    consumers: ['plugin-market'],
     note: 'Fetches and validates the index sources the user configures; installation goes through the plugin manager.',
   },
   {
@@ -199,19 +170,19 @@ const SERVICE_ROLES: ServiceRole[] = [
   },
   {
     key: 'connection',
-    pkg: 'client-connection',
-    title: 'Authenticated browser transport',
+    pkg: 'host-connection',
+    title: 'Authenticated Host RPC transport',
     mode: 'core',
-    consumers: ['api-gateway', 'host-frontend-static'],
+    consumers: ['api-gateway'],
     note: 'Applies source policy and shared HTTP request dispatch; credential verification belongs to ConnectionAuthentication, and API adapters register endpoints and streams.',
   },
   {
     key: 'connection.authentication',
-    pkg: 'client-connection',
+    pkg: 'host-connection',
     title: 'Connection authentication provider registry',
     mode: 'seam',
     implementations: ['host-authentication-token', 'host-authentication-desktop'],
-    consumers: ['client-connection'],
+    consumers: ['host-connection'],
     note: 'Tries scope-owned credential verifiers in registration order and returns the first live Peer; transport source policy and business authorization stay with their consumers.',
   },
   {
@@ -220,7 +191,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Code host change requests',
     mode: 'seam',
     implementations: ['experimental-forge-github', 'forge-gitlab'],
-    consumers: ['experimental-forge-session', 'experimental-client-ui-forge'],
+    consumers: ['experimental-forge-session'],
     note: 'Providers map remote and change request URLs, look up change requests by head branch, and read status in batches; watchers of one change request share one polling loop.',
   },
   {
@@ -228,15 +199,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'experimental-forge-session',
     title: 'Session change request bindings',
     mode: 'service',
-    consumers: ['experimental-client-ui-forge'],
     note: 'A Session projection derives bindings from shell results and binding records and publishes their URLs without status to clients; push results trigger head-branch discovery, and Session watchers poll bound change requests through the forge registry.',
-  },
-  {
-    key: 'forgePanel',
-    pkg: 'experimental-client-ui-forge',
-    title: 'Forge panel Remote',
-    mode: 'service',
-    note: 'Streams one panel state per followed Session: Git inspection using Session permissions, the recognized code host and its sign-in, and the bound change requests with polled status.',
   },
   {
     key: 'worktrees',
@@ -304,12 +267,11 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'shared-texture',
     title: 'Shared-texture presentation',
     mode: 'seam',
-    consumers: ['frame-forwarding'],
-    note: 'Desktop Host implements the exclusive Host claim that submits GPU-backed frames to Desktop; the Client half of the package provides the Desktop preload bridge as the Client service. Consumers never touch Mach ports, Win32 handles, or Electron.',
+    note: 'Desktop Host implements the exclusive Host claim that submits GPU-backed frames to a native presentation host.',
   },
   {
     key: 'officeKit', pkg: 'office-kit', title: 'Office rendering, conversion, and recalculation',
-    mode: 'core', consumers: ['client-ui-sidebar-documentpreview', 'tool-document'],
+    mode: 'core', consumers: ['tool-document'],
     note: 'Authorized Office bytes are rendered as PDFs or images, converted, or recalculated on the Host using the declared native target engine, or Node WASM when no native target is declared.',
   },
   {
@@ -323,7 +285,7 @@ const SERVICE_ROLES: ServiceRole[] = [
   },
   {
     key: 'fileUploads',
-    pkg: 'client-file-upload',
+    pkg: 'host-file-upload',
     title: 'Agent-scoped staged file uploads',
     mode: 'core',
     consumers: ['api-session-controller'],
@@ -390,15 +352,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'read-aloud',
     title: 'Experimental read-aloud Remote',
     mode: 'core',
-    note: 'Plans a stored reply as segments and synthesizes one segment per call, so the browser paces what is submitted.',
-  },
-  {
-    key: 'sessionStatus',
-    pkg: 'client-ui-session-status',
-    title: 'Host Session reading records',
-    mode: 'core',
-    consumers: ['client-ui-session-status'],
-    note: 'Stores owner reading acknowledgements and manual unread marks outside Session history; its Client half follows committed changes over Remote, acknowledges loaded completions, and serves the Session status table.',
+    note: 'Plans a stored reply as segments and synthesizes one segment per call.',
   },
   {
     key: 'sessionController',
@@ -471,13 +425,6 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns Workspace commands and reconnect-safe Workspace state delivery through the generated Remote namespace.',
   },
   {
-    key: 'directoryPickerController',
-    pkg: 'api-workspace-controller',
-    title: 'Host directory-picking Remote controller',
-    mode: 'core',
-    note: 'Carries the picking seam onto the wire: capability gating, cancellation, and the seam-coded failures a browser directory flow discriminates on.',
-  },
-  {
     key: 'typert',
     pkg: 'typert-registry',
     title: 'Runtime type registry',
@@ -506,7 +453,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Durable session persistence seam',
     mode: 'seam',
     implementations: ['session-persistence-jsonl'],
-    consumers: ['agent-loop', 'tool-bash', 'hooks-claude-code', 'hooks-codex', 'session-query', 'session-query-sqlite', 'message-feedback'],
+    consumers: ['agent-loop', 'tool-bash', 'session-query', 'session-query-sqlite', 'message-feedback'],
     note: 'The JSONL backend persists the SessionEvent vocabulary as one artifact per Session.',
   },
   {
@@ -725,7 +672,6 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'skill-manager',
     title: 'Managed skill lifecycle',
     mode: 'core',
-    consumers: ['client-ui-skill-market'],
     note: 'Audits, installs, versions, and rolls back the skill trees it manages in user, workspace, and session scope; its skills policy decides whether a managed skill reaches the registry.',
   },
   {
@@ -733,15 +679,8 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'skill-market',
     title: 'Skill market sources',
     mode: 'core',
-    consumers: ['client-ui-skill-market', 'skill-market/tools'],
+    consumers: ['skill-market/tools'],
     note: 'Searches configured skill sources within bounded limits, previews audited trees and diffs, and delegates confirmed installs to skillManager.',
-  },
-  {
-    key: 'upstreamSkills',
-    pkg: 'upstream-skills',
-    title: 'Upstream skills of CLI app plugins',
-    mode: 'service',
-    note: 'Holds what each CLI app plugin registers: downloads the pinned upstream files its entry skill indexes from the vendor\'s GitHub repository, verifies and caches them, and lists the entry skill through `ctx.skills` once they are in place.',
   },
   {
     key: 'agents',
@@ -826,8 +765,8 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Bash executor seam',
     mode: 'seam',
     implementations: ['bash-local', 'bash-sandbox', 'pwsh-local'],
-    consumers: ['tool-bash', 'tool-pwsh', 'hooks-claude-code', 'hooks-codex'],
-    note: 'The model-facing shell tools and hook bridges consume this seam; sandboxed, remote, or PowerShell executors replace bash-local without touching them.',
+    consumers: ['tool-bash', 'tool-pwsh'],
+    note: 'The model-facing shell tools consume this seam; sandboxed, remote, or PowerShell executors replace bash-local without touching them.',
   },
   {
     key: 'shellEnv',
@@ -954,20 +893,6 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Owns the shared task DAG for a subagent tree; tool-agent-team contributes task controls.',
   },
   {
-    key: 'claudeCodeMods',
-    pkg: 'experimental-claude-code-mods',
-    title: 'Claude Code mods bridge',
-    mode: 'core',
-    note: 'Loads mods that defineMod plugins add, raises their hook chains from harness extension points, and draws the band above the prompt over its Remote.',
-  },
-  {
-    key: 'inspector',
-    pkg: 'inspector',
-    title: 'Cross-realm runtime inspection',
-    mode: 'core',
-    note: 'Owns the Worker-hosted CDP target and the transport-independent Host and Client observation and Cordis-tree query API.',
-  },
-  {
     key: 'jobs',
     pkg: 'jobs',
     title: 'Background job registry',
@@ -995,46 +920,12 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'The backend saves oversized tool text and returns a model-facing locator plus retrieval hint; spill-policy is the tools/post-execute consumer that decides when to spill.',
   },
   {
-    key: 'directoryPicker',
-    pkg: 'host-directory-picker',
-    title: 'Workspace-directory picking seam',
-    mode: 'seam',
-    implementations: ['host-directory-picker-native', 'host-directory-picker-browse'],
-    consumers: ['api-workspace-controller'],
-    note: 'Discriminated interaction capability: the native backend opens one OS chooser on the host display, the browse backend serves listing/creation primitives for the in-app browser; dual-face backends fill ui-workspace directory-flow slots from their browser halves (no wire advertisement).',
-  },
-  {
     key: 'webServer',
     pkg: 'host-webserver',
     title: 'HTTP route registration',
     mode: 'core',
-    consumers: ['client-connection', 'client-modules', 'client-hmr'],
-    note: 'Plain node:http carrier: named-route registry, index transform taps, and the static dist fallback; web-transport plugins register their own routes.',
-  },
-  {
-    key: 'webApp',
-    pkg: 'web-app',
-    title: 'Served Web GUI',
-    mode: 'core',
-    consumers: ['harness-dev-context'],
-    note: 'The web-runtime row advertises one URL for its Web GUI: the configured publicUrl, otherwise the listener origin; DSH_WEB_URL, the startup URL, and harness-dev-context read the same value.',
-  },
-  {
-    key: 'config',
-    pkg: 'client-config',
-    title: 'Browser synced configuration lookup',
-    mode: 'service',
-    implementations: ['client-modules'],
-    consumers: [],
-    note: 'Types-only declaration; the client-modules plugin face provides the read-only lookup of each package\'s current synced Config.',
-  },
-  {
-    key: 'clientModules',
-    pkg: 'client-modules',
-    title: 'Client plugin graph host',
-    mode: 'core',
-    consumers: ['client-hmr'],
-    note: 'Composes the __DSH_BOOT__ entry graph from an incremental dsh.client scan, serves plugin bundles, and notifies rebuilt/graph-changed subscribers.',
+    consumers: ['host-connection'],
+    note: 'Plain node:http carrier: named-route registry, index transform taps, and the static dist fallback; transport plugins register their own routes.',
   },
   {
     key: 'workflowEngine',
@@ -1680,6 +1571,33 @@ function listenerPackages(listeners: Set<string>, pkgsByShort: Map<string, Pkg>)
   return [...listeners].sort().map(pkg => pkgLink(pkgsByShort.get(pkg), pkg)).join(', ')
 }
 
+/** Selected hooks by role. Session observers can handle many unrelated record kinds. */
+const modelHooks = {
+  Lifetime: ['agent/created', 'agent/status', 'agent/retain-idle', 'agent/disposed'],
+  Input: ['agent/inbox/claimed', 'system-prompt/assemble', 'agent/pre-step', 'agent/request'],
+  Output: ['llm/stream', 'agent/assistant-stream', 'tools/pre-execute', 'tools/execute', 'tools/post-execute', 'tools/result'],
+  Feedback: ['agent/request-error', 'agent/turn-stopping', 'agent/inbox/inserted', 'agent/inbox/discarded', 'agent/error'],
+}
+
+/**
+ * Invert listener edges so maintainers can follow a package across model steps.
+ * @param relations - package dispatchers and listeners collected from Host sources.
+ * @returns one row per participating package with event names grouped by role.
+ */
+export function modelListenerRows(relations: ReadonlyMap<string, Pick<EventRelation, 'listeners'>>): Map<string, string[][]> {
+  const groups = Object.values(modelHooks)
+  const packages = new Set<string>()
+  for (const hook of groups.flat()) {
+    const relation = relations.get(hook)
+    if (!relation) throw new Error(`model listener index: no event relation for ${hook}`)
+    for (const pkg of relation.listeners) packages.add(pkg)
+  }
+  return new Map([...packages].sort().map(pkg => [
+    pkg,
+    groups.map(hooks => hooks.filter(hook => relations.get(hook)?.listeners.has(pkg))),
+  ]))
+}
+
 function renderEventRelations(pkgs: Pkg[], events: readonly EventEntry[]): string {
   const relations = collectEventRelations()
   const pkgsByShort = new Map(pkgs.map(pkg => [pkg.short, pkg]))
@@ -1693,6 +1611,26 @@ function renderEventRelations(pkgs: Pkg[], events: readonly EventEntry[]): strin
     'The optional [Windows desktop connector](../packages/connector/windows-desktop/README.md) produces `windows-desktop/notification` only under existing OS permission. Its consumer forwards exact allowlisted application ids to one explicitly configured live Session within a rolling-minute limit. The ordinary Agent inbox persists the `windows-notification` source, OS notification id, application id, timestamp and untrusted text before model consumption; notices cannot grant approval. Revocation, queue overflow or worker failure stops the producer, and unloading drains its pending read. Foreground user consent remains with the separately packaged permission application.',
     '',
   )
+  const listeners = modelListenerRows(relations)
+  const byPackage = [
+    `| Package | ${Object.keys(modelHooks).join(' | ')} |`,
+    '| --- | --- | --- | --- | --- |',
+  ]
+  for (const [pkg, groups] of listeners) {
+    const cells = groups.map(hooks => hooks.map(hook => `\`${hook}\``).join(', ') || '—')
+    byPackage.push(`| ${pkgLink(pkgsByShort.get(pkg), pkg)} | ${cells.join(' | ')} |`)
+  }
+  lines.push(
+    '<a id="model-listeners"></a>',
+    '## Model hooks by package',
+    '',
+    'Read across a package to locate its lifetime, input, output and feedback listeners. These are selected Host subscriptions found in source. The [composition map](agent-lifecycle.md#composition) explains which ones can run for a given Agent. Direct service registrations and Session observers require separate inspection.',
+    '',
+    renderGeneratedRegion('event-producer-consumer:model-listeners', byPackage.join('\n')),
+    '',
+    '## Dispatchers and listeners by event',
+    '',
+  )
   const rows = ['| Event | Mode | Declared in | Dispatchers | Listeners |', '| --- | --- | --- | --- | --- |']
   for (const event of [...events].sort((a, b) => a.name.localeCompare(b.name))) {
     const relation = relations.get(event.name) ?? { dispatchers: new Map<string, Set<string>>(), listeners: new Set<string>() }
@@ -1701,12 +1639,8 @@ function renderEventRelations(pkgs: Pkg[], events: readonly EventEntry[]): strin
   lines.push(renderGeneratedRegion('event-producer-consumer:events', rows.join('\n')))
   // Every declared event needs a dispatcher: zero means dead vocabulary or an
   // unrecognized semantic dispatch form. Listener-free extension points remain
-  // valid. Client-declared events are exempt: the relation scan seeds the HOST
-  // aggregate program only (host+client cannot share one program — the cordis
-  // Context merges collide), so client dispatch sites are structurally
-  // invisible here; their rows stay in the table for the declarations' sake.
+  // valid.
   const undispatched = [...events]
-    .filter(event => !event.source.startsWith('packages/client/'))
     .filter(event => (relations.get(event.name)?.dispatchers.size ?? 0) === 0)
     .map(event => event.name)
     .sort()
@@ -1743,6 +1677,42 @@ function renderLifecycle(): string {
     ...generatedHeader('Agent Turn And Step Lifecycle'),
     'This sequence is the visual companion to [architecture.md](architecture.md#turn-flow). It keeps durable replay facts on `session/event` and live control/status on `agent/*`.',
     '',
+    '<a id="composition"></a>',
+    '',
+    '## Plugin scope and lifetime',
+    '',
+    'Follow a contribution from its owner to the step that consumes it. The [package map](../packages/README.md#model-io) locates implementations. The [listener index](event-producer-consumer.md#model-listeners) groups Host subscriptions by package.',
+    '',
+    '### Who shares the plugin?',
+    '',
+    '| Owner | What it controls | When it ends |',
+    '|---|---|---|',
+    '| [Cordis fiber](cordis-primer.md) | The plugin owns its registrations. Service lookup follows the isolation group. | Disposal removes effects and listeners. |',
+    '| [Preset revision](../packages/preset/agent-preset-registry/README.md#understand-the-implementation) | Agents can share a plugin tree. `composeFrom` joins the revision held by the parent. | A retired revision survives until its last reference is released. |',
+    '| [Agent scope](../packages/core/scope/src/index.ts) | A child sees ancestor contributions. Ancestor listeners can receive scoped events from descendants. | The Agent releases its scope on teardown. |',
+    '| [Session](subsystems/core.md) | Committed messages, tool results and pending inbox operations support replay. | History survives Agent disposal when persisted. |',
+    '',
+    'Two Agents sharing a preset can have different tool declarations. Check `inspectCompositions(agent.ctx)` for the retained revision, then inspect the [step declarations](../packages/core/tools/src/step.ts) for the caller. Service isolation, registration visibility and permission to execute are separate checks.',
+    '',
+    '### When does a change reach the model?',
+    '',
+    '| Timing | Input, output or feedback | Source |',
+    '|---|---|---|',
+    '| Before capture | A synchronous `agent/inbox/claimed` listener can select tools for this step from direct user text. | [Native registry](../packages/core/tool-registry-native/src/on-demand.ts) |',
+    '| Step preparation | The driver captures model selection and `ToolStep`, assembles the prompt, then calls `agent/pre-step`. That hook can change messages. New declarations wait for the next capture. | [Input](../packages/core/agent-loop/src/input/index.ts) |',
+    '| Request retry | Each attempt prepares a call and derives history again. It retains the step selection, declarations and rendered assembly. | [Driver](../packages/core/agent-loop/src/agent.ts) |',
+    '| Tool dispatch | A structured call must still resolve to the captured definition. Replacing a tool under the same name invalidates a pending call. | [Execution](../packages/core/tools/src/pipeline.ts), [program bindings](../packages/core/tool-registry-ptc/src/index.ts) |',
+    '| Batch settlement | Results enter history. `additionalContexts` enter the next-step inbox in model order. Tool continuation can start a fresh step even with an empty inbox. | [Tool feedback](../packages/core/agent-loop/src/output/tool-calls.ts) |',
+    '| Asynchronous delivery | `inject` queues context without waking. `steer` requests a wake for the next step and `followup` for the next turn. Waking input during cancellation targets the next turn. | [Inbox routing](../packages/core/agent-loop/src/agent.ts) |',
+    '',
+    '### Trace a result back to input',
+    '',
+    'A successful `read` can discover nested instructions. The [file tracker](../packages/context/agent-instructions/src/output/file-touches.ts) waits for the outer call and any open step to finish. The [instruction inbox](../packages/context/agent-instructions/src/input/inbox.ts) serializes refreshes per Agent. Its next `agent/pre-step` awaits pending refreshes and reconciles instructions with claimed messages.',
+    '',
+    'A [background job](../packages/jobs/tool-jobs/src/index.ts) can finish after its launching step. The owner’s status and delivery policy determine whether the notice wakes it. A successful `job_output` read can consume the pending notice before another request sees it.',
+    '',
+    '## Turn and step sequence',
+    '',
     '```mermaid',
     'sequenceDiagram',
     '  participant User',
@@ -1755,19 +1725,21 @@ function renderLifecycle(): string {
     '  participant Session',
     '  participant SDK as UI or SDK listener',
     '  User->>Agent: followup(content)',
-    `  Agent-->>SDK: ${mermaidCode('agent/inbox/spliced')}`,
+    `  Agent->>Session: ${mermaidCode('agent/inbox/spliced')}`,
     `  Agent-->>SDK: ${mermaidCode('agent/inbox/inserted')} { message }`,
     '  Agent->>Driver: queued work wakes driver',
     `  Driver-->>SDK: ${mermaidCode('agent/status')} running`,
     `  Driver->>Session: ${mermaidCode('turn/start')}`,
     '  Note over Agent,Driver: claim pending next-step input plus one queued prompt',
-    `  Driver-->>SDK: ${mermaidCode('agent/inbox/spliced')} pure deletion`,
+    `  Driver->>Session: ${mermaidCode('agent/inbox/spliced')} pure deletion`,
     `  Driver-->>SDK: ${mermaidCode('agent/inbox/claimed')} { message, turn } per message`,
-    '  Driver->>Tools: capture the root\'s entries as the step\'s ToolStep',
+    '  Driver->>Tools: capture visible declarations as ToolStep',
     `  Driver->>Prompt: ${mermaidCode('system-prompt/assemble')} waterfall with the ToolStep`,
     `  Driver->>Hooks: ${mermaidCode('agent/pre-step')} waterfall`,
     '  Hooks-->>Driver: authoritative reject or enter(messages)',
-    '  alt proposed step rejected, first batch empty, or pre-step failed',
+    '  alt exception or cancellation thrown before step/start',
+    '    Driver->>Session: return unsettled claims to next-turn front unless cleared',
+    '  else rejected or first batch empty',
     '    Driver-->>Driver: claimed batch stays removed, the open turn spends no step',
     '  else enter proposed step',
     `  Driver->>Session: ${mermaidCode('step/start')}`,
@@ -1803,19 +1775,23 @@ function renderLifecycle(): string {
     `      Driver->>Session: ${mermaidCode('tool/result')}`,
     '    end',
     '  end',
-    `  Driver->>Session: ${mermaidCode('step/end')}`,
+    '  opt additional contexts',
+    '    Driver->>Session: enqueue next-step input in model order',
+    '  end',
+    '  end',
+    `  Driver->>Session: ${mermaidCode('step/end')} on settlement including failure`,
     '  opt natural stop and next-step inbox empty',
     `    Driver->>Hooks: ${mermaidCode('agent/turn-stopping')} serial terminal checkpoint`,
     '  end',
-    '  opt next-step input is pending',
-    '    Driver-->>Driver: claim pending next-step input',
-    `    Driver-->>SDK: ${mermaidCode('agent/inbox/claimed')} { message, turn } per message`,
+    '  opt tool continuation or pending next-step input after checkpoint',
+    '    Driver-->>Driver: claim next-step input if any',
+    '    Driver->>Tools: capture a new ToolStep',
+    `    Driver->>Prompt: ${mermaidCode('system-prompt/assemble')} with the new ToolStep`,
     `    Driver->>Hooks: ${mermaidCode('agent/pre-step')} waterfall`,
-    '    Hooks-->>Driver: authoritative reject or enter(messages)',
-    '  end',
     '  end',
     '  end',
     `  Driver->>Session: ${mermaidCode('turn/end')}`,
+    '  Note over Agent,Driver: process queued turns before going idle',
     `  Driver-->>SDK: ${mermaidCode('agent/status')} idle`,
     '```',
     '',

@@ -25,7 +25,7 @@ Add six experimental global terminal tools to every Agent, plus two read-only to
 <a id="use-this-package"></a>
 ## Use this package
 
-Open **Plugins → More** and switch on **Persistent terminals** below **Timeline**. The bundle also appears on the main Plugins list while enabled; switching it off keeps it in More. The [minimal preset](../../bundle/web-app/presets/minimal.patch.yml) loads its own persistent shell independently of this bundle.
+Open **Plugins → More** and switch on **Persistent terminals** below **Timeline**. The bundle also appears on the main Plugins list while enabled; switching it off keeps it in More. The [minimal preset](../../bundle/desktop-app/presets/minimal.patch.yml) loads its own persistent shell independently of this bundle.
 
 The selected layer adds its global tools to every Agent in the Host, in every preset including minimal.
 

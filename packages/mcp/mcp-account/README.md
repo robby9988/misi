@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-MCP connector plugins such as Linear and Notion register their OAuth server with `ctx.mcpAccounts` to show its account on the Plugins page. The service registers the account with the [connector account registry](../../client/ui-connector-account/README.md) and maps the [MCP manager](../mcp-manager/README.md)'s view of the server to the section: its status, the authorization in progress, and the buttons that apply. Connecting, cancelling, signing out, and retrying run through the manager on the Host. Each connector supplies only the text that names its service. The Web and Desktop compositions load it through [`dsh-web-app`](../../bundle/web-app/README.md).
+MCP connector plugins such as Linear and Notion register their OAuth server with `ctx.mcpAccounts` to show its account on the Plugins page. The service registers the account with the [connector account registry](../../mcp/connector-accounts/README.md) and maps the [MCP manager](../mcp-manager/README.md)'s view of the server to the section: its status, the authorization in progress, and the buttons that apply. Connecting, cancelling, signing out, and retrying run through the manager on the Host. Each connector supplies only the text that names its service. The Web and Desktop compositions load it through [`dsh-web-app`](../../bundle/desktop-app/README.md).
 
 ## Table of Contents
 
@@ -38,7 +38,7 @@ export function apply(ctx: Context): void {
 ```
 
 - `server` is the name the connector registers with the manager; the account's key in the registry is `mcp:<server>`. A second account for the same server or the same package throws.
-- `packageName` is the npm package whose bundle page carries the section and tag. Without it, the account shows only where a surface renders it by key, such as the [Connectors tab](../../experimental/client-ui-connectors/README.md) for MCP server rows that use OAuth.
+- `packageName` is the npm package whose bundle page carries the section and tag. Without it, the account shows only where a surface renders it by key, such as the [Connectors tab](../../experimental/connectors/README.md) for MCP server rows that use OAuth.
 - `copy` is the `McpAccountCopy` that names the service: the section title, the Connect label, the activation prompt, the detail line of each state, the sign-out confirmation, and the connected and signed-out notices.
 
 The returned disposer withdraws the account from every page.
@@ -84,7 +84,7 @@ After a failed authorization, a disconnected or unavailable section also shows t
 <a id="further-exploration"></a>
 ## Further Exploration
 
-- [Connector account surfaces](../../client/ui-connector-account/README.md) — the registry and the Plugins page that render the account.
+- [Connector account surfaces](../../mcp/connector-accounts/README.md) — the registry and the Plugins page that render the account.
 - [MCP manager](../mcp-manager/README.md) — server status, authorization, and sign-out.
 - [MCP package group](../README.md) — adjacent MCP packages.
 

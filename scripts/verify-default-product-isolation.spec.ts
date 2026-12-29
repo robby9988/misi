@@ -13,9 +13,11 @@ const roots: string[] = []
 const experimental = '@deepseek-ai/dsh-experimental-prototype'
 const core = '@deepseek-ai/dsh-core'
 const base = '@deepseek-ai/dsh-base'
+const desktopApp = '@deepseek-ai/dsh-desktop-app'
 const profile = 'packages/util/official-bundles/src/bundles.ts'
-const preset = 'packages/bundle/web-app/presets/standard.patch.yml'
+const preset = 'packages/bundle/desktop-app/presets/standard.patch.yml'
 const patch = 'packages/bundle/base/cordis.patch.yml'
+const desktopPatch = 'packages/bundle/desktop-app/cordis.patch.yml'
 
 function manifest(root: string, path: string, fields: Record<string, unknown>): void {
   const existing = JSON.parse(readFileSync(join(root, path), 'utf8')) as Record<string, unknown>
@@ -27,17 +29,17 @@ function fixture(): string {
   roots.push(root)
   write(root, 'apps/cli/package.json', { name: '@deepseek-ai/dsh', dependencies: { [core]: 'workspace:^' } })
   write(root, 'apps/cli/src/bin.ts', 'export {}\n')
-  write(root, 'apps/web/package.json', { name: '@deepseek-ai/dsh-web-frontend' })
-  write(root, 'apps/web/index.html', '<script type="module" src="/src/main.ts"></script>')
-  write(root, 'apps/web/src/main.ts', 'export {}\n')
   write(root, 'apps/desktop-host/package.json', { name: '@fixture/desktop-host' })
+  write(root, 'apps/desktop-host/src/index.ts', 'export {}\n')
   write(root, 'packages/core/core/package.json', { name: core })
   write(root, 'packages/core/core/src/index.ts', 'export {}\n')
   write(root, 'packages/bundle/base/package.json', { name: base, dsh: { bundle: { patch: './cordis.patch.yml' } } })
   write(root, patch, [{ insert: [{ name: core }] }])
+  write(root, 'packages/bundle/desktop-app/package.json', { name: desktopApp, dsh: { bundle: { patch: './cordis.patch.yml' } } })
+  write(root, desktopPatch, [])
   write(root, preset, [{ insert: [{ name: '@deepseek-ai/dsh-agent-preset', config: { id: 'standard', plugins: [{ name: core }] } }] }])
   write(root, 'packages/preset/agent-preset/package.json', { name: '@deepseek-ai/dsh-agent-preset' })
-  write(root, profile, `export const PROFILE_TEMPLATES = { web: { bundles: ['${base}'] } }\n`
+  write(root, profile, `export const PROFILE_TEMPLATES = { headless: { bundles: ['${base}'] } }\n`
     + `export const DEFAULT_PROFILE_BUNDLES = ['${base}']\n`)
   write(root, 'packages/experimental/prototype/package.json', { name: experimental })
   return root
@@ -95,14 +97,13 @@ describe('default product isolation', () => {
     },
   )
 
-  it('allows development dependencies, type imports, and separate experimental preview entries', () => {
+  it('allows development dependencies and type imports', () => {
     const root = fixture()
     manifest(root, 'apps/cli/package.json', { devDependencies: { [experimental]: 'workspace:^' } })
     write(root, 'apps/cli/src/bin.ts', `import type { Options } from '${experimental}'\nexport type { Options }\n`)
-    write(root, 'apps/web/src/preview.ts', `import '${experimental}'\n`)
     write(root, 'packages/experimental/prototype/cordis.patch.yml', [{ name: experimental }])
 
-    expect(verifyDefaultProductIsolation(root)).toMatchObject({ failures: [], packageCount: 6, configCount: 2 })
+    expect(verifyDefaultProductIsolation(root)).toMatchObject({ failures: [], packageCount: 5, configCount: 2 })
   })
 
   it('ignores dependency trees and directories whose names end in a source extension', () => {
@@ -123,16 +124,16 @@ describe('default product isolation', () => {
     })
     write(root, 'packages/experimental/layer/cordis.patch.yml', [{ insert: [{ name: experimental }] }])
     manifest(root, 'apps/cli/package.json', { dependencies: { [core]: 'workspace:^', [layer]: 'workspace:^' } })
-    write(root, profile, `export const PROFILE_TEMPLATES = { web: { bundles: ['${base}'] } }\n`
+    write(root, profile, `export const PROFILE_TEMPLATES = { headless: { bundles: ['${base}'] } }\n`
       + `export const DEFAULT_PROFILE_BUNDLES = ['${base}']\n`
       + `export const OPTIONAL_BUNDLES = ['${layer}']\n`)
-    expect(verifyDefaultProductIsolation(root)).toMatchObject({ failures: [], packageCount: 6 })
+    expect(verifyDefaultProductIsolation(root)).toMatchObject({ failures: [], packageCount: 5 })
 
     // The exception covers the dependency edge alone: a runtime import or a default template still names the product.
     write(root, 'apps/cli/src/bin.ts', `import '${layer}'\n`)
     expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(`apps/cli/src/bin.ts -> ${layer}`)
     write(root, 'apps/cli/src/bin.ts', 'export {}\n')
-    write(root, profile, `export const PROFILE_TEMPLATES = { web: { bundles: ['${base}', '${layer}'] } }\n`
+    write(root, profile, `export const PROFILE_TEMPLATES = { headless: { bundles: ['${base}', '${layer}'] } }\n`
       + `export const DEFAULT_PROFILE_BUNDLES = ['${base}']\n`
       + `export const OPTIONAL_BUNDLES = ['${layer}']\n`)
     expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(`optional bundle ${layer} must not be a default bundle`)
@@ -149,7 +150,7 @@ describe('default product isolation', () => {
       write(root, 'packages/bundle/optional-layer/src/index.ts', 'export {}')
       write(root, 'packages/bundle/optional-layer/cordis.patch.yml', [])
       manifest(root, 'apps/cli/package.json', { dependencies: { [core]: 'workspace:*', [layer]: 'workspace:*' } })
-      write(root, profile, `export const PROFILE_TEMPLATES = { web: { bundles: ['${base}'] } }\n`
+      write(root, profile, `export const PROFILE_TEMPLATES = { headless: { bundles: ['${base}'] } }\n`
         + `export const DEFAULT_PROFILE_BUNDLES = ['${base}']\nexport const OPTIONAL_BUNDLES = ['${layer}']\n`)
       expect(verifyDefaultProductIsolation(root).failures).toEqual([])
       if (kind === 'dependencies') {
@@ -165,7 +166,7 @@ describe('default product isolation', () => {
 
   it('requires each optional bundle to be a runtime dependency that declares a bundle patch, an icon, and locale metadata', () => {
     const root = fixture()
-    write(root, profile, `export const PROFILE_TEMPLATES = { web: { bundles: ['${base}'] } }\n`
+    write(root, profile, `export const PROFILE_TEMPLATES = { headless: { bundles: ['${base}'] } }\n`
       + `export const DEFAULT_PROFILE_BUNDLES = ['${base}']\n`
       + `export const OPTIONAL_BUNDLES = ['${experimental}']\n`)
     const failures = verifyDefaultProductIsolation(root).failures.join('\n')
@@ -175,7 +176,7 @@ describe('default product isolation', () => {
     expect(failures).toContain(`optional bundle ${experimental} must export ./locale/*.json display metadata`)
 
     // An experimental runtime dependency the list does not name is still a product requirement.
-    write(root, profile, `export const PROFILE_TEMPLATES = { web: { bundles: ['${base}'] } }\n`
+    write(root, profile, `export const PROFILE_TEMPLATES = { headless: { bundles: ['${base}'] } }\n`
       + `export const DEFAULT_PROFILE_BUNDLES = ['${base}']\n`)
     manifest(root, 'apps/cli/package.json', { dependencies: { [core]: 'workspace:^', [experimental]: 'workspace:^' } })
     expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(`@deepseek-ai/dsh dependencies -> ${experimental}`)
@@ -236,72 +237,9 @@ describe('default product isolation', () => {
     expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(experimental)
   })
 
-  it.each([
-    "import './preview.ts'", "import './preview.ts?worker'", "new Worker(new URL('./preview.ts', import.meta.url))",
-  ])('rejects default Web entry reaching preview via %s', (source) => {
-    const root = fixture()
-    write(root, 'apps/web/src/main.ts', source)
-    write(root, 'apps/web/src/preview.ts', `import '${experimental}'\n`)
-
-    expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(experimental)
-  })
-
-  it.each([
-    "import '/src/preview.ts'",
-    "export * from '/src/preview.ts'",
-    "await import('/src/preview.ts')",
-    "new Worker(new URL('/src/preview.ts', import.meta.url))",
-  ])('follows Web-root runtime reference %s', (source) => {
-    const root = fixture()
-    write(root, 'apps/web/src/main.ts', source)
-    write(root, 'apps/web/src/preview.ts', `import '${experimental}'\n`)
-
-    expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(experimental)
-  })
-
-  it('does not follow type-only Web-root references', () => {
-    const root = fixture()
-    write(root, 'apps/web/src/main.ts', "import type { Value } from '/src/preview.ts'\nexport type { Value } from '/src/preview.ts'\n")
-    write(root, 'apps/web/src/preview.ts', `import '${experimental}'\n`)
-
-    expect(verifyDefaultProductIsolation(root).failures).toEqual([])
-  })
-
-  it.each(['.js', '.jsx', '.mjs', '.ts', '.tsx', '.mts'])('follows extensionless Web imports to %s in a dotted checkout', (extension) => {
-    const root = fixture()
-    write(root, 'apps/web/src/main.ts', "import './preview'\n")
-    write(root, `apps/web/src/preview${extension}`, `import '${experimental}'\n`)
-
-    expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(experimental)
-  })
-
-  it.each(['.js', '.jsx', '.mjs'])('follows Web directory imports to index%s', (extension) => {
-    const root = fixture()
-    write(root, 'apps/web/src/main.ts', "import './preview'\n")
-    write(root, `apps/web/src/preview/index${extension}`, `import '${experimental}'\n`)
-
-    expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(experimental)
-  })
-
-  it.each([['.mjs', '.mts'], ['.cjs', '.cts']])('follows %s runtime requests to their %s source', (request, source) => {
-    const root = fixture()
-    write(root, 'apps/web/src/main.ts', `import './preview${request}'\n`)
-    write(root, `apps/web/src/preview${source}`, `import '${experimental}'\n`)
-
-    expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(experimental)
-  })
-
-  it('follows a Web directory import whose directory name contains a dot', () => {
-    const root = fixture()
-    write(root, 'apps/web/src/main.ts', "import './preview.v1'\n")
-    write(root, 'apps/web/src/preview.v1/index.js', `import '${experimental}'\n`)
-
-    expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(experimental)
-  })
-
   it('identifies a relative package-directory import using its exact directory owner', () => {
     const root = fixture()
-    write(root, 'apps/web/src/main.ts', "import '../../../packages/experimental/prototype'\n")
+    write(root, 'apps/cli/src/bin.ts', "import '../../../packages/experimental/prototype'\n")
     manifest(root, 'packages/experimental/prototype/package.json', { main: 'src/entry.js' })
     write(root, 'packages/experimental/prototype/src/entry.js', 'export {}\n')
 
@@ -369,7 +307,7 @@ describe('default product isolation', () => {
 
   it('checks default profile bundle names and declared config trees', () => {
     const root = fixture()
-    write(root, profile, `export const PROFILE_TEMPLATES = { web: { bundles: ['${experimental}'] } }\n`
+    write(root, profile, `export const PROFILE_TEMPLATES = { headless: { bundles: ['${experimental}'] } }\n`
       + `export const DEFAULT_PROFILE_BUNDLES = ['${base}']\n`)
     manifest(root, 'apps/cli/package.json', { dsh: { configTrees: [{ path: './config' }] } })
     write(root, 'apps/cli/config/extra.cordis.yml', [{ name: experimental }])
@@ -403,16 +341,12 @@ describe('default product isolation', () => {
     expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(experimental)
   })
 
-  it('checks group contents after an id-only patch changes the composed Web tree', () => {
+  it('checks group contents after an id-only patch changes the composed Desktop tree', () => {
     const root = fixture()
-    const web = '@deepseek-ai/dsh-web-app'
-    write(root, 'packages/bundle/web-app/package.json', { name: web, dsh: { bundle: { patch: './cordis.patch.yml' } } })
     write(root, patch, [{ insert: [{ id: 'feature-group', group: true, config: [{ name: core }] }] }])
-    write(root, 'packages/bundle/web-app/cordis.patch.yml', [
+    write(root, desktopPatch, [
       { id: 'feature-group', config: [{ name: experimental }] },
     ])
-    write(root, profile, `export const PROFILE_TEMPLATES = { web: { bundles: ['${base}', '${web}'] } }\n`
-      + `export const DEFAULT_PROFILE_BUNDLES = ['${base}']\n`)
 
     expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(`${profile} -> ${experimental}`)
   })
@@ -441,11 +375,11 @@ describe('default product isolation', () => {
     expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(`replacement.yml -> ${experimental}`)
   })
 
-  it('reports an empty effective Web tree even when the raw patch names a package', () => {
+  it('reports an empty effective Desktop tree even when the raw patch names a package', () => {
     const root = fixture()
     write(root, patch, [{ id: 'missing-target', name: core }])
 
-    expect(verifyDefaultProductIsolation(root).failures).toContain(`${profile}: composed Web profile contains no plugins`)
+    expect(verifyDefaultProductIsolation(root).failures).toContain(`${profile}: composed Desktop profile contains no plugins`)
   })
 
   it('rejects a file-URL plugin name anchored by the real patch loader', () => {
@@ -464,15 +398,7 @@ describe('default product isolation', () => {
     expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(experimental)
   })
 
-  it('checks inline modules alongside the default Web script', () => {
-    const root = fixture()
-    write(root, 'apps/web/index.html', '<script type="module" src="/src/main.ts"></script>'
-      + `<script type="module">import '${experimental}'</script>`)
-
-    expect(verifyDefaultProductIsolation(root).failures.join('\n')).toContain(experimental)
-  })
-
-  it.each(['apps/cli/package.json', 'apps/web/package.json', 'apps/web/index.html', preset])(
+  it.each(['apps/cli/package.json', 'apps/desktop-host/package.json', preset])(
     'fails closed when required input %s is missing',
     (path) => {
       const root = fixture()

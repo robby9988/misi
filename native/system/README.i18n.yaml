@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write native/system/README.md
 /:
-  en: 32405e977da56df9
-  zh: 1b0d53728e61c348
+  en: 324050c233482ea9
+  zh: 24bb5c980c7dd1ef
 /deepseek-ai-node-addon-system:
   en: 3a4e2480deeeb684
   zh: 601bdf2644a2e135
 /deepseek-ai-node-addon-system/summary:
-  en: 669990ad44934111
-  zh: 33d844785257946d
+  en: 0efa70d5986421fb
+  zh: bedb9cc6448ee829
 /deepseek-ai-node-addon-system/table-of-contents:
   en: 31582297cf197373
   zh: 18bf672282b2b9bf
 /deepseek-ai-node-addon-system/use:
-  en: 6a5eef0034833047
-  zh: f91c608d9dd2079d
+  en: f28afa3418d6cb7e
+  zh: e0747fd15e48626e
 /deepseek-ai-node-addon-system/support:
   en: 58770b9d94658efe
   zh: ad532054a2a3287f

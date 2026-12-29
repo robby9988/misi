@@ -12,7 +12,7 @@
       "path": "../../../vendor/cordis"
     },
     {
-      "path": "../../api/session-controller/tsconfig.host.json"
+      "path": "../../api/session-controller"
     },
     {
       "path": "../../core/session"

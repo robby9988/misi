@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { constants as bufferConstants } from 'node:buffer'
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, unlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, parse, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -725,6 +725,84 @@ describe('writeText', () => {
     await expect(fs.writeText(target, 'again', { kind: 'createIfAbsent' }))
       .rejects.toMatchObject({ code: 'FS_NOT_OBSERVED' })
     expect(lockCount(fs)).toBe(0)
+  })
+
+  it.each(['', '雪\r\n🙂\n', '\uFEFFbody', 'a\0b'])('reuses an exact overwrite of %j after checking the guard', async (content) => {
+    const target = await fs.resolve('note.txt')
+    const { version } = await fs.writeText(target, content)
+    const staged = vi.fn()
+    fs.internals.inspectTemp = staged
+    await expect(fs.writeText(target, content, { kind: 'createIfAbsent' })).rejects.toMatchObject({ code: 'FS_NOT_OBSERVED' })
+    await expect(fs.writeText(target, content, { kind: 'replaceIfVersion', version: brandString<FsVersion>('old') }))
+      .rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
+    const result = await fs.writeText(target, content, { kind: 'replaceIfVersion', version })
+    expect(result).toEqual({
+      operation: 'update', version,
+      before: content.includes('\0') ? null : content.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n'),
+      after: content.replaceAll('\r\n', '\n'),
+    })
+    expect(staged).not.toHaveBeenCalled()
+    expect(await versionOf(target)).toBe(version)
+    expect(await readFile(target.targetKey, 'utf8')).toBe(content)
+  })
+
+  it.each([
+    ['a\r\nb\n', 'a\nb\r\n'],
+    ['\uFEFFa\n', 'a\n'],
+    ['a\n', '\uFEFFa\n'],
+  ])('publishes byte changes even when the displayed text matches (%j to %j)', async (before, after) => {
+    const target = await fs.resolve('note.txt')
+    const { version } = await fs.writeText(target, before)
+    const result = await fs.writeText(target, after)
+    expect(result.version).not.toBe(version)
+    expect(await readFile(target.targetKey, 'utf8')).toBe(after)
+  })
+
+  it('compares large UTF-8 writes across chunk boundaries with no diff allocation', async () => {
+    await remountWithDiffLimit(8)
+    const text = 'x'.repeat(65535) + '🙂尾'
+    const target = await fs.resolve('big.txt')
+    const { version } = await fs.writeText(target, text)
+    expect(await fs.writeText(target, text)).toEqual({ operation: 'update', version, before: null, after: text })
+    const changed = text.slice(0, -1) + '末'
+    await fs.writeText(target, changed)
+    expect(await readFile(target.targetKey, 'utf8')).toBe(changed)
+  })
+
+  it('checks the whole byte view, including its offset and last byte, on a guarded retry', async () => {
+    const target = await fs.resolve('large.bin')
+    const data = Buffer.alloc(131076, 0xff).subarray(2, -1)
+    data[0] = 0
+    const { version } = await fs.writeBytes(target, data)
+    const guard = { kind: 'replaceIfVersion' as const, version }
+    await expect(fs.writeBytes(target, data, guard, AbortSignal.abort())).rejects.toMatchObject({ code: 'FS_ABORTED' })
+    expect(await fs.writeBytes(target, data, guard)).toEqual({ operation: 'update', version })
+    data[data.length - 1] = 0
+    await fs.writeBytes(target, data, guard)
+    expect(await readFile(target.targetKey)).toEqual(data)
+    await expect(fs.writeBytes(target, data, guard)).rejects.toMatchObject({ code: 'FS_STALE_VERSION' })
+  })
+
+  it('serializes an unchanged save and an edit from the same observed version', async () => {
+    const target = await fs.resolve('note.txt')
+    const { version } = await fs.writeText(target, 'a\r\n')
+    const [save, edit] = await Promise.all([
+      fs.writeText(target, 'a\r\n', { kind: 'replaceIfVersion', version }),
+      fs.editText(target, { oldString: 'a', newString: 'b', replaceAll: false }, { version }),
+    ])
+    expect(save.version).toBe(version)
+    expect(edit.version).not.toBe(version)
+    expect(await readFile(target.targetKey, 'utf8')).toBe('b\r\n')
+  })
+
+  it('detaches hard links on overwrite even when the bytes match', async () => {
+    const target = await fs.resolve('note.txt')
+    await fs.writeText(target, 'shared')
+    const alias = join(dir, 'alias')
+    await link(target.targetKey, alias)
+    await fs.writeText(target, 'shared')
+    await writeFile(alias, 'other')
+    expect(await readFile(target.targetKey, 'utf8')).toBe('shared')
   })
 
   it('replaceIfVersion returns the post-write version (matches a fresh stat)', async () => {

@@ -15,7 +15,7 @@ import type { ConfinedArgv, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import LocalSubprocessRuntime from '@deepseek-ai/dsh-subprocess-local'
-import { resolvePwshPath } from '@deepseek-ai/dsh-pwsh-local/src/resolve.ts'
+import { resolvePwshPath } from '@deepseek-ai/dsh-shell'
 import * as ptyLocal from '@deepseek-ai/dsh-terminal-bash'
 import { brandString } from '@deepseek-ai/dsh-brand'
 

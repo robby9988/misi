@@ -15,9 +15,10 @@ import type { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-project
 import type {} from '@deepseek-ai/dsh-token-meter'
 import type { TokenMeter } from '@deepseek-ai/dsh-token-meter'
 import { estimateContent, estimateMessage, estimateToolsTokens } from '@deepseek-ai/dsh-token-meter/estimate'
-import type { SessionLogSnapshot, SessionQueryEngine, SessionSurfaceSnapshot } from '@deepseek-ai/dsh-session-query'
+import type { SessionLogSnapshot, SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { InsightsError } from './error.ts'
 import { foldContextPressure, toContextPressure } from './session-facts.ts'
+import { inspectRequestInput, inspectSurface, sizeTool } from './request-input.ts'
 import type {
   ContextCompactionItem,
   ContextInspectionResult,
@@ -75,9 +76,9 @@ function translateNotFound(sessionId: SessionId, error: unknown): unknown {
   return error
 }
 
-async function readAll(deps: InspectorDependencies, sessionId: SessionId): Promise<[SessionLogSnapshot, SessionSurfaceSnapshot]> {
+async function readLog(deps: InspectorDependencies, sessionId: SessionId): Promise<SessionLogSnapshot> {
   try {
-    return [await deps.query.readSession(sessionId), await deps.query.readSurface(sessionId)]
+    return await deps.query.readSession(sessionId)
   } catch (error) {
     throw translateNotFound(sessionId, error)
   }
@@ -130,20 +131,22 @@ function kindOf(event: SurfaceEvent): ContextSurfaceItem['kind'] {
  * Inspect the context of one session.
  * @param deps - the query engine, the optional registry and token meter, and the live session store.
  * @param sessionId - the live or persisted session to inspect.
- * @param options - the largest-items limit.
+ * @param options - the largest-items limit and optional assistant settlement sequence.
  * @returns the complete inspection without contributor sections.
- * @throws {InsightsError} `INSIGHTS_SESSION_NOT_FOUND` when the session is not in the logical corpus.
+ * @throws {InsightsError} `INSIGHTS_SESSION_NOT_FOUND` for a missing session or `INSIGHTS_INVALID_REQUEST` for an unknown settlement.
  */
 export async function inspectContext(
   deps: InspectorDependencies,
   sessionId: SessionId,
   options: InspectContextOptions = {},
 ): Promise<ContextInspectionResult> {
-  const [log, surface] = await readAll(deps, sessionId)
+  const log = await readLog(deps, sessionId)
+  const { events, projectedMessages } = inspectSurface(log.events)
   const estimate = (message: Message): number => deps.tokenMeter?.estimateMessage(message) ?? estimateMessage(message)
 
   let header: SessionEvent<'request/header'> | undefined
-  const toolNames = new Map<string, string>()
+  const calls = new Map<string, string>()
+  const toolNames = new Map<number, string>()
   const compactions: ContextCompactionItem[] = []
   for (const event of log.events) {
     switch (event.type) {
@@ -151,8 +154,13 @@ export async function inspectContext(
         header = event
         break
       case 'tool/call':
-        toolNames.set(event.data.callId, event.data.name)
+        calls.set(event.data.callId, event.data.name)
         break
+      case 'tool/result': {
+        const name = calls.get(event.data.message.toolCallId)
+        if (name !== undefined) toolNames.set(event.seq, name)
+        break
+      }
       case 'compaction/summary':
         compactions.push({
           seq: event.seq,
@@ -181,8 +189,8 @@ export async function inspectContext(
   }
 
   const items: SizedItem[] = []
-  for (const event of surface.events) {
-    const message = deriveEventMessage(event)
+  for (const event of events) {
+    const message = deriveEventMessage(event, projectedMessages)
     if (message === null) continue
     const data = event.data
     const callId = event.type === 'tool/result' ? event.data.message.toolCallId : null
@@ -194,7 +202,7 @@ export async function inspectContext(
         callId,
         kind: kindOf(event),
         role: message.role,
-        label: callId === null ? null : toolNames.get(callId) ?? null,
+        label: toolNames.get(event.seq) ?? null,
         chars: charsOf(message.content),
         estimatedTokens: estimate(message),
         preview: previewOf(textOf(message.content)),
@@ -210,15 +218,13 @@ export async function inspectContext(
   const live = deps.sessions.get(sessionId)
   const livePressure = live === undefined ? undefined : deps.projections?.snapshot(live, ['contextPressure']).values.contextPressure
   const pressure: ContextPressure = livePressure === undefined ? foldContextPressure(log) : toContextPressure(livePressure)
-  const tools: ContextToolSchemaItem[] = header === undefined ? [] : (header.data.header.tools ?? []).map(tool => ({
-    name: tool.name,
-    estimatedTokens: Math.ceil(JSON.stringify(tool).length / 4),
-  }))
+  const tools: ContextToolSchemaItem[] = (header?.data.header.tools ?? []).map(sizeTool)
   const toolsTokens = header === undefined ? 0 : estimateToolsTokens(header.data.header)
-  const systemSections = systemSectionsOf(surface.events, estimate)
+  const systemSections = systemSectionsOf(events, estimate)
 
   return {
     sessionId,
+    requestInput: inspectRequestInput(log, options.requestSeq, toolNames, estimate),
     provider: header?.data.header.config.provider ?? null,
     model: header?.data.header.config.model ?? null,
     pressure,

@@ -25,6 +25,16 @@ Use `dsh-tools` to expose typed capabilities to models, validate calls, enforce 
 <a id="use-this-package"></a>
 ## Use this package
 
+Set optional `discovery.summary` and `discovery.keywords` beside the tool implementation. `toolDiscoverySummary` prefers that hint, then the loading policy and then the first description line. Search terms stay out of parameter schemas.
+
+The host can mount `ctx.tools` independently of the loop implementation. Registry tests use `dsh-agent-loop` as a development dependency.
+
+`ctx.tools.inspectContributions(agent, step)` collects tool paths and visible plugin effects in one batch. See [effect observations](../../../docs/subsystems/core.md#participation).
+
+Use `ctx.tools.register(tool, definitionId, providerName?)` to identify the definition and optional backend. `ctx.tools.inspectProvisionPaths(agent, step)` traces direct, included and program root offers in one observation for the viewer and step. See [path semantics](../../../docs/subsystems/core.md#provision-paths).
+
+`ctx.tools.inspectRegistrations(agent)` lists direct registrations along the scope chain. Included registries affect visibility. The selected root, step declarations and execution checks decide subsequent access. See [registration lifetimes](../../../docs/subsystems/core.md#registrations).
+
 `ctx.tools.execute()` runs a complete raw call batch against the entries of the Agent's selected root registry; every call record carries the `definition` it resolved. `agent` is absent for standalone service calls; `log` is absent for programmatic calls outside a model step, including initialization hooks. An Agent without `log` still supplies tool scope but does not produce root call/result events.
 
 Mount `dsh-tools` and one root registry wherever agents call tools: `ctx.tools` routes every registration to the root the scope selects. Registering a tool is enough to make it visible: the root declares it to the model directly or binds it in programs. Describe a tool to the model in its description and parameter descriptions.
@@ -61,7 +71,7 @@ ctx.tools.register(defineTool({
 }))
 ```
 
-A definition's `guidance` is a system prompt section that existing tools show only while the tool is available: `ctx.tools.register()` registers it in the same effect as the tool and renders it, literally, only while the viewing scope's registrations resolve that definition, which under the shipped Native and PTC roots means while the scope can call the tool directly or in programs, so a restriction or a nearer same-name definition hides it. Tools that name the same `section` share one section, whose text receives the names of the tools the scope resolves; they must declare the same guidance, because the latest registration in the nearest registering scope decides it. Adding new guidance is discouraged ([rationale](../../../.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.md)); guidance may mention another plugin's tool without checking for it.
+A definition's `guidance` is a system prompt section that existing tools show only while the tool is available: `ctx.tools.register()` registers it in the same effect as the tool and renders it, literally, only while the viewing scope's registrations resolve that definition, which under the shipped Native and PTC roots means while the scope can call the tool directly or in programs, so a restriction or a nearer same-name definition hides it. Tools that name the same `section` share one section, whose text receives the names of the tools the scope resolves; they must declare the same guidance, because the latest registration in the nearest registering scope decides it. Adding new guidance is discouraged ([rationale](../../../.agents/notes/implemented/architecture/2026-11-19-composable-tool-registries.md)); guidance may mention another plugin's tool without checking for it. Under a root with selective declarations, the model step must also declare the exact definition for its guidance to appear.
 
 The unified schema DSL supports `string`, `number`, `integer`, `boolean`, `null`, `array`, `object`, author-only `json`, and exact-one `oneOf`; `InferValue` preserves exact types through 16 container levels before widening to `JsonValue`. A raw JSON Schema (`JsonSchemaNode`) is the wire-level counterpart shared with subagents, workflows, and MCP.
 
@@ -82,7 +92,9 @@ The [native](../tool-registry-native/README.md) root offers every visible tool d
 <a id="per-agent-tools"></a>
 ### Offer tools to individual Agents
 
-Before each model step, AgentLoop captures `ctx.tools.getAll(agent)` as a `ToolStep`. The step's prompt declares those entries, and its batch and program calls execute only those exact definitions; a tool registered or replaced while the model responds takes effect in the next step, while calls to a declared tool that its provider removes or withdraws for the Agent fail as `UNKNOWN_TOOL`. A model-direct call to a tool the root binds only in programs fails as `UNKNOWN_TOOL` before `tools/pre-execute`, approval, guards, and execution wrappers, with a message naming the entries the step can call. A call to a name nothing registers, or to a tool a restriction or its provider withholds from the Agent, runs policy and then fails at dispatch. Dispatch runs exactly the definition captured when the call was prepared. Request retries keep the step's tools.
+`ctx.tools.getDeclarations(agent)` selects the tools for a model step. With native `onDemand` enabled, `loading.mode` accepts `eager` (default), `on-demand` or `auto`. The latter two supply a short `summary`. An `auto` tool also supplies `matches(text)`. Host inventory uses `getAll()` for the complete scoped registrations.
+
+Before each model step, AgentLoop captures `ctx.tools.getDeclarations(agent)` as a `ToolStep`. The step's prompt declares those entries, and its batch and program calls execute only those exact definitions; a tool registered or replaced while the model responds takes effect in the next step, while calls to a declared tool that its provider removes or withdraws for the Agent fail as `UNKNOWN_TOOL`. A model-direct call to a tool the root binds only in programs fails as `UNKNOWN_TOOL` before `tools/pre-execute`, approval, guards, and execution wrappers, with a message naming the entries the step can call. A call to a name nothing registers, or to a tool a restriction or its provider withholds from the Agent, runs policy and then fails at dispatch. Dispatch runs exactly the definition captured when the call was prepared. Request retries keep the step's tools.
 
 A provider whose tool depends on Agent state includes an `AgentToolRegistry` (exported with `ToolStep` and `NativeToolRegistry` from `@deepseek-ai/dsh-tools/pipeline`), registers the tool there, and calls `set(agent, names)` when the state changes: when the Agent is created or resumed, when the plugin loads for existing Agents, when the state itself changes, and when a blank Session's preset change (`agent-preset/selected`) moves a live Agent into the provider's preset. A step uses the tools set before it starts. The unscoped view lists every registered tool, so restrictions and `toolOrder` can name it before an Agent sees it; a call without an Agent reaches the tool's body, which checks `exec.agent` when it needs one. Web tools call `set()` when the Agent's model route, a credential, or the Web providers change; Plan, Office, and Team call it from their own state changes. A per-Agent provider decides its guidance for each Agent from its own registry, such as `registry.get(name, agent)`.
 
@@ -137,6 +149,10 @@ A tool can retain pure `presentCall()` and `presentResult()` methods for Host-lo
 
 -----
 
+### Observe tool dispatch
+
+Use `traceToolBindings(step)` from the pipeline entry with a `using` declaration. Its `snapshot()` lists body entries after the final identity check. `inspectDispatch(step, definition)` matches the exact object and copies registration state. A unique visible path identifies one installation. Parallel paths remain ambiguous and missing evidence stays unknown. Shared reads retain individual callers and a common acquisition ID.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
@@ -155,7 +171,7 @@ The registry holds typed `ToolDefinition`s in scoped layers and projects them on
 - [`src/contracts.ts`](src/contracts.ts) — Tool definitions, invocation results, guards and decisions.
 - [`src/registry.ts`](src/registry.ts) — `ToolRegistry` and batch input/output.
 - [`src/entries.ts`](src/entries.ts) — Registrations and live inclusions of registries without scopes.
-- [`src/step.ts`](src/step.ts) — `ToolStep`, the entries one model step declared.
+- [`src/step.ts`](src/step.ts) — `ToolStep` captures direct declarations. `remaining(resolve)` filters them by live definition identity for inspection and dispatch diagnostics.
 - [`src/agent-tools.ts`](src/agent-tools.ts) — `AgentToolRegistry`, tools added per Agent.
 - [`src/native-registry.ts`](src/native-registry.ts) — `NativeToolRegistry`, whose entries are model-callable tools.
 - [`src/pipeline.ts`](src/pipeline.ts) — Shared `prepare`, `dispatch`, and `complete` stages, their result types, and the batch entry point.
@@ -171,6 +187,8 @@ The registry holds typed `ToolDefinition`s in scoped layers and projects them on
 ### Execution and cancellation
 
 Each typed invocation materializes and freezes parsed arguments, assigns an opaque correlation token, and runs policy and dispatch. A pre-execute denial may attach `ToolErrorInfo` beside its model-facing reason; the native and PTC durable projections preserve the structured name, code, and optional user-facing reason without adding that detail to model content. Cancellation is cooperative and quiescent: every tool body receives the caller-owned `exec.signal` and must observe it; cancellation before body invocation is `ABORTED_BEFORE_DISPATCH`, after invocation it replaces only a successful outcome with `ABORTED`, and a thrown signal reason or `Error` named `AbortError` without `HarnessError` identity keeps its message but carries `ABORTED`. A `tools/execute` wrapper that throws such a value after caller cancellation is classified the same way, as `ABORTED_BEFORE_DISPATCH` when the body never started. Denials, other wrapper failures, tool failures, post-policy failures, and timeout-owned `TOOL_TIMEOUT` remain more specific. Unknown and throwing tools become structured errors (`UNKNOWN_TOOL`), so a call fails without ending the turn.
+
+The pipeline snapshots each successful output, validates it against its schema and recursively freezes it before rendering. Content and metadata updates reuse that frozen value. A replacement value goes through the same validation and freezing steps.
 
 ### PTC mode
 

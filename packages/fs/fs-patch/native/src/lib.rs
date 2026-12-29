@@ -1,5 +1,6 @@
-//! V3 Rust napi-rs accelerator for @deepseek-ai/dsh-fs-patch `applyHunks`.
-//! Unified 4-pass normalizer + zero-bucket flat sorted hash index (1 allocation per pass, only on multi-hunk files).
+//! Node-API bindings for patch application and contextual line diffs.
+
+mod diff;
 
 use std::borrow::Cow;
 use napi::bindgen_prelude::*;

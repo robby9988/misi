@@ -12,7 +12,7 @@ import { delimiter as pathDelimiter } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-compaction'
 import type {} from '@deepseek-ai/dsh-deepseek-llm-api-extensions'
-import { SESSION_FORMAT_VERSION, SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session/types'
 import type { SessionLogOffset as SessionLogOffsetType } from '@deepseek-ai/dsh-session'
 import {
   createSessionFormatCatalogWithChildren,
@@ -1087,7 +1087,7 @@ export function installLlmReplay(ctx: Context, config: ReplayConfig): ReplayHand
   }
   const providers = config.providers ?? []
   const dispose = providers.length > 0
-    ? ctx.llm.registerAdapter(providers.map(provider => provider.id), new ReplayAdapter(providers, replay))
+    ? ctx.llm.registerAdapter(providers.map(provider => provider.id), new ReplayAdapter(providers, replay), 'llm-replay:provider:llm')
     : ctx.on('llm/stream', (options: GenerateOptions<string>, _next) => replay(options))
   return {
     dispose,

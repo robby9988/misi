@@ -2,8 +2,8 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  CONNECTOR_BUNDLES, EXPERIMENTAL_BUNDLES, HIDDEN_BUNDLES, MORE_BUNDLES, OFFICIAL_CONNECTOR_CATALOG,
-  OFFICIAL_ON_DEMAND_CATALOG, ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES, PROFILE_TEMPLATES,
+  EXPERIMENTAL_BUNDLES, HIDDEN_BUNDLES, MORE_BUNDLES,
+  OFFICIAL_ON_DEMAND_CATALOG, ON_DEMAND_BUNDLES, OPTIONAL_BUNDLES, PROFILE_TEMPLATES, RETIRED_BUNDLES,
 } from '../src/index.ts'
 
 describe('Official catalogs', () => {
@@ -11,12 +11,9 @@ describe('Official catalogs', () => {
     expect(ON_DEMAND_BUNDLES).toEqual(['@deepseek-ai/dsh-subagent-claude-code', '@deepseek-ai/dsh-subagent-codex'])
   })
 
-  it.each([
-    ['on-demand', ON_DEMAND_BUNDLES, OFFICIAL_ON_DEMAND_CATALOG],
-    ['connector', CONNECTOR_BUNDLES, OFFICIAL_CONNECTOR_CATALOG],
-  ] as const)('embeds offline localized metadata for each %s bundle in list order', (_list, names, catalog) => {
-    expect(catalog.map(entry => entry.packageName)).toEqual(names)
-    for (const entry of catalog) {
+  it('embeds offline localized metadata for each on-demand bundle in list order', () => {
+    expect(OFFICIAL_ON_DEMAND_CATALOG.map(entry => entry.packageName)).toEqual(ON_DEMAND_BUNDLES)
+    for (const entry of OFFICIAL_ON_DEMAND_CATALOG) {
       expect(entry.meta.icon).toMatch(/^data:image\/svg\+xml;base64,/)
       for (const text of [entry.meta.title, entry.meta.description]) {
         expect(text.en).toMatch(/\S/)
@@ -27,15 +24,16 @@ describe('Official catalogs', () => {
   })
 })
 
-describe('Optional Office bundle', () => {
-  it('ships disabled by default and appears in More with the Experimental badge', () => {
-    const office = '@deepseek-ai/dsh-office-frame-forwarding-bundle'
-    expect(OPTIONAL_BUNDLES).toContain(office)
-    expect(MORE_BUNDLES).toContain(office)
-    expect(EXPERIMENTAL_BUNDLES.has(office)).toBe(true)
-    expect(HIDDEN_BUNDLES.has(office)).toBe(false)
+describe('Optional bundles', () => {
+  it('retires removed frontend bundles and keeps shipped experimental bundles off default templates', () => {
+    expect(RETIRED_BUNDLES.has('@deepseek-ai/dsh-office-frame-forwarding-bundle')).toBe(true)
+    const timeline = '@deepseek-ai/dsh-timeline'
+    expect(OPTIONAL_BUNDLES).toContain(timeline)
+    expect(MORE_BUNDLES).toContain(timeline)
+    expect(EXPERIMENTAL_BUNDLES.has(timeline)).toBe(true)
+    expect(HIDDEN_BUNDLES.has(timeline)).toBe(false)
     for (const template of Object.values(PROFILE_TEMPLATES)) {
-      expect(template.bundles).not.toContain(office)
+      expect(template.bundles).not.toContain(timeline)
     }
   })
 })
@@ -43,8 +41,6 @@ describe('Optional Office bundle', () => {
 describe('Shipped profile templates', () => {
   it('stack each mode bundle on base except the standalone minimal SDK', () => {
     expect(PROFILE_TEMPLATES).toEqual({
-      acp: { bundles: ['@deepseek-ai/dsh-base'] },
-      web: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'] },
       headless: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless'] },
       sdk: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-sdk-app'] },
       'sdk-minimal': { bundles: ['@deepseek-ai/dsh-sdk-minimal'] },

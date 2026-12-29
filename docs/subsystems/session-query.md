@@ -364,6 +364,38 @@ type SessionQueryErrorCode =
   | 'SESSION_QUERY_SOURCE_CONFLICT'
 ```
 
+## Session Insights
+
+The [session-insights package](../../packages/session-query/session-insights) provides `ctx.sessionInsights` for deployment usage and cost overviews, UTC-day session listings, single-session context inspection, agent fleet lineage, and the effective pricing catalog; [insights-controller](../../packages/api/insights-controller) exposes those reads to browser callers with wire validation and per-session access checks, and ui-insights renders them. The service injects `sessions`, `sessionProjections`, and `sessionQuery`, and the `ctx.sessionInsights` key appears only once all three are available.
+
+### The sessionUsageLedger projection
+
+At activation the service registers `sessionUsageLedgerProjectionDefinition` with `ctx.sessionProjections` under the `sessionUsageLedger` projection key, typed as `SessionProjectionSummaryExcluded<SessionUsageLedgerProjection>`. The projection folds the latest `request/header` or `request/context` route into `(provider, model)` (falling back to `'unknown'` before any route record), settles usage from `assistant/message` and `assistant/attempt` (their `data.usage` or last streamed usage chunk), replaces a prior settlement for the same `(turn, step)` while `llm/retry-started` closes that slot so a retry adds, records per-day compaction counts (`compactionCount`, `pruneCount`) and shadowed tokens from `compaction/summary` and `compaction/prune`, and adds a one-shot route call under its own `provider` and `model` for each `compaction/summary` that reports usage. `UsageLedgerBucket` cells aggregate tokens per UTC day `YYYY-MM-DD`, route, model, `peak` or `offpeak` weekday slot, and prompt band (`le100k`, `100k_200k`, `200k_272k`, `272k_512k`, `gt512k`, with prompt tokens counted as uncached input plus cache read plus cache write). Because the projection is excluded from Session summary payloads, it keeps accumulating while the derived index is closed and the projection cache checkpoints it for zero-I/O `cachedSnapshot(meta, ['sessionUsageLedger'])` reads.
+
+### Derived SQLite index
+
+The service owns a disposable derived SQLite index at the configured `path` (`:memory:` keeps it in process). Every overview and day listing reconciles the persisted read-model tables and connection-local live mirrors with the persistence listing and `ctx.sessions`, then aggregates under the pricing in effect at read time; per-session usage, stats, and latest title come from the cheapest available source — a live projection snapshot, a persisted projection-cache checkpoint, or a cold fold of the complete log. The index is disposable because canonical Session data remains authoritative.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `path` | required | Dedicated derived-index SQLite path, or `:memory:` |
+| `openAt` | `startup` | `startup` opens at activation; `first-query` defers to the first overview or day query; `never` disables those two queries with `INSIGHTS_SQLITE_DISABLED` |
+| `journalMode` | `wal` | `wal`, `delete`, `truncate`, or `persist` |
+| `staleAfterDays` | `30` | Age in days after which a verified catalog date counts as stale; a Settings field |
+| `pricingOverrides` | `[]` | User prices applied before every catalog tier; a Settings field |
+
+### Pricing sources
+
+Costs are recomputed on every read, so a price edit applies to all history. `PricingSourceKind` states the precedence: `user-override` (from `pricingOverrides` or a listing call's extra overrides) beats `official-verified` primary-source rows that carry their source page and verification day, which beat the `pi-ai-catalog` unverified fallback, and `unpriced` when no tier matches. `PricingFreshness` reports `user-override`, `fresh`, `upcoming-change` (a scheduled change takes effect after the evaluation day), `stale` (verification is older than `staleAfterDays`), `catalog-fallback`, or `unpriced`. Rates are USD list prices per million tokens for input, output, cache read, cache write, and optional long-retention cache write, with prompt-size tiers, UTC weekday peak/off-peak schedules, and scheduled price changes evaluated for the selected day. `listPricingCatalog(options)` returns the effective catalog in precedence order.
+
+### Context inspection and request inputs
+
+`inspectContext(sessionId, { topItemsLimit, requestSeq })` reports the current context composition, the largest items (`topItemsLimit` defaults to 10), compactions, and occupancy. Its `requestInput` field reconstructs the tools and ordered messages from the log prefix before the selected `assistant/message` or `assistant/attempt`; `requestSeq` selects that settlement, defaults to the latest one with a request header, is `null` before the first such event, and an unknown sequence raises `INSIGHTS_INVALID_REQUEST`. Each `RequestInputItem` records its log `seq`, time, producer `source`, model `role`, `form`, content `blocks`, named prompt sections, snapshot contributors or tools, a `reason` of `history`, `added`, `replacement`, `projection`, or `declaration`, and estimated tokens; it includes no prompt bodies or tool arguments. Tool declarations use the recorded `load_tools` enum and successful `loadedTools` result metadata to classify `eager`, `auto`, and `model` requests, and include pending tool names plus the estimated declaration delta from the preceding attempt.
+
+### Contributors
+
+`ctx.sessionInsights.registerContributor(contributor)` registers an `InsightsContributor` as a Cordis effect and returns an idempotent disposer; a duplicate `id` raises `INSIGHTS_DUPLICATE_CONTRIBUTOR`. An `InsightsContributor` supplies optional `overview` and `context` callbacks that receive the computed KPIs, breakdown, or context inspection and return `InsightsExtensionSection` values — contributor-scoped `id`, title, and metric rows (`key`, `label`, `value`, optional `detail`, optional `tone`). Sections append in registration order to the `extensions` field of overview and context results. A callback that throws is logged and its section skipped without failing the result.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -400,7 +432,7 @@ Host service backing the generated `ctx.remote.insights` namespace. The namespac
 /**
  * Inspect the current context of one session.
  * @param sessionId - the live or persisted session to inspect.
- * @param options - the largest-items limit; omitted applies the service default.
+ * @param options - the largest-items limit and settlement sequence, defaulting to the latest request.
  * @param signal - caller lifetime; an aborted call returns no inspection.
  * @returns the inspection with every contributor's sections appended.
  * @throws RemoteError when the id or options are invalid, the session is unknown, no provider is active, or the call aborts.
@@ -457,9 +489,9 @@ async getDaySessions(request: InsightsDaySessionsRequest): Promise<InsightsDaySe
 /**
  * Inspect the context of one session.
  * @param sessionId - the live or persisted session to inspect.
- * @param options - the largest-items limit.
+ * @param options - the largest-items limit and optional assistant settlement sequence.
  * @returns the inspection with every contributor's sections appended.
- * @throws {InsightsError} `INSIGHTS_SESSION_NOT_FOUND` when the session is not in the logical corpus.
+ * @throws {InsightsError} `INSIGHTS_SESSION_NOT_FOUND` for a missing session or `INSIGHTS_INVALID_REQUEST` for an unknown settlement.
  */
 async inspectContext(sessionId: SessionId, options?: InspectContextOptions): Promise<ContextInspectionResult>
 
@@ -629,7 +661,7 @@ async traceEvent(request: SessionEventTraceRequest, signal?: AbortSignal): Promi
  * Read one full event plus a bounded raw-log context window.
  * @param request - target session/seq and context sizes.
  * @param signal - optional cancellation for persisted source resolution.
- * @returns cloned target and neighboring events.
+ * @returns one detached copy of each event in the window, with the target also referenced by `target`.
  */
 async readEvent(request: SessionEventReadRequest, signal?: AbortSignal): Promise<SessionEventWindow>
 ```

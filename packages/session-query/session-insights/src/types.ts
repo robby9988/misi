@@ -485,6 +485,57 @@ export interface InsightsDaySessionsResult {
 export interface InspectContextOptions {
   /** Most items `largestItems` returns; defaults to 10. */
   topItemsLimit?: number
+  /** Sequence of an assistant settlement in this session. Omit to inspect the latest settlement. */
+  requestSeq?: number
+}
+
+/** Loading source inferred from this request's catalog and successful loads for its Agent. */
+export interface RequestToolDeclaration extends ContextToolSchemaItem {
+  loading: 'eager' | 'auto' | 'model'
+}
+
+/** One visible message or the tool declaration set. No prompt bodies or tool arguments are included. */
+export interface RequestInputItem {
+  /** Log sequence identifying this version of the input. */
+  seq: number
+  /** Time the source event was committed, in Unix milliseconds. */
+  time: number
+  /** Producer kind, independent of the role sent to the model. */
+  source: string
+  role: string
+  /** Producer-declared context form, if any. */
+  form: string | null
+  /** Distinct content block types in first appearance order. */
+  blocks: readonly string[]
+  /** Named prompt sections, snapshot contributors or tools. */
+  names: readonly string[]
+  /** Whether the input came from history, a new write, a replacement or a message projection. */
+  reason: 'history' | 'added' | 'replacement' | 'projection' | 'declaration'
+  estimatedTokens: number
+  /** Individual tools in this request's declaration set. */
+  declarations?: readonly RequestToolDeclaration[]
+  /** Catalog entries whose full schemas are absent from this request. */
+  pendingTools?: readonly string[]
+  /** Change in the complete declaration estimate from the preceding attempt. */
+  toolTokenDelta?: number
+}
+
+/** Agent request inferred from the log immediately before one assistant settlement. */
+export interface RequestInput {
+  /** Settlement sequence, also used as a stable navigation cursor. */
+  seq: number
+  previousSeq: number | null
+  nextSeq: number | null
+  turn: number
+  step: number
+  /** One-based position among attempts of the same step. */
+  attempt: number
+  provider: string
+  model: string
+  /** Prompt size reported for this attempt including cache reads and writes, if available. */
+  reportedTokens: number | null
+  /** The tool declaration set followed by messages in model-history order. */
+  items: readonly RequestInputItem[]
 }
 
 /** One system-prompt section on the current surface. */
@@ -554,6 +605,8 @@ export interface ContextPressure {
 /** The complete context inspection of one session. */
 export interface ContextInspectionResult {
   sessionId: string
+  /** Selected settled request, or null before the first recorded request. */
+  requestInput: RequestInput | null
   /** Provider route of the latest request header, or `null` before any request. */
   provider: string | null
   /** Model of the latest request header, or `null` before any request. */

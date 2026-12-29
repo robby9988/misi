@@ -39,9 +39,6 @@
       "path": "../shell"
     },
     {
-      "path": "../pwsh-local"
-    },
-    {
       "path": "../../subprocess/subprocess"
     },
     {

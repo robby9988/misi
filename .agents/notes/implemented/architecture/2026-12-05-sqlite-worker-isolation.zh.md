@@ -34,7 +34,7 @@ SQLite 的同步 JavaScript API 在等待其他写者、升级数据库或提交
 
 SQLite 等待真实竞争写锁期间，Host 仍可调度定时器和取消。存储操作仍共用一个工作线程，因此该等待会推迟同一提供者的其他 SQLite 操作。结构化克隆、校验、工作线程启动和第二个 JavaScript isolate 会增加延迟与内存；工作线程仅在首次存储操作时启动，卸载会等待其退出。实时接收字节限制约束序列化内容副本，不代表整个进程的驻留内存上限。
 
-[生产工作线程测试](../../../../packages/session/session-persistence-sqlite/tests/worker.spec.ts)覆盖真实锁竞争、取消、有界实时接收、并发关闭、溢出、卸载和未知结果。共享持久化测试仍运行生产工作线程；同线程故障注入则单独挂载原有存储实现。[MessageChannel 测试](../../../../packages/session/session-persistence-sqlite/tests/worker-runtime.spec.ts)运行可导入的存储运行时，[Loader 测试](../../../../packages/session/session-persistence-sqlite/tests/event-rows.e2e.ts)验证构建后的组合、冷归档和空间整理。[延迟与内存诊断](../../../../packages/session/session-persistence-sqlite/tests/worker.perf.ts)在独立进程中，使用同一份确定性历史对比工作线程提供者和直接执行。
+生产工作线程测试覆盖真实锁竞争、取消、有界实时接收、并发关闭、溢出、卸载和未知结果。共享持久化测试仍运行生产工作线程；同线程故障注入则单独挂载原有存储实现。MessageChannel 测试运行可导入的存储运行时，[Loader 测试](https://github.com/robby9988/deepseek-harness/blob/v0.2.3-alpha.3.20261204.2.1/packages/session/session-persistence-sqlite/tests/event-rows.e2e.ts)验证构建后的组合、冷归档和空间整理。延迟与内存诊断在独立进程中，使用同一份确定性历史对比工作线程提供者和直接执行。
 
 ## 实测成本 — 2026-12-05
 

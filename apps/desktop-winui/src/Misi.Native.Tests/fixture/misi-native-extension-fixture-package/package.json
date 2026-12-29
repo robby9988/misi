@@ -1,0 +1,11 @@
+{
+  "name": "desktop-native-ext-fixture",
+  "version": "1.0.0",
+  "description": "Isolated install fixture for the native extensions page",
+  "private": true,
+  "dsh": {
+    "bundle": {
+      "patch": "cordis.patch.yml"
+    }
+  }
+}

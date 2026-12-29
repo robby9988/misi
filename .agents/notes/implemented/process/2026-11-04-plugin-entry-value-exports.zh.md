@@ -41,7 +41,7 @@ Cordis Loader 在插件条目激活时才导入它的入口，并且只读取插
 
 门禁先构建 Host Program，再构建 Client Program，并在构建第二个之前释放第一个，因此峰值内存接近 Host Program 本身，与 verify-optional-dependency-imports 相当。
 
-指向子路径的 Loader 条目、默认导出不是类的入口、经 `./src/*` 的深导入，以及导入清单中导出的使用方都不在门禁范围内，仍由 review 负责。`/client` 入口遵循 [Client 包规则](../../../../packages/client/AGENTS.md)，Client 构建已经拒绝跨插件的值导入。清单和其他文件一样可以新增行，因此新增条目依赖 review。
+指向子路径的 Loader 条目、默认导出不是类的入口、经 `./src/*` 的深导入，以及导入清单中导出的使用方都不在门禁范围内，仍由 review 负责。`/client` 入口遵循 Client 包规则，Client 构建已经拒绝跨插件的值导入。清单和其他文件一样可以新增行，因此新增条目依赖 review。
 
 ## 测试
 

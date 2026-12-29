@@ -1,7 +1,6 @@
 /** One-shot session-lineage and event-relationship tracing helpers. */
 
-import { currentSessionMessageProjections } from '@deepseek-ai/dsh-session-format-catalog/message-projections'
-import { foldSurface, isSurfaceEvent, snapshotSessionEvent } from '@deepseek-ai/dsh-session'
+import { isSurfaceEvent, snapshotSessionEvent } from '@deepseek-ai/dsh-session'
 import type {
   SessionEvent,
   SessionId,
@@ -9,6 +8,7 @@ import type {
   SurfaceEvent,
 } from '@deepseek-ai/dsh-session'
 import { SessionQueryError } from './config.ts'
+import { foldSessionSurface } from './documents.ts'
 import type {
   SessionEventRecord,
   SessionEventTrace,
@@ -27,7 +27,7 @@ interface EventLogAnalysis {
 /**
  * Classify a raw event log with one canonical surface fold.
  * @param sessionId - owner of the event log.
- * @param events - detached raw event log.
+ * @param events - read-only raw event log.
  * @returns lightweight records in ascending log order.
  */
 export function eventRecords(
@@ -40,7 +40,7 @@ export function eventRecords(
 /**
  * Fold and return the current model surface after validating the whole log.
  * @param sessionId - owner used in query diagnostics.
- * @param events - detached raw event log from one corpus observation.
+ * @param events - read-only raw event log from one corpus observation.
  * @returns detached current surface events in folded order.
  */
 export function currentSurfaceEvents(
@@ -64,7 +64,7 @@ export function currentSurfaceEvents(
 /**
  * Trace one target after one canonical surface fold and whole-log validation.
  * @param sessionId - owner of the event log.
- * @param events - detached raw event log.
+ * @param events - read-only raw event log.
  * @param seq - target event seq.
  * @returns direct surface replacements and relationships to cited source events.
  */
@@ -182,17 +182,7 @@ function analyzeEventLog(
   sessionId: SessionId,
   events: readonly SessionEvent[],
 ): EventLogAnalysis {
-  let folded: ReturnType<typeof foldSurface>
-  try {
-    folded = foldSurface(events, currentSessionMessageProjections)
-  } catch (error: unknown) {
-    throw new SessionQueryError(
-      /* v8 ignore next -- foldSurface throws Error instances */
-      `invalid session surface: ${error instanceof Error ? error.message : 'unknown error'}`,
-      'SESSION_QUERY_INVALID_SURFACE',
-      { cause: error },
-    )
-  }
+  const folded = foldSessionSurface(events)
   const current = new Set(folded.nodes)
   const replacedBy = new Map<SessionSeq, SessionSeq>()
   const replacedEventSeqs = new Map<SessionSeq, SessionSeq[]>()

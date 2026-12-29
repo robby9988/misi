@@ -1,0 +1,20 @@
+{
+  "name": "@deepseek-ai/dsh-desktop-winui",
+  "version": "0.2.3-alpha.3",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare:target": "tsx packaging/scripts/prepare-target.ts"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22.20.1",
+    "@types/semver": "^7.8.0",
+    "js-yaml": "^4.3.2",
+    "node-api-headers": "1.9.0",
+    "pnpm": "11.28.5",
+    "semver": "^7.8.5",
+    "tsx": "^4.23.13",
+    "koffi": "3.1.1"
+  }
+}

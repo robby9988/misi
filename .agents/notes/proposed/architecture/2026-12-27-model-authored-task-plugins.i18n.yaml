@@ -1,0 +1,100 @@
+# Bilingual-pair consistency record for 2026-12-27-model-authored-task-plugins.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-12-27-model-authored-task-plugins.md
+/agent-note-one-misi-agent-with-model-authored-task-plugins:
+  en: c10f3f93efd0cf4c
+  zh: 63372eda31527ce2
+/agent-note-one-misi-agent-with-model-authored-task-plugins/problem:
+  en: add813be12070acb
+  zh: 667de451b1a08f26
+/agent-note-one-misi-agent-with-model-authored-task-plugins/proposal:
+  en: 2c2bf5b620cbb988
+  zh: fb185d433ea3d274
+/agent-note-one-misi-agent-with-model-authored-task-plugins/current-code-and-design-constraints:
+  en: ae61d2b63a17f60f
+  zh: fb01771e4408f3bc
+/agent-note-one-misi-agent-with-model-authored-task-plugins/current-code-and-design-constraints/how-the-four-presets-combine:
+  en: 33465db783c67ab7
+  zh: 3e607a4b92362e9f
+/agent-note-one-misi-agent-with-model-authored-task-plugins/current-code-and-design-constraints/available-mechanisms-and-gaps:
+  en: 45c1def5cc30e04c
+  zh: 89230f941715e49c
+/agent-note-one-misi-agent-with-model-authored-task-plugins/components-and-call-paths:
+  en: 13a88a62710a0d58
+  zh: 876c8f5219285725
+/agent-note-one-misi-agent-with-model-authored-task-plugins/components-and-call-paths/single-entry-point-and-discovery:
+  en: ccc395663e2b9a53
+  zh: 9bac478e6ba4bb0d
+/agent-note-one-misi-agent-with-model-authored-task-plugins/components-and-call-paths/implementation-ownership:
+  en: 1db66ac16b2f2b4f
+  zh: b0111610e5e35add
+/agent-note-one-misi-agent-with-model-authored-task-plugins/components-and-call-paths/authoring-knowledge-for-the-model:
+  en: 083931f4ecfdd374
+  zh: 3ca74f3e1d3e586c
+/agent-note-one-misi-agent-with-model-authored-task-plugins/task-ownership-and-spatial-composition:
+  en: ec799dbd1d26409c
+  zh: 1df1f219d7b9452a
+/agent-note-one-misi-agent-with-model-authored-task-plugins/task-ownership-and-spatial-composition/visibility-and-execution:
+  en: 5dbc52556818fec7
+  zh: 4733b43915f23321
+/agent-note-one-misi-agent-with-model-authored-task-plugins/task-ownership-and-spatial-composition/composing-several-plugins:
+  en: ad8432130d41978c
+  zh: 8c6a903a78f7cda5
+/agent-note-one-misi-agent-with-model-authored-task-plugins/model-interface-and-verification:
+  en: 16d715504bd721d9
+  zh: ccd2af12733e91f5
+/agent-note-one-misi-agent-with-model-authored-task-plugins/mid-task-improvement-and-temporal-composition:
+  en: 98a64718e25845c8
+  zh: ba666ce07f7f201b
+/agent-note-one-misi-agent-with-model-authored-task-plugins/mid-task-improvement-and-temporal-composition/replacement-protocol:
+  en: 60d7989e033db12e
+  zh: f00db92f75ebc267
+/agent-note-one-misi-agent-with-model-authored-task-plugins/mid-task-improvement-and-temporal-composition/failure-retry-and-exit:
+  en: a877b9bc3a0e02a6
+  zh: 2c70381d5133aa44
+/agent-note-one-misi-agent-with-model-authored-task-plugins/permissions-and-execution-environment:
+  en: 69f4937034fd9820
+  zh: 4b9c84a2d60738b7
+/agent-note-one-misi-agent-with-model-authored-task-plugins/session-history-recovery-and-reuse:
+  en: 5855514605cb8aa9
+  zh: 914931ba349520f4
+/agent-note-one-misi-agent-with-model-authored-task-plugins/session-history-recovery-and-reuse/history-and-live-state:
+  en: 018504fa0c5f6e15
+  zh: bce5fabef81dbf35
+/agent-note-one-misi-agent-with-model-authored-task-plugins/session-history-recovery-and-reuse/how-capabilities-accumulate:
+  en: 84970df40ff516ef
+  zh: b293b3aad0ab21f4
+/agent-note-one-misi-agent-with-model-authored-task-plugins/evolution-of-one-task:
+  en: 06c66578666239f7
+  zh: de0d40ac503d4c4f
+/agent-note-one-misi-agent-with-model-authored-task-plugins/product-entry-points-and-migration:
+  en: b0c91ec9b22ab2ed
+  zh: 10573248629707f0
+/agent-note-one-misi-agent-with-model-authored-task-plugins/product-entry-points-and-migration/what-the-user-sees:
+  en: de31574db057465a
+  zh: 3363fa891d3f2393
+/agent-note-one-misi-agent-with-model-authored-task-plugins/product-entry-points-and-migration/phasing-out-third-party-plugin-support:
+  en: a1599b4bc7315765
+  zh: 8f14c81db14939ff
+/agent-note-one-misi-agent-with-model-authored-task-plugins/product-entry-points-and-migration/historical-sessions:
+  en: 3acbf7939e79cda1
+  zh: a70f7be267d28c6e
+/agent-note-one-misi-agent-with-model-authored-task-plugins/delivery-sequence:
+  en: 8f1787869ece6a85
+  zh: 6a8b732a099a9621
+/agent-note-one-misi-agent-with-model-authored-task-plugins/alternatives-considered:
+  en: 95457ffb7c7411c9
+  zh: 3a884b53710e466f
+/agent-note-one-misi-agent-with-model-authored-task-plugins/acceptance-criteria:
+  en: 26911898ffeba8be
+  zh: f8c63d590f5fb286
+/agent-note-one-misi-agent-with-model-authored-task-plugins/acceptance-criteria/correctness-and-failure-verification:
+  en: da2d59c007db6298
+  zh: 0da072df36d2f6cb
+/agent-note-one-misi-agent-with-model-authored-task-plugins/acceptance-criteria/measuring-actual-improvement:
+  en: 3b99d7a3ce8d3fcc
+  zh: ff161a668bcb600d
+/agent-note-one-misi-agent-with-model-authored-task-plugins/risks:
+  en: 7c3d55fbf5dc944d
+  zh: d828b7f4e41bf062

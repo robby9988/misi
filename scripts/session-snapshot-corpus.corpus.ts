@@ -24,14 +24,8 @@ import retiredSessionFixtures from './retired-session-fixtures.json' with { type
 
 const repoRoot = resolve(import.meta.dirname, '..')
 const corpusRoot = join(repoRoot, 'snapshots')
-const profiles = ['acp', 'sdk', 'session', 'web'] as const
+const profiles = ['acp', 'sdk', 'session'] as const
 const snapshotAdapters = [
-  'apps/web/tests/code-language.snapshot.ts',
-  'apps/web/tests/message-feedback-protocol.snapshot.ts',
-  'apps/web/tests/minimal-preset.snapshot.ts',
-  'apps/web/tests/preset-migration.snapshot.ts',
-  'apps/web/tests/session-send-message.snapshot.ts',
-  'apps/web/tests/subagent-fork-schedule.snapshot.ts',
   'snapshots/sdk/sdk.snapshot.ts',
   'snapshots/session/headless.snapshot.ts',
 ] as const
@@ -44,10 +38,7 @@ for (const fixture of retiredSessionFixtures) {
   retiredDirectories.set(directory, entries)
 }
 
-// This existing Web test renders a historical cancellation log without replaying its retired ACP composition.
-const retiredSessionBorrowers = new Map([
-  ['web/bash-abort-row', 'snapshots/acp/cancel-tool-calls/session.v4.jsonl'],
-])
+const retiredSessionBorrowers = new Map<string, string>()
 
 /** Require an exact data-only directory and the original bytes of every retired fixture. */
 async function assertRetiredDirectory(directory: string, fixtures: typeof retiredSessionFixtures): Promise<void> {
@@ -170,13 +161,6 @@ it.each(['changed-bytes', 'unlisted-file'] as const)('rejects %s in a retired fi
   )
 })
 
-it.each(['../../acp/cancel-tool-calls/session.v3.jsonl', '../../acp/unlisted/session.v4.jsonl'])(
-  'rejects a substituted historical borrower source %s', async (source) => {
-    await expect(isRetiredSessionBorrower('web/bash-abort-row', join(corpusRoot, 'web/bash-abort-row'), source))
-      .rejects.toThrow('exact historical Session source')
-  },
-)
-
 it('keeps every recorded session owned, pinned, redacted, and header-scrubbed', async () => {
   const all = await scenarios()
   const byKey = new Map(all.map(scenario => [scenario.key, scenario]))
@@ -284,11 +268,18 @@ it('keeps V3 replay input plus bounded declared historical migration coverage', 
       ? {}
       : { retained: scenario.manifest.sessionFormat }),
   })))
+  const retainedV3 = join(corpusRoot, 'sdk/max-tokens-continue/session.v3.jsonl')
+  expect(existsSync(retainedV3), 'sdk/max-tokens-continue/session.v3.jsonl').toBe(true)
+  inventory.push({
+    key: 'sdk/max-tokens-continue#v3',
+    selectedVersions: [3],
+    retained: { version: 3, coverage: ['adjacent-migration'] },
+  })
 
   const summary = assertSnapshotCorpusPolicy(inventory)
-  expect(summary.baselineRoles).toBeGreaterThan(0)
+  expect(summary.currentRoles).toBeGreaterThan(0)
   expect(summary).toMatchObject({
-    retainedRoles: 13,
-    retainedScenarios: 10,
+    retainedRoles: 11,
+    retainedScenarios: 9,
   })
 })

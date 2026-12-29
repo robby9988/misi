@@ -49,7 +49,7 @@ Once a session exists, consumers can open a session and receive its id and bound
 
 ### Ownership and isolation
 
-Every session is owned by the exact agent that opened it. Operations that name a session are rejected when the caller is not that agent, so the model cannot reach another agent's terminal even if it learns the id. An optional session `name` is owner-local display metadata — labels such as `main` or `gdb` — and is unique only within its owner.
+Every session is owned by the exact agent that opened it. A pending spawn or open terminal keeps that Agent resident through `agent/retain-idle`. Operations that name a session are rejected when the caller is not that agent, so the model cannot reach another agent's terminal even if it learns the id. An optional session `name` is owner-local display metadata — labels such as `main` or `gdb` — and is unique only within its owner.
 
 ### Readiness hints
 

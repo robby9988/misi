@@ -10,7 +10,7 @@ Host 上的插件配置可以实时更新：Loader 在只有 volatile 字段变�
 
 | 现象 | 原因 |
 |---|---|
-| 前端插件的 `apply(ctx, config)` 总是拿到空配置 | 页面 Loader 创建条目时只传 `name`（[entries.ts](../../../../packages/client/modules/src/client/entries.ts)），cordis.yml 中该行的 `config` 不会到达浏览器 |
+| 前端插件的 `apply(ctx, config)` 总是拿到空配置 | 页面 Loader 创建条目时只传 `name`（entries.ts），cordis.yml 中该行的 `config` 不会到达浏览器 |
 | 需要 Host 配置的包各自绕路 | 有的经 `webserver/index-inject` 写页面全局变量，只在页面加载时生效；有的借 `configForms` 设置镜像读取运行时值 |
 | 插件图推送通道不合规 | `/plugins/events` 是 `auth: 'anonymous'` 路由；浏览器有 `EventSource` 和 `__DSH_TRANSPORT__.fetch` 两套读取实现，后者断开后不重连；帧序列没有「每代一份完整快照」约束 |
 
@@ -94,7 +94,7 @@ export type SyncedConfig<C> = {
 
 `get` 与 `getSnapshot` 返回同一个冻结快照：`get` 与 Host 的 volatile 引用写法一致，`getSnapshot` 与 `subscribe` 满足 `ObservableSnapshot`，引用本身即可放进 `hooks`，renderer 不需要额外适配。接口没有写操作；实现类只在 Client Modules 内部。
 
-组件取值遵循 [client 规则](../../../../packages/client/AGENTS.md)：插件在 slot inject 的 `hooks` 中手动注入 key 级数据源，组件只通过 renderer 绑定的 `use<Name>` 读取，不接触数据源本身。
+组件取值遵循 client 规则：插件在 slot inject 的 `hooks` 中手动注入 key 级数据源，组件只通过 renderer 绑定的 `use<Name>` 读取，不接触数据源本身。
 
 ### 归属
 

@@ -25,6 +25,8 @@ Use `dsh-tool-fs-search` to give models `glob` file discovery and `grep` content
 <a id="use-this-package"></a>
 ## Use this package
 
+Tool search distinguishes file content (`grep`) from file names (`glob`). The hints use the configured match and path limits.
+
 Searches use the Session's current working directory, including a directory entered through a Host operation such as worktree creation.
 
 Mount the tools after a `ctx.subprocess` backend; no host `rg` install is needed, and no filesystem provider is required. The model then gets modification-time-ordered file discovery and line-oriented content search, each bounded and timeout-guarded.
@@ -138,7 +140,9 @@ The diagnostic creates 20,000 unrelated files and six matches, then measures fiv
 
 ### Two budgets, two artifacts
 
-Raw stdout and stderr are internal transport details; the tools always collect the complete result in memory, and only the inline page is capped. When a call yields more logical results than the inline cap, a best-effort spill saves the complete formatted preview to the spill store and the page carries its locator, while dispatches whose full value never enters model context skip the spill. Missing or failed spill keeps the inline page and reports that the complete result could not be saved — never an error. The collection and spill handoff live in `src/search-core.ts` and `src/presentation.ts`.
+The tools keep the complete search result in memory within the raw output budget. `grep` retains every matched line in `matches`. The model-facing text and search-card metadata share previews of the first `grepMaxMatches` matches. The card has a separate byte limit.
+
+When policy accepts an over-cap top-level result with its original value and content, the tools format the complete spill file only if the call has a Session owner and a spill store. `grep` reuses the inline previews and applies `grepMaxLineBytes` to each remaining match. The inline page includes the saved file’s locator or reports that the complete result could not be saved. The search succeeds in either case.
 
 </details>
 

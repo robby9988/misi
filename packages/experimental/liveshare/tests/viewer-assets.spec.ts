@@ -25,8 +25,7 @@ function ownerContext(services: Record<string, unknown>): Context {
 }
 
 /**
- * Content type the real frontend resource gives each top-level page file, keyed by the pathname the
- * request carries. Mirrors the `MIME` table in `packages/host/frontend-static/src/index.ts`.
+ * Content type each top-level viewer asset carries, keyed by pathname.
  */
 const TOP_LEVEL_CONTENT_TYPES: Record<string, string> = {
   '/manifest.webmanifest': 'application/manifest+json',
@@ -91,32 +90,10 @@ describe('viewer page resources', () => {
     expect(JSON.parse(decode(index.body))).toEqual(JSON.parse(JSON.stringify(readerPeer)))
   })
 
-  it('answers plugin bundles from the client module registry, query included', async () => {
-    const requested: string[] = []
-    const ctx = ownerContext({
-      clientModules: {
-        fetchBundle: async (request: Request) => {
-          requested.push(new URL(request.url).pathname + new URL(request.url).search)
-          return request.url.includes('missing')
-            ? new Response(null, { status: 404 })
-            : new Response('bundle', { headers: { 'content-type': 'text/javascript' } })
-        },
-      },
-    })
-    const bundle = await readViewerAsset(ctx, 'plugins/??a/client.js&rev=1', readerPeer)
-    expect(bundle).toMatchObject({ status: 200, body: { contentType: 'text/javascript' } })
-    expect(decode(bundle.body)).toBe('bundle')
-    expect(requested).toEqual(['/plugins/??a/client.js&rev=1'])
-    expect(await readViewerAsset(ctx, 'plugins/missing', readerPeer)).toEqual({ status: 404, body: { error: 'asset-not-found' } })
-  })
-
-  it('answers a plugin bundle without a declared type as JavaScript', async () => {
-    const ctx = ownerContext({
-      clientModules: { fetchBundle: async () => new Response(new TextEncoder().encode('bundle')) },
-    })
-    const bundle = await readViewerAsset(ctx, 'plugins/a/client.js', readerPeer)
-    expect(bundle).toMatchObject({ status: 200, body: { contentType: 'text/javascript; charset=utf-8' } })
-    expect(decode(bundle.body)).toBe('bundle')
+  it('reports plugin bundle requests as unavailable without a browser module host', async () => {
+    const ctx = ownerContext({})
+    expect((await readViewerAsset(ctx, 'plugins/??a/client.js&rev=1', readerPeer)).status).toBe(503)
+    expect((await readViewerAsset(ctx, 'plugins/a/client.js', readerPeer)).status).toBe(503)
   })
 
   it('answers a served file without a declared type as opaque bytes', async () => {

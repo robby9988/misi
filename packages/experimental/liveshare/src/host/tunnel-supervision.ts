@@ -138,6 +138,8 @@ function tunnelCommand(): TunnelProcessCommand {
 
 /** Owner state, credential, and worker channels one host's registration and timers read. */
 export interface TunnelSupervisionDeps {
+  /** A dedicated supervisor supplied by a private Host composition. Defaults to the Node worker. */
+  readonly gatewayWorker?: TunnelWorker | undefined
   /** Host context, read for the optional title services the reconcile step uses. */
   readonly ctx: Context
   /** Relay transport owned by this share host; absent callers use the module transport. */
@@ -475,7 +477,7 @@ export function createTunnelSupervision(deps: TunnelSupervisionDeps): TunnelSupe
 
   const ensureWorker = (): TunnelWorker => {
     if (worker !== undefined) return worker
-    worker = new TunnelWorker({ command: tunnelCommand() })
+    worker = deps.gatewayWorker ?? new TunnelWorker({ command: tunnelCommand() })
     worker.onEvent(settle)
     worker.start()
     return worker

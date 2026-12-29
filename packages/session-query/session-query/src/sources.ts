@@ -15,7 +15,9 @@ export function assertSessionHeadersCompatible(a: SessionHeader, b: SessionHeade
     || a.cwd !== b.cwd
     || a.parentSession !== b.parentSession
     || a.isSeeded !== b.isSeeded
+    || a.origin !== b.origin
     || (a.delegationDepth ?? 0) !== (b.delegationDepth ?? 0)
+    || a.agentPreset !== b.agentPreset
   ) {
     throw new SessionQueryError(
       `session source headers conflict for session "${a.id}"`,

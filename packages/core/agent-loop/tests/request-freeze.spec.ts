@@ -10,7 +10,7 @@ import { createAssistantMessage, createUserMessage, isAgentLoopRequest } from '@
 import type { GenerateOptions, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { Session, type SessionId, SessionLogOffset, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import * as values from '@deepseek-ai/dsh-util-values'
-import { inboxProjectionDefinition } from '../src/inbox.ts'
+import { inboxProjectionDefinition } from '../src/input/inbox.ts'
 import { ReactLoopAgent } from '../src/agent.ts'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'

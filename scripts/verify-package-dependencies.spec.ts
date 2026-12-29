@@ -206,55 +206,34 @@ function rootTypeRemoval(path: string, entry: string): string {
 
 describe('package dependency scope', () => {
   it('keeps the measured Host relay roster explicit', () => {
-    expect(PACKAGE_DEPENDENCY_POLICY.clientFaceExclude).toEqual([
-      '@deepseek-ai/dsh-api-session-controller',
-      '@deepseek-ai/dsh-api-workspace-controller',
-    ])
+    expect(PACKAGE_DEPENDENCY_POLICY.clientFaceExclude).toEqual([])
     expect(PACKAGE_DEPENDENCY_POLICY.hostPackages).toEqual([
+      '@deepseek-ai/dsh-host-connection',
       '@deepseek-ai/dsh-llm',
       '@deepseek-ai/dsh-session',
     ])
-    expect(PACKAGE_DEPENDENCY_POLICY.requiredServicePeers).toEqual({
-      '@deepseek-ai/dsh-api-terminal-controller': ['@deepseek-ai/dsh-subprocess'],
-    })
-    expect(PACKAGE_DEPENDENCY_POLICY.configurationOnlyDevDependencies).toEqual({
-      '@deepseek-ai/dsh-client-locale': ['@deepseek-ai/dsh-api-remotes'],
-      '@deepseek-ai/dsh-client-ui-conversation': [
-        '@deepseek-ai/dsh-api-remotes',
-        '@deepseek-ai/dsh-client-ui-workspace',
-      ],
-      '@deepseek-ai/dsh-client-ui-model-selection': ['@deepseek-ai/dsh-client-ui-input-trigger'],
-      '@deepseek-ai/dsh-client-ui-sidebar': ['@deepseek-ai/dsh-client-ui-workspace'],
-      '@deepseek-ai/dsh-client-ui-subagent': ['@deepseek-ai/dsh-client-ui-input-trigger'],
-      '@deepseek-ai/dsh-client-ui-theme': ['@deepseek-ai/dsh-api-remotes'],
-      '@deepseek-ai/dsh-client-ui-tool': ['@deepseek-ai/dsh-api-remotes'],
-    })
+    expect(PACKAGE_DEPENDENCY_POLICY.requiredServicePeers).toEqual({})
+    expect(PACKAGE_DEPENDENCY_POLICY.configurationOnlyDevDependencies).toEqual({})
     expect(PACKAGE_DEPENDENCY_POLICY.duplicateSafePackages).toEqual([
       '@deepseek-ai/dsh-brand',
       '@deepseek-ai/dsh-lazy-require',
+      '@deepseek-ai/dsh-memory-profile',
       '@deepseek-ai/dsh-typert-protocol',
+      '@deepseek-ai/dsh-util-a2ui-protocol',
       '@deepseek-ai/dsh-util-code-language',
       '@deepseek-ai/dsh-util-crypto',
       '@deepseek-ai/dsh-util-text-search',
       '@deepseek-ai/dsh-util-values',
     ])
-    expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-deque']).toEqual(['Deque'])
+    expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-llm']).toBeUndefined()
+    expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-llm/call-config-equals']).toEqual(['callConfigEquals'])
     expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/schemastery']).toEqual(['default'])
-    expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-session/types']).toBeUndefined()
     expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-typert-protocol']).toBeUndefined()
+    expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-error']).toEqual(['HarnessError'])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-scope']).toEqual([
-      'carrierKeyOf', 'createScope', 'scopeChainOf', 'scopeOf', 'scopeTarget',
+      'beginRegistration', 'createScope', 'scopeOf', 'scopeTarget',
     ])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-typert-protocol']).toBeUndefined()
-    expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-experimental-forge'])
-      .toEqual(['changeRequestKey'])
-    expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-experimental-worktree'])
-      .toEqual(['generatedWorktreeName', 'CREATED_RECORD', 'createdWorktreeSchema'])
-    expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-fs']).toEqual(['FsError'])
-    expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-session'])
-      .toEqual(['SESSION_FORMAT_VERSION', 'appendPluginRecord', 'pluginRecordOf', 'validateSessionLog'])
-    expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-session-title']).toEqual(['normalizeSessionTitle'])
-    expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-timeout']).toEqual(['deadline', 'timeoutOf'])
   })
 
   it('discovers the Client directory, dsh.client declarations, and configured Host packages', () => {
@@ -436,15 +415,16 @@ describe('experimental packages and Host build entries', () => {
     expect(collectPackageDependencyViolations(state)).toEqual([])
   })
 
-  it('evaluates every build face and keeps only Host entries outside the Client source tree', async () => {
+  it('evaluates the Host build face and keeps only Host entries outside the Client source tree', async () => {
     const root = writeWorkspace({
       'packages/g/faces/package.json': { name: '@deepseek-ai/dsh-faces-probe' },
       'packages/g/faces/tsdown.config.ts': [
         'export default ({ env }: { env: { DSH_BUILD_FACE?: string } }) => env.DSH_BUILD_FACE === \'host\'',
-        "  ? [{ entry: '' }, { entry: { runner: './lib/types/runner.js' }, platform: 'neutral' }]",
-        "  : [{ entry: ['lib/types/index.js', 'src/helper.ts', 'lib/types/optional/*.js'] },",
+        "  ? [{ entry: '' }, { entry: { runner: './lib/types/runner.js' }, platform: 'neutral' },",
+        "    { entry: ['lib/types/index.js', 'src/helper.ts', 'lib/types/optional/*.js'] },",
         "    { entry: { 'client.node': 'lib/types/client/index.js' }, platform: 'node' },",
         "    { entry: { client: 'lib/types/client/index.js' }, platform: 'browser' }]",
+        '  : []',
         '',
       ].join('\n'),
       'packages/g/faces/src/index.ts': 'export {}\n',
@@ -715,31 +695,7 @@ describe('face-aware source classification', () => {
     })).rejects.toThrow('Host export ./node cannot map ./other/node.js to a source entry')
   })
 
-  it.each(['./lib/assets/*', { default: './lib/assets/*.js' }])(
-    'does not classify the package-asset export %j as Host code', async (target) => {
-      const root = writeWorkspace({
-        'packages/client/ui-probe/package.json': {
-          name: '@deepseek-ai/dsh-client-ui-probe',
-          dsh: { client: { platform: 'web' } },
-          exports: {
-            '.': { types: './lib/types/index.d.ts', default: './lib/index.js' },
-            './client': { types: './lib/types/client/index.d.ts', default: './lib/client.js' },
-            './assets/*': target,
-          },
-          ...CORDIS_PEER,
-        },
-        'packages/client/ui-probe/src/index.ts': 'export function apply() {}\n',
-        'packages/client/ui-probe/src/client/index.ts': "import art from './assets/art.webp'\nexport const image = art\n",
-      })
-
-      const state = await readPackageDependencyState(root, policy())
-
-      expect(state.facts.map(fact => fact.manifestPath)).toEqual(['packages/client/ui-probe/package.json'])
-      expect(collectPackageDependencyViolations(state)).toEqual([])
-    },
-  )
-
-  it('scans other subpaths below ./assets as Host exports', async () => {
+  it('scans subpaths below ./assets as Host exports', async () => {
     await expect(sourceFacts({ 'src/index.ts': 'export function apply() {}' }, {
       exports: { './assets/index': './lib/assets/index.js' },
     })).rejects.toThrow('Host export ./assets/index has no source entry')
