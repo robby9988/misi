@@ -20,7 +20,7 @@ public sealed partial class DshRpcClient : IDisposable
 
     public DshRpcClient(Uri baseUri, string desktopSecret, HttpClient? httpClient = null)
     {
-        _baseUri = baseUri;
+        _baseUri = HostAttachSecurity.ValidateUri(baseUri);
         _cookieHeader = $"{HostSecret.CookieName}={desktopSecret}";
         _ownsHttp = httpClient is null;
         _http = httpClient ?? new HttpClient(new SocketsHttpHandler
@@ -36,7 +36,7 @@ public sealed partial class DshRpcClient : IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
         var rpcId = Guid.NewGuid().ToString("N");
-        var requestUri = new Uri(_baseUri, $"api/{endpoint}");
+        var requestUri = HostAttachSecurity.ValidateRequestUri(_baseUri, new Uri(_baseUri, $"api/{endpoint}"));
         var payload = new
         {
             type = "client-request",

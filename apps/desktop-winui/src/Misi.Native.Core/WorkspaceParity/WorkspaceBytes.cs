@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Misi.Native.Core.Host;
 
 namespace Misi.Native.Core.Protocol;
 
@@ -14,7 +15,7 @@ public sealed partial class DshRpcClient
         const int maxBytes = 32 * 1024 * 1024;
         var rpcId = Guid.NewGuid().ToString("N");
         var args = new { workspaceFileScopeId, path, options = new { } };
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(_baseUri, "api/" + method))
+        using var request = new HttpRequestMessage(HttpMethod.Post, HostAttachSecurity.ValidateRequestUri(_baseUri, new Uri(_baseUri, "api/" + method)))
         {
             Content = JsonContent.Create(new { type = "client-request", rpcId, method, payload = new { args } })
         };
