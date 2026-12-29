@@ -69,7 +69,7 @@ describe('Hosted CI', () => {
     }
   })
 
-  it('splits both Wine TypeScript faces and retains their aggregate heap budgets', () => {
+  it('splits the Wine Host TypeScript build and retains its aggregate heap budget', () => {
     const wineGates = readFileSync(resolve(root, 'scripts/wine-windows-gates.sh'), 'utf8')
 
     const references = wineGates.indexOf(
@@ -83,12 +83,10 @@ describe('Hosted CI', () => {
     expect(references).toBeGreaterThan(metadata)
     expect(aggregate).toBeGreaterThan(references)
     expect(wineGates).not.toContain('-b tsconfig.host.json')
-    const clientReferences = wineGates.indexOf('wine_node "$scratch/logs/client-references.log" --import tsx/esm scripts/compile-referenced-projects.ts client')
-    const clientAggregate = wineGates.indexOf('wine_node "$scratch/logs/client-tsc.log" --max-old-space-size=8192 "$tsc_js" -p tsconfig.client.json --pretty false')
-    expect(clientReferences).toBeGreaterThan(aggregate)
-    expect(clientAggregate).toBeGreaterThan(clientReferences)
-    expect(wineGates).not.toContain('-b tsconfig.client.json')
-    expect(wineGates).toContain('  "$scratch/logs/client-references.log" \\')
+    expect(wineGates).toContain('wine_node "$scratch/logs/host-tsdown.log" "$tsdown_js" --env.DSH_BUILD_FACE host')
+    expect(wineGates).not.toMatch(/cd apps\/desktop\b/)
+    expect(wineGates).not.toContain('tsconfig.client.json')
+    expect(wineGates).not.toContain('scripts/compile-referenced-projects.ts client')
   })
 
   it('builds and loads each Windows native artifact on a matching host before uploading', () => {

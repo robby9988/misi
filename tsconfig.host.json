@@ -27,10 +27,7 @@
     "packages/*/*/tests/**/*.client.spec.ts",
     "packages/*/*/tests/**/*.client.spec.tsx",
     "scripts/*.client.spec.ts",
-    "scripts/client-bundle-css.spec.ts",
-    "packages/typert/generator/tests/fixtures/**",
-    "scripts/fixtures/client-package-consumer/**",
-    "scripts/client-bundle-purity.spec.ts"
+    "packages/typert/generator/tests/fixtures/**"
   ],
   "references": [
     {

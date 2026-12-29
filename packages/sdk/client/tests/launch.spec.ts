@@ -153,19 +153,19 @@ describe('SDK dsh launch resolution', () => {
     },
   )
 
-  it('accepts the string npm bin form and legacy dsh bin map entry', () => {
+  it('accepts the string npm bin form and misi bin map entry', () => {
     const pair = manifestPair({ version: '1.0.0', bin: './bin.js' }, { version: '1.0.0' })
     expect(resolveDshBinFromManifests(pair.dshUrl, pair.clientUrl)).toBe(join(pair.root, 'bin.js'))
-    const legacyPair = manifestPair({ version: '1.0.0', bin: { dsh: './legacy-bin.js' } }, { version: '1.0.0' })
-    expect(resolveDshBinFromManifests(legacyPair.dshUrl, legacyPair.clientUrl)).toBe(join(legacyPair.root, 'legacy-bin.js'))
+    const mapPair = manifestPair({ version: '1.0.0', bin: { misi: './misi-bin.js' } }, { version: '1.0.0' })
+    expect(resolveDshBinFromManifests(mapPair.dshUrl, mapPair.clientUrl)).toBe(join(mapPair.root, 'misi-bin.js'))
   })
 
-  it.each([null, {}, ''])(
+  it.each([null, {}, '', { dsh: './legacy-bin.js' }])(
     'rejects a manifest without a usable dsh executable (%j)',
     (bin) => {
       const pair = manifestPair({ version: '1.0.0', bin }, { version: '1.0.0' })
       expect(() => resolveDshBinFromManifests(pair.dshUrl, pair.clientUrl))
-        .toThrow('declares no dsh executable')
+        .toThrow('declares no misi executable')
     },
   )
 })
