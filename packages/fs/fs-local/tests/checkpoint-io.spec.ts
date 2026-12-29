@@ -1,5 +1,6 @@
 /** Fault injection at actual file handles and mocked native checkpoint boundaries. */
-import { mkdir, mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -207,5 +208,66 @@ describe('capture boundary conflicts', () => {
     await expect(t.fs.captureChanges(t.owner, () => t.fs.writeText(t.target, 'ours'))).rejects.toBe(failure)
     expect((await t.fs.listCheckpoints(t.owner))[0]?.state).toBe('unknown')
     expect(await t.text()).toBe('original')
+  })
+})
+
+describe('same-length rewrites that preserve every metadata field', () => {
+  /** Report the metadata observed before the rewrite, as a coarse-timestamp filesystem could. */
+  async function pinMetadata(path: string, pinned: NonNullable<Awaited<ReturnType<typeof actualFsio.probe>>>) {
+    vi.mocked(probe).mockImplementation(async (candidate) => {
+      const result = await actualFsio.probe(candidate)
+      return candidate === path && result ? { ...result, version: pinned.version } : result
+    })
+  }
+
+  it('refuses rollback when the tracked file was rewritten with identical metadata', async () => {
+    const t = await setup('before')
+    t.fs.checkpointInternals.clone = async () => 'unsupported'
+    const { checkpoint } = await t.fs.captureChanges(t.owner, () => t.fs.writeText(t.target, 'after!'))
+    if (!checkpoint) throw new Error('Expected a retained checkpoint')
+    const published = await actualFsio.probe(t.path)
+    const times = await stat(t.path, { bigint: true })
+    if (!published) throw new Error('Expected the published file')
+    await writeFile(t.path, 'other!')
+    utimesSync(t.path, times.atime, times.mtime)
+    expect((await stat(t.path, { bigint: true })).size).toBe(times.size)
+    await pinMetadata(t.path, published)
+    expect((await actualFsio.probe(t.path))?.version).not.toBe(published.version)
+    await expect(t.fs.rollbackCheckpoint(t.owner, checkpoint.id)).rejects.toMatchObject({ code: 'FS_CHECKPOINT_CONFLICT' })
+    expect(await t.text()).toBe('other!')
+  })
+
+  it('refuses rollback when the retained backup was rewritten with identical metadata', async () => {
+    const t = await setup('before')
+    t.fs.checkpointInternals.clone = async () => 'unsupported'
+    const { checkpoint } = await t.fs.captureChanges(t.owner, () => t.fs.writeText(t.target, 'after!'))
+    if (!checkpoint) throw new Error('Expected a retained checkpoint')
+    const directory = (await readdir(t.directory)).find(name => name.startsWith('.dsh-checkpoint-'))
+    if (!directory) throw new Error('Expected a retained private backup')
+    const backup = join(t.directory, directory, 'contents')
+    const retained = await actualFsio.probe(backup)
+    const times = await stat(backup, { bigint: true })
+    if (!retained) throw new Error('Expected the retained backup')
+    await writeFile(backup, 'other!')
+    utimesSync(backup, times.atime, times.mtime)
+    await pinMetadata(backup, retained)
+    await expect(t.fs.rollbackCheckpoint(t.owner, checkpoint.id)).rejects.toMatchObject({ code: 'FS_CHECKPOINT_CONFLICT' })
+    expect(await t.text()).toBe('after!')
+  })
+
+  it('refuses a later write in the same capture after a rewrite with identical metadata', async () => {
+    const t = await setup('before')
+    t.fs.checkpointInternals.clone = async () => 'unsupported'
+    await expect(t.fs.captureChanges(t.owner, async () => {
+      await t.fs.writeText(t.target, 'first!')
+      const published = await actualFsio.probe(t.path)
+      const times = await stat(t.path, { bigint: true })
+      if (!published) throw new Error('Expected the published file')
+      await writeFile(t.path, 'other!')
+      utimesSync(t.path, times.atime, times.mtime)
+      await pinMetadata(t.path, published)
+      await t.fs.writeText(t.target, 'second')
+    })).rejects.toMatchObject({ code: 'FS_CHECKPOINT_CONFLICT' })
+    expect(await t.text()).toBe('other!')
   })
 })

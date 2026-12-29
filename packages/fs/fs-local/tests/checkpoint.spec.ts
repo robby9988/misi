@@ -1,5 +1,6 @@
 /** Checkpoint recovery verifies real files and preserves each caller's changes. */
 import { chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { utimesSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -303,6 +304,24 @@ describe('capture authority and conflicts', () => {
     await expect(t.fs.rollbackCheckpoint(t.owner, saved.id)).rejects.toMatchObject({ code: 'FS_CHECKPOINT_CONFLICT' })
     expect(await t.text('a.txt')).toBe('after-a')
     expect(await t.text('b.txt')).toBe('external edit')
+    expect((await t.fs.listCheckpoints(t.owner)).map(entry => entry.id)).toEqual([saved.id])
+  })
+
+  it('refuses rollback after a same-length external rewrite whose mtime was restored', async () => {
+    const t = await enabled()
+    const target = await t.file('a.txt', 'before')
+    const saved = checkpoint(await t.fs.captureChanges(t.owner, () => t.fs.writeText(target, 'after!')))
+    const path = join(t.root, 'a.txt')
+    const published = await stat(path, { bigint: true })
+    await writeFile(path, 'other!')
+    utimesSync(path, published.atime, published.mtime)
+    const rewritten = await stat(path, { bigint: true })
+    expect(rewritten.size).toBe(published.size)
+    // utimes restores millisecond precision; the pinned-metadata specs cover an exactly identical token.
+    expect(Number(rewritten.mtimeMs - published.mtimeMs)).toBeLessThanOrEqual(1)
+    expect(Number(published.mtimeMs - rewritten.mtimeMs)).toBeLessThanOrEqual(1)
+    await expect(t.fs.rollbackCheckpoint(t.owner, saved.id)).rejects.toMatchObject({ code: 'FS_CHECKPOINT_CONFLICT' })
+    expect(await t.text('a.txt')).toBe('other!')
     expect((await t.fs.listCheckpoints(t.owner)).map(entry => entry.id)).toEqual([saved.id])
   })
 

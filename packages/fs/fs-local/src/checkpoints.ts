@@ -1,6 +1,6 @@
 /** Owner-scoped, bounded local file checkpoints with sequential guarded restoration. */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { chmod, link, mkdir, mkdtemp, open, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { BigIntStats } from 'node:fs'
@@ -63,6 +63,8 @@ interface Backup {
   directory: string
   path: string
   version: FsVersion
+  /** SHA-256 of the retained bytes, so a same-length rewrite that preserves backup metadata is still detected. */
+  digest: string
   original: PathInfo
   security?: Uint8Array
 }
@@ -71,6 +73,8 @@ interface Entry {
   target: FsTarget
   backup: Backup | undefined
   expected: FsVersion | undefined
+  /** SHA-256 of the bytes the capture last published at this path; undefined when the path is expected to be absent. */
+  expectedDigest: string | undefined
 }
 
 interface Capture {
@@ -108,6 +112,28 @@ function cancelled(signal?: AbortSignal): void {
 
 function fingerprint(info: BigIntStats): string {
   return `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
+}
+
+/**
+ * Hash a regular file's bytes without retaining them.
+ * @param path - file to read.
+ * @param signal - cancellation while reading.
+ * @returns hex SHA-256 of the contents.
+ */
+async function contentDigest(path: string, signal?: AbortSignal): Promise<string> {
+  const hash = createHash('sha256')
+  const input = await open(path, 'r')
+  try {
+    const buffer = Buffer.alloc(64 * 1024)
+    let position = 0
+    for (;;) {
+      cancelled(signal)
+      const { bytesRead } = await input.read(buffer, 0, buffer.length, position)
+      if (bytesRead === 0) return hash.digest('hex')
+      hash.update(buffer.subarray(0, bytesRead))
+      position += bytesRead
+    }
+  } finally { await input.close() }
 }
 
 async function copyBytes(source: string, destination: string, expectedBytes: number,
@@ -212,7 +238,8 @@ export class CheckpointStore {
         await record.mutations
         record.phase = 'closed'
         for (const [key, entry] of record.entries) {
-          if (record.state === 'ready' && entry.expected === entry.backup?.original.version) {
+          if (record.state === 'ready' && entry.expected === entry.backup?.original.version
+            && entry.expectedDigest === entry.backup?.digest) {
             record.entries.delete(key)
             if (entry.backup) { record.bytes -= entry.backup.original.size; await this.remove(entry.backup.directory) }
           }
@@ -253,7 +280,7 @@ export class CheckpointStore {
       for (const target of targets) {
         const original = await this.current(target)
         const existing = record.entries.get(target.targetKey)
-        if (existing && original?.version !== existing.expected) {
+        if (existing && !await this.matches(original, existing.expected, existing.expectedDigest, target.targetKey)) {
           throw new FsError(`cannot modify "${target.displayPath}": file changed outside this capture`, 'FS_CHECKPOINT_CONFLICT')
         }
         originals.push({ target, original })
@@ -264,7 +291,7 @@ export class CheckpointStore {
           entries.push(await this.prepare(record, target, original, signal))
         }
         for (const entry of entries) {
-          if ((await probe(entry.target.targetKey))?.version !== entry.expected) {
+          if (!await this.matches(await probe(entry.target.targetKey), entry.expected, entry.expectedDigest, entry.target.targetKey)) {
             throw new FsError(`cannot modify "${entry.target.displayPath}": file changed after its checkpoint was captured`, 'FS_CHECKPOINT_CONFLICT')
           }
         }
@@ -273,12 +300,17 @@ export class CheckpointStore {
       try {
         const value = await action(originals.map(file => file.original), backup)
         const versions = published(value, entries.map(entry => entry.expected))
-        for (const [index, entry] of entries.entries()) entry.expected = versions[index]
+        for (const [index, entry] of entries.entries()) {
+          entry.expected = versions[index]
+          entry.expectedDigest = await this.digestOf(entry.target.targetKey, entry.expected)
+        }
         return value
       } catch (error) {
         for (const entry of entries) {
           try {
-            if ((await probe(entry.target.targetKey))?.version !== entry.expected) record.state = 'unknown'
+            if (!await this.matches(await probe(entry.target.targetKey), entry.expected, entry.expectedDigest, entry.target.targetKey)) {
+              record.state = 'unknown'
+            }
           } catch (_failedMutationInspection) {
             record.state = 'unknown'
           }
@@ -332,7 +364,10 @@ export class CheckpointStore {
     if (record.entries.size >= this.config.maxFiles || (original && original.size > this.config.maxTotalBytes - record.bytes)) {
       throw new FsError('File checkpoint exceeds its file-count or total-byte budget.', 'FS_CHECKPOINT_LIMIT')
     }
-    const entry: Entry = { target: { ...target }, expected: original?.version, backup: undefined }
+    const entry: Entry = {
+      target: { ...target }, expected: original?.version, backup: undefined,
+      expectedDigest: original ? await contentDigest(target.targetKey, signal) : undefined,
+    }
     if (original) {
       let temporary: { directory: string; path: string } | undefined
       try {
@@ -343,14 +378,21 @@ export class CheckpointStore {
         temporary = await this.privateFile(dirname(target.targetKey))
         await this.copy(target.targetKey, temporary.path, original.size, original.version, signal)
         await this.internals().inspectCapture?.(target)
-        if ((await this.current(target))?.version !== original.version) {
+        if (!await this.matches(await this.current(target), original.version, entry.expectedDigest, target.targetKey)) {
           throw new FsError(`cannot checkpoint "${target.displayPath}": file changed during capture`, 'FS_CHECKPOINT_CONFLICT')
         }
         const backup = await probe(temporary.path)
         if (!backup || backup.type !== 'file' || backup.size !== original.size) {
           throw new FsError(`cannot checkpoint "${target.displayPath}": backup size differs from the original`, 'FS_IO_ERROR')
         }
-        entry.backup = { ...temporary, version: backup.version, original, ...(security === undefined ? {} : { security }) }
+        const digest = await contentDigest(temporary.path, signal)
+        if (digest !== entry.expectedDigest) {
+          throw new FsError(`cannot checkpoint "${target.displayPath}": backup content differs from the original`, 'FS_CHECKPOINT_CONFLICT')
+        }
+        entry.backup = {
+          ...temporary, version: backup.version, digest, original,
+          ...(security === undefined ? {} : { security }),
+        }
         record.bytes += original.size
       } catch (error) {
         if (temporary) await this.remove(temporary.directory)
@@ -427,11 +469,30 @@ export class CheckpointStore {
     })
   }
 
+  /**
+   * Compare an observed file with the state a capture expects. Metadata is checked first; when it
+   * matches, the content digest is compared too, because a same-length rewrite can preserve device,
+   * inode, size, mtime, and ctime on filesystems with coarse timestamps or restored mtimes.
+   */
+  private async matches(current: PathInfo | null, expected: FsVersion | undefined,
+    digest: string | undefined, path: string): Promise<boolean> {
+    if (current?.version !== expected) return false
+    if (current === null || expected === undefined) return true
+    return await contentDigest(path) === digest
+  }
+
+  private async digestOf(path: string, version: FsVersion | undefined): Promise<string | undefined> {
+    if (version === undefined) return undefined
+    const current = await probe(path)
+    if (!current || current.type !== 'file') return undefined
+    return contentDigest(path)
+  }
+
   private async check(entry: Entry): Promise<void> {
-    if ((await this.current(entry.target))?.version !== entry.expected) {
+    if (!await this.matches(await this.current(entry.target), entry.expected, entry.expectedDigest, entry.target.targetKey)) {
       throw new FsError(`cannot restore "${entry.target.displayPath}": file changed since capture`, 'FS_CHECKPOINT_CONFLICT')
     }
-    if (entry.backup && (await probe(entry.backup.path))?.version !== entry.backup.version) {
+    if (entry.backup && !await this.matches(await probe(entry.backup.path), entry.backup.version, entry.backup.digest, entry.backup.path)) {
       throw new FsError(`cannot restore "${entry.target.displayPath}": retained backup changed`, 'FS_CHECKPOINT_CONFLICT')
     }
   }
