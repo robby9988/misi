@@ -30,7 +30,7 @@ public sealed partial class MainWindow : Window
     private static readonly FontFamily MonoFont = new("Cascadia Code, Consolas, Courier New");
 
     private readonly AppStartupOptions _options;
-    private readonly HostProcessManager _hostManager = new();
+    private HostProcessManager _hostManager = new();
     private DshRpcClient? _rpc;
     private RemoteMuxClient? _mux;
     private DshApiClient? _api;
@@ -96,8 +96,10 @@ public sealed partial class MainWindow : Window
         Title = "Misi";
 
         ApplyWindows11Chrome();
+        AppWindow.Closing += OnSystemIntegrationWindowClosing;
         BuildLayout();
         RegisterKeyboardShortcuts();
+        InitializeSystemIntegration();
         _themeButton.IsEnabled = false;
 
         _windowReadyMs = Program.ProcessStopwatch.ElapsedMilliseconds;
@@ -280,6 +282,7 @@ public sealed partial class MainWindow : Window
 
             _rpc = new DshRpcClient(conn.BaseUri, conn.Secret);
             _mux = new RemoteMuxClient(conn.BaseUri, conn.Secret);
+            _mux.Disconnected += HandleMuxDisconnected;
             _mux.WaterfallRequested += req => DispatcherQueue.TryEnqueue(() => HandleWaterfall(req));
             _mux.WaterfallCancelled += id => DispatcherQueue.TryEnqueue(() =>
             {
@@ -325,12 +328,17 @@ public sealed partial class MainWindow : Window
             }
 
             _ready = true;
+            UpdateRecoveryBanner(_recovery.OnConnected());
             var workspaceReadyMs = Program.ProcessStopwatch.ElapsedMilliseconds;
             _startupProgress.IsActive = false;
             _startupBanner.Visibility = Visibility.Collapsed;
             _sessionHeading.Visibility = Visibility.Visible;
             _sendButton.IsEnabled = true;
-            if (!_options.SmokeExit) _ = RefreshScheduleSummaryAsync();
+            if (!_options.SmokeExit)
+            {
+                _ = RefreshScheduleSummaryAsync();
+                _ = FlushPendingDeepLinkAsync();
+            }
             _themeButton.IsEnabled = true;
             if (_options.SmokeExit)
             {
@@ -374,12 +382,14 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            if (_reconnectingHost) throw;
             _startupProgress.IsActive = false;
             _startupProgress.Visibility = Visibility.Collapsed;
-            _startupLabel.Text = "连接失败，请重新打开应用";
+            _startupLabel.Text = "连接失败，请尝试重启本机服务";
             _themeButton.IsEnabled = true;
             SetStatus(connected: false, "本机服务连接失败", "");
-            ShellNotice("本机服务连接失败，请重新打开应用");
+            ShellNotice("本机服务连接失败，请尝试点击上方“重新连接 / 重启 Host”");
+            HandleHostStartupFailure(ex);
             if (_options.SmokeExit)
             {
                 if (!string.IsNullOrWhiteSpace(_options.SmokeReportPath))
@@ -871,6 +881,7 @@ public sealed partial class MainWindow : Window
     private async Task TeardownAsync()
     {
         if (_windowLifetime.IsCancellationRequested) return;
+        TeardownSystemIntegration();
         _hostClient?.Close();
         ResetInteractiveSurfaces();
         if (_documentVisible) CloseDocument();

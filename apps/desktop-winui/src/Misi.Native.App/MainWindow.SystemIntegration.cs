@@ -1,0 +1,572 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.UI;
+using Microsoft.UI.Text;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Misi.Native.App.SystemIntegration;
+using Misi.Native.Core.AutomationParity;
+using Misi.Native.Core.Host;
+using Misi.Native.Core.Protocol;
+using Misi.Native.Core.SystemIntegration;
+using Windows.UI;
+using WinRT.Interop;
+
+namespace Misi.Native.App;
+
+public sealed partial class MainWindow
+{
+    private const int SwRestore = 9;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(nint hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(nint hWnd);
+
+    private readonly object _diagLock = new();
+    private readonly Queue<string> _recentDiagnostics = new();
+    private const int MaxRecentDiagnosticLines = 64;
+
+    private readonly FatalRecoveryStateMachine _recovery = new(maxAutoRetries: 3);
+    private CrashReportStore? _crashReports;
+    private TrayPreferencesStore? _trayPreferencesStore;
+    private TrayPreferences _trayPreferences = new();
+    private TrayIconService? _trayIcon;
+
+    private readonly Border _recoveryBanner = new()
+    {
+        Visibility = Visibility.Collapsed,
+        CornerRadius = new CornerRadius(8),
+        Padding = new Thickness(12, 8, 12, 8),
+        Margin = new Thickness(12, 4, 12, 6),
+        BorderThickness = new Thickness(1),
+        BorderBrush = new SolidColorBrush(Color.FromArgb(140, 220, 38, 38)),
+        Background = new SolidColorBrush(Color.FromArgb(32, 220, 38, 38)),
+    };
+    private readonly TextBlock _recoveryText = new()
+    {
+        FontSize = 12,
+        TextWrapping = TextWrapping.Wrap,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
+    private readonly Button _recoveryReconnectButton = new() { Content = "重新连接 / 重启 Host", FontSize = 12 };
+    private readonly Button _recoveryLogsButton = new() { Content = "打开崩溃日志目录", FontSize = 12 };
+
+    private DeepLinkRoute? _pendingDeepLink;
+    private CancellationTokenSource? _autoReconnectCts;
+    private bool _explicitQuitRequested;
+    private bool _windowHiddenToTray;
+    private bool _handlingSystemClose;
+    private bool _reconnectingHost;
+
+    internal string CrashReportsDirectory => _crashReports?.DirectoryPath
+        ?? Path.Combine(ResolveDataRoot(), "crash-reports");
+
+    private string ResolveDataRoot()
+    {
+        if (!string.IsNullOrWhiteSpace(_options.ProfileDir))
+        {
+            return Path.GetFullPath(_options.ProfileDir);
+        }
+        return Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "MisiNative");
+    }
+
+    private void BuildRecoveryBanner()
+    {
+        var grid = new Grid { ColumnSpacing = 8 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        _recoveryReconnectButton.Click += (_, _) => _ = ReconnectOrRestartHostAsync(manual: true);
+        _recoveryLogsButton.Click += (_, _) => OpenCrashReportsFolder();
+
+        Grid.SetColumn(_recoveryText, 0);
+        Grid.SetColumn(_recoveryReconnectButton, 1);
+        Grid.SetColumn(_recoveryLogsButton, 2);
+
+        grid.Children.Add(_recoveryText);
+        grid.Children.Add(_recoveryReconnectButton);
+        grid.Children.Add(_recoveryLogsButton);
+        _recoveryBanner.Child = grid;
+    }
+
+    private void InitializeSystemIntegration()
+    {
+        var dataRoot = ResolveDataRoot();
+        _crashReports = Program.CrashReports ?? new CrashReportStore(Path.Combine(dataRoot, "crash-reports"));
+        _trayPreferencesStore = new TrayPreferencesStore(Path.Combine(dataRoot, "tray-preferences.json"));
+        _trayPreferences = _trayPreferencesStore.Load();
+
+        _hostManager.DiagnosticReceived += RecordHostDiagnostic;
+
+        if (DeepLinkRouter.TryParse(_options.InitialDeepLink, out var initialRoute, out _) && initialRoute is not null)
+        {
+            _pendingDeepLink = initialRoute;
+        }
+
+        if (!_options.SmokeExit)
+        {
+            ProtocolRegistrationHelper.EnsureCurrentUserRegistered();
+            InitializeTrayIcon();
+        }
+    }
+
+    private void InitializeTrayIcon()
+    {
+        try
+        {
+            var hwnd = WindowNative.GetWindowHandle(this);
+            var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Brand", "Misi.ico");
+            _trayIcon = new TrayIconService(
+                hwnd,
+                iconPath,
+                isWindowVisible: () => !_windowHiddenToTray,
+                isCloseToTrayEnabled: () => _trayPreferences.CloseToTray);
+
+            _trayIcon.ActivateRequested += () => DispatcherQueue.TryEnqueue(RestoreAndActivateWindow);
+            _trayIcon.ToggleWindowRequested += () => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_windowHiddenToTray) RestoreAndActivateWindow();
+                else HideWindowToTray();
+            });
+            _trayIcon.NewTaskRequested += () => DispatcherQueue.TryEnqueue(() =>
+            {
+                RestoreAndActivateWindow();
+                if (_ready) _ = CreateAndSelectSessionAsync();
+            });
+            _trayIcon.ToggleCloseToTrayRequested += () => DispatcherQueue.TryEnqueue(() =>
+            {
+                _trayPreferences = _trayPreferences with { CloseToTray = !_trayPreferences.CloseToTray };
+                _trayPreferencesStore?.TrySave(_trayPreferences);
+                ShellNotice(_trayPreferences.CloseToTray ? "已开启：关闭窗口时最小化到系统托盘" : "已关闭：关闭窗口时直接退出应用");
+            });
+            _trayIcon.ExitRequested += () => DispatcherQueue.TryEnqueue(RequestExplicitQuit);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Tray initialization failed: {ex.GetType().Name}");
+        }
+    }
+
+    internal void HandleSingleInstanceMessage(SingleInstanceMessage message)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_windowLifetime.IsCancellationRequested) return;
+            RestoreAndActivateWindow();
+            switch (message.Kind)
+            {
+                case SingleInstanceCommandKind.Activate:
+                    break;
+                case SingleInstanceCommandKind.NewTask:
+                    if (_ready) _ = CreateAndSelectSessionAsync();
+                    else _pendingDeepLink = new DeepLinkRoute(DeepLinkActionKind.NewTask, "misi://new");
+                    break;
+                case SingleInstanceCommandKind.OpenDeepLink:
+                    if (DeepLinkRouter.TryParse(message.DeepLinkUri, out var route, out _) && route is not null)
+                    {
+                        _ = HandleDeepLinkRouteAsync(route);
+                    }
+                    break;
+            }
+        });
+    }
+
+    private async Task FlushPendingDeepLinkAsync()
+    {
+        var route = _pendingDeepLink;
+        _pendingDeepLink = null;
+        if (route is not null)
+        {
+            await HandleDeepLinkRouteAsync(route);
+        }
+    }
+
+    private async Task HandleDeepLinkRouteAsync(DeepLinkRoute route)
+    {
+        if (!_ready)
+        {
+            _pendingDeepLink = route;
+            return;
+        }
+
+        RestoreAndActivateWindow();
+        switch (route.Kind)
+        {
+            case DeepLinkActionKind.Open:
+                break;
+            case DeepLinkActionKind.NewTask:
+                await CreateAndSelectSessionAsync();
+                break;
+            case DeepLinkActionKind.OpenSession when !string.IsNullOrWhiteSpace(route.SessionId):
+                await SelectSessionAsync(route.SessionId);
+                break;
+            case DeepLinkActionKind.OpenSettings:
+                await ShowSettingsAsync(account: false);
+                break;
+            case DeepLinkActionKind.OpenAccount:
+                await ShowSettingsAsync(account: true);
+                break;
+        }
+    }
+
+    private void RestoreAndActivateWindow()
+    {
+        _windowHiddenToTray = false;
+        try
+        {
+            AppWindow.Show();
+            var hwnd = WindowNative.GetWindowHandle(this);
+            if (hwnd != 0)
+            {
+                ShowWindow(hwnd, SwRestore);
+                SetForegroundWindow(hwnd);
+            }
+            Activate();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"RestoreAndActivateWindow failed: {ex.GetType().Name}");
+        }
+    }
+
+    private void HideWindowToTray()
+    {
+        _windowHiddenToTray = true;
+        try
+        {
+            AppWindow.Hide();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"HideWindowToTray failed: {ex.GetType().Name}");
+        }
+    }
+
+    private void RequestExplicitQuit()
+    {
+        _explicitQuitRequested = true;
+        RestoreAndActivateWindow();
+        Close();
+    }
+
+    private async void OnSystemIntegrationWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (args.Cancel || _options.SmokeExit || _windowLifetime.IsCancellationRequested) return;
+        if (_handlingSystemClose)
+        {
+            args.Cancel = true;
+            return;
+        }
+
+        var hasActiveTasks = _isStreaming || _approvals.Count > 0;
+        var inspection = new QuitInspectionState(
+            HasActiveTasks: hasActiveTasks,
+            HasEnabledScheduledTasks: false,
+            InspectionUnknown: false);
+
+        // Quick path: hide directly to tray without blocking on RPC inspection.
+        if (!_explicitQuitRequested && _trayPreferences.CloseToTray && _trayPreferences.BackgroundNoticeShown)
+        {
+            args.Cancel = true;
+            HideWindowToTray();
+            return;
+        }
+
+        args.Cancel = true;
+        _handlingSystemClose = true;
+        try
+        {
+            if (!_explicitQuitRequested && _trayPreferences.CloseToTray && !_trayPreferences.BackgroundNoticeShown)
+            {
+                var noticeDialog = new ContentDialog
+                {
+                    Title = TrayAndExitPolicy.BackgroundNoticeTitle,
+                    Content = TrayAndExitPolicy.BackgroundNoticeBody,
+                    PrimaryButtonText = "最小化到托盘",
+                    SecondaryButtonText = "直接退出",
+                    CloseButtonText = "取消",
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = _rootGrid.XamlRoot,
+                };
+                var noticeResult = await noticeDialog.ShowAsync();
+                if (noticeResult == ContentDialogResult.None)
+                {
+                    return;
+                }
+                if (noticeResult == ContentDialogResult.Primary)
+                {
+                    _trayPreferences = _trayPreferences with { BackgroundNoticeShown = true };
+                    _trayPreferencesStore?.TrySave(_trayPreferences);
+                    HideWindowToTray();
+                    return;
+                }
+
+                // User chose "直接退出" on the first-close notice.
+                _explicitQuitRequested = true;
+            }
+
+            // Explicit quit or CloseToTray disabled: inspect scheduled tasks as well.
+            if (_ready && _rpc is not null)
+            {
+                try
+                {
+                    using var inspectCts = CancellationTokenSource.CreateLinkedTokenSource(_windowLifetime.Token);
+                    inspectCts.CancelAfter(TimeSpan.FromSeconds(2));
+                    var tasks = await new AutomationParityClient(_rpc).CatalogAsync(inspectCts.Token);
+                    var hasScheduled = tasks.Any(t => string.Equals(t.Status, "active", StringComparison.OrdinalIgnoreCase));
+                    inspection = inspection with { HasEnabledScheduledTasks = hasScheduled };
+                }
+                catch
+                {
+                    inspection = inspection with { InspectionUnknown = !hasActiveTasks };
+                }
+            }
+
+            var prompt = TrayAndExitPolicy.ResolveQuitPrompt(inspection);
+            if (prompt != QuitConfirmationPrompt.None)
+            {
+                var confirmDialog = new ContentDialog
+                {
+                    Title = "确认退出 Misi",
+                    Content = TrayAndExitPolicy.FormatQuitConfirmationMessage(prompt),
+                    PrimaryButtonText = "仍要退出",
+                    SecondaryButtonText = "最小化到托盘",
+                    CloseButtonText = "取消",
+                    DefaultButton = ContentDialogButton.Secondary,
+                    XamlRoot = _rootGrid.XamlRoot,
+                };
+                var confirmResult = await confirmDialog.ShowAsync();
+                if (confirmResult == ContentDialogResult.Secondary)
+                {
+                    _explicitQuitRequested = false;
+                    HideWindowToTray();
+                    return;
+                }
+                if (confirmResult != ContentDialogResult.Primary)
+                {
+                    _explicitQuitRequested = false;
+                    return;
+                }
+            }
+
+            if (!await ConfirmDocumentExitAsync())
+            {
+                _explicitQuitRequested = false;
+                return;
+            }
+
+            if (_terminalIds.Count > 0)
+            {
+                await ReleaseTerminalsAsync();
+            }
+
+            _explicitQuitRequested = true;
+            // Temporarily bypass this handler on the confirmed close.
+            AppWindow.Closing -= OnSystemIntegrationWindowClosing;
+            DispatcherQueue.TryEnqueue(Close);
+        }
+        finally
+        {
+            _handlingSystemClose = false;
+        }
+    }
+
+    private void RecordHostDiagnostic(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return;
+        lock (_diagLock)
+        {
+            if (_recentDiagnostics.Count >= MaxRecentDiagnosticLines)
+            {
+                _recentDiagnostics.Dequeue();
+            }
+            _recentDiagnostics.Enqueue(line);
+        }
+    }
+
+    private IReadOnlyList<string> SnapshotDiagnostics()
+    {
+        lock (_diagLock)
+        {
+            return _recentDiagnostics.ToArray();
+        }
+    }
+
+    private string? WriteSanitizedCrashReport(CrashReportSource source, string summary, Exception? ex = null)
+    {
+        var secrets = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_options.AttachSecret)) secrets.Add(_options.AttachSecret);
+        if (!string.IsNullOrWhiteSpace(_hostManager.Connection?.Secret)) secrets.Add(_hostManager.Connection.Secret);
+
+        return _crashReports?.TryWriteReport(new CrashReportInput(
+            Source: source,
+            Summary: summary,
+            Exception: ex,
+            RecentDiagnostics: SnapshotDiagnostics(),
+            AppVersion: typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "dev",
+            TimestampUtc: DateTimeOffset.UtcNow,
+            KnownSecrets: secrets));
+    }
+
+    private void HandleMuxDisconnected(Exception? reason)
+    {
+        if (_windowLifetime.IsCancellationRequested || _reconnectingHost) return;
+
+        var reportPath = WriteSanitizedCrashReport(
+            CrashReportSource.Host,
+            reason?.Message ?? "Desktop Host WebSocket connection closed unexpectedly.",
+            reason);
+
+        var snapshot = _recovery.OnDisconnected(reason?.Message ?? "本机服务连接已断开", reportPath);
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_windowLifetime.IsCancellationRequested) return;
+            _ready = false;
+            _sendButton.IsEnabled = false;
+            SetStatus(connected: false, "本机服务已断开", "");
+            UpdateRecoveryBanner(snapshot);
+            if (snapshot.CanAutoRetry && snapshot.NextRetryDelay is { } delay)
+            {
+                ScheduleAutoReconnect(delay);
+            }
+        });
+    }
+
+    private void HandleHostStartupFailure(Exception ex)
+    {
+        var reportPath = WriteSanitizedCrashReport(
+            CrashReportSource.Startup,
+            "Desktop Host startup or initial connection failed.",
+            ex);
+        var snapshot = _recovery.OnFatal(ex.Message, reportPath);
+        UpdateRecoveryBanner(snapshot);
+    }
+
+    private void UpdateRecoveryBanner(HostRecoverySnapshot snapshot)
+    {
+        if (!snapshot.NeedsUserAttention)
+        {
+            _recoveryBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _recoveryText.Text = string.IsNullOrWhiteSpace(snapshot.LastErrorSummary)
+            ? snapshot.StatusMessage
+            : $"{snapshot.StatusMessage}（{snapshot.LastErrorSummary}）";
+        _recoveryReconnectButton.IsEnabled = snapshot.State != HostRecoveryState.Reconnecting;
+        _recoveryBanner.Visibility = Visibility.Visible;
+    }
+
+    private void ScheduleAutoReconnect(TimeSpan delay)
+    {
+        _autoReconnectCts?.Cancel();
+        _autoReconnectCts?.Dispose();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_windowLifetime.Token);
+        _autoReconnectCts = cts;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay, cts.Token).ConfigureAwait(false);
+                DispatcherQueue.TryEnqueue(() => _ = ReconnectOrRestartHostAsync(manual: false));
+            }
+            catch (OperationCanceledException)
+            {
+                // Cancelled by manual reconnect, successful connection, or window close.
+            }
+        });
+    }
+
+    private async Task ReconnectOrRestartHostAsync(bool manual)
+    {
+        if (_windowLifetime.IsCancellationRequested || _reconnectingHost) return;
+        if (!_recovery.TryBeginReconnect(manual, out var snapshot))
+        {
+            UpdateRecoveryBanner(snapshot);
+            return;
+        }
+
+        _autoReconnectCts?.Cancel();
+        _reconnectingHost = true;
+        UpdateRecoveryBanner(snapshot);
+
+        try
+        {
+            if (_workspaceStream is not null)
+            {
+                try { await _workspaceStream.DisposeAsync(); } catch { }
+                _workspaceStream = null;
+            }
+            if (_mux is not null)
+            {
+                try { await _mux.DisposeAsync(); } catch { }
+                _mux = null;
+            }
+            _rpc?.Dispose();
+            _rpc = null;
+            _api = null;
+
+            if (string.IsNullOrWhiteSpace(_options.AttachUrl))
+            {
+                _hostManager.DiagnosticReceived -= RecordHostDiagnostic;
+                try { await _hostManager.DisposeAsync(); } catch { }
+                _hostManager = new HostProcessManager();
+                _hostManager.DiagnosticReceived += RecordHostDiagnostic;
+            }
+
+            await InitializeHostAndConnectAsync();
+        }
+        catch (Exception ex) when (!_windowLifetime.IsCancellationRequested)
+        {
+            var reportPath = WriteSanitizedCrashReport(CrashReportSource.Host, "Host reconnect failed.", ex);
+            var failed = _recovery.OnReconnectFailed(ex.Message, reportPath);
+            UpdateRecoveryBanner(failed);
+            if (failed.CanAutoRetry && failed.NextRetryDelay is { } delay)
+            {
+                ScheduleAutoReconnect(delay);
+            }
+        }
+        finally
+        {
+            _reconnectingHost = false;
+        }
+    }
+
+    private void OpenCrashReportsFolder()
+    {
+        try
+        {
+            var dir = CrashReportsDirectory;
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = dir,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception)
+        {
+            ShellNotice("无法打开崩溃日志目录");
+        }
+    }
+
+    private void TeardownSystemIntegration()
+    {
+        try { _autoReconnectCts?.Cancel(); } catch { }
+        _autoReconnectCts?.Dispose();
+        _autoReconnectCts = null;
+        _hostManager.DiagnosticReceived -= RecordHostDiagnostic;
+        _trayIcon?.Dispose();
+        _trayIcon = null;
+    }
+}

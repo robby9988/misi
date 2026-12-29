@@ -166,9 +166,11 @@ public sealed partial class MainWindow
         var drag = new Grid { Background = _clearBrush, Margin = new Thickness(144, 0, 144, 0) };
         _rootGrid.Children.Add(drag);
         _rootGrid.Children.Add(BuildTitleBar());
-        Grid.SetRow(_notice, 1);
+        BuildRecoveryBanner();
         _notice.Tapped += (_, _) => _notice.Visibility = Visibility.Collapsed;
-        _rootGrid.Children.Add(_notice);
+        var topBanners = new StackPanel { Children = { _notice, _recoveryBanner } };
+        Grid.SetRow(topBanners, 1);
+        _rootGrid.Children.Add(topBanners);
         var body = new Grid { Margin = new Thickness(0, 0, 8, 8) };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
         body.ColumnDefinitions.Add(new ColumnDefinition());

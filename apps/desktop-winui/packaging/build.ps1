@@ -1,14 +1,22 @@
-# Run in PowerShell 7 on x64 Windows with a prepared Desktop target.
+# Run in PowerShell 7 on x64 Windows with a standalone WinUI Desktop Host target.
 param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [Parameter(Mandatory)][string]$CrtDirectory,
     [Parameter(Mandatory)][string]$MakeNsis,
     [string]$BaseArchive,
     [switch]$Sign,
+    [switch]$PrepareTarget,
     [ValidateSet('Full','Publish','Pack')][string]$Stage = 'Full',
-    [string]$Target = "$PSScriptRoot\..\..\desktop\.desktop-build\targets\win-x64"
+    [string]$Target = "$PSScriptRoot\..\.winui-build\targets\win-x64"
 )
 $ErrorActionPreference = 'Stop'
+if ($PrepareTarget) {
+    node "$PSScriptRoot\prepare-host-target.mjs" --output $Target
+    if ($LASTEXITCODE) { throw 'Standalone WinUI host target preparation failed' }
+}
+if (!(Test-Path -LiteralPath $Target -PathType Container)) {
+    throw "Standalone WinUI host target not found: $Target. Re-run with -PrepareTarget or run 'node apps/desktop-winui/packaging/prepare-host-target.mjs'."
+}
 $targetRoot = (Resolve-Path -LiteralPath $Target).Path
 $output = [IO.Directory]::CreateDirectory($OutputDirectory).FullName
 $app = Join-Path $output 'publish'

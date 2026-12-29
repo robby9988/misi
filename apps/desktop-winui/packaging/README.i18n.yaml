@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/desktop-winui/packaging/README.md
 /winui-3-windows-x64-standalone-installer:
-  en: 007d87431894aa66
-  zh: 6b635dc134c77612
+  en: 2cfd7a4886e0b18f
+  zh: 9d41c9c569bf111c

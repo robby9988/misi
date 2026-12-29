@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-构建环境需要 x64 PowerShell 7、已完成依赖还原的 WinUI 项目、x64 Visual C++ 可再发行组件 CRT 目录、NSIS 3 以及 Windows 内置 `tar` 可执行文件。构建时需提供已就绪的 Windows x64 Desktop 构建目标，其中包含匹配的 `dsh` 与 `runtime` 目录；默认目标路径为 `apps/desktop/.desktop-build/targets/win-x64`。该目标提供已安装的包、Node、pnpm 与 Python。私有归档按 `stage-host.ps1` 清单更新 Host、CLI、app-boot、HMR、记忆、工作区控制器、目标和子代理的 JavaScript 构建产物。构建流程会连同 .NET 和 Windows App SDK 运行时一起发布 WinUI，并将未签名安装程序、包版本列表与 SHA-256 记录写入全新的输出目录。
+构建环境需要 x64 PowerShell 7、已完成依赖还原的 WinUI 项目、x64 Visual C++ 可再发行组件 CRT 目录、NSIS 3 以及 Windows 内置 `tar` 可执行文件。构建时需提供独立的 Windows x64 Desktop Host 构建目标，其中包含匹配的 `dsh` 与 `runtime` 目录；默认目标路径为 `apps/desktop-winui/.winui-build/targets/win-x64`，由 `apps/desktop-winui/packaging/prepare-host-target.mjs`（或在 `build.ps1` 中传入 `-PrepareTarget`）直接构建，不再依赖 Electron（`apps/desktop`）产物。安装程序同时会在 `HKCU\Software\Classes\misi` 下注册当前用户的 `misi://` 协议，并在卸载时按归属安全清理。该目标提供已安装的包、Node、pnpm 与 Python。私有归档按 `stage-host.ps1` 清单更新 Host、CLI、app-boot、HMR、记忆、工作区控制器、目标和子代理的 JavaScript 构建产物。构建流程会连同 .NET 和 Windows App SDK 运行时一起发布 WinUI，并将未签名安装程序、包版本列表与 SHA-256 记录写入全新的输出目录。
 
 在仓库根目录中，将 `$crt` 设为 x64 CRT 目录，将 `$nsis` 设为 `makensis.exe` 的完整路径。
 
