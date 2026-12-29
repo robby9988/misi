@@ -14,7 +14,6 @@
     "benchmarks/**/*.ts",
     "packages/*/*/tests/**/*.ts",
     "vendor/*/tests/**/*.ts",
-    "vendor/im/*/tests/**/*.ts",
     "packages/llm/llm-pi-ai/scripts/**/*.ts",
     "scripts/**/*.ts",
     "website/**/*.ts",
@@ -34,30 +33,6 @@
     "scripts/client-bundle-purity.spec.ts"
   ],
   "references": [
-    {
-      "path": "./vendor/im/core"
-    },
-    {
-      "path": "./vendor/im/adapter-lark"
-    },
-    {
-      "path": "./vendor/im/adapter-qq"
-    },
-    {
-      "path": "./vendor/im/markdown"
-    },
-    {
-      "path": "./vendor/im/element"
-    },
-    {
-      "path": "./vendor/element"
-    },
-    {
-      "path": "./vendor/http"
-    },
-    {
-      "path": "./vendor/fetch-file"
-    },
     {
       "path": "./packages/experimental/connectors"
     },
@@ -164,13 +139,7 @@
       "path": "./vendor/timer"
     },
     {
-      "path": "./vendor/hmr"
-    },
-    {
       "path": "./packages/boot/hmr"
-    },
-    {
-      "path": "./vendor/logger-console"
     },
     {
       "path": "./packages/util/brand"

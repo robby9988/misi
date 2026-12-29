@@ -15,7 +15,6 @@ import {
   parseVendoredRows,
   render,
   tierExternalDeps,
-  VENDORED_TREES,
   virtualManifest,
 } from './gen-third-party-notices.ts'
 
@@ -269,7 +268,9 @@ describe('parseVendoredRows', () => {
     expect(parseVendoredRows('| `cordis/` | `@deepseek-ai/cordis` | cordis | 4.0.0 | https://example.com | `abc123` |\n')).toEqual([])
   })
 
-  it.each(VENDORED_TREES)('covers every directory of $directory, so no package can drop out of the notices', ({ directory, readme }) => {
+  it('covers every vendored package in the notices', () => {
+    const directory = 'vendor'
+    const readme = 'vendor/README.md'
     const parsed = new Set(parseVendoredRows(readFileSync(resolve(root, readme), 'utf8')).map(row => row.npmName))
     const onDisk = readdirSync(resolve(root, directory), { withFileTypes: true })
       .filter(entry => entry.isDirectory() && existsSync(resolve(root, directory, entry.name, 'package.json')))

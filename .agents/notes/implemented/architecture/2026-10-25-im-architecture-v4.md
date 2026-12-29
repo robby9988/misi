@@ -32,7 +32,7 @@ The host aggregates agent events for each turn of a hosted session into an `ImAc
 
 ### Platform layer
 
-Below `ctx.im` sit the vendored Satori packages: [`plugin-im-core`](../../../../vendor/im/core/src/index.ts) (protocol, per-mode element registry, transformation and fallback table, capability evaluation, degradation scoring, stream scheduler, and test conformance kit), [`satori-element`](../../../../vendor/im/element/src/index.ts) (element types and GFM markdown conversion), and the [`plugin-im-adapter-lark`](../../../../vendor/im/adapter-lark/src/bot.ts) and [`plugin-im-adapter-qq`](../../../../vendor/im/adapter-qq/src/bot.ts) adapters.
+The original implementation of `ctx.im` used these Satori packages: `plugin-im-core` (protocol, per-mode element registry, transformation and fallback table, capability evaluation, degradation scoring, stream scheduler, and test conformance kit), `satori-element` (element types and GFM markdown conversion), and the `plugin-im-adapter-lark` and `plugin-im-adapter-qq` adapters.
 
 ## Alternatives considered
 

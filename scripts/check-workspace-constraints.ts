@@ -31,21 +31,12 @@ const root = resolve(import.meta.dirname, '..')
 // Publication rules cover these package trees; dependency rules read all pnpm members.
 const workspaceGlobs = [
   { dir: 'vendor', depth: 1 },
-  { dir: 'vendor/im', depth: 1 },
   { dir: 'packages', depth: 2 },
   { dir: 'native', depth: 1 },
   { dir: 'native/system/packages', depth: 1 },
   { dir: 'apps', depth: 1 },
 ] as const
 const vendoredPackages = new Set([
-  '@deepseek-ai/cordis-plugin-im-core',
-  '@deepseek-ai/cordis-plugin-im-adapter-lark',
-  '@deepseek-ai/cordis-plugin-im-adapter-qq',
-  '@deepseek-ai/cordis-plugin-im-markdown',
-  '@deepseek-ai/satori-element',
-  '@deepseek-ai/cordis-element',
-  '@deepseek-ai/cordis-plugin-http',
-  '@deepseek-ai/cordis-fetch-file',
   '@deepseek-ai/cordis',
   '@deepseek-ai/cosmokit',
   '@deepseek-ai/schemastery',
@@ -53,8 +44,6 @@ const vendoredPackages = new Set([
   '@deepseek-ai/cordis-plugin-include',
   '@deepseek-ai/cordis-plugin-group',
   '@deepseek-ai/cordis-plugin-timer',
-  '@deepseek-ai/cordis-plugin-hmr',
-  '@deepseek-ai/cordis-plugin-logger-console',
 ])
 const publicNativePackages = new Set([
   '@deepseek-ai/node-addon-system',
@@ -76,7 +65,7 @@ const pluginMarketGeneratorDirectory = 'apps/plugin-market-generator'
  * market generator is a private repository tool, not a published application.
  */
 const standardReleaseMemberDirectory = new RegExp(
-  `^(?:packages/(?!experimental/)[^/]+/[^/]+|apps/(?!desktop(?:-host|-winui)?$|${pluginMarketGeneratorDirectory.slice('apps/'.length)}$)[^/]+|vendor/(?:im/)?[^/]+)$`,
+  `^(?:packages/(?!experimental/)[^/]+/[^/]+|apps/(?!desktop(?:-host|-winui)?$|${pluginMarketGeneratorDirectory.slice('apps/'.length)}$)[^/]+|vendor/[^/]+)$`,
   'u',
 )
 /** Private desktop applications distributed as installers. */

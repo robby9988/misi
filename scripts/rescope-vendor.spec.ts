@@ -218,6 +218,10 @@ describe('product identifiers', () => {
     expect(rescopeText(text, file, true)).toEqual({ text, lines: 0 })
   })
 
+  it('rescopes the timer plugin in a vendor manifest', () => {
+    expectRoundTrip('vendor/timer/package.json', '"@cordisjs/plugin-timer"', '"@deepseek-ai/cordis-plugin-timer"', 1)
+  })
+
   it('keeps schema runtime identifiers while rewriting their same-file import', () => {
     const file = 'vendor/loader/src/config/diff.ts'
     const text = "const key = Symbol.for('schemastery')\nconst metadata = { vendor: 'schemastery' }\nimport Schema from 'schemastery'\n"

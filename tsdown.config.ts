@@ -8,7 +8,7 @@ import { workspacePackageGlobs } from './scripts/workspace-package-globs.ts'
  * project after source-only Typert generation.
  */
 export default defineConfig(() => {
-  const packages = workspacePackageGlobs(globSync(['vendor/*/package.json', 'vendor/im/*/package.json', 'packages/*/*/package.json'], { cwd: import.meta.dirname }))
+  const packages = workspacePackageGlobs(globSync(['vendor/*/package.json', 'packages/*/*/package.json'], { cwd: import.meta.dirname }))
   return {
     workspace: [...packages, 'apps/cli', 'apps/desktop-host'],
     entry: ['lib/types/{index,startup}.js'],

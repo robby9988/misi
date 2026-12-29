@@ -15,8 +15,8 @@
   en: 2ab844073ec7c336
   zh: b25e39f2f80b0d7e
 /agent-note-build-speed-ups-that-keep-outputs-unchanged/decision/1-only-the-root-manifest-declares-react-type-packages:
-  en: b1705436813f4b83
-  zh: a55fbdf13f4b0e06
+  en: 51dd6fcfab8e722e
+  zh: 67a308d51be4fbab
 /agent-note-build-speed-ups-that-keep-outputs-unchanged/decision/2-typert-selects-packages-by-manifest-first:
   en: 1ae4b65792db0975
   zh: a11c0d90842a3b55

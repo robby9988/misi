@@ -41,20 +41,10 @@ interface Rename {
   readonly directory: string
   readonly upstream: string
   readonly scoped: string
-  /** The README holding this package's manifest-table row; `vendor/README.md` when absent. */
-  readonly manifest?: string
 }
 
-/** The mapping this codemod applies; `vendor/README.md` and `vendor/im/README.md` carry the same tables. */
+/** Package names from `vendor/README.md`. */
 const RENAMES: readonly Rename[] = [
-  { directory: 'core', upstream: '@satorijs/core', scoped: '@deepseek-ai/cordis-plugin-im-core', manifest: 'vendor/im/README.md' },
-  { directory: 'adapter-lark', upstream: '@satorijs/adapter-lark', scoped: '@deepseek-ai/cordis-plugin-im-adapter-lark', manifest: 'vendor/im/README.md' },
-  { directory: 'adapter-qq', upstream: '@satorijs/adapter-qq', scoped: '@deepseek-ai/cordis-plugin-im-adapter-qq', manifest: 'vendor/im/README.md' },
-  { directory: 'markdown', upstream: '@satorijs/markdown', scoped: '@deepseek-ai/cordis-plugin-im-markdown', manifest: 'vendor/im/README.md' },
-  { directory: 'element', upstream: '@satorijs/element', scoped: '@deepseek-ai/satori-element', manifest: 'vendor/im/README.md' },
-  { directory: 'element', upstream: '@cordisjs/element', scoped: '@deepseek-ai/cordis-element' },
-  { directory: 'http', upstream: '@cordisjs/http', scoped: '@deepseek-ai/cordis-plugin-http' },
-  { directory: 'fetch-file', upstream: '@cordisjs/fetch-file', scoped: '@deepseek-ai/cordis-fetch-file' },
   { directory: 'cordis', upstream: 'cordis', scoped: '@deepseek-ai/cordis' },
   { directory: 'cosmokit', upstream: 'cosmokit', scoped: '@deepseek-ai/cosmokit' },
   { directory: 'schemastery', upstream: 'schemastery', scoped: '@deepseek-ai/schemastery' },
@@ -62,8 +52,6 @@ const RENAMES: readonly Rename[] = [
   { directory: 'include', upstream: '@cordisjs/plugin-include', scoped: '@deepseek-ai/cordis-plugin-include' },
   { directory: 'group', upstream: '@cordisjs/plugin-group', scoped: '@deepseek-ai/cordis-plugin-group' },
   { directory: 'timer', upstream: '@cordisjs/plugin-timer', scoped: '@deepseek-ai/cordis-plugin-timer' },
-  { directory: 'hmr', upstream: '@cordisjs/plugin-hmr', scoped: '@deepseek-ai/cordis-plugin-hmr' },
-  { directory: 'logger-console', upstream: '@cordisjs/plugin-logger-console', scoped: '@deepseek-ai/cordis-plugin-logger-console' },
 ]
 
 const EXTENSIONS = ['.ts', '.tsx', '.js', '.mjs', '.cjs', '.tpl', '.json', '.yml', '.yaml', '.md'] as const
@@ -89,11 +77,6 @@ interface GenericSkip {
 }
 
 const GENERIC_SKIPS: readonly GenericSkip[] = [
-  // Preserve the Cordis plugin metadata key and keyword; dependency keys have exact edits below.
-  { file: 'vendor/element/package.json', upstream: ['cordis'] },
-  { file: 'vendor/http/package.json', upstream: ['cordis'] },
-  { file: 'vendor/im/core/package.json', upstream: ['cordis'] },
-  { file: 'vendor/im/markdown/package.json', upstream: ['cordis'] },
   // `Symbol.for('schemastery')` and the `vendor:` metadata field are upstream identifiers.
   { file: 'vendor/schemastery/src/index.ts', upstream: ['schemastery'] },
   // Narrows a Standard Schema by the same upstream `vendor:` identifier.
@@ -164,7 +147,6 @@ interface PostCondition {
 
 const POSTCONDITIONS: readonly PostCondition[] = [
   { file: 'vendor/cordis/package.json', text: '"name": "@deepseek-ai/cordis"', count: 1 },
-  { file: 'vendor/hmr/package.json', text: '"name": "@deepseek-ai/cordis-plugin-hmr"', count: 1 },
   { file: 'scripts/cordis-walk.ts', text: '@deepseek-ai\\/cordis', count: 1 },
   { file: 'scripts/cordis-walk.ts', text: '!== \'@deepseek-ai/cordis\'', count: 1 },
   { file: 'packages/typert/generator/src/analyzer.ts', text: '!== \'@deepseek-ai/cordis\'', count: 2 },
@@ -182,20 +164,6 @@ const POSTCONDITIONS: readonly PostCondition[] = [
  * quote a neighbouring line the generic pass would rewrite.
  */
 const EXACT_EDITS: readonly ExactEdit[] = [
-  {
-    id: 'http-framework-dependencies',
-    file: 'vendor/http/package.json',
-    find: '"cordis": "workspace:~"',
-    replace: '"@deepseek-ai/cordis": "workspace:~"',
-    expect: 2,
-  },
-  {
-    id: 'im-core-framework-dependencies',
-    file: 'vendor/im/core/package.json',
-    find: '"cordis": "workspace:~"',
-    replace: '"@deepseek-ai/cordis": "workspace:~"',
-    expect: 2,
-  },
   {
     id: 'loader-diff-schemastery-import',
     file: 'vendor/loader/src/config/diff.ts',
@@ -401,8 +369,8 @@ const EXACT_EDITS: readonly ExactEdit[] = [
   },
   // The manifest table's name column plus the new upstream-name column, one edit per row.
   ...RENAMES.map(rename => ({
-    id: `vendor-readme-row-${rename.manifest === undefined ? '' : 'im-'}${rename.directory}`,
-    file: rename.manifest ?? 'vendor/README.md',
+    id: `vendor-readme-row-${rename.directory}`,
+    file: 'vendor/README.md',
     find: `| \`${rename.directory}/\` | \`${rename.upstream}\` | `,
     replace: `| \`${rename.directory}/\` | \`${rename.scoped}\` | \`${rename.upstream}\` | `,
     expect: 1,
@@ -426,7 +394,7 @@ export function isRescopeExcluded(file: string): boolean {
   if (file === 'pnpm-lock.yaml') return true // regenerated by pnpm install
   // Raw npm registry resolution; only gen-dependency-catalog --refresh replaces this evidence.
   if (file === 'scripts/dependency-catalog/package-lock.json') return true
-  if (/^vendor\/(?:im\/)?[^/]+\/(README\.md|LICENSE)$/.test(file)) return true // upstream files kept verbatim
+  if (/^vendor\/[^/]+\/(README\.md|LICENSE)$/.test(file)) return true // upstream files kept verbatim
   return !EXTENSIONS.some(extension => file.endsWith(extension))
 }
 
@@ -568,7 +536,7 @@ export function rescopeText(text: string, file: string, reverse = false): { text
 }
 
 function classify(file: string): string {
-  if (/^vendor\/(?:im\/)?[^/]+\/package\.json$/.test(file)) return 'vendor manifest name'
+  if (/^vendor\/[^/]+\/package\.json$/.test(file)) return 'vendor manifest name'
   if (file.endsWith('package.json')) return 'package.json dependencies'
   if (/\.(ts|tsx|js|mjs|cjs|tpl)$/.test(file)) return 'code specifiers'
   if (/\.(yml|yaml)$/.test(file)) return 'YAML plugin names'

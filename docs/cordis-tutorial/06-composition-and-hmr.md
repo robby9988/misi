@@ -27,8 +27,6 @@ Because unloading releases effects ([chapter 2](02-lifecycle-and-effects.md)) an
 In `tmp/cordis-tutorial`, write `cordis.yml`:
 
 ```yaml
-- id: logger
-  name: '@deepseek-ai/cordis-plugin-logger-console'
 - id: timer
   name: '@deepseek-ai/cordis-plugin-timer'
 - id: hmr
@@ -39,7 +37,7 @@ In `tmp/cordis-tutorial`, write `cordis.yml`:
   name: './hello.ts'
 ```
 
-Two support plugins joined the list: HMR logs through the Cordis logger service, so without a console exporter you would not see its messages, and it `inject`s the `timer` service for debouncing — without `@deepseek-ai/cordis-plugin-timer` it sits in PENDING forever, silently. That silence is the subject of the next section.
+HMR injects the `timer` service for debouncing. Without `@deepseek-ai/cordis-plugin-timer`, HMR stays in PENDING. The next section shows how to diagnose this.
 
 HMR reads Node's loader internals through the Loader's native helper. Run Cordis under tsx:
 
@@ -51,8 +49,6 @@ Now edit `hello.ts` — change the log message — and save:
 
 ```
 hello from my first plugin
-2026-07-22 15:44:36 [I] hmr watching [ '.' ]
-2026-07-22 15:44:39 [I] hmr reload plugin at hello.ts
 hello from my EDITED plugin
 ```
 

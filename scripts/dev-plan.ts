@@ -128,7 +128,7 @@ function propagateManifestConsumers(packages: readonly DevWorkspacePackage[], af
 }
 
 function rootUnitFile(path: string): boolean {
-  return /^(?:packages\/[^/]+\/[^/]+|vendor\/(?:im\/)?[^/]+|apps\/[^/]+)\/tests\/.*\.spec\.tsx?$/u.test(path)
+  return /^(?:packages\/[^/]+\/[^/]+|vendor\/[^/]+|apps\/[^/]+)\/tests\/.*\.spec\.tsx?$/u.test(path)
     || /^scripts\/.*\.spec\.ts$/u.test(path)
     || /^website\/tests\/.*\.spec\.ts$/u.test(path)
 }

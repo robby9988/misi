@@ -10,7 +10,6 @@
   },
   "workspaces": [
     "vendor/*",
-    "vendor/im/*",
     "packages/*/*",
     "native/system",
     "native/system/packages/*",
@@ -282,7 +281,6 @@
     "@deepseek-ai/dsh-tool-session-list": "workspace:*",
     "ws": "^8.18.3",
     "@types/ws": "^8.18.1",
-    "protobufjs": "^8.0.0",
     "@deepseek-ai/dsh-mcp-windows-registry": "workspace:*",
     "@deepseek-ai/dsh-fs-projfs": "workspace:*",
     "@deepseek-ai/dsh-windows-desktop": "workspace:*"

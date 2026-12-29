@@ -57,7 +57,7 @@ function fixture(): string {
     workspaces: ['packages/*/*'],
   })
   write(root, 'pnpm-workspace.yaml', [
-    'packages:', '  - vendor/*', '  - vendor/im/*', '  - packages/*/*', '  - apps/*',
+    'packages:', '  - vendor/*', '  - packages/*/*', '  - apps/*',
     '  - native/system', '  - native/system/packages/*', '  - benchmarks', '  - website',
     "  - '!packages/core/excluded'", '',
   ].join('\n'))
@@ -66,7 +66,7 @@ function fixture(): string {
   write(root, 'scripts/AGENTS.md', '# Script instructions\n')
   const members: Array<[string, string, Record<string, Record<string, string>>]> = [
     ['vendor/base', '@fixture/base', {}],
-    ['vendor/im/adapter', '@fixture/im', { optionalDependencies: { '@fixture/base': 'workspace:*' } }],
+    ['vendor/adapter', '@fixture/im', { optionalDependencies: { '@fixture/base': 'workspace:*' } }],
     ['packages/core/feature', '@fixture/feature', { dependencies: { '@fixture/base': 'workspace:*', 'external-library': '^1.0.0' } }],
     ['packages/core/independent', '@fixture/independent', {}],
     ['packages/core/excluded', '@fixture/excluded', {}],
