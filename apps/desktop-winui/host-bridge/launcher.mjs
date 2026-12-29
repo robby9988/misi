@@ -71,7 +71,7 @@ function shutdownChild() {
   try {
     child.send({ type: 'shutdown' })
   } catch {
-    try { child.kill() } catch {}
+    try { child.kill() } catch (_alreadyExited) { /* The Host closed its IPC channel during shutdown. */ }
   }
 }
 
@@ -136,6 +136,9 @@ rl.on('line', (line) => {
     ensureProfileDir(profileDir)
 
     const env = { ...process.env }
+    const textures = command.textures
+    if (textures) delete env.MISI_WINUI_OFFICE_TRANSPORT
+    else env.MISI_WINUI_OFFICE_TRANSPORT = 'pagePreview'
     if (typeof command.compileCacheDir === 'string' && command.compileCacheDir.length > 0) {
       mkdirSync(command.compileCacheDir, { recursive: true })
       env.NODE_COMPILE_CACHE = command.compileCacheDir
@@ -155,6 +158,7 @@ rl.on('line', (line) => {
       args.push(join(primaryRuntime, 'dependencies', 'pnpm', 'bin', 'pnpm.mjs'),
         join(primaryRuntime, 'dependencies', 'node', 'bin'))
     }
+    if (textures) args.push('--frame-receiver-path', join(textures.directory, 'frame-forwarding.node'))
     child = fork(hostEntry, args, {
       cwd: profileDir,
       execArgv,
@@ -162,6 +166,7 @@ rl.on('line', (line) => {
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     })
 
+    if (textures) emit({ type: 'texture-host', pid: child.pid })
     let stderrTail = ''
     child.stderr?.on('data', (chunk) => {
       stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4000)
@@ -169,7 +174,14 @@ rl.on('line', (line) => {
 
     child.on('message', (msg) => {
       if (!msg || typeof msg !== 'object') return
-      if (msg.type === 'starting') {
+      if (msg.type === 'shared-texture' && Number.isSafeInteger(msg.requestId)) {
+        const capabilities = textures
+          ? { supported: true, pid: textures.pid, ingress: { endpoint: textures.endpoint },
+              hop: { addon: join(textures.directory, 'shared-texture-hop.node') } }
+          : { supported: false, pid: process.pid, reason: 'WinUI uses page previews' }
+        const value = msg.request?.op === 'capabilities' ? capabilities : textures?.adapter ?? null
+        child?.send({ type: 'shared-texture', requestId: msg.requestId, value })
+      } else if (msg.type === 'starting') {
         emit({ type: 'starting', runId: msg.runId ?? '' })
         child?.send({ type: 'desktop-auth', secret })
       } else if (msg.type === 'ready') {

@@ -24,3 +24,5 @@ pnpm --dir apps/desktop-winui run prepare:target
 在干净的 Windows 11 x64 虚拟机中验证时，将 `verify-clean.ps1`、`rpc-smoke.mjs`、顶层安装程序与 `sha256.json` 复制到同一目录，并在该目录使用系统内置 Windows PowerShell 运行 `powershell.exe -NoProfile -File .\verify-clean.ps1 -OutputDirectory .`。仅对本地未签名候选包添加 `-AllowUnsigned`。该检查会校验安装程序与应用、使用随附运行时完成握手和认证会话查询，并验证卸载清理。销毁虚拟机前请保存输出临时目录中的 `result.json`。
 
 由于验证脚本会修改进程环境，请在独立的 PowerShell 进程中运行。它会安装到新的临时路径、将 `PATH` 限定为 Windows 系统目录、校验安装后哈希、执行原生外壳冒烟测试以及独立的认证 `session/list` 探测，并等待卸载程序完成。RPC 探测还会在回环地址托管测试扩展，检查其在隔离配置中的安装与启用状态，核对加载的 Host、CLI、app-boot 与 Desktop bundle 文件是否与构建清单一致，并读取任务目标、技能源与已安装技能。每次探测均以挂起状态启动在独立的 Windows Job 中，亲和性掩码为 3，总提交上限为 4 GiB。验收记录会报告每个 Job 的峰值提交，分别记录握手和工作区就绪耗时，要求默认工作区可用，并要求退出后无残留活动进程。验证过程会记录并清理私有目录中的 NSIS 临时可执行文件，临时配置、包缓存与诊断报告则保留在打印出的验证目录中。
+
+如需共享纹理，请在安装 MSVC 的 Windows x64 上于发布前运行 `node apps/desktop-winui/native/shared-texture/build.mjs`。构建将 `frame-forwarding` 和 `shared-texture-hop` 二进制文件及 JSON 记录写到 `apps/desktop-winui/lib/native/win32-x64`。打包时校验 `OfficeNative` 中两项组件的平台和 SHA-256 哈希。缺少组件时 WinUI 请求 `pagePreview`。设置 `MISI_WINUI_OFFICE_TRANSPORT=pagePreview` 可强制按页渲染。

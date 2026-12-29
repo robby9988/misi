@@ -44,6 +44,17 @@ export const STAGE_HOST_WORKSPACE_PROJECTS = [
   'packages/bundle/desktop-app',
   'packages/memory/command-memory',
   'packages/memory/memory-local',
+  'packages/api/workspace-controller',
+  'packages/boot/plugin-registry-probe',
+  'packages/session/session-tool-results',
+  'packages/session/session-status',
+  'packages/host/directory-picker',
+  'packages/host/directory-picker-browse',
+  'packages/experimental/forge-panel',
+  'packages/experimental/forge-bundle',
+  'packages/experimental/office-preview',
+  'packages/experimental/frame-forwarding',
+  'packages/experimental/office-frame-forwarding-bundle',
 ]
 
 function readJson(path) {
@@ -223,7 +234,7 @@ export function assertNoSymlinks(rootDir) {
 }
 
 /**
- * Verify all 10 workspace packages required by stage-host.ps1 exist at top-level
+ * Verify all workspace packages required by stage-host.ps1 exist at top-level
  * dsh/node_modules/<pkg.name>/ with matching versions and built lib/*.js files.
  */
 export function verifyStageHostLayout(dshDir, repoRoot = REPO_ROOT) {
