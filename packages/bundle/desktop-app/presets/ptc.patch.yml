@@ -1,4 +1,3 @@
-# WinUI has no responder for interactive user questions.
 # Agent preset ptc: one `@deepseek-ai/dsh-agent-preset` declaration inserted
 # after the desktop patch. Edits saved from the preset editor override this row's
 # `config.plugins` by id from the profile patch.
@@ -9,6 +8,10 @@
         id: ptc
         order: 2
         plugins:
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+            config:
+              mode: timed
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:

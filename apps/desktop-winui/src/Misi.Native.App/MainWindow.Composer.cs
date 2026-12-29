@@ -325,6 +325,7 @@ public sealed partial class MainWindow
             RefreshAttachments();
         }
         _activeSessionId = next;
+        ResetQuestionProjection();
         if (next != null)
         {
             var workspace = _workspaces.FirstOrDefault(w => w.SessionIds.Contains(next));

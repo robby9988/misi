@@ -1,4 +1,3 @@
-# WinUI has no responder for interactive user questions.
 # Agent preset cordis: one `@deepseek-ai/dsh-agent-preset` declaration inserted
 # after the desktop patch. Edits saved from the preset editor override this row's
 # `config.plugins` by id from the profile patch.
@@ -10,6 +9,10 @@
         order: 4
         plugins:
           # The dsh-doc skill owns plugin implementation and authorization guidance.
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+            config:
+              mode: timed
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:

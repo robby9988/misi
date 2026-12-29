@@ -4,6 +4,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using Misi.Native.Core.Host;
+using Misi.Native.Core.Interaction;
 using Misi.Native.Core.Protocol;
 using Misi.Native.Core.Rendering;
 using Xunit;
@@ -211,6 +212,11 @@ public sealed class NativeCoreTests
         await using var mux = new RemoteMuxClient(origin, HostSecret.Generate());
         using var rpc = new DshRpcClient(origin, HostSecret.Generate());
         var api = new DshApiClient(rpc, mux);
+        var questions = new UserQuestionClient(api);
+        var deliveries = System.Threading.Channels.Channel.CreateUnbounded<RemoteWaterfallRequest>();
+        mux.WaterfallRequested += delivery => deliveries.Writer.TryWrite(delivery);
+        var cancelled = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        mux.WaterfallCancelled += id => cancelled.TrySetResult(id);
         for (var generation = 0; generation < 2; generation++)
         {
             var connecting = mux.ConnectAsync(ct);
@@ -228,8 +234,36 @@ public sealed class NativeCoreTests
             await peer.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { type = "item", streamId, value = snapshot }),
                 WebSocketMessageType.Text, true, ct);
             Assert.Equal(generation, (await follow.Reader.ReadAsync(ct)).Value.GetProperty("cursor").GetInt32());
+            var waterfall = new
+            {
+                type = "waterfall", @event = "user-questions/request", eventId = "delivery", agentId = "one",
+                request = new { questions = new[] { new { id = "q1", question = "Where?" } }, wait = new { callId = "call", timed = true } },
+            };
+            await peer.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { type = "item", streamId = events, value = waterfall }),
+                WebSocketMessageType.Text, true, ct);
+            var delivery = await deliveries.Reader.ReadAsync(ct);
+            Assert.True(delivery.IsQuestion);
+            var wait = UserQuestionClient.ReadRequest(delivery).Wait!;
+            var claim = questions.AttachWaitAsync(delivery.AgentId, wait.CallId, ct);
+            var claimId = await ReadOpenAsync(peer, "userQuestions/attachWait", ct);
+            await peer.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                type = "item", streamId = claimId, value = new { remainingMs = 60000 },
+            }), WebSocketMessageType.Text, true, ct);
+            if (generation == 1)
+            {
+                await peer.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    type = "item", streamId = events, value = new { type = "cancel", eventId = "delivery" },
+                }), WebSocketMessageType.Text, true, ct);
+                Assert.Equal("delivery", await cancelled.Task.WaitAsync(ct));
+                await peer.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { type = "end", streamId = claimId }),
+                    WebSocketMessageType.Text, true, ct);
+                await claim;
+            }
             await peer.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "test", ct);
             await Assert.ThrowsAsync<RemoteError>(() => follow.Reader.Completion.WaitAsync(ct));
+            if (generation == 0) await Assert.ThrowsAsync<RemoteError>(() => claim);
             Assert.False(mux.IsConnected);
         }
     }
@@ -241,6 +275,12 @@ public sealed class NativeCoreTests
         using var doc = JsonDocument.Parse(bytes.AsMemory(0, received.Count));
         var open = doc.RootElement;
         Assert.Equal(endpoint, open.GetProperty("endpoint").GetString());
+        if (endpoint == "userQuestions/attachWait")
+        {
+            var args = open.GetProperty("payload").GetProperty("args");
+            Assert.Equal("one", args.GetProperty("agentId").GetString());
+            Assert.Equal("call", args.GetProperty("callId").GetString());
+        }
         if (endpoint == "session/follow")
         {
             var request = open.GetProperty("payload").GetProperty("args").GetProperty("request");

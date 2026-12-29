@@ -12,6 +12,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Misi.Native.Core.Host;
+using Misi.Native.Core.Interaction;
 using Misi.Native.Core.Protocol;
 using Misi.Native.Core.Rendering;
 using Misi.Native.Core.Terminal;
@@ -173,8 +174,16 @@ public sealed partial class MainWindow : Window
         approvalGrid.Children.Add(allowBtn);
         approvalGrid.Children.Add(denyBtn);
         _approvalBar.Child = approvalGrid;
-        Grid.SetRow(_approvalBar, 1);
-        area.Children.Add(_approvalBar);
+        var interactions = new StackPanel();
+        interactions.Children.Add(_approvalBar);
+        interactions.Children.Add(_questionPanel);
+        var viewport = new ScrollViewer
+        {
+            Content = interactions, MaxHeight = 320,
+            HorizontalScrollMode = ScrollMode.Disabled, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        Grid.SetRow(viewport, 1);
+        area.Children.Add(viewport);
 
         // Composer
         var composer = BuildComposer();
@@ -281,9 +290,12 @@ public sealed partial class MainWindow : Window
             _mux.WaterfallRequested += req => DispatcherQueue.TryEnqueue(() => HandleWaterfall(req));
             _mux.WaterfallCancelled += id => DispatcherQueue.TryEnqueue(() =>
             {
+                RemoveQuestion(id);
                 if (_approvals.Remove(id)) RefreshApproval();
             });
+            _mux.ReadyReceived += _ => DispatcherQueue.TryEnqueue(ResetDeliveries);
             _api = new DshApiClient(_rpc, _mux);
+            _questions = new UserQuestionClient(_api);
 
             var ready = await _mux.ConnectAsync();
 
@@ -546,6 +558,8 @@ public sealed partial class MainWindow : Window
         {
             while (!ct.IsCancellationRequested)
             {
+                using var observation = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var updates = Task.CompletedTask;
                 try
                 {
                     if (!api.Mux.IsConnected)
@@ -556,6 +570,7 @@ public sealed partial class MainWindow : Window
                     }
                     ct.ThrowIfCancellationRequested();
                     await using var follow = await api.FollowSessionAsync(sessionId, ct);
+                    updates = ObserveQuestionsAsync(sessionId, observation.Token);
                     while (await follow.Reader.WaitToReadAsync(ct))
                     {
                         await Task.Delay(33, ct);
@@ -563,7 +578,11 @@ public sealed partial class MainWindow : Window
                         var previousTitle = transcript.TitleSequence;
                         var wasRunning = _isStreaming;
                         for (var i = 0; i < 1024 && follow.Reader.TryRead(out var item); i++)
+                        {
+                            if (UserQuestionClient.ReadProjection(item.Value, sessionId) is { } projection)
+                                ApplyQuestions(sessionId, projection);
                             transcript.Apply(item.Value);
+                        }
                         SetRunning(transcript.Running);
                         if (previousTitle != transcript.TitleSequence && !(wasRunning && !transcript.Running))
                             _ = SafeLoadSessionsAsync();
@@ -577,6 +596,11 @@ public sealed partial class MainWindow : Window
                         or RemoteError { Code: "gateway/carrier-lost" })
                 {
                     SetStatus(false, "正在重新连接…", "");
+                }
+                finally
+                {
+                    observation.Cancel();
+                    await updates;
                 }
                 if (++failures > 5) throw new IOException("Session follow unavailable.");
                 await Task.Delay(250 * failures, ct);
@@ -743,6 +767,13 @@ public sealed partial class MainWindow : Window
 
     private void HandleWaterfall(RemoteWaterfallRequest req)
     {
+        if (req.IsQuestion)
+        {
+            ShowQuestion(req);
+            return;
+        }
+        if (req.EventName != "approval/request")
+            Trace.TraceWarning("Unknown waterfall request: {0}", req.EventName);
         _approvals[req.EventId] = req;
         RefreshApproval();
     }

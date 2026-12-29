@@ -2689,6 +2689,9 @@ importers:
       '@deepseek-ai/dsh-tool-a2ui':
         specifier: workspace:*
         version: link:../../interaction/tool-a2ui
+      '@deepseek-ai/dsh-tool-ask-user':
+        specifier: workspace:*
+        version: link:../../interaction/tool-ask-user
       '@deepseek-ai/dsh-tool-bash':
         specifier: workspace:*
         version: link:../../shell/tool-bash

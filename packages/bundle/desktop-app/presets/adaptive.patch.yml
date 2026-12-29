@@ -1,4 +1,3 @@
-# WinUI has no responder for interactive user questions.
 - insert:
     - id: preset-adaptive
       name: '@deepseek-ai/dsh-agent-preset'
@@ -15,6 +14,10 @@
             name: '@deepseek-ai/dsh-tool-registry-ptc'
             config:
               programBindings: [read, read_image, glob, grep, bash, pwsh, edit, write, apply_patch, web_fetch, web_search]
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+            config:
+              mode: timed
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:

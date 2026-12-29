@@ -50,7 +50,7 @@ description: "为 WinUI 组合本地 Host 服务与智能体预设。"
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- WinUI 缺少交互式提问应答方，预设省略该工具。
+- 所有预设均启用限时提问。前台等待超时后，回答会作为新消息送达智能体。
 
 <a id="dev-note"></a>
 ### 开发备注

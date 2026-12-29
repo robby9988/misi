@@ -15,7 +15,7 @@ const repoRoot = resolve(import.meta.dirname, '../../..')
 const root = installed ?? resolve(import.meta.dirname, '..')
 const data = directory ?? await mkdtemp(join(tmpdir(), 'winui-rpc-'))
 
-async function checkStream(url, cookie) {
+async function checkStream(url, cookie, request, agentId) {
   const host = installed
     ? join(root, 'dsh/node_modules/@deepseek-ai/dsh-desktop-host')
     : join(repoRoot, 'apps/desktop-host')
@@ -34,6 +34,20 @@ async function checkStream(url, cookie) {
     assert.equal(item.streamId, streamId)
     assert.equal(item.type, 'item')
     assert.equal(item.value.type, 'ready')
+    await request('$events/result', {
+      clientId: item.value.clientId, eventId: randomUUID(),
+      outcome: { kind: 'result', value: { answers: [{ id: 'q1', selected: ['A'] }] } },
+    })
+    const waitId = randomUUID().replaceAll('-', '')
+    const ended = once(socket, 'message', { signal })
+    socket.send(JSON.stringify({
+      type: 'open', endpoint: 'userQuestions/attachWait', streamId: waitId,
+      payload: { args: { agentId, callId: 'missing' } },
+    }))
+    const [endBytes] = await ended
+    const end = JSON.parse(endBytes.toString())
+    assert.equal(end.streamId, waitId)
+    assert.equal(end.type, 'end')
     socket.send(JSON.stringify({ type: 'cancel', streamId }))
   } finally {
     socket.terminate()
@@ -104,10 +118,15 @@ try {
     for (const ns of ['ui-theme', 'locale']) {
       assert.ok(settings.namespaces.some(entry => entry.ns === ns && entry.value), ns)
     }
-    await checkStream(url, 'dsh-desktop-session=' + secret)
     const bundles = await request('pluginManager/listBundles', {})
     assert.ok(Array.isArray(bundles) && bundles.length > 0)
     const { sessionId } = await request('session/create', { request: { cwd: data } })
+    await checkStream(url, 'dsh-desktop-session=' + secret, request, sessionId)
+    const projections = await request('session/projections', { request: { sessionId } })
+    assert.deepEqual(projections.values.userQuestions.active, [])
+    assert.equal(await request('userQuestions/answer', {
+      agentId: sessionId, callId: 'missing', answer: { answers: [{ id: 'q1', selected: ['A'] }] },
+    }), false)
     const memory = await request('commands/execute', { agentId: sessionId, line: '/memory entries', submittedAttachments: [] })
     assert.equal(memory.result.kind, 'success')
     assert.ok(Array.isArray(JSON.parse(memory.result.text)))

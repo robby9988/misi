@@ -50,7 +50,7 @@ The bundle itself adds no request prefix; each selected preset and tool package 
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- WinUI has no interactive question responder. The presets omit that tool.
+- All presets use timed questions. After the foreground wait expires, a reply reaches the agent as a new message.
 
 <a id="dev-note"></a>
 ### Dev Note

@@ -83,7 +83,10 @@ public sealed class MuxStreamHandle : IAsyncDisposable
 
 public sealed record RemoteEventReady(string ClientId, string HostHome);
 
-public sealed record RemoteWaterfallRequest(string EventName, string EventId, string AgentId, JsonElement Request);
+public sealed record RemoteWaterfallRequest(string EventName, string EventId, string AgentId, JsonElement Request)
+{
+    public bool IsQuestion => EventName == "user-questions/request";
+}
 
 /// <summary>
 /// Multiplexed WebSocket client for /api/remote.mux.

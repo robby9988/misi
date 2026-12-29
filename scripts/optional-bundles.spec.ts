@@ -60,6 +60,15 @@ function profileLayers(): ReturnType<typeof loadOverlayPatches>[] {
 describe('desktop optional bundle overrides', () => {
   const selectedNames = ['@deepseek-ai/dsh-experimental-ralph-bundle']
 
+  it('keeps timed questions available in every desktop preset', () => {
+    const entries = composeEntries(profileLayers())
+    for (const id of ['adaptive', 'standard', 'ptc', 'cordis', 'minimal']) {
+      expect(presetRows(entries, 'preset-' + id).find(row => row.id === 'tool-ask-user')).toMatchObject({
+        name: '@deepseek-ai/dsh-tool-ask-user', config: { mode: 'timed' },
+      })
+    }
+  })
+
   it('provides the persistent PowerShell backend and profile management in adaptive', () => {
     const entries = composeEntries(profileLayers())
     const adaptive = presetRows(entries, 'preset-adaptive')

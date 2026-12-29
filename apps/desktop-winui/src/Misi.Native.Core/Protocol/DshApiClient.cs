@@ -205,10 +205,7 @@ public sealed class DshApiClient
 
     public Task ReplyWaterfallAsync(string clientId, string eventId, object outcome, CancellationToken ct = default)
     {
-        return _rpc.CallRawAsync("$events/result", new
-        {
-            result = new { clientId, eventId, outcome },
-        }, ct);
+        return _rpc.CallRawAsync("$events/result", new { clientId, eventId, outcome }, ct);
     }
 
     public static WorkspaceItem ParseWorkspace(JsonElement ws)
