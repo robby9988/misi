@@ -141,8 +141,18 @@ function classifyExisting(root: string, update: PrePushUpdate): RefClass {
   return documentationOnly(paths) ? 'documentation' : 'typecheck'
 }
 
+
+function configuredRemoteHasRefs(root: string, remote: string): boolean {
+  const remotes = gitText(root, ['remote'])
+  if (remotes === undefined) return false
+  if (!remotes.split(/\r?\n/u).map(line => line.trim()).includes(remote)) return false
+  const refs = gitText(root, ['for-each-ref', '--format=%(refname)', `refs/remotes/${remote}/`])
+  return refs !== undefined && refs.trim() !== ''
+}
+
 function classifyNewBranch(root: string, update: PrePushUpdate, remote: string | undefined): RefClass {
   if (remote === undefined || remote === '' || remote.startsWith('-')) return 'typecheck'
+  if (!configuredRemoteHasRefs(root, remote)) return 'typecheck'
   if (!commitExists(root, update.localOid)) return 'typecheck'
   const listed = gitText(root, ['rev-list', update.localOid, '--not', `--remotes=${remote}`])
   if (listed === undefined) return 'typecheck'

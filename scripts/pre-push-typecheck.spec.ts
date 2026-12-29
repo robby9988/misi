@@ -140,6 +140,20 @@ describe('pre-push typecheck decision', () => {
     expect(base).toHaveLength(40)
   })
 
+
+  it('runs typecheck for a new branch when the remote argument is a URL rather than a configured remote', () => {
+    const { root } = fixture()
+    git(root, ['checkout', '-b', 'docs-branch'])
+    const head = commit(root, 'docs/guide.md', 'docs\n')
+    const decision = decidePrePushTypecheck(
+      root,
+      line('refs/heads/docs-branch', head, 'refs/heads/docs-branch', ZERO),
+      '/tmp/not-a-configured-remote',
+      {},
+    )
+    expect(decision.run).toBe(true)
+  })
+
   it('runs typecheck when DSH_PRE_PUSH_TYPECHECK=1 overrides a documentation-only push', () => {
     const { root, base } = fixture()
     const head = commit(root, 'docs/guide.md', 'docs\n')
