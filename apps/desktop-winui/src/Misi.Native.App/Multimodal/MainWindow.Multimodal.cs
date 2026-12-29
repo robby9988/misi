@@ -191,20 +191,21 @@ public sealed partial class MainWindow
         {
             case VoiceStateAction.StartRecognition:
                 SyncVoiceCapsule(forceShowWhileActive: true);
-                var lease = _voiceSessions.Begin(_conversationGeneration, _activeSessionId);
+                VoiceSessionLease lease;
+                lock (_voiceTextLock) lease = _voiceSessions.Begin(_conversationGeneration, _activeSessionId);
                 _voiceSessionToken = lease.Token;
                 _voiceLease = lease;
                 _ = StartContinuousSpeechRecognitionAsync(lease);
                 break;
             case VoiceStateAction.StopAndFinalize:
                 SyncVoiceCapsule(forceShowWhileActive: true);
-                // Unconditionally invalidate the running session, even if the recognizer is still initializing.
-                var stop = _voiceSessions.RequestStop(cancelled: false);
+                // Stop recording even while initializing. A listening session drains its final results.
+                var stop = RequestVoiceStop(cancelled: false);
                 _voiceSessionToken = stop.NewToken;
                 _ = StopContinuousSpeechRecognitionAsync(stop);
                 break;
             case VoiceStateAction.CancelRecognition:
-                var cancel = _voiceSessions.RequestStop(cancelled: true);
+                var cancel = RequestVoiceStop(cancelled: true);
                 _voiceSessionToken = cancel.NewToken;
                 _ = CancelContinuousSpeechRecognitionAsync();
                 SyncVoiceCapsule(forceShowWhileActive: true);
@@ -238,7 +239,7 @@ public sealed partial class MainWindow
             if (compiled.Status != SpeechRecognitionResultStatus.Success)
             {
                 DisposeRecognizer(recognizer);
-                _voiceSessions.RequestStop(cancelled: true);
+                RequestVoiceStop(cancelled: true);
                 _voiceSessionToken = _voiceSessions.CurrentToken;
                 _voiceState.OnRecognitionError("无法启动语音输入，请检查 Windows 语音设置", Environment.TickCount64);
                 ShellNotice(_voiceState.StatusMessage);
@@ -261,13 +262,13 @@ public sealed partial class MainWindow
 
             recognizer.ContinuousRecognitionSession.ResultGenerated += (_, args) =>
             {
-                if (!_voiceSessions.IsCurrent(sessionToken)) return;
                 var text = args.Result?.Text?.Trim();
                 if (!string.IsNullOrEmpty(text))
                 {
                     string combined;
                     lock (_voiceTextLock)
                     {
+                        if (!_voiceSessions.CanAcceptFinalResult(sessionToken)) return;
                         if (_voiceAccumulatedText.Length > 0) _voiceAccumulatedText.Append(' ');
                         _voiceAccumulatedText.Append(text);
                         combined = _voiceAccumulatedText.ToString();
@@ -287,7 +288,13 @@ public sealed partial class MainWindow
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     if (!_voiceSessions.IsCurrent(sessionToken)) return;
-                    var ended = _voiceSessions.RequestStop(cancelled: false);
+                    VoiceStopResult ended;
+                    lock (_voiceTextLock)
+                    {
+                        // The recognizer has already completed; no further results are expected.
+                        ended = _voiceSessions.RequestStop(cancelled: false);
+                        _voiceSessions.CompleteStop(ended.PreviousToken);
+                    }
                     _voiceSessionToken = ended.NewToken;
                     FinalizeVoiceRecognition(args.Status, lease);
                 });
@@ -315,7 +322,7 @@ public sealed partial class MainWindow
             if (_activeRecognizer == recognizer) _activeRecognizer = null;
             if (recognizer is not null) await StopAndDisposeRecognizerAsync(recognizer);
             if (!_voiceSessions.IsCurrent(sessionToken)) return;
-            _voiceSessions.RequestStop(cancelled: true);
+            RequestVoiceStop(cancelled: true);
             _voiceSessionToken = _voiceSessions.CurrentToken;
             _voiceState.OnRecognitionError("无法使用语音输入，请检查 Windows 语音和麦克风权限", Environment.TickCount64);
             ShellNotice(_voiceState.StatusMessage);
@@ -324,24 +331,55 @@ public sealed partial class MainWindow
         }
     }
 
+    private VoiceStopResult RequestVoiceStop(bool cancelled)
+    {
+        // Serialize invalidation with checking and appending recognition results.
+        lock (_voiceTextLock) return _voiceSessions.RequestStop(cancelled);
+    }
+
+    private void CancelVoiceForConversationSwitch()
+    {
+        if (_voiceSessions.Phase == VoiceLifecyclePhase.Idle && !_voiceState.IsSessionActive) return;
+        var cancel = RequestVoiceStop(cancelled: true);
+        _voiceSessionToken = cancel.NewToken;
+        lock (_voiceTextLock) _voiceAccumulatedText.Clear();
+        _voiceState.OnEscape(Environment.TickCount64);
+        _capsuleDismissTimer?.Stop();
+        _ = CancelContinuousSpeechRecognitionAsync();
+        if (_multimodalDisposed) return;
+        ShellNotice("会话已切换，已取消写入语音结果");
+        SyncVoiceCapsule(forceShowWhileActive: true);
+        _capsuleDismissTimer?.Start();
+    }
+
     private async Task StopContinuousSpeechRecognitionAsync(VoiceStopResult stop)
     {
         var recognizer = _activeRecognizer;
+        try
+        {
+            if (recognizer is not null)
+            {
+                try
+                {
+                    await recognizer.ContinuousRecognitionSession.StopAsync();
+                }
+                catch (Exception)
+                {
+                    // Fall through and finalize whatever was recognized.
+                }
+            }
+        }
+        finally
+        {
+            lock (_voiceTextLock) _voiceSessions.CompleteStop(stop.PreviousToken);
+        }
+
         if (recognizer is null)
         {
             // Either nothing was captured yet (initialization still running; it will dispose itself
             // once it observes the invalidated token) or the session already ended.
             if (stop.WasActive) FinalizeVoiceRecognition(SpeechRecognitionResultStatus.Success, _voiceLease);
             return;
-        }
-
-        try
-        {
-            await recognizer.ContinuousRecognitionSession.StopAsync();
-        }
-        catch (Exception)
-        {
-            // Fall through and finalize whatever was recognized.
         }
 
         if (_voiceSessions.CurrentToken != stop.NewToken) return; // superseded by a newer session or cancel
@@ -563,7 +601,7 @@ public sealed partial class MainWindow
     {
         if (_multimodalDisposed) return;
         _multimodalDisposed = true;
-        _voiceSessions.RequestStop(cancelled: true);
+        RequestVoiceStop(cancelled: true);
         _voiceSessionToken = _voiceSessions.CurrentToken;
         Activated -= OnMainWindowActivatedForMultimodal;
         _capsuleDismissTimer?.Stop();

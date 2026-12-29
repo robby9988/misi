@@ -10,6 +10,8 @@ public enum VoiceLifecyclePhase
     Starting,
     /// <summary>Microphone capture is running.</summary>
     Listening,
+    /// <summary>Recording stopped; final results are accepted until StopAsync completes.</summary>
+    Draining,
 }
 
 /// <summary>Identity of one voice session: its token, the conversation it was started in, and a cancellation token.</summary>
@@ -29,9 +31,10 @@ public readonly record struct VoiceStopResult(
 
 /// <summary>
 /// Token and lifecycle guard for speech recognition sessions.
-/// Every stop, cancel, or dispose request unconditionally advances the token and cancels the
+/// Every stop, cancel, or dispose request advances the token and cancels the
 /// session's <see cref="CancellationTokenSource"/>, even while the recognizer is still being
 /// created or started, so a late initialization can never turn the microphone on afterwards.
+/// A normal stop of a listening session still accepts final results until <see cref="CompleteStop"/>.
 /// </summary>
 public sealed class VoiceSessionCoordinator
 {
@@ -41,6 +44,7 @@ public sealed class VoiceSessionCoordinator
     private VoiceLifecyclePhase _phase = VoiceLifecyclePhase.Idle;
     private int _startedGeneration;
     private string? _startedSessionId;
+    private int? _drainingToken;
 
     public int CurrentToken
     {
@@ -54,7 +58,7 @@ public sealed class VoiceSessionCoordinator
 
     public bool IsActive
     {
-        get { lock (_gate) return _phase != VoiceLifecyclePhase.Idle; }
+        get { lock (_gate) return _phase is not (VoiceLifecyclePhase.Idle or VoiceLifecyclePhase.Draining); }
     }
 
     public int StartedConversationGeneration
@@ -88,6 +92,14 @@ public sealed class VoiceSessionCoordinator
         lock (_gate) return IsCurrentLocked(token);
     }
 
+    /// <summary>True while final recognition results from <paramref name="token"/> may still be recorded.</summary>
+    public bool CanAcceptFinalResult(int token)
+    {
+        lock (_gate)
+            return IsCurrentLocked(token)
+                || (_phase == VoiceLifecyclePhase.Draining && _drainingToken == token);
+    }
+
     /// <summary>Guard placed after constraint compilation and before StartAsync.</summary>
     public bool TryBeginStart(int token)
     {
@@ -111,20 +123,41 @@ public sealed class VoiceSessionCoordinator
     }
 
     /// <summary>
-    /// Unconditionally ends the current session: advances the token and cancels its cancellation source,
-    /// regardless of whether a recognizer instance exists yet.
+    /// Ends recording: advances the token and cancels its cancellation source,
+    /// regardless of whether a recognizer instance exists yet. Only a normal stop while listening
+    /// enters <see cref="VoiceLifecyclePhase.Draining"/>; all other requests reject further results immediately.
     /// </summary>
     public VoiceStopResult RequestStop(bool cancelled)
     {
         lock (_gate)
         {
             int previous = _token;
-            bool wasActive = _phase != VoiceLifecyclePhase.Idle;
-            bool mayCapture = _phase is VoiceLifecyclePhase.Starting or VoiceLifecyclePhase.Listening;
+            bool wasActive = _phase is not (VoiceLifecyclePhase.Idle or VoiceLifecyclePhase.Draining);
+            bool mayCapture = _phase is VoiceLifecyclePhase.Starting or VoiceLifecyclePhase.Listening or VoiceLifecyclePhase.Draining;
+            bool drain = !cancelled && _phase == VoiceLifecyclePhase.Listening;
             InvalidateLocked();
             _token++;
-            _phase = VoiceLifecyclePhase.Idle;
+            if (drain)
+            {
+                _drainingToken = previous;
+                _phase = VoiceLifecyclePhase.Draining;
+            }
+            else
+            {
+                _phase = VoiceLifecyclePhase.Idle;
+            }
             return new VoiceStopResult(previous, _token, wasActive, mayCapture, cancelled);
+        }
+    }
+
+    /// <summary>Finishes draining <paramref name="token"/>. A stale token never affects a newer session.</summary>
+    public void CompleteStop(int token)
+    {
+        lock (_gate)
+        {
+            if (_phase != VoiceLifecyclePhase.Draining || _drainingToken != token) return;
+            _drainingToken = null;
+            _phase = VoiceLifecyclePhase.Idle;
         }
     }
 
@@ -142,10 +175,12 @@ public sealed class VoiceSessionCoordinator
     }
 
     private bool IsCurrentLocked(int token) =>
-        token == _token && _phase != VoiceLifecyclePhase.Idle && _cts is { IsCancellationRequested: false };
+        token == _token && _phase is not (VoiceLifecyclePhase.Idle or VoiceLifecyclePhase.Draining)
+        && _cts is { IsCancellationRequested: false };
 
     private void InvalidateLocked()
     {
+        _drainingToken = null;
         var cts = _cts;
         _cts = null;
         if (cts is null) return;

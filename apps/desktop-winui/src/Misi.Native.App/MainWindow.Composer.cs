@@ -282,6 +282,7 @@ public sealed partial class MainWindow
     private void SwitchConversation(string? next, bool transferDraft = false)
     {
         _conversationGeneration++;
+        CancelVoiceForConversationSwitch();
         _followLifetime?.Cancel();
         ResetInteractiveSurfaces();
         if (_documentVisible) CloseDocument();

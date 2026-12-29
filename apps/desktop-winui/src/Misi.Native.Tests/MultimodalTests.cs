@@ -415,6 +415,78 @@ public sealed class MultimodalTests
     }
 
     [Fact]
+    public void VoiceSessionCoordinator_DrainingAcceptsFinalResultsUntilCompleteOrCancelled()
+    {
+        static VoiceSessionLease StartListening(VoiceSessionCoordinator coordinator)
+        {
+            var started = coordinator.Begin(conversationGeneration: 1, sessionId: "s1");
+            Assert.True(coordinator.TryBeginStart(started.Token));
+            Assert.True(coordinator.TryConfirmStarted(started.Token));
+            return started;
+        }
+
+        var coordinator = new VoiceSessionCoordinator();
+        var lease = StartListening(coordinator);
+        Assert.True(coordinator.CanAcceptFinalResult(lease.Token));
+
+        // Normal PTT release: recording ends, but StopAsync may still flush the last sentence.
+        var stop = coordinator.RequestStop(cancelled: false);
+        Assert.Equal(lease.Token, stop.PreviousToken);
+        Assert.Equal(VoiceLifecyclePhase.Draining, coordinator.Phase);
+        Assert.False(coordinator.IsActive);
+        Assert.False(coordinator.IsCurrent(lease.Token));
+        Assert.True(coordinator.CanAcceptFinalResult(lease.Token));
+        Assert.False(coordinator.TryBeginStart(lease.Token));
+
+        coordinator.CompleteStop(stop.PreviousToken);
+        Assert.Equal(VoiceLifecyclePhase.Idle, coordinator.Phase);
+        Assert.Equal(stop.NewToken, coordinator.CurrentToken);
+        Assert.False(coordinator.CanAcceptFinalResult(lease.Token));
+
+        // Esc cancels immediately, both while listening and while draining.
+        foreach (bool cancelWhileDraining in new[] { false, true })
+        {
+            var cancelled = StartListening(coordinator);
+            if (cancelWhileDraining) coordinator.RequestStop(cancelled: false);
+            coordinator.RequestStop(cancelled: true);
+            Assert.Equal(VoiceLifecyclePhase.Idle, coordinator.Phase);
+            Assert.False(coordinator.CanAcceptFinalResult(cancelled.Token));
+            Assert.True(cancelled.CancellationToken.IsCancellationRequested);
+        }
+
+        // Stopping before the recognizer is running never drains and never permits a late start.
+        foreach (bool startAlreadyInFlight in new[] { false, true })
+        {
+            var initializing = coordinator.Begin(1, "s1");
+            if (startAlreadyInFlight) Assert.True(coordinator.TryBeginStart(initializing.Token));
+            coordinator.RequestStop(cancelled: false);
+            Assert.Equal(VoiceLifecyclePhase.Idle, coordinator.Phase);
+            Assert.True(initializing.CancellationToken.IsCancellationRequested);
+            Assert.False(coordinator.CanAcceptFinalResult(initializing.Token));
+            Assert.False(coordinator.TryBeginStart(initializing.Token));
+            Assert.False(coordinator.TryConfirmStarted(initializing.Token));
+        }
+
+        var cancelledInit = coordinator.Begin(1, "s1");
+        coordinator.RequestStop(cancelled: true);
+        Assert.False(coordinator.CanAcceptFinalResult(cancelledInit.Token));
+        Assert.False(coordinator.TryBeginStart(cancelledInit.Token));
+
+        // A new session invalidates a draining one, and a stale completion cannot finish the new one.
+        var draining = StartListening(coordinator);
+        coordinator.RequestStop(cancelled: false);
+        var next = StartListening(coordinator);
+        Assert.False(coordinator.CanAcceptFinalResult(draining.Token));
+        Assert.True(coordinator.CanAcceptFinalResult(next.Token));
+        coordinator.RequestStop(cancelled: false);
+        coordinator.CompleteStop(draining.Token);
+        Assert.Equal(VoiceLifecyclePhase.Draining, coordinator.Phase);
+        Assert.True(coordinator.CanAcceptFinalResult(next.Token));
+        coordinator.CompleteStop(next.Token);
+        Assert.False(coordinator.CanAcceptFinalResult(next.Token));
+    }
+
+    [Fact]
     public void VoiceSessionCoordinator_NewSessionInvalidatesPreviousLease()
     {
         var coordinator = new VoiceSessionCoordinator();
