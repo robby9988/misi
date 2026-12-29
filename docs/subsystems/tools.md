@@ -857,6 +857,14 @@ inspectContributions(agent: ScopeKey, step?: ToolStep): { toolPaths: ToolProvisi
 inspectProvisionPaths(scope?: ScopeKey, step?: ToolStep): ToolProvisionPath[]
 
 /**
+ * Resolve the actual body object, including program entries and scoped inclusions.
+ * @param step - Step admitting this dispatch.
+ * @param definition - Exact definition rechecked by the pipeline.
+ * @returns Visible registration snapshots. Multiple paths remain independent.
+ */
+inspectDispatch(step: ToolStep, definition: ToolDefinition): ToolProvisionPath[]
+
+/**
  * Resolve one entry of the root a scope selects: a native root resolves the
  * scope's registrations, a PTC root only its program entry.
  * @param name - entry name.
