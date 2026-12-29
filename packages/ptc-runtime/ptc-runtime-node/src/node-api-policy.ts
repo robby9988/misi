@@ -1,8 +1,38 @@
 /** Sealed global and module-loading policy when Node APIs are disabled in PTC evaluators. */
+import { createHash } from 'node:crypto'
 import { createContext, Script } from 'node:vm'
 
 const SAFE_TIMER_GLOBALS = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] as const
 const SAFE_TIMER_SET = new Set<PropertyKey>(SAFE_TIMER_GLOBALS)
+
+/**
+ * SHA-256 of the generated workflow guest module (`WORKFLOW_GUEST_SOURCE`).
+ * The workflow engine loads that trusted guest with `import()` of its data URL, and the
+ * guest itself imports `node:vm` to confine model-written workflow scripts. `disableNodeApi`
+ * must still admit exactly this module, otherwise every workflow and Ralph run fails.
+ * `scripts/gen-workflow-guest.ts --check` rejects a stale digest.
+ */
+const WORKFLOW_GUEST_SHA256 = '90e16d67e89f5d53f57559a2597a271bb6ec4d1d4ccb115a4be4ee75be1a1962'
+
+const DATA_JAVASCRIPT_PREFIX = 'data:text/javascript,'
+
+/**
+ * Whether an import specifier is the trusted workflow guest module, which stays loadable
+ * while `disableNodeApi` rejects every other module load.
+ * @param specifier - Import specifier requested by the program.
+ * @returns True only for the exact generated workflow guest source.
+ */
+export function isTrustedWorkflowGuestImport(specifier: string): boolean {
+  if (!specifier.startsWith(DATA_JAVASCRIPT_PREFIX)) return false
+  let source: string
+  try {
+    source = decodeURIComponent(specifier.slice(DATA_JAVASCRIPT_PREFIX.length))
+  } catch {
+    // A malformed escape cannot be the generated guest.
+    return false
+  }
+  return createHash('sha256').update(source).digest('hex') === WORKFLOW_GUEST_SHA256
+}
 
 /**
  * Error thrown when a program attempts to load a module while `disableNodeApi` is enabled.

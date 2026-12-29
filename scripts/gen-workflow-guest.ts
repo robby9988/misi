@@ -1,5 +1,6 @@
 /** Bundle the workflow guest as source data; --check rejects a stale committed module. */
 
+import { createHash } from 'node:crypto'
 import { readFile, realpath, writeFile } from 'node:fs/promises'
 import { isBuiltin } from 'node:module'
 import { resolve } from 'node:path'
@@ -61,6 +62,12 @@ export async function generateWorkflowGuest(root: string, check: boolean): Promi
   if (check) {
     const current = await readFile(path, 'utf8')
     if (current !== generated) throw new Error('workflow guest source is stale; run pnpm gen-workflow-guest')
+    const policyPath = resolve(root, 'packages/ptc-runtime/ptc-runtime-node/src/node-api-policy.ts')
+    const policy = await readFile(policyPath, 'utf8')
+    const digest = createHash('sha256').update(source).digest('hex')
+    if (!policy.includes(`const WORKFLOW_GUEST_SHA256 = '${digest}'`)) {
+      throw new Error(`workflow guest digest changed; set WORKFLOW_GUEST_SHA256 in ${policyPath} to ${digest}`)
+    }
   } else {
     await writeFile(path, generated)
   }
