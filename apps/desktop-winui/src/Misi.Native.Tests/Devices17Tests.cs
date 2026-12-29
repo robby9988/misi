@@ -36,7 +36,7 @@ public sealed class Devices17Tests
         var host = new Host(Status("none"), new { id = "a", url = "https://example.invalid/#sample", lifetimeMs = 60000 },
             Status("pending"), "used", Status("used"));
         using var http = new HttpClient(host);
-        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        using var rpc = new DshRpcClient(new("https://localhost/"), "test", http);
         var devices = new RemoteDevices(rpc);
         Assert.Equal("none", (await devices.StatusAsync(default)).Ticket);
         Assert.NotNull((await devices.CreateAsync(default)).Link);
@@ -54,7 +54,7 @@ public sealed class Devices17Tests
         var host = new Host(new { url = "http://localhost/", availability = "unreachable-host",
             loginUrlAllowed = true, ticket = "none" }, "http://localhost/#sample");
         using var http = new HttpClient(host);
-        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        using var rpc = new DshRpcClient(new("https://localhost/"), "test", http);
         var devices = new RemoteDevices(rpc);
         Assert.True((await devices.StatusAsync(default)).LoginUrlAllowed);
         Assert.Equal("http://localhost/#sample", await devices.LoginUrlAsync(default));
@@ -71,7 +71,7 @@ public sealed class Devices17Tests
     {
         var host = new Host(new { requests = new[] { Selected } }, committed, new { requests = Array.Empty<object>() });
         using var http = new HttpClient(host);
-        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        using var rpc = new DshRpcClient(new("https://localhost/"), "test", http);
         var result = await new RemoteDevices(rpc).DecideAsync(Selected, allow, default);
         Assert.Equal(committed, result.Outcome);
         Assert.Empty(result.Requests);
@@ -85,7 +85,7 @@ public sealed class Devices17Tests
     {
         var host = new Host(new { requests = new[] { Selected with { Code = "2345ABCD" } } });
         using var http = new HttpClient(host);
-        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        using var rpc = new DshRpcClient(new("https://localhost/"), "test", http);
         var result = await new RemoteDevices(rpc).DecideAsync(Selected, true, default);
         Assert.Equal("unavailable", result.Outcome);
         Assert.Single(host.Calls);

@@ -267,6 +267,11 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            if (_options.AttachStartupError is not null)
+            {
+                throw new HostAttachException(_options.AttachStartupError);
+            }
+
             var conn = await _hostManager.StartAsync(new HostLaunchOptions
             {
                 AttachUrl = _options.AttachUrl,
@@ -320,6 +325,10 @@ public sealed partial class MainWindow : Window
             }
 
             _ready = true;
+            if (_options.AttachWarning is not null)
+            {
+                ShellNotice(_options.AttachWarning);
+            }
             if (!_options.SmokeExit) _ = RefreshScheduleSummaryAsync();
             _themeButton.IsEnabled = true;
             if (_options.SmokeExit)
@@ -360,7 +369,9 @@ public sealed partial class MainWindow : Window
         {
             _themeButton.IsEnabled = true;
             SetStatus(connected: false, "本机服务连接失败", "");
-            ShellNotice("本机服务连接失败，请重新打开应用");
+            ShellNotice(ex is HostAttachException
+                ? ex.Message
+                : "本机服务连接失败，请重新打开应用");
             if (_options.SmokeExit)
             {
                 if (!string.IsNullOrWhiteSpace(_options.SmokeReportPath))

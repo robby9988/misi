@@ -4,6 +4,8 @@ English | [中文](README.zh.md)
 
 After building the workspace Desktop Host on Windows x64, run `dotnet build apps/desktop-winui/Misi.Native.sln -c Release -p:Platform=x64`. When launching from the repository, pass `--repo-root` and the absolute repository path to `Misi.Native.App.exe`. Installed builds load the bundled Host from the installation directory.
 
+To attach to an existing local Desktop Host, pass `--attach-url` with an `http` or `https` loopback URL, such as `http://127.0.0.1:3080`, `http://localhost:3080`, or `http://[::1]:3080`. Non-loopback addresses and URLs containing user information, queries, or fragments are rejected. Pass the desktop secret as one line on redirected standard input with `--attach-secret-stdin`, or through the `MISI_ATTACH_SECRET` environment variable. Standard input is read only when explicitly requested and redirected, with a 10-second timeout. Explicit standard input takes precedence over the environment variable, which takes precedence over the deprecated `--attach-secret` argument. The legacy argument remains supported for existing callers but emits a deprecation warning without printing the secret.
+
 The sidebar's "Pinned folders" and "Recent tasks" sections collapse independently, and the arrow next to Misi collapses the entire sidebar. The usage and cost view displays a daily dot matrix of recent usage; click a day to select the queried date.
 
 The home view lets you re-add the six most recently selected files from the current run, inspect pending confirmation counts, and check scheduled task status. Choosing "Organize folder" or "Summarize document tables" creates an editable draft; after sending, the model decides whether to generate interactive cards.
