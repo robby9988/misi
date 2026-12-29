@@ -452,13 +452,15 @@ public sealed partial class MainWindow : Window
 
     private async Task SafeLoadSessionsAsync()
     {
-        if (_api is null) return;
+        if (_api is not { } api) return;
         try
         {
             var request = ++_sessionListRequest;
-            var items = await _api.ListSessionsAsync(_windowLifetime.Token);
+            var items = await api.ListSessionsAsync(_windowLifetime.Token);
             if (request != _sessionListRequest || _windowLifetime.IsCancellationRequested) return;
+            if (!ReferenceEquals(api, _api)) return;
             _allSessions = items.OrderByDescending(s => s.UpdatedAt).ToList();
+            _sessionListApi = api;
             RefreshFilteredSessionList();
             UpdateConversationLayout();
         }
@@ -561,6 +563,17 @@ public sealed partial class MainWindow : Window
         CloseWorkspacePage();
         if (_narrow) _workspaceView.IsPaneOpen = false;
         if (_activeSessionId == sessionId && !_followTask.IsCompleted) return Task.CompletedTask;
+        if (_activeSessionId == sessionId && _pendingReconnectSessionId == sessionId && !transferDraft)
+        {
+            // Reopening the same conversation during recovery must not reset its composer.
+            if (!_reconnectingHost && _ready &&
+                _allSessions.Any(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal)))
+            {
+                RestoreSessionSubscription(sessionId);
+                _pendingReconnectSessionId = null;
+            }
+            return Task.CompletedTask;
+        }
         if (record && _activeSessionId != sessionId)
         {
             _previousSessions.Push(_activeSessionId);
@@ -568,6 +581,7 @@ public sealed partial class MainWindow : Window
         }
         SwitchConversation(sessionId, transferDraft);
         _followLifetime = CancellationTokenSource.CreateLinkedTokenSource(_windowLifetime.Token);
+        _followApi = _api;
         _followTask = FollowAsync(_api, sessionId, _followLifetime);
         return Task.CompletedTask;
     }

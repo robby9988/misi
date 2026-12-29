@@ -92,7 +92,7 @@ export function resolvePnpmInvocation(
     const cmdCandidate = join(dir, 'pnpm.cmd')
     if (existsSync(cmdCandidate)) {
       const shim = readFileSync(cmdCandidate, 'utf8')
-      const match = shim.match(/%dp0%\\([^"\r\n]+\.(?:c|m)?js)/iu)
+      const match = shim.match(/%(?:~dp0|dp0%)[\\/]([^"\r\n]+\.(?:c|m)?js)/iu)
       if (match) {
         const scriptPath = resolve(dir, match[1].replace(/\\/g, '/'))
         if (existsSync(scriptPath)) {

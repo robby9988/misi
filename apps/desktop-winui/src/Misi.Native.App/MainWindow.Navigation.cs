@@ -85,6 +85,7 @@ public sealed partial class MainWindow
 
     private void GoHome(bool record)
     {
+        _pendingReconnectSessionId = null;
         CloseWorkspacePage();
         if (_documentVisible) CloseDocument();
         if (_narrow) _workspaceView.IsPaneOpen = false;

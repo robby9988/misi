@@ -281,6 +281,12 @@ public sealed partial class MainWindow
 
     private void SwitchConversation(string? next, bool transferDraft = false)
     {
+        if (!string.Equals(_activeSessionId, next, StringComparison.Ordinal))
+        {
+            // Explicit navigation supersedes any automatic restoration after reconnect.
+            _pendingReconnectSessionId = null;
+            if (_reconnectingHost) _conversationChangedDuringReconnect = true;
+        }
         _conversationGeneration++;
         CancelVoiceForConversationSwitch();
         _followLifetime?.Cancel();

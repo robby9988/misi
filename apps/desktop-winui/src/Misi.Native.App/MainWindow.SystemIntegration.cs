@@ -67,6 +67,18 @@ public sealed partial class MainWindow
     private bool _windowHiddenToTray;
     private bool _handlingSystemClose;
     private bool _reconnectingHost;
+    private string? _pendingReconnectSessionId;
+    private bool _conversationChangedDuringReconnect;
+    private DshApiClient? _followApi;
+    private DshApiClient? _sessionListApi;
+
+    private void RememberReconnectSession()
+    {
+        if (string.IsNullOrEmpty(_pendingReconnectSessionId) && !string.IsNullOrEmpty(_activeSessionId))
+        {
+            _pendingReconnectSessionId = _activeSessionId;
+        }
+    }
 
     private bool IsTrayAvailable => _trayIcon is { IsCreated: true };
 
@@ -481,6 +493,7 @@ public sealed partial class MainWindow
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_windowLifetime.IsCancellationRequested) return;
+            RememberReconnectSession();
             _ready = false;
             _sendButton.IsEnabled = false;
             SetStatus(connected: false, "本机服务已断开", "");
@@ -548,7 +561,8 @@ public sealed partial class MainWindow
         }
 
         _autoReconnectCts?.Cancel();
-        var previousSessionId = _activeSessionId;
+        RememberReconnectSession();
+        _conversationChangedDuringReconnect = false;
         lock (_pendingDisconnectLock)
         {
             _hasPendingReconnectDisconnect = false;
@@ -560,14 +574,18 @@ public sealed partial class MainWindow
         var reconnected = false;
         try
         {
-            if (_followLifetime is not null)
+            // Keep the active conversation and its composer intact while replacing the host connection.
+            while (_followLifetime is { } previousLifetime)
             {
-                try { _followLifetime.Cancel(); } catch { }
-                try { await _followTask; } catch { }
-                _followLifetime?.Dispose();
-                _followLifetime = null;
+                var previousTask = _followTask;
+                try { previousLifetime.Cancel(); } catch { }
+                try { await previousTask; } catch { }
+                if (ReferenceEquals(_followLifetime, previousLifetime))
+                {
+                    previousLifetime.Dispose();
+                    _followLifetime = null;
+                }
             }
-            _activeSessionId = null;
 
             if (_workspaceStream is not null)
             {
@@ -580,6 +598,8 @@ public sealed partial class MainWindow
                 try { await _mux.DisposeAsync(); } catch { }
                 _mux = null;
             }
+            _followLifetime?.Cancel();
+            _followLifetime = null;
             _rpc?.Dispose();
             _rpc = null;
             _api = null;
@@ -595,19 +615,9 @@ public sealed partial class MainWindow
             await InitializeHostAndConnectAsync();
             reconnected = true;
 
-            if (!string.IsNullOrWhiteSpace(previousSessionId) && !_windowLifetime.IsCancellationRequested)
+            if (!_windowLifetime.IsCancellationRequested)
             {
-                var sessionExists = _allSessions.Any(s =>
-                    string.Equals(s.SessionId, previousSessionId, StringComparison.Ordinal));
-                if (sessionExists)
-                {
-                    await SelectSessionAsync(previousSessionId, record: false);
-                }
-                else
-                {
-                    await SafeLoadSessionsAsync();
-                    ShellNotice("本机服务已重启，原会话已不存在，已刷新会话列表");
-                }
+                await RestoreSessionAfterReconnectAsync();
             }
         }
         catch (Exception ex) when (!_windowLifetime.IsCancellationRequested)
@@ -641,6 +651,117 @@ public sealed partial class MainWindow
                 HandleMuxDisconnected(pendingReason);
             }
         }
+    }
+
+    private async Task RestoreSessionAfterReconnectAsync()
+    {
+        var targetSessionId = _pendingReconnectSessionId;
+        var restoringUserSelection = false;
+        if (targetSessionId is null && _conversationChangedDuringReconnect &&
+            _activeSessionId is { } selectedSessionId &&
+            (_followLifetime is null || _followTask.IsCompleted || !ReferenceEquals(_followApi, _api)))
+        {
+            // Keep the user's newer choice and subscribe it to the replacement host.
+            targetSessionId = selectedSessionId;
+            restoringUserSelection = true;
+        }
+
+        if (string.IsNullOrWhiteSpace(targetSessionId) ||
+            !string.Equals(_activeSessionId, targetSessionId, StringComparison.Ordinal)) return;
+
+        var api = _api ?? throw new InvalidOperationException("本机服务尚未连接，无法恢复会话订阅");
+        var generation = _conversationGeneration;
+        if (!ReferenceEquals(_sessionListApi, api))
+        {
+            // Never conclude that a session was deleted using a stale or failed session list.
+            var sessions = await api.ListSessionsAsync(_windowLifetime.Token);
+            if (_windowLifetime.IsCancellationRequested) return;
+            if (!ReferenceEquals(api, _api))
+                throw new InvalidOperationException("本机服务连接已变化，无法恢复会话订阅");
+            ++_sessionListRequest;
+            _allSessions = sessions.OrderByDescending(s => s.UpdatedAt).ToList();
+            _sessionListApi = api;
+            RefreshFilteredSessionList();
+            UpdateConversationLayout();
+        }
+
+        if (_windowLifetime.IsCancellationRequested || generation != _conversationGeneration ||
+            !string.Equals(_activeSessionId, targetSessionId, StringComparison.Ordinal)) return;
+        if (!restoringUserSelection &&
+            !string.Equals(_pendingReconnectSessionId, targetSessionId, StringComparison.Ordinal)) return;
+
+        var sessionExists = _allSessions.Any(s =>
+            string.Equals(s.SessionId, targetSessionId, StringComparison.Ordinal));
+        if (sessionExists)
+        {
+            RestoreSessionSubscription(targetSessionId);
+            _pendingReconnectSessionId = null;
+        }
+        else
+        {
+            ClearMissingSession();
+            _pendingReconnectSessionId = null;
+            await SafeLoadSessionsAsync();
+            ShellNotice("本机服务已重启，原会话已不存在，已刷新会话列表");
+        }
+    }
+
+    private void RestoreSessionSubscription(string sessionId)
+    {
+        var api = _api ?? throw new InvalidOperationException("本机服务尚未连接，无法恢复会话订阅");
+        _followLifetime?.Cancel();
+        ResetInteractiveSurfaces();
+        _activeSessionId = sessionId;
+
+        var workspace = _workspaces.FirstOrDefault(w => w.SessionIds.Contains(sessionId));
+        var session = _allSessions.FirstOrDefault(s => s.SessionId == sessionId);
+        workspace ??= _workspaces.FirstOrDefault(w => string.Equals(w.Path, session?.Cwd, StringComparison.OrdinalIgnoreCase));
+        if (workspace != null) _workspaceCombo.SelectedItem = workspace;
+        if (_terminalVisible) _ = AttachSessionTerminalAsync();
+
+        // FollowAsync creates a fresh transcript; its first snapshot replaces the message history.
+        _messages.Clear();
+        SetRunning(false);
+        UpdateConversationLayout();
+        RedrawTranscript();
+
+        _followLifetime = CancellationTokenSource.CreateLinkedTokenSource(_windowLifetime.Token);
+        _followApi = api;
+        _followTask = FollowAsync(api, sessionId, _followLifetime);
+        _sessionListView.SelectedItem = _sessions.FirstOrDefault(s => s.SessionId == sessionId);
+    }
+
+    private void ClearMissingSession()
+    {
+        _conversationGeneration++;
+        CancelVoiceForConversationSwitch();
+        _followLifetime?.Cancel();
+        _followLifetime = null;
+        ResetInteractiveSurfaces();
+        if (_documentVisible) CloseDocument();
+
+        // Keep unsent content on Home together with any existing Home draft.
+        if (_drafts.Remove("", out var homeDraft))
+        {
+            if (homeDraft.Text.Length > 0 && _promptInput.Text.Length > 0)
+                _promptInput.Text = homeDraft.Text + Environment.NewLine + _promptInput.Text;
+            else if (homeDraft.Text.Length > 0)
+                _promptInput.Text = homeDraft.Text;
+            foreach (var path in homeDraft.Paths)
+            {
+                if (!_attachments.Contains(path, StringComparer.OrdinalIgnoreCase))
+                    _attachments.Add(path);
+            }
+            RefreshAttachments();
+        }
+
+        _activeSessionId = null;
+        if (_terminalVisible) _ = AttachSessionTerminalAsync();
+        _messages.Clear();
+        SetRunning(false);
+        UpdateConversationLayout();
+        RedrawTranscript();
+        _sessionListView.SelectedItem = null;
     }
 
     private void OpenCrashReportsFolder()
