@@ -25,6 +25,20 @@ public sealed class SettingsParityClient(DshRpcClient rpc)
         long expectedRevision, CancellationToken ct = default) =>
         WriteAsync(RemoteEndpoint.Settings.Update, new { ns, patch, expectedRevision }, ct);
 
+    public Task<NamespaceView> SetFieldAsync(string ns, string field, string? value,
+        long expectedRevision, CancellationToken ct)
+    {
+        object change = value == null ? new { op = "unset", path = new[] { field } }
+            : new { op = "set", path = new[] { field }, value };
+        return WriteAsync(RemoteEndpoint.Settings.Mutate, new { ns, ops = new[] { change }, expectedRevision }, ct);
+    }
+
+    public async Task OpenDocumentAsync(CancellationToken ct)
+    {
+        var reply = await _rpc.CallRawAsync(RemoteEndpoint.Settings.OpenSettingsDocument, new { }, ct);
+        if (!reply.GetProperty("opened").GetBoolean()) throw new InvalidDataException("Settings editor did not open");
+    }
+
     /// <summary>Replace one namespace's user section wholesale.</summary>
     public Task<NamespaceView> ReplaceAsync(string ns, IReadOnlyDictionary<string, JsonElement> section,
         long expectedRevision, CancellationToken ct = default) =>

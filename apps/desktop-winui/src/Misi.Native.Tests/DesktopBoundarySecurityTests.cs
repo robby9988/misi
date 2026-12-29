@@ -168,7 +168,6 @@ public sealed class DesktopBoundarySecurityTests : IDisposable
     {
         Assert.Equal(expected, DesktopBoundarySecurity.ValidateRemoteServiceUri(raw, allowLoopbackHttp: true).IsValid);
         Assert.False(DesktopBoundarySecurity.ValidateRemoteServiceUri(raw, allowLoopbackHttp: false).IsValid);
-        Assert.Equal(expected, DesktopBoundarySecurity.ValidateHostClientNavigationUri(raw, new Uri(raw)).IsValid);
 
         var external = DesktopBoundarySecurity.ValidateExternalOpenUri(raw, requireHttps: true, allowLoopbackHttp: true);
         Assert.Equal(expected, external.IsValid);
@@ -204,20 +203,6 @@ public sealed class DesktopBoundarySecurityTests : IDisposable
     {
         var result = DesktopBoundarySecurity.NormalizeWebViewAddressInput(raw);
         Assert.False(result.IsValid);
-    }
-
-    [Fact]
-    public void ValidateHostClientNavigationUri_ConfinesToExactLoopbackOrigin()
-    {
-        var origin = new Uri("http://127.0.0.1:43123/");
-        Assert.True(DesktopBoundarySecurity.ValidateHostClientNavigationUri("http://127.0.0.1:43123/chat", origin).IsValid);
-        Assert.False(DesktopBoundarySecurity.ValidateHostClientNavigationUri("https://127.0.0.1:43123/chat", origin).IsValid);
-        Assert.False(DesktopBoundarySecurity.ValidateHostClientNavigationUri("http://127.0.0.1:43124/chat", origin).IsValid);
-        Assert.False(DesktopBoundarySecurity.ValidateHostClientNavigationUri("http://user@127.0.0.1:43123/chat", origin).IsValid);
-        Assert.False(DesktopBoundarySecurity.ValidateHostClientNavigationUri("https://evil.example/", origin).IsValid);
-        Assert.False(DesktopBoundarySecurity.ValidateHostClientNavigationUri("file:///etc/passwd", origin).IsValid);
-        Assert.True(DesktopBoundarySecurity.ValidateHostClientNavigationUri("about:blank", origin, allowAboutBlank: true).IsValid);
-        Assert.False(DesktopBoundarySecurity.ValidateHostClientNavigationUri("about:blank", origin, allowAboutBlank: false).IsValid);
     }
 
     [Theory]

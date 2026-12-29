@@ -1,4 +1,7 @@
+using Misi.Native.Core.Experience;
 using System.Diagnostics;
+using System.Security.Cryptography;
+using Misi.Native.Core.OfficeNative;
 using System.Text;
 using System.Text.Json;
 
@@ -28,8 +31,23 @@ public sealed record HostConnectionInfo(Uri BaseUri, string Secret, bool IsExter
 public sealed class HostProcessManager : IAsyncDisposable
 {
     private Process? _process;
+    private TextureIngress? _textures;
     private TaskCompletionSource<Uri>? _readyTcs;
     private int _disposed;
+
+    internal static void ValidateOfficeTransport(string directory)
+    {
+        foreach (var name in new[] { "frame-forwarding", "shared-texture-hop" })
+        {
+            using var manifest = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory, name + ".json")));
+            var record = manifest.RootElement;
+            using var binary = File.OpenRead(Path.Combine(directory, name + ".node"));
+            var hash = Convert.ToHexString(SHA256.HashData(binary));
+            if (record.GetProperty("platform").GetString() != "win32-x64" ||
+                !hash.Equals(record.GetProperty("sha256").GetString(), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Invalid Office transport record for {name}.");
+        }
+    }
 
     public HostConnectionInfo? Connection { get; private set; }
     public long? StartupMilliseconds { get; private set; }
@@ -132,8 +150,26 @@ public sealed class HostProcessManager : IAsyncDisposable
         proc.BeginOutputReadLine();
         proc.BeginErrorReadLine();
 
+        object? textures = null;
+        var directory = Path.Combine(AppContext.BaseDirectory, "OfficeNative");
+        if (OperatingSystem.IsWindows() && Environment.Is64BitProcess &&
+            Environment.GetEnvironmentVariable("MISI_WINUI_OFFICE_TRANSPORT") != "pagePreview" &&
+            Directory.Exists(directory))
+        {
+            try
+            {
+                ValidateOfficeTransport(directory);
+                _textures = new TextureIngress(directory, message => DiagnosticReceived?.Invoke(message));
+                textures = _textures.Options;
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                DiagnosticReceived?.Invoke(AppStrings.Current[AppStringKeys.NativeUsingPagePreviewForOffice] + error.GetType().Name);
+            }
+        }
         var startCommand = JsonSerializer.Serialize(new
         {
+            textures,
             type = "start",
             secret,
             repoRoot,
@@ -169,6 +205,10 @@ public sealed class HostProcessManager : IAsyncDisposable
             var type = typeProp.GetString();
             switch (type)
             {
+                case "texture-host":
+                    if (OperatingSystem.IsWindows() && root.TryGetProperty("pid", out var pid) && pid.TryGetInt32(out var id) && id > 0)
+                        _textures?.Bind(id);
+                    break;
                 case "ready":
                 {
                     var url = root.GetProperty("url").GetString();
@@ -271,6 +311,8 @@ public sealed class HostProcessManager : IAsyncDisposable
         finally
         {
             proc.Dispose();
+            if (OperatingSystem.IsWindows() && _textures != null)
+                await _textures.DisposeAsync().ConfigureAwait(false);
         }
     }
 }
