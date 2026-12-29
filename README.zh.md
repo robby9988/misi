@@ -6,7 +6,7 @@
 
 [English](README.md) | 中文
 
-迷思（`misi` / Misi）是由叶喆（Ye Zhe）打造的 Windows 优先、全插件化智能体工作台，以 MIT 许可证开源项目 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 为内核独立打造（详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。
+迷思（`misi` / Misi）是一款 Windows 优先、全插件化的智能体工作台，以 MIT 许可证开源项目 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 为内核独立打造（详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）。
 
 它构建于由 [Cordis](https://github.com/cordiverse/cordis) 驱动的**一切皆插件**架构之上（设计参见论文 [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512)），并深度融合 Windows 11 双主题工作台、原生多模态语音与截图标注工作流、声明式 A2UI 交互面及 Windows 原生桌面/PowerShell 工具链。
 

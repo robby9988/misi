@@ -6,7 +6,7 @@
 
 English | [中文](README.zh.md)
 
-Misi (`misi`, 迷思) is an independent Windows-first, plugin-native agent workbench created by Ye Zhe (叶喆), built on the kernel of the open-source [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) project under the MIT License (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
+Misi (`misi`, 迷思) is an independent Windows-first, plugin-native agent workbench, built on the kernel of the open-source [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) project under the MIT License (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
 
 It is built on an **everything-is-a-plugin** architecture powered by [Cordis](https://github.com/cordiverse/cordis), whose design is described in [_A Programming Paradigm for Spatiotemporal Composability_](https://arxiv.org/abs/2608.25512), and features a Windows 11 dual-theme workbench, native multimodal voice and screen-snap workflows, declarative A2UI surfaces, and first-class Windows desktop/PowerShell tooling.
 
