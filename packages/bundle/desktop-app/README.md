@@ -25,7 +25,7 @@ Compose local Host services and agent presets for WinUI.
 <a id="use-this-package"></a>
 ## Use this package
 
-Stack this bundle after @deepseek-ai/dsh-base in the desktop profile. The launcher supplies the loopback address and port through the desktopStartup service.
+Stack this bundle after @deepseek-ai/dsh-base in the desktop profile. The launcher supplies the loopback address and port through the desktopStartup service. On Windows the adaptive preset runs `pwsh` in a persistent terminal. Plugin management requires a profile context.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

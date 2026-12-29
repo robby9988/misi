@@ -60,6 +60,21 @@ function profileLayers(): ReturnType<typeof loadOverlayPatches>[] {
 describe('desktop optional bundle overrides', () => {
   const selectedNames = ['@deepseek-ai/dsh-experimental-ralph-bundle']
 
+  it('provides the persistent PowerShell backend and profile management in adaptive', () => {
+    const entries = composeEntries(profileLayers())
+    const adaptive = presetRows(entries, 'preset-adaptive')
+    const rows = flattenRows(adaptive)
+    expect(rows.find(row => row.id === 'tool-registry-native')?.config).toMatchObject({
+      initialTools: ['bash', 'pwsh', 'read', 'read_image', 'skill'],
+    })
+    expect(rows.filter(row => row.name?.startsWith('@deepseek-ai/dsh-tool-pwsh')).map(row => row.name))
+      .toEqual(['@deepseek-ai/dsh-tool-pwsh-persistent'])
+    expect(rows.find(row => row.id === 'terminal-pwsh')?.config).toMatchObject({ shellDialect: 'pwsh' })
+    const manager = adaptive.find(row => row.id === 'tool-plugin-manager')
+    expect(manager?.name).toBe('@deepseek-ai/dsh-plugin-manager/tools')
+    expect(manager?.disabled).toEqual(presetRows(entries, 'preset-standard').find(row => row.id === 'tool-plugin-manager')?.disabled)
+  })
+
   it('keeps established selectors for later configuration and disabled overrides', () => {
     const shipped = profileLayers()
     const config = { subagentProvider: 'spawn', maxRounds: 3 }

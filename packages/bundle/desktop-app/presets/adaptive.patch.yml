@@ -30,9 +30,23 @@
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
-          - id: tool-pwsh
-            name: '@deepseek-ai/dsh-tool-pwsh'
+          - id: persistent-shell
+            name: cordis:group
+            group: true
             disabled: !!js process.platform !== 'win32'
+            isolate:
+              terminals: true
+            config:
+              - id: pty
+                name: '@deepseek-ai/dsh-terminal'
+              - id: terminal-pwsh
+                name: '@deepseek-ai/dsh-terminal-bash'
+                config:
+                  shellDialect: pwsh
+              - id: tool-pwsh-persistent
+                name: '@deepseek-ai/dsh-tool-pwsh-persistent'
+                config:
+                  eventDrivenReadiness: true
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config:
@@ -146,6 +160,9 @@
             name: '@deepseek-ai/dsh-tool-present'
           - id: tool-document
             name: '@deepseek-ai/dsh-tool-document'
+          - id: tool-plugin-manager
+            name: '@deepseek-ai/dsh-plugin-manager/tools'
+            disabled: !!js "!ctx.get('profileContext')"
           - id: tool-skill-market
             name: '@deepseek-ai/dsh-skill-market/tools'
           - id: tool-session-control

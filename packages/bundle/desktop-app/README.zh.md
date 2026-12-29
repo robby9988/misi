@@ -25,7 +25,7 @@ description: "为 WinUI 组合本地 Host 服务与智能体预设。"
 <a id="use-this-package"></a>
 ## 使用
 
-在 desktop 配置中将此包置于 @deepseek-ai/dsh-base 之后。启动器通过 desktopStartup 服务提供回环地址与端口。
+在 desktop 配置中将此包置于 @deepseek-ai/dsh-base 之后。启动器通过 desktopStartup 服务提供回环地址与端口。Windows 上的 adaptive 预设在持久终端中运行 `pwsh`。插件管理需要配置档上下文。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
