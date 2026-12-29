@@ -3458,7 +3458,7 @@ Four compact tools (device_list, device_inspect, device_capture, device_act) ove
 
 ### `windows_excel_read`
 
-读取已连接 Excel 工作簿中一个有界区域的值，包括未保存的修改。先列出已打开的工作簿以取得文档 id。
+读取已连接 Excel 工作簿中一个有界区域的值，包括未保存的修改。复用当前文档 ID，或列出已打开的工作簿以获取 ID。
 
 ```json
 {
@@ -3466,7 +3466,7 @@ Four compact tools (device_list, device_inspect, device_capture, device_act) ove
   "properties": {
     "documentId": {
       "type": "string",
-      "description": "Document id returned by windows_office_list in this conversation. List again after a worker restart."
+      "description": "Current document ID from this conversation. Obtain a new ID after a worker restart or a new listing of the same application."
     },
     "sheet": {
       "type": "string",
@@ -3497,7 +3497,7 @@ Four compact tools (device_list, device_inspect, device_capture, device_act) ove
   "properties": {
     "documentId": {
       "type": "string",
-      "description": "Document id returned by windows_office_list in this conversation. List again after a worker restart."
+      "description": "Current document ID from this conversation. Obtain a new ID after a worker restart or a new listing of the same application."
     },
     "sheet": {
       "type": "string",
@@ -3603,7 +3603,7 @@ Four compact tools (device_list, device_inspect, device_capture, device_act) ove
   "properties": {
     "documentId": {
       "type": "string",
-      "description": "Document id returned by windows_office_list in this conversation. List again after a worker restart."
+      "description": "Current document ID from this conversation. Obtain a new ID after a worker restart or a new listing of the same application."
     }
   },
   "required": [

@@ -21,7 +21,7 @@ function loaderProperties(direct: readonly ToolDefinition[] | undefined) {
  * @param direct - Direct declarations after identity checks.
  * @returns Catalog names or undefined when no catalog is available.
  */
-export function loaderNames(direct: readonly ToolDefinition[] | undefined) {
+export function loaderNames(direct: readonly ToolDefinition[] | undefined): string[] | undefined {
   return loaderProperties(direct)?.tools.items.enum
 }
 
@@ -73,7 +73,11 @@ function taskDetails(
  * @param input - Validated inspect method input.
  * @returns Up to five candidates and the next offset for this step.
  */
-export function searchTools(agent: Agent, direct: readonly ToolDefinition[] | undefined, input: unknown) {
+export function searchTools(agent: Agent, direct: readonly ToolDefinition[] | undefined, input: unknown): {
+  total: number
+  results: { name: string; summary: string; status: string; releasable?: boolean; task?: ReturnType<typeof taskDetails> }[]
+  nextOffset: number | null
+} {
   if (!direct) throw new InspectError('Tool search requires a model step', 'INSPECT_TARGET_NOT_FOUND')
   const parsed = querySchema.safeParse(input)
   if (!parsed.success) throw new InspectError('Provide 1–256 characters and a nonnegative integer offset', 'INSPECT_INVALID_INPUT')
