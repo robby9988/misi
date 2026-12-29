@@ -8,7 +8,7 @@ import { HarnessError } from '@deepseek-ai/dsh-error'
 import type {} from '@deepseek-ai/dsh-api-gateway'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { assertSupportedJsonSchema, validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
-import type { JsonSchemaNode } from '@deepseek-ai/dsh-tools'
+import type { JsonSchemaNode, ToolStep } from '@deepseek-ai/dsh-tools'
 import type {
   CordisInspectMethodManifest, CordisInspectPlatform, CordisInspectProviderManifest,
   CordisInspectProviderView, CordisInspectQueryRequest, CordisInspectQueryResolution,
@@ -57,6 +57,8 @@ export interface HostCordisInspectQueryContext {
   signal: AbortSignal
   /** Agent whose scoped runtime is being inspected. */
   agent: Agent
+  /** Captured declarations of the calling model step, when present. */
+  toolStep?: ToolStep
 }
 
 /** Local registration paired with its serializable manifest. */
@@ -151,6 +153,7 @@ export class CordisInspectRegistryService extends Service {
    * @param input - optional lossless JSON input.
    * @param agent - requesting Agent and scope.
    * @param signal - tool-call cancellation.
+   * @param toolStep - calling step for Host queries. Omitted for standalone inspections.
    * @returns provider JSON data; Client queries fail fast when Gateway has no live Client
    * and retain only the first observed failure diagnostic for timeout reporting.
    * @throws {InspectError} for an unknown provider or method, invalid input or output, a missing
@@ -164,6 +167,7 @@ export class CordisInspectRegistryService extends Service {
     input: JsonValue | undefined,
     agent: Agent,
     signal: AbortSignal,
+    toolStep?: ToolStep,
   ): Promise<JsonValue> {
     if (platform === 'host') {
       const registration = this.providers.get(providerId)
@@ -175,7 +179,7 @@ export class CordisInspectRegistryService extends Service {
       signal.throwIfAborted()
       let data: JsonValue
       try {
-        data = await registration.query(methodName, input, { agent, signal })
+        data = await registration.query(methodName, input, { agent, signal, ...toolStep && { toolStep } })
       } catch (error) {
         // The cancellation itself passes through for the tool registry to classify as ABORTED.
         if (error instanceof HarnessError || isCancellation(error, signal)) throw error

@@ -59,6 +59,8 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 `inspectContext(sessionId, { topItemsLimit, requestSeq })` reports current composition, largest items, compactions and occupancy. Its `requestInput` field reconstructs the tools and ordered messages from the log before the selected `assistant/message` or `assistant/attempt`. `requestSeq` selects the settlement event, defaulting to the latest one with a request header. The field is `null` before the first such event. An unknown sequence raises `INSIGHTS_INVALID_REQUEST`. The tool item uses the recorded `load_tools` enum and successful `loadedTools` result metadata to identify eager, automatic and model-requested declarations. It includes pending names and the estimated declaration delta from the preceding attempt.
 
+A successful `releasedTools` result ends model attribution on the following step. If a new user message immediately restores the same automatic tool, that step shows automatic activation even when it reuses the request header.
+
 Each item identifies its source event and estimated token count. `reportedTokens` includes cache reads and writes when available. The inventory describes the Agent input before provider formatting and omits message bodies and tool arguments.
 
 `getFleet(sessionId)` returns the lineage tree from the outermost known ancestor down to the target and its descendants, with per-node usage, context pressure, timing, and cost. `listPricingCatalog(options)` returns the effective catalog: the configured overrides first, then the verified rows, then optionally the catalog fallback rows; extra `overrides` passed in the options list before the configured ones.

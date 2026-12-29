@@ -1,5 +1,8 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import {
+  defineTool,
+  projectToolSchema,
+  toolDiscoverySummary,
   JsonSchemaError,
   parameterSchemaSpecToJsonSchema,
   valueSchemaSpecToJsonSchema,
@@ -11,6 +14,21 @@ import {
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 describe('the unified author schema DSL', () => {
+  it('keeps discovery terms off the wire and bounds summaries without splitting Unicode characters', () => {
+    const tool = defineTool({
+      name: 'inspect', description: 'Read a document.', parameters: {},
+      discovery: { summary: 'Inspect a page.', keywords: ['查看'] },
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => Promise.resolve('ok'),
+    })
+    expect(toolDiscoverySummary(tool)).toBe('Inspect a page.')
+    expect(projectToolSchema(tool, true)).not.toHaveProperty('discovery')
+    const { discovery: _discovery, ...fallback } = tool
+    expect(toolDiscoverySummary({ ...fallback, description: 'First. ' + 'x'.repeat(150) })).toBe('First.')
+    expect(toolDiscoverySummary({ ...fallback, description: '🌍'.repeat(120) })).toBe('🌍'.repeat(99) + '…')
+    expect(toolDiscoverySummary({ ...fallback, description: ' ' })).toBe('inspect')
+  })
+
   it('compiles every value root and the author-only json node', () => {
     expect(valueSchemaSpecToJsonSchema({ type: 'string', enum: ['a', 'b'], const: 'a' }))
       .toEqual({ type: 'string', enum: ['a', 'b'], const: 'a' })

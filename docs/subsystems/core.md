@@ -76,6 +76,8 @@ The [catalog](../../scripts/contributions.ts) combines service roles, harvested 
 
 ### Verify contribution architecture
 
+Workflow's tool and contribution catalogs read shared services from the plugin's `inject`. Keep the Jobs controller requirement on the background operation. Mount checks use the owner in the contribution ID except for Web delegation, which mounts through `tool-subagent`.
+
 Run `pnpm run verify-contribution-architecture` before changing a protocol entry, model consumer, adapter or composition. The same check runs in `doc-sync` and `ci-static`. The [source checks](../../scripts/contribution-architecture.ts) scan workspace package TypeScript sources. Use protocol entries when all named value imports from a root are protocol helpers. Agent and Session must load independently of the LLM root. Protocol entries may reach local helpers and approved foundational packages. Diagnostics show the dependency path through local imports and re-exports.
 
 Keep the [catalog](../../scripts/contributions.ts) aligned with direct `llm.stream`, `llm.prepareCall` and `llm.registerAdapter` calls. Dispatch coverage is per source file. Aliased receivers and computed calls need separate review. Memory, Office, workspace reading, workflow and delegation share the literal `inject` requirements of their mounting plugins. Put narrower dependencies on their consuming members. [Resolution scenarios](../../scripts/contribution-participation.spec.ts) withdraw one dependency at a time and check both the affected operation and its siblings. Add a scenario when a new operation has independent prerequisites.

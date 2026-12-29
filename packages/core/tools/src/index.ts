@@ -430,6 +430,10 @@ export class ToolsService extends Service implements ToolRegistry {
    * @returns current scoped paths with registration or inclusion lifetimes and step evidence.
    */
   inspectProvisionPaths(scope?: ScopeKey, step?: ToolStep): ToolProvisionPath[] {
+    return this.provisionPaths(scope, step)
+  }
+
+  private provisionPaths(scope?: ScopeKey, step?: ToolStep, exact?: ToolDefinition): ToolProvisionPath[] {
     const viewer = scope ?? step?.agent ?? scopeOf(this.ctx)
     if (step && step.agent !== viewer) throw new ToolCompositionError('tool step belongs to a different viewing scope')
     const offers = new Map<ToolLayer, ToolDefinition[]>()
@@ -478,7 +482,8 @@ export class ToolsService extends Service implements ToolRegistry {
       }
     }
     const root = this.rootSelection(viewer)
-    const result: ToolProvisionPath[] = paths.map(({ tool, layer, source: _source, ...row }) => ({
+    const matched = exact ? paths.filter(path => path.tool === exact) : paths
+    const result: ToolProvisionPath[] = matched.map(({ tool, layer, source: _source, ...row }) => ({
       observation, pendingProgram,
       ...row, name: tool.name, origin: row.via.length ? 'included' : 'direct',
       visibility: visibilityOf(tool.name, layer, tool, deciding, visible),
@@ -487,7 +492,7 @@ export class ToolsService extends Service implements ToolRegistry {
     }))
     const entry = root?.registry?.programEntry
     const registration = root?.lifetime?.registration
-    if (entry && registration) {
+    if (entry && registration && (!exact || entry === exact)) {
       result.push({
         name: entry.name, origin: 'root', via: [], registration, observation, pendingProgram,
         placement: registration.scopeId === null ? 'global' : registration.scopeId === observation.viewerId ? 'local' : 'ancestor',
@@ -496,6 +501,18 @@ export class ToolsService extends Service implements ToolRegistry {
       })
     }
     return result
+  }
+
+  /**
+   * Resolve the actual body object, including program entries and scoped inclusions.
+   * @param step - Step admitting this dispatch.
+   * @param definition - Exact definition rechecked by the pipeline.
+   * @returns Visible registration snapshots. Multiple paths remain independent.
+   */
+  inspectDispatch(step: ToolStep, definition: ToolDefinition): ToolProvisionPath[] {
+    return this.provisionPaths(step.agent, step, definition)
+      .filter(row => row.visibility === 'visible')
+      .map(row => ({ ...row, registration: { ...row.registration } }))
   }
 
   /**
@@ -715,7 +732,7 @@ export class ToolsService extends Service implements ToolRegistry {
         // so a root replaced during the step cannot name the refused tool.
         const callable = exec.toolStep === undefined
           ? this.callRoot(() => root.getAll(exec.agent))
-          : exec.toolStep.declarations.filter(entry => this.callRoot(() => root.get(entry.name, exec.agent)) === entry)
+          : exec.toolStep.remaining(name => this.callRoot(() => root.get(name, exec.agent)))
         return new ToolNotFoundError(exec.name, [...new Set(callable.map(entry => entry.name))])
       },
     }, this.config)

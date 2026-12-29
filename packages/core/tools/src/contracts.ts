@@ -82,6 +82,8 @@ export type ToolLoading =
 
 /** A registered tool: its schema plus the execution function. */
 export interface ToolDefinition extends ToolSchema {
+  /** Optional discovery text for operators choosing a tool. Keywords stay out of model schemas. */
+  readonly discovery?: { readonly summary: string; readonly keywords: readonly string[] }
   /** Host-only loading policy. Omission declares the tool eagerly. */
   readonly loading?: ToolLoading
   /** Mandatory canonical output declaration. */

@@ -22,7 +22,7 @@ function requireAgent(exec: ToolExecution): Agent {
 export function apply(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'cordis_inspect',
-    loading: { mode: 'on-demand', summary: 'Inspect runtime APIs before writing or configuring plugins.' },
+    loading: { mode: 'on-demand', summary: 'Find tools with host Tool.searchTools, inspect Agent.overview or discover runtime APIs.' },
     description: 'Inspect runtime APIs before writing or configuring plugins. Omit query to discover providers, methods, and input schemas; '
       + 'then query an exact entry from that directory. Read-only: cannot invoke business Service methods or modify the runtime. '
       + 'Client queries require a connected page.',
@@ -39,7 +39,7 @@ export function apply(ctx: Context): void {
     },
     output: {
       schema: { type: 'json' },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      render: (args, value) => [{ type: 'text', text: JSON.stringify(value, null, args.query ? 2 : 0) }],
     },
     // Provider methods are read-only, and each Client query settles by its own request id.
     isConcurrencySafe: () => true,
@@ -52,6 +52,7 @@ export function apply(ctx: Context): void {
         query.input,
         requireAgent(exec),
         exec.signal,
+        exec.toolStep,
       )
       return { platform: query.platform, provider: query.provider, method: query.method, data }
     },

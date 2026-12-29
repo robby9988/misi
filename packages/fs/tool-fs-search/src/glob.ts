@@ -331,6 +331,10 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
   const overCapDescription = caps.sampleOverCapGlobResults ? 'is sampled across top-level entries' : 'keeps the first paths'
   const tool = defineTool({
     name: 'glob',
+    discovery: {
+      summary: `Find files by path pattern, including hidden and ignored files. Show up to ${caps.maxResults} paths.`,
+      keywords: ['查找', '搜索', '文件名', '路径', '通配符', 'filename'],
+    },
     guidance: {
       order: 'TOOL_GLOB',
       text: 'Use the glob tool — not shell find — to discover files by path pattern.',

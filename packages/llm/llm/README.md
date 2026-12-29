@@ -106,6 +106,10 @@ Every stream ends in exactly one terminal `finish` chunk: `{ kind: 'error', fail
 
 -----
 
+### Observe inference bindings
+
+The prepared call's `binding` snapshots its registration at selection and again when entering the adapter. A route replacement preserves the original selection. Middleware can finish with no adapter entry. Call `observeRequests()` before streaming to obtain a reader for tool IDs and names emitted by this adapter before middleware transforms them.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 

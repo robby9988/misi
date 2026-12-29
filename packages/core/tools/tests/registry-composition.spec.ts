@@ -13,7 +13,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import SystemPrompt, { TOOL_ORDER_REST } from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { RUN_CODE_NAME, ToolCompositionError, ToolRegistryUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolExecutionResult, ToolRegistry } from '@deepseek-ai/dsh-tools'
-import { AgentToolRegistry, ToolEntries, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { AgentToolRegistry, ToolEntries, ToolStep, traceToolBindings } from '@deepseek-ai/dsh-tools/pipeline'
 
 const signal = new AbortController().signal
 const contexts: Context[] = []
@@ -126,6 +126,8 @@ describe('root registries', () => {
     const step = ToolStep.capture(ctx.tools, agent)
     const read = () => scope.ctx.tools.inspectProvisionPaths(agent, step)[0]!
     const first = read()
+    using trace = traceToolBindings(step)
+    await call(ctx, 'fork', agent, step)
     expect(first.providerName).toBe('clone')
     expect(first.observation.viewerId).toBe(first.registration.scopeId)
     expect(first.observation.stepId).toBeGreaterThan(first.registration.instanceId)
@@ -135,6 +137,12 @@ describe('root registries', () => {
     install()
     expect(first.registration.state).toBe('disposed')
     expect(read().registration.instanceId).toBeGreaterThan(first.observation.stepId!)
+    await call(ctx, 'fork', agent, step)
+    const [original, replaced] = trace.snapshot()
+    expect(original?.paths[0]?.registration.instanceId).toBe(first.registration.instanceId)
+    expect(original?.paths[0]?.registration.state).toBe('active')
+    expect(replaced?.paths[0]?.registration.instanceId).toBe(read().registration.instanceId)
+    expect(replaced?.paths[0]?.providerName).toBe('clone')
   })
 
   it('keeps an overriding source opaque and respects its public listing', async () => {
@@ -186,20 +194,34 @@ describe('root registries', () => {
     expect(names(ctx.tools.getAll(agent))).toEqual(['load_tools', 'first', 'read'])
     expect(ctx.tools.get('load_tools', agent)?.description).not.toContain('second')
     expect(text(await call(ctx, 'first', agent))).toBe('ran:first')
-    const load = (tools: string[]) => executeModelToolFixture(ctx, {
-      name: 'load_tools', arguments: { tools }, signal, callId: brandString<ToolCallId>('load'), agent,
-      toolStep: ToolStep.capture(ctx.tools, agent),
+    const load = (tools: string[], action?: string, viewer = agent) => executeModelToolFixture(ctx, {
+      name: 'load_tools', arguments: action ? { tools, action } : { tools }, signal, callId: brandString<ToolCallId>('load'), agent: viewer,
+      toolStep: ToolStep.capture(ctx.tools, viewer),
     })
     expect((await load([])).isError).toBe(true)
     expect((await load(['first', 'second'])).isError).toBe(true)
     expect(names(ctx.tools.getDeclarations(agent))).toEqual(['read', 'load_tools'])
     deny()
+    const loadingStep = ToolStep.capture(ctx.tools, agent)
     expect(text(await load(['first', 'second', 'first']))).toBe('Loaded: first, second.')
     expect(text(await load(['first']))).toBe('Already loaded.')
+    const resolve = (name: string) => ctx.tools.get(name, agent)
+    expect(names(loadingStep.remaining(resolve))).toEqual(['read', 'load_tools'])
     expect((await call(ctx, 'first', agent, step)).error?.info?.code).toBe('UNKNOWN_TOOL')
     const next = ToolStep.capture(ctx.tools, agent)
+    expect(names(next.remaining(resolve))).toEqual(['first', 'second', 'read', 'load_tools'])
     expect(text(await call(ctx, 'first', agent, next))).toBe('ran:first')
     expect(names(ctx.tools.getDeclarations(other.agent))).toEqual(['read', 'load_tools'])
+    expect(text(await load(['first'], 'load', other.agent))).toBe('Loaded: first.')
+    expect((await load(['first', 'read'], 'release')).isError).toBe(true)
+    expect((await load(['first'], 'remove')).isError).toBe(true)
+    expect(text(await load(['first', 'first'], 'release'))).toBe('Released: first.')
+    expect(text(await load(['first'], 'release'))).toBe('Already inactive.')
+    expect(names(ctx.tools.getDeclarations(other.agent))).toEqual(['first', 'read', 'load_tools'])
+    expect(names(ctx.tools.getDeclarations(agent))).toEqual(['second', 'read', 'load_tools'])
+    expect(text(await call(ctx, 'first', agent, next))).toBe('ran:first')
+    expect((await call(ctx, 'first', agent, ToolStep.capture(ctx.tools, agent))).error?.info?.code).toBe('UNKNOWN_TOOL')
+    expect(text(await load(['first']))).toBe('Loaded: first.')
     remove()
     ctx.tools.register(optional('first'))
     expect(names(ctx.tools.getDeclarations(agent))).toEqual(['second', 'read', 'load_tools'])

@@ -163,6 +163,10 @@ export function registerDesktopTools(
   if (applications.length > 0) {
     ctx.tools.register(defineTool({
       name: 'windows_office_list',
+      discovery: {
+        summary: 'List open Excel or Word documents to obtain IDs. Files must already be open.',
+        keywords: ['列出', '已打开', '工作簿', '文档', 'workbooks'],
+      },
       description: 'List documents in an already-running Excel or Word instance, including unsaved documents. Does not launch Office or open files. Returned document ids belong to this conversation and are replaced by the next list of that application.',
       parameters: { application: { type: 'string', required: true, enum: applications } },
       output: OUTPUT,
@@ -174,6 +178,10 @@ export function registerDesktopTools(
   if (capabilities.excel) {
     ctx.tools.register(defineTool({
       name: 'windows_excel_read',
+      discovery: {
+        summary: 'Read a range in an open Excel workbook. Get its document ID from windows_office_list first.',
+        keywords: ['读取', '查看', '单元格', '表格', '工作簿', 'xlsx', 'spreadsheet'],
+      },
       description: 'Read values from one bounded range in an attached Excel workbook, including unsaved edits. List open workbooks first to obtain a document id.',
       parameters: EXCEL_TARGET,
       output: OUTPUT,
@@ -186,6 +194,10 @@ export function registerDesktopTools(
     if (config.enableMutations) {
       ctx.tools.register(defineTool({
         name: 'windows_excel_write',
+        discovery: {
+          summary: 'Write values to an attached Excel range with approval. No formulas or automatic save.',
+          keywords: ['写入', '修改', '单元格', '表格', '工作簿', 'xlsx', 'spreadsheet'],
+        },
         description: 'After user approval, replace values in one attached Excel range without saving the workbook. Values must exactly match the range dimensions. Strings starting with =, +, -, or @ after whitespace are rejected; formulas are not supported. A timeout can leave the write outcome unknown: inspect the workbook before retrying.',
         parameters: {
           ...EXCEL_TARGET,

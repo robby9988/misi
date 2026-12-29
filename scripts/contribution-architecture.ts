@@ -105,19 +105,19 @@ function injections(source: ts.SourceFile): string[] {
   throw new Error(`${source.fileName}: expected exported literal inject array for composite mount checks`)
 }
 
-const mountOwners = new Map([
-  ['tool-jobs:composite:jobs', 'tool-jobs'],
-  ['command-goal:command:goal', 'command-goal'],
-  ['goal-round-driver:driver:goal-round', 'goal-round-driver'],
-  ['tool-goal:tool:get_goal', 'tool-goal'],
-  ['tool-goal:tool:create_goal', 'tool-goal'],
-  ['tool-goal:tool:update_goal', 'tool-goal'],
-  ['tool-workflow:composite:workflow', 'tool-workflow'],
-  ['tool-memory:composite:memory', 'tool-memory'],
-  ['tool-document:composite:office', 'tool-document'],
-  ['tool-fs:composite:workspace-reading', 'tool-fs'],
-  ['web-app:composite:delegation', 'tool-subagent'],
-])
+const checkedMounts = [
+  'tool-jobs:composite:jobs',
+  'command-goal:command:goal',
+  'goal-round-driver:driver:goal-round',
+  'tool-goal:tool:get_goal',
+  'tool-goal:tool:create_goal',
+  'tool-goal:tool:update_goal',
+  'tool-workflow:composite:workflow',
+  'tool-memory:composite:memory',
+  'tool-document:composite:office',
+  'tool-fs:composite:workspace-reading',
+  'web-app:composite:delegation',
+] as const
 
 /**
  * Match literal adapter registrations and direct inference sites to their catalog owners.
@@ -235,7 +235,8 @@ export function checkModelCoverage(graph: Graph, callFiles: ReadonlySet<string>,
  */
 export function checkCompositions(graph: Graph, entries: ReadonlyMap<string, ts.SourceFile>): string[] {
   const errors: string[] = []
-  for (const [id, owner] of mountOwners) {
+  for (const id of checkedMounts) {
+    const owner = id === 'web-app:composite:delegation' ? 'tool-subagent' : id.slice(0, id.indexOf(':'))
     const entry = entries.get(owner)
     if (!entry) throw new Error(`Missing plugin entry for ${id}`)
     const actual = injections(entry).sort()

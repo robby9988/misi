@@ -405,11 +405,12 @@ Look up built-in component signatures and example tree nodes before using render
       "items": {
         "type": "string"
       }
+    },
+    "expressions": {
+      "type": "boolean",
+      "description": "Include local function signatures, visibility, validation, reset and list editing examples."
     }
-  },
-  "required": [
-    "components"
-  ]
+  }
 }
 ```
 

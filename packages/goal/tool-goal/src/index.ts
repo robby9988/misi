@@ -207,6 +207,10 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'create_goal',
+    discovery: {
+      summary: 'Create a persistent goal for a long-running user objective spanning multiple rounds.',
+      keywords: ['长期目标', '持续任务', '多轮', '持续执行'],
+    },
     description: CREATE_DESCRIPTION,
     parameters: {
       objective: {

@@ -25,6 +25,8 @@ Use `dsh-tools` to expose typed capabilities to models, validate calls, enforce 
 <a id="use-this-package"></a>
 ## Use this package
 
+Set optional `discovery.summary` and `discovery.keywords` beside the tool implementation. `toolDiscoverySummary` prefers that hint, then the loading policy and then the first description line. Search terms stay out of parameter schemas.
+
 The host can mount `ctx.tools` independently of the loop implementation. Registry tests use `dsh-agent-loop` as a development dependency.
 
 `ctx.tools.inspectContributions(agent, step)` collects tool paths and visible plugin effects in one batch. See [effect observations](../../../docs/subsystems/core.md#participation).
@@ -147,6 +149,10 @@ A tool can retain pure `presentCall()` and `presentResult()` methods for Host-lo
 
 -----
 
+### Observe tool dispatch
+
+Use `traceToolBindings(step)` from the pipeline entry with a `using` declaration. Its `snapshot()` lists body entries after the final identity check. `inspectDispatch(step, definition)` matches the exact object and copies registration state. A unique visible path identifies one installation. Parallel paths remain ambiguous and missing evidence stays unknown. Shared reads retain individual callers and a common acquisition ID.
+
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
@@ -165,7 +171,7 @@ The registry holds typed `ToolDefinition`s in scoped layers and projects them on
 - [`src/contracts.ts`](src/contracts.ts) — Tool definitions, invocation results, guards and decisions.
 - [`src/registry.ts`](src/registry.ts) — `ToolRegistry` and batch input/output.
 - [`src/entries.ts`](src/entries.ts) — Registrations and live inclusions of registries without scopes.
-- [`src/step.ts`](src/step.ts) — `ToolStep`, the entries one model step declared.
+- [`src/step.ts`](src/step.ts) — `ToolStep` captures direct declarations. `remaining(resolve)` filters them by live definition identity for inspection and dispatch diagnostics.
 - [`src/agent-tools.ts`](src/agent-tools.ts) — `AgentToolRegistry`, tools added per Agent.
 - [`src/native-registry.ts`](src/native-registry.ts) — `NativeToolRegistry`, whose entries are model-callable tools.
 - [`src/pipeline.ts`](src/pipeline.ts) — Shared `prepare`, `dispatch`, and `complete` stages, their result types, and the batch entry point.

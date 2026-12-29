@@ -98,6 +98,8 @@ Web 和桌面端统一使用 `adaptive` 创建会话和复用空白会话。宿�
 
 首步提供 `bash` 或 `pwsh`、`read`、`read_image`、`skill` 和 `load_tools`，同时保留项目指令和权限上下文。自动匹配可提前加入工具。按需加载 `cordis_inspect` 做只读检查，通过 `dsh-doc` 查阅开发指引。批处理时一起加载 `run_program` 和所需工具。下一步在直接调用之外，还会在 SDK 中列出[获准绑定](presets/adaptive.patch.yml)。
 
+批处理结束后，向 `load_tools` 传入 `{"action":"release","tools":["write"]}`，下一步直接声明和程序 SDK 都会移除 `write`。模型可以从目录重新加载它。
+
 打包的 skill 使用自定义 skill 根目录：同名的项目 skill 会覆盖打包的 skill，打包的 skill 又会覆盖同名的用户 skill。skill 目录中只保留优先级最高的一个条目，不会报错；参见 [skill 根目录优先级](../../skill/skill-filesystem/README.zh.md)。
 
 -----

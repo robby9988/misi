@@ -43,6 +43,15 @@ export class ToolStep {
   }
 
   /**
+   * Keep declared entries whose exact definitions are still offered to this Agent.
+   * @param resolve - Current lookup on the root serving this call.
+   * @returns Direct entries in step order, before approval and execution checks.
+   */
+  remaining(resolve: (name: string) => ToolDefinition | undefined): readonly ToolDefinition[] {
+    return this.declarations.filter(entry => resolve(entry.name) === entry)
+  }
+
+  /**
    * Test whether this step declared one exact entry.
    * @param definition - entry resolved by a registry.
    * @returns whether the step declared this definition under its name.

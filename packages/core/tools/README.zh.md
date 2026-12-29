@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+可在工具实现旁声明 `discovery.summary` 与 `discovery.keywords`。`toolDiscoverySummary` 优先采用该短说明，其次采用加载策略的摘要，最后取描述首行。检索词只在宿主内使用。
+
 宿主可以独立装配 `ctx.tools`。注册表测试通过开发依赖 `dsh-agent-loop` 验证实际循环。
 
 `ctx.tools.inspectContributions(agent, step)` 在一次采样中返回工具路径和可见的插件贡献。参见[贡献项观察](../../../docs/subsystems/core.zh.md#participation)。
@@ -148,6 +150,10 @@ ctx.tools.register(defineTool({
 
 -----
 
+### 观察工具分派
+
+用 `using` 声明持有 pipeline 入口导出的 `traceToolBindings(step)`。其 `snapshot()` 列出通过最终身份核验后进入工具的记录。`inspectDispatch(step, definition)` 按实际对象匹配并复制注册状态。唯一可见路径标识一次注册，多条路径保留歧义，缺少证据时保留未知。共享读取保留各调用方和共同的获取 ID。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
@@ -166,7 +172,7 @@ ctx.tools.register(defineTool({
 - [`src/contracts.ts`](src/contracts.ts) — 工具定义、调用结果、守卫与策略决策.
 - [`src/registry.ts`](src/registry.ts) — `ToolRegistry` 与批量输入输出。
 - [`src/entries.ts`](src/entries.ts) — 不带作用域的注册与对注册表的实时引入。
-- [`src/step.ts`](src/step.ts) — `ToolStep`，即一个模型步骤声明的条目。
+- [`src/step.ts`](src/step.ts) — `ToolStep` 捕获本步的直接声明。`remaining(resolve)` 按当前定义身份筛选这些条目，供查询和分派诊断共用。
 - [`src/agent-tools.ts`](src/agent-tools.ts) — `AgentToolRegistry`，即按 Agent 添加的工具。
 - [`src/native-registry.ts`](src/native-registry.ts) — `NativeToolRegistry`，其条目是可由模型调用的工具。
 - [`src/pipeline.ts`](src/pipeline.ts) — 共享的 `prepare`、`dispatch`、`complete` 阶段、阶段结果类型与批次入口。

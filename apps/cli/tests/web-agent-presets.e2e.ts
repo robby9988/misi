@@ -994,6 +994,20 @@ describe.each(['web', 'desktop'] as const)('%s native subagent bundles', (surfac
       expect(sdk).toContain('Writing code for run_program')
       expect(sdk).toContain('write:')
       expect(sdk).not.toMatch(/web_fetch:|cordis_inspect:|run_program:|load_tools:/)
+      const release = new SingleToolAdapter({
+        id: brandString<ToolCallId>('adaptive-release'), name: 'load_tools',
+        arguments: JSON.stringify({ action: 'release', tools: ['write'] }),
+      })
+      product.llm.registerAdapter(['adaptive-release'], release)
+      agent.model.select({ provider: 'adaptive-release', model: 'adaptive-release' })
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Finish the batch.' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+      expect(release.requests).toHaveLength(2)
+      expect(release.requests[1]?.tools?.map(tool => tool.name)).not.toContain('write')
+      const afterRelease = await assemble()
+      const remaining = afterRelease.sections.find(section => section.name === 'tools:sdk')?.text
+      expect(remaining).toContain('Writing code for run_program')
+      expect(remaining).not.toContain('write:')
     } finally {
       await product.fiber.dispose()
     }
@@ -1270,7 +1284,7 @@ describe('a user preset declared from the shipped cordis rows', () => {
         expect(listed.isError).toBe(false)
         const providers = (JSON.parse(resultText(listed)) as { providers: Array<{ id: string; platform: string }> }).providers
         expect(providers.filter(provider => provider.platform === 'host').map(provider => provider.id))
-          .toEqual(['Service', 'Event', 'Config', 'Runtime', 'Tool'])
+          .toEqual(['Service', 'Event', 'Config', 'Runtime', 'Tool', 'Agent'])
 
         // The `Tool` provider is the one built over the host context: it
         // answers with the shared registry's view of the REQUESTING agent,
@@ -1287,7 +1301,7 @@ describe('a user preset declared from the shipped cordis rows', () => {
         expect(queried.isError).toBe(false)
         // The tool catalog may exceed the inline budget; assert its complete stored text.
         const queriedText = spills.mock.calls.at(-1)?.[0].content ?? resultText(queried)
-        for (const toolName of ['bash', 'cordis_inspect', 'plugin_manager']) {
+        for (const toolName of [process.platform === 'win32' ? 'pwsh' : 'bash', 'cordis_inspect', 'plugin_manager']) {
           expect(queriedText).toContain(`"name": "${toolName}"`)
         }
 
@@ -1315,6 +1329,7 @@ describe('a user preset declared from the shipped cordis rows', () => {
         const firstPage = await listConfigs({ limit: 5 }, 'copied-preset-inspect-page')
         expect(firstPage.entries).toHaveLength(5)
         expect(firstPage.nextOffset).toBe(5)
+        spills.mockClear()
         const projected = await executeToolFixture(copyCtx, {
           callId: brandString<ToolCallId>('copied-preset-inspect-config'),
           name: 'cordis_inspect',
@@ -1324,7 +1339,8 @@ describe('a user preset declared from the shipped cordis rows', () => {
         })
         expect(projected.isError).toBe(false)
         type Projected = { status: string; acceptsMissing: unknown; schema: { $defs: Record<string, unknown> } }
-        const { data } = JSON.parse(resultText(projected)) as { data: Projected }
+        const configText = spills.mock.calls.at(-1)?.[0].content ?? resultText(projected)
+        const { data } = JSON.parse(configText) as { data: Projected }
         expect(data.status).toBe('schema')
         expect(data.schema.$defs).toHaveProperty('loaderExpression')
         expect(JSON.stringify(data.schema)).toContain('"maxParallelToolCalls"')

@@ -25,6 +25,8 @@ Use this root registry when models should call each visible tool directly. Mount
 <a id="use-this-package"></a>
 ## Use this package
 
+The loader and Host `Tool.searchTools` share usage hints. A long fallback hint ends at a complete sentence when possible, otherwise an ellipsis marks the shortened text.
+
 Add this row to a composition with `dsh-tools` mounted. The plugin installs a native root in the mounting scope: `ctx.tools.setRoot()` gives the root the registrations the scope's Agents see, and the root offers each of them as a directly callable entry. Agents use the nearest root, and each scope allows one; the [tools package](../tools/README.md#compose-registries) owns root selection and unavailable roots.
 
 ```yaml
@@ -34,6 +36,8 @@ Add this row to a composition with `dsh-tools` mounted. The plugin installs a na
 Configure [agent-loop concurrency](../agent-loop/README.md) for Agent steps; the loop reads the limit once per batch, and `ctx.tools.execute()` runs a batch without a limit at `DEFAULT_MAX_PARALLEL_TOOL_CALLS` (10). Limits must be positive integers; `1` selects serial execution. A plugin that installs its own native root constructs `NativeToolRegistry`, whose only argument is a label for diagnostics, and passes it to `ctx.tools.setRoot()`, which gives it the registrations. A root must not include `ctx.tools`: the inclusion would read the root back, so `setRoot()` rejects such a root with `INVALID_TOOL_COMPOSITION`.
 
 Set `onDemand: true` to offer `load_tools` for visible definitions with `auto` or `on-demand` policies. The default is `false`. A model can request several names with `{"tools":["schedule_create","schedule_edit"]}`. The batch must pass validation before any tool becomes callable on the next step. The catalog retains loaded names and their summaries. A nonempty `initialTools` list requires `onDemand: true`. It selects the initially declared tools without a loading policy. The catalog summarizes the rest from the first line of each description. Explicit policies take precedence.
+
+Use `load_tools` with `{"action":"release","tools":["grep"]}` to drop active catalog entries from this Agent’s next step. Omit `action` or specify `load` to restore them. The captured step retains its declarations. An invalid name rejects the entire batch. Repeating a release succeeds with an empty change list. Eager tools stay active. A new matching user message can reactivate an automatic tool. Release affects declarations only. Registrations, permission checks and running jobs have independent lifetimes.
 
 An `auto` tool can also match user text synchronously on `agent/inbox/claimed` and join that step. Loaded definitions belong to the live Agent. Resumed and child Agents start fresh. Withdrawal, replacement and scope filters apply on every lookup. Scopes that exclude the loader receive allowed tools directly.
 

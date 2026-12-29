@@ -106,6 +106,10 @@ const configure = (maxTokens: number): ConfigureCall =>
 
 -----
 
+### 观察推理绑定
+
+已准备调用的 `binding` 分别在选择适配器和进入适配器时记录注册快照。路由替换后仍可查看原选择。中间件可以直接结束调用，此时缺少适配器进入记录。开始流式调用前执行 `observeRequests()` 可取得读取函数，查看该适配器在中间件转换前发出的工具 ID 和名称。
+
 <a id="understand-the-implementation"></a>
 ## 理解实现
 

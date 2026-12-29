@@ -1,7 +1,7 @@
 /** Per-Agent model declarations over the native registry's scope-filtered entries. @module */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
-import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError, ToolContextUnavailableError, toolDiscoverySummary } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools'
 import { ToolEntries } from '@deepseek-ai/dsh-tools/pipeline'
 
@@ -100,33 +100,42 @@ export class OnDemandRegistry extends ToolEntries implements ToolRegistry {
 
   private createLoader(tools: readonly ToolDefinition[]): ToolDefinition {
     const names = tools.map(tool => tool.name)
-    const summaries = tools.map(({ name, loading, description }) => {
-      const summary = loading && loading.mode !== 'eager'
-        ? loading.summary
-        : Array.from(description.trim().split('\n', 1).join('')).slice(0, 100).join('')
-      return `- ${name}: ${summary || name}`
-    })
+    const summaries = tools.map(tool => `- ${tool.name}: ${toolDiscoverySummary(tool)}`)
     return defineTool({
       name: 'load_tools',
       description: [
-        'Load one or more of the following tools by name if missing from the current list. Their full parameters become available on your next step.',
+        'Load listed tools by name (default) or set action to "release" to remove their declarations. Changes apply to this Agent next step. Released tools can be loaded again.',
         ...summaries,
       ].join('\n'),
       parameters: {
+        action: { type: 'string', enum: ['load', 'release'] },
         tools: { type: 'array', required: true, items: { type: 'string', ...names.length > 0 ? { enum: names } : {} } },
       },
       output: {
         schema: { type: 'array', items: { type: 'string' } },
-        render: (_args, added) => [{ type: 'text', text: added.length ? `Loaded: ${added.join(', ')}.` : 'Already loaded.' }],
-        presentationMeta: (_args, added) => ({ loadedTools: added }),
+        render: (args, changed) => {
+          const release = args.action === 'release'
+          const verb = release ? 'Released' : 'Loaded'
+          const unchanged = release ? 'Already inactive.' : 'Already loaded.'
+          return [{ type: 'text', text: changed.length ? `${verb}: ${changed.join(', ')}.` : unchanged }]
+        },
+        presentationMeta: (args, changed) => args.action === 'release' ? { releasedTools: changed } : { loadedTools: changed },
       },
-      presentCall: args => ({ card: 'generic', kind: 'other', title: 'Load tools', rawInput: args.tools.join(', ') }),
+      presentCall: args => ({
+        card: 'generic', kind: 'other', title: args.action === 'release' ? 'Release tools' : 'Load tools',
+        rawInput: args.tools.join(', '),
+      }),
       execute: (args, { agent }) => {
         if (!agent) throw new ToolContextUnavailableError('load_tools requires an agent')
         if (!args.tools.length) throw new ToolArgsError(['Select at least one tool from the list.'])
         const selected = tools.filter(tool => args.tools.includes(tool.name))
         if (selected.length !== new Set(args.tools).size || selected.some(tool => this.get(tool.name, agent) !== tool)) {
           throw new ToolArgsError(['Select available tools from the current list.'])
+        }
+        if (args.action === 'release') {
+          const active = this.loaded.get(agent)
+          const released = selected.filter(tool => active?.delete(tool))
+          return Promise.resolve(released.map(tool => tool.name))
         }
         return Promise.resolve(this.activate(agent, selected))
       },

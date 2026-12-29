@@ -66,7 +66,7 @@ Electron starts the private Desktop Host in Electron Node mode. The Host invokes
 
 ## Model input and output
 
-The [driver](../packages/core/agent-loop/README.md#model-io) schedules steps, retries and cancellation.
+The [driver](../packages/core/agent-loop/README.md#model-io) schedules steps, retries and cancellation. [Runtime bindings](../packages/core/agent-loop/README.md#runtime-bindings) distinguish model choices from mechanical dispatch.
 
 | Direction | Owners |
 |---|---|

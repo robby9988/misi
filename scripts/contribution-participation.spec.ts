@@ -189,6 +189,9 @@ describe('workspace contributions', () => {
 
   it('checks the calling Agent and engine for both workflow modes and the controller only for job delivery', () => {
     const workflow = 'tool-workflow:composite:workflow'
+    // Background support must remain optional even when both catalogs derive from inject.
+    const mount = graph.relations.filter(edge => edge.from === workflow && edge.relation === 'requires' && edge.phase === 'mount')
+    expect(mount.map(edge => edge.to)).not.toContain('jobs:service:jobs')
     const paths = dependencyImpact(graph, 'jobs:service:jobs').paths.filter(path => path.origin === workflow)
     expect(paths.map(path => path.steps[0]?.member?.operation)).toEqual(['background'])
     expect(paths[0]?.steps[0]?.member?.arguments).toEqual({ run_in_background: true })

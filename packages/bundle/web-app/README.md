@@ -98,6 +98,8 @@ Web and Desktop start new sessions and reuse blanks with `adaptive`. The Host ke
 
 The first step offers `bash` or `pwsh`, `read`, `read_image`, `skill` and `load_tools` alongside project instructions and permission context. Automatic matches can add tools. Load `cordis_inspect` for read-only discovery and use `dsh-doc` for development guidance. Load `run_program` together with the tools needed for a batch. The next step lists the [permitted bindings](presets/adaptive.patch.yml) in its SDK alongside direct calls.
 
+After a batch, `load_tools` with `{"action":"release","tools":["write"]}` removes `write` from direct declarations and the program SDK on the next step. The model can load it again from the catalog.
+
 The packaged skill uses the custom skill root: a same-named project skill overrides it, and it overrides same-named user skills. One catalog entry wins without an error; see [skill-root priority](../../skill/skill-filesystem/README.md).
 
 -----

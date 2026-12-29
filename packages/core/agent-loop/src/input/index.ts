@@ -9,6 +9,7 @@ import { renderContextSections, type PromptAssembly } from '@deepseek-ai/dsh-sys
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type { ModelAttempt, StepPosition } from '../step.ts'
+import { captureDeclarations } from '../bindings.ts'
 import { RequestHistory } from './request-history.ts'
 import { RuntimeContextProjection } from './runtime-context.ts'
 
@@ -53,6 +54,7 @@ export class ModelInput {
       throw new Error(`agent "${this.agent.id}" has no provider/model: set AgentOptions.provider and AgentOptions.model or record a model selection`)
     }
     const toolStep = ToolStep.capture(this.loopCtx.tools, this.agent)
+    captureDeclarations(this.loopCtx.tools, toolStep)
     const assembly = await this.loopCtx.systemPrompt.assemble({
       ...assembleContextFor(this.agent, signal), modelSelection: selection, toolStep,
     })
