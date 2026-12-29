@@ -37,7 +37,7 @@ public static partial class CrashReportSanitizer
     [GeneratedRegex(@"(?i)((?:Set-)?Cookie\s*:\s*)([^\r\n]+)", RegexOptions.CultureInvariant)]
     private static partial Regex CookieHeaderRegex();
 
-    [GeneratedRegex(@"(?i)((?:dsh|misi)[_-]desktop[_-]secret\s*=\s*)([^\s;,""']+)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?i)((?:dsh|misi)[_-]desktop[_-](?:secret|session)\s*=\s*)([^\s;,""']+)", RegexOptions.CultureInvariant)]
     private static partial Regex DesktopCookieRegex();
 
     [GeneratedRegex(@"(?i)(Authorization\s*:\s*Bearer\s+|Bearer\s+)([A-Za-z0-9._~+/=-]{8,})", RegexOptions.CultureInvariant)]
@@ -49,11 +49,43 @@ public static partial class CrashReportSanitizer
     [GeneratedRegex(@"(?i)\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|desktop[_-]?secret|attach[_-]?secret|password)\s*=\s*)([^\s&;,""']+)", RegexOptions.CultureInvariant)]
     private static partial Regex KeyValueSecretRegex();
 
+    private static readonly object RuntimeSecretsLock = new();
+    private static readonly HashSet<string> RuntimeSecrets = new(StringComparer.Ordinal);
+
+    public static void RegisterRuntimeSecret(string? secret)
+    {
+        if (string.IsNullOrWhiteSpace(secret) || secret.Length < 8) return;
+        lock (RuntimeSecretsLock)
+        {
+            RuntimeSecrets.Add(secret);
+        }
+    }
+
+    public static void UnregisterRuntimeSecret(string? secret)
+    {
+        if (string.IsNullOrWhiteSpace(secret)) return;
+        lock (RuntimeSecretsLock)
+        {
+            RuntimeSecrets.Remove(secret);
+        }
+    }
+
     public static string Sanitize(string? text, IEnumerable<string>? knownSecrets = null)
     {
         if (string.IsNullOrEmpty(text)) return string.Empty;
 
         var result = text;
+        string[] registeredSecrets;
+        lock (RuntimeSecretsLock)
+        {
+            registeredSecrets = RuntimeSecrets.Count == 0 ? Array.Empty<string>() : [.. RuntimeSecrets];
+        }
+
+        foreach (var secret in registeredSecrets)
+        {
+            result = result.Replace(secret, "[REDACTED]", StringComparison.Ordinal);
+        }
+
         if (knownSecrets is not null)
         {
             foreach (var secret in knownSecrets)
@@ -91,8 +123,37 @@ public sealed partial class CrashReportStore
 
     private readonly string _directory;
     private readonly int _maxRetainedReports;
+    private readonly object _secretsLock = new();
+    private readonly HashSet<string> _registeredSecrets = new(StringComparer.Ordinal);
 
     public string DirectoryPath => _directory;
+
+    public void RegisterSecret(string? secret)
+    {
+        if (string.IsNullOrWhiteSpace(secret) || secret.Length < 8) return;
+        lock (_secretsLock)
+        {
+            _registeredSecrets.Add(secret);
+        }
+    }
+
+    private CrashReportInput MergeRegisteredSecrets(CrashReportInput input)
+    {
+        string[] registered;
+        lock (_secretsLock)
+        {
+            if (_registeredSecrets.Count == 0) return input;
+            registered = [.. _registeredSecrets];
+        }
+        if (input.KnownSecrets is null || input.KnownSecrets.Count == 0)
+        {
+            return input with { KnownSecrets = registered };
+        }
+        var merged = new List<string>(input.KnownSecrets.Count + registered.Length);
+        merged.AddRange(input.KnownSecrets);
+        merged.AddRange(registered);
+        return input with { KnownSecrets = merged };
+    }
 
     public CrashReportStore(string directory, int maxRetainedReports = DefaultMaxRetainedReports)
     {
@@ -188,8 +249,9 @@ public sealed partial class CrashReportStore
         ArgumentNullException.ThrowIfNull(input);
         Directory.CreateDirectory(_directory);
 
-        var time = (input.TimestampUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
-        var baseName = BuildFileName(time, input.Source);
+        var effectiveInput = MergeRegisteredSecrets(input);
+        var time = (effectiveInput.TimestampUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
+        var baseName = BuildFileName(time, effectiveInput.Source);
         var destination = Path.Combine(_directory, baseName);
         var attempt = 1;
         while (File.Exists(destination))
@@ -199,7 +261,7 @@ public sealed partial class CrashReportStore
             attempt++;
         }
 
-        var content = RenderReport(input);
+        var content = RenderReport(effectiveInput);
         var tempPath = Path.Combine(_directory, $".tmp-{Guid.NewGuid():N}.log");
         try
         {

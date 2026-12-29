@@ -23,10 +23,13 @@ public sealed record HostRecoverySnapshot(
 
 /// <summary>
 /// Thread-safe state machine governing Desktop Host disconnect/crash recovery with bounded
-/// exponential backoff, manual restart override, and Chinese user-facing status messages.
+/// exponential backoff, a stable-uptime reset window to prevent crash-loop infinite restarts,
+/// manual restart override, and Chinese user-facing status messages.
 /// </summary>
 public sealed class FatalRecoveryStateMachine
 {
+    public static readonly TimeSpan DefaultStableResetWindow = TimeSpan.FromSeconds(30);
+
     private static readonly TimeSpan[] BackoffSchedule =
     [
         TimeSpan.FromSeconds(1),
@@ -38,19 +41,34 @@ public sealed class FatalRecoveryStateMachine
 
     private readonly object _gate = new();
     private readonly int _maxAutoRetries;
+    private readonly TimeSpan _stableResetWindow;
+    private readonly Func<DateTimeOffset> _clock;
 
     private HostRecoveryState _state = HostRecoveryState.Healthy;
     private int _consecutiveFailures;
+    private DateTimeOffset? _connectedSinceUtc;
     private string? _lastErrorSummary;
     private string? _lastCrashReportPath;
 
-    public FatalRecoveryStateMachine(int maxAutoRetries = 3)
+    public FatalRecoveryStateMachine(
+        int maxAutoRetries = 3,
+        TimeSpan? stableResetWindow = null,
+        Func<DateTimeOffset>? clock = null)
     {
         if (maxAutoRetries < 0)
         {
             throw new ArgumentOutOfRangeException(nameof(maxAutoRetries), "Max auto retries cannot be negative.");
         }
+        var window = stableResetWindow ?? DefaultStableResetWindow;
+        if (window < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(stableResetWindow), "Stable reset window cannot be negative.");
+        }
+
         _maxAutoRetries = maxAutoRetries;
+        _stableResetWindow = window;
+        _clock = clock ?? (() => DateTimeOffset.UtcNow);
+        _connectedSinceUtc = _clock();
     }
 
     public HostRecoverySnapshot Snapshot
@@ -59,6 +77,7 @@ public sealed class FatalRecoveryStateMachine
         {
             lock (_gate)
             {
+                MaybeResetFailuresAfterStableUptimeLocked();
                 return BuildSnapshotLocked();
             }
         }
@@ -69,8 +88,12 @@ public sealed class FatalRecoveryStateMachine
         lock (_gate)
         {
             _state = HostRecoveryState.Healthy;
-            _consecutiveFailures = 0;
+            _connectedSinceUtc = _clock();
             _lastErrorSummary = null;
+            if (_stableResetWindow == TimeSpan.Zero)
+            {
+                _consecutiveFailures = 0;
+            }
             return BuildSnapshotLocked();
         }
     }
@@ -90,6 +113,14 @@ public sealed class FatalRecoveryStateMachine
                 return BuildSnapshotLocked();
             }
 
+            if (_state == HostRecoveryState.Healthy)
+            {
+                MaybeResetFailuresAfterStableUptimeLocked();
+                _connectedSinceUtc = null;
+            }
+
+            // Do not swallow disconnects arriving during Reconnecting: advance straight to
+            // Disconnected or Fatal based on the retry budget already consumed.
             _state = _consecutiveFailures >= _maxAutoRetries
                 ? HostRecoveryState.Fatal
                 : HostRecoveryState.Disconnected;
@@ -110,6 +141,7 @@ public sealed class FatalRecoveryStateMachine
             if (manual)
             {
                 _consecutiveFailures = 0;
+                _connectedSinceUtc = null;
                 _state = HostRecoveryState.Reconnecting;
                 snapshot = BuildSnapshotLocked();
                 return true;
@@ -126,6 +158,7 @@ public sealed class FatalRecoveryStateMachine
             }
 
             _consecutiveFailures++;
+            _connectedSinceUtc = null;
             _state = HostRecoveryState.Reconnecting;
             snapshot = BuildSnapshotLocked();
             return true;
@@ -142,6 +175,7 @@ public sealed class FatalRecoveryStateMachine
                 _lastCrashReportPath = crashReportPath;
             }
 
+            _connectedSinceUtc = null;
             _state = _consecutiveFailures >= _maxAutoRetries
                 ? HostRecoveryState.Fatal
                 : HostRecoveryState.Disconnected;
@@ -158,8 +192,20 @@ public sealed class FatalRecoveryStateMachine
             {
                 _lastCrashReportPath = crashReportPath;
             }
+            _connectedSinceUtc = null;
             _state = HostRecoveryState.Fatal;
             return BuildSnapshotLocked();
+        }
+    }
+
+    private void MaybeResetFailuresAfterStableUptimeLocked()
+    {
+        if (_state == HostRecoveryState.Healthy
+            && _consecutiveFailures > 0
+            && _connectedSinceUtc is { } connectedAt
+            && (_clock() - connectedAt) >= _stableResetWindow)
+        {
+            _consecutiveFailures = 0;
         }
     }
 

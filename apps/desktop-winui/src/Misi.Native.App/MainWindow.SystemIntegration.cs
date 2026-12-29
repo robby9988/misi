@@ -59,10 +59,52 @@ public sealed partial class MainWindow
 
     private DeepLinkRoute? _pendingDeepLink;
     private CancellationTokenSource? _autoReconnectCts;
+    private readonly SemaphoreSlim _dialogGate = new(1, 1);
+    private readonly object _pendingDisconnectLock = new();
+    private bool _hasPendingReconnectDisconnect;
+    private Exception? _pendingReconnectDisconnectReason;
     private bool _explicitQuitRequested;
     private bool _windowHiddenToTray;
     private bool _handlingSystemClose;
     private bool _reconnectingHost;
+
+    private bool IsTrayAvailable => _trayIcon is { IsCreated: true };
+
+    private void RegisterHostSecret(string? secret)
+    {
+        if (string.IsNullOrWhiteSpace(secret)) return;
+        _crashReports?.RegisterSecret(secret);
+        Program.RegisterCrashReportSecret(secret);
+    }
+
+    private async Task<ContentDialogResult?> TryShowDialogAsync(ContentDialog dialog)
+    {
+        if (_rootGrid.XamlRoot is null || _windowLifetime.IsCancellationRequested)
+        {
+            return null;
+        }
+        if (!await _dialogGate.WaitAsync(0))
+        {
+            return null;
+        }
+        try
+        {
+            dialog.XamlRoot = _rootGrid.XamlRoot;
+            return await dialog.ShowAsync();
+        }
+        catch (COMException)
+        {
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+        finally
+        {
+            _dialogGate.Release();
+        }
+    }
 
     internal string CrashReportsDirectory => _crashReports?.DirectoryPath
         ?? Path.Combine(ResolveDataRoot(), "crash-reports");
@@ -273,8 +315,8 @@ public sealed partial class MainWindow
             HasEnabledScheduledTasks: false,
             InspectionUnknown: false);
 
-        // Quick path: hide directly to tray without blocking on RPC inspection.
-        if (!_explicitQuitRequested && _trayPreferences.CloseToTray && _trayPreferences.BackgroundNoticeShown)
+        // Quick path: hide directly to tray only if the tray icon was created successfully.
+        if (!_explicitQuitRequested && IsTrayAvailable && _trayPreferences.CloseToTray && _trayPreferences.BackgroundNoticeShown)
         {
             args.Cancel = true;
             HideWindowToTray();
@@ -285,7 +327,7 @@ public sealed partial class MainWindow
         _handlingSystemClose = true;
         try
         {
-            if (!_explicitQuitRequested && _trayPreferences.CloseToTray && !_trayPreferences.BackgroundNoticeShown)
+            if (!_explicitQuitRequested && IsTrayAvailable && _trayPreferences.CloseToTray && !_trayPreferences.BackgroundNoticeShown)
             {
                 var noticeDialog = new ContentDialog
                 {
@@ -295,10 +337,9 @@ public sealed partial class MainWindow
                     SecondaryButtonText = "直接退出",
                     CloseButtonText = "取消",
                     DefaultButton = ContentDialogButton.Primary,
-                    XamlRoot = _rootGrid.XamlRoot,
                 };
-                var noticeResult = await noticeDialog.ShowAsync();
-                if (noticeResult == ContentDialogResult.None)
+                var noticeResult = await TryShowDialogAsync(noticeDialog);
+                if (noticeResult is null or ContentDialogResult.None)
                 {
                     return;
                 }
@@ -334,18 +375,18 @@ public sealed partial class MainWindow
             var prompt = TrayAndExitPolicy.ResolveQuitPrompt(inspection);
             if (prompt != QuitConfirmationPrompt.None)
             {
+                var canMinimizeToTray = IsTrayAvailable;
                 var confirmDialog = new ContentDialog
                 {
                     Title = "确认退出 Misi",
                     Content = TrayAndExitPolicy.FormatQuitConfirmationMessage(prompt),
                     PrimaryButtonText = "仍要退出",
-                    SecondaryButtonText = "最小化到托盘",
+                    SecondaryButtonText = canMinimizeToTray ? "最小化到托盘" : null,
                     CloseButtonText = "取消",
-                    DefaultButton = ContentDialogButton.Secondary,
-                    XamlRoot = _rootGrid.XamlRoot,
+                    DefaultButton = canMinimizeToTray ? ContentDialogButton.Secondary : ContentDialogButton.Close,
                 };
-                var confirmResult = await confirmDialog.ShowAsync();
-                if (confirmResult == ContentDialogResult.Secondary)
+                var confirmResult = await TryShowDialogAsync(confirmDialog);
+                if (canMinimizeToTray && confirmResult == ContentDialogResult.Secondary)
                 {
                     _explicitQuitRequested = false;
                     HideWindowToTray();
@@ -419,7 +460,17 @@ public sealed partial class MainWindow
 
     private void HandleMuxDisconnected(Exception? reason)
     {
-        if (_windowLifetime.IsCancellationRequested || _reconnectingHost) return;
+        if (_windowLifetime.IsCancellationRequested) return;
+
+        if (_reconnectingHost)
+        {
+            lock (_pendingDisconnectLock)
+            {
+                _hasPendingReconnectDisconnect = true;
+                _pendingReconnectDisconnectReason = reason;
+            }
+            return;
+        }
 
         var reportPath = WriteSanitizedCrashReport(
             CrashReportSource.Host,
@@ -497,11 +548,27 @@ public sealed partial class MainWindow
         }
 
         _autoReconnectCts?.Cancel();
+        var previousSessionId = _activeSessionId;
+        lock (_pendingDisconnectLock)
+        {
+            _hasPendingReconnectDisconnect = false;
+            _pendingReconnectDisconnectReason = null;
+        }
         _reconnectingHost = true;
         UpdateRecoveryBanner(snapshot);
 
+        var reconnected = false;
         try
         {
+            if (_followLifetime is not null)
+            {
+                try { _followLifetime.Cancel(); } catch { }
+                try { await _followTask; } catch { }
+                _followLifetime?.Dispose();
+                _followLifetime = null;
+            }
+            _activeSessionId = null;
+
             if (_workspaceStream is not null)
             {
                 try { await _workspaceStream.DisposeAsync(); } catch { }
@@ -509,6 +576,7 @@ public sealed partial class MainWindow
             }
             if (_mux is not null)
             {
+                _mux.Disconnected -= HandleMuxDisconnected;
                 try { await _mux.DisposeAsync(); } catch { }
                 _mux = null;
             }
@@ -525,6 +593,22 @@ public sealed partial class MainWindow
             }
 
             await InitializeHostAndConnectAsync();
+            reconnected = true;
+
+            if (!string.IsNullOrWhiteSpace(previousSessionId) && !_windowLifetime.IsCancellationRequested)
+            {
+                var sessionExists = _allSessions.Any(s =>
+                    string.Equals(s.SessionId, previousSessionId, StringComparison.Ordinal));
+                if (sessionExists)
+                {
+                    await SelectSessionAsync(previousSessionId, record: false);
+                }
+                else
+                {
+                    await SafeLoadSessionsAsync();
+                    ShellNotice("本机服务已重启，原会话已不存在，已刷新会话列表");
+                }
+            }
         }
         catch (Exception ex) when (!_windowLifetime.IsCancellationRequested)
         {
@@ -539,6 +623,23 @@ public sealed partial class MainWindow
         finally
         {
             _reconnectingHost = false;
+        }
+
+        if (reconnected && !_windowLifetime.IsCancellationRequested)
+        {
+            bool hadPendingDisconnect;
+            Exception? pendingReason;
+            lock (_pendingDisconnectLock)
+            {
+                hadPendingDisconnect = _hasPendingReconnectDisconnect;
+                pendingReason = _pendingReconnectDisconnectReason;
+                _hasPendingReconnectDisconnect = false;
+                _pendingReconnectDisconnectReason = null;
+            }
+            if (hadPendingDisconnect)
+            {
+                HandleMuxDisconnected(pendingReason);
+            }
         }
     }
 
