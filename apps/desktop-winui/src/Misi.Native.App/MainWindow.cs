@@ -136,7 +136,8 @@ public sealed partial class MainWindow : Window
         area.RowDefinitions.Add(_inputRow);
         area.RowDefinitions.Add(_terminalRow); // Collapsible terminal
 
-        _transcriptScroll.Content = _transcriptPanel;
+        // Center the width-limited transcript within the viewport, independent of message length.
+        _transcriptScroll.Content = new Grid { Children = { _transcriptPanel } };
         _transcriptScroll.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         _transcriptScroll.HorizontalScrollMode = ScrollMode.Disabled;
         _transcriptPanel.SizeChanged += (_, change) =>
@@ -274,7 +275,8 @@ public sealed partial class MainWindow : Window
                 RepoRoot = _options.RepoRoot,
                 ProfileDir = _options.ProfileDir,
                 HomeDir = _options.HomeDir,
-            });
+            }, _windowLifetime.Token);
+            _windowLifetime.Token.ThrowIfCancellationRequested();
 
             _rpc = new DshRpcClient(conn.BaseUri, conn.Secret);
             _mux = new RemoteMuxClient(conn.BaseUri, conn.Secret);
@@ -285,7 +287,9 @@ public sealed partial class MainWindow : Window
             });
             _api = new DshApiClient(_rpc, _mux);
 
-            var ready = await _mux.ConnectAsync();
+            var ready = await _mux.ConnectAsync(_windowLifetime.Token);
+            _windowLifetime.Token.ThrowIfCancellationRequested();
+            _startupLabel.Text = "正在加载工作区";
 
             var hostMs = _hostManager.StartupMilliseconds ?? 0;
             var totalMs = Program.ProcessStopwatch.ElapsedMilliseconds;
@@ -300,15 +304,16 @@ public sealed partial class MainWindow : Window
             var sessionsTask = SafeLoadSessionsAsync();
             var wsStreamTask = StartWorkspaceFollowAsync();
             await Task.WhenAll(catalogTask, sessionsTask, wsStreamTask, LoadAppearanceAsync());
+            _windowLifetime.Token.ThrowIfCancellationRequested();
 
             if (_workspaces.Count == 0)
             {
                 try
                 {
-                    var defWs = await _api.InitializeDefaultWorkspaceAsync();
+                    var defWs = await _api.InitializeDefaultWorkspaceAsync(_windowLifetime.Token);
                     if (defWs is not null) UpdateWorkspace(defWs);
                 }
-                catch (Exception)
+                catch (Exception) when (!_windowLifetime.IsCancellationRequested)
                 {
                     ShellNotice("无法初始化默认工作文件夹");
                 }
@@ -320,6 +325,11 @@ public sealed partial class MainWindow : Window
             }
 
             _ready = true;
+            var workspaceReadyMs = Program.ProcessStopwatch.ElapsedMilliseconds;
+            _startupProgress.IsActive = false;
+            _startupBanner.Visibility = Visibility.Collapsed;
+            _sessionHeading.Visibility = Visibility.Visible;
+            _sendButton.IsEnabled = true;
             if (!_options.SmokeExit) _ = RefreshScheduleSummaryAsync();
             _themeButton.IsEnabled = true;
             if (_options.SmokeExit)
@@ -336,6 +346,7 @@ public sealed partial class MainWindow : Window
                     windowReadyMs = _windowReadyMs,
                     hostReadyMs = hostMs,
                     totalConnectedMs = totalMs,
+                    workspaceReadyMs,
                     appWorkingSetMiB = Math.Round(wsMiB, 2),
                     appPrivateCommitMiB = Math.Round(privMiB, 2),
                     appLoadedWebView2Dll = hasWebView2Module,
@@ -356,8 +367,16 @@ public sealed partial class MainWindow : Window
                 Close();
             }
         }
+        catch (Exception) when (_windowLifetime.IsCancellationRequested)
+        {
+            // The window closed during startup.
+            return;
+        }
         catch (Exception ex)
         {
+            _startupProgress.IsActive = false;
+            _startupProgress.Visibility = Visibility.Collapsed;
+            _startupLabel.Text = "连接失败，请重新打开应用";
             _themeButton.IsEnabled = true;
             SetStatus(connected: false, "本机服务连接失败", "");
             ShellNotice("本机服务连接失败，请重新打开应用");
@@ -852,6 +871,7 @@ public sealed partial class MainWindow : Window
     private async Task TeardownAsync()
     {
         if (_windowLifetime.IsCancellationRequested) return;
+        _hostClient?.Close();
         ResetInteractiveSurfaces();
         if (_documentVisible) CloseDocument();
         _windowLifetime.Cancel();

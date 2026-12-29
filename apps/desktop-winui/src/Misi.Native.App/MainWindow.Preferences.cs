@@ -24,7 +24,7 @@ public sealed partial class MainWindow : Window
             var session = _activeSessionId;
             PreferenceSurface page = section switch
             {
-                "电脑协助" or "插件与 MCP" or "用量与记忆" or "终端与分享" or "任务目标" or "技能市场" or "远程设备" =>
+                "电脑协助" or "插件与 MCP" or "用量与记忆" or "终端与分享" or "任务目标" or "技能市场" or "远程设备" or "账户与通知" =>
                     new ManagementPage(_api, section, session, System.IO.Path.GetDirectoryName(PinPath)!, CloseWorkspacePage, shell =>
                     {
                         if (session == null || session != _activeSessionId) return;

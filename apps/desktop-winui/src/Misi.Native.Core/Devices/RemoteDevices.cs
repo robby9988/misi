@@ -3,13 +3,37 @@ using Misi.Native.Core.Protocol;
 namespace Misi.Native.Core.Devices;
 
 public sealed record DeviceStatus(string Url, string Availability, bool LoginUrlAllowed, string Ticket);
-public sealed record DevicePairing(string Id, string Code, string Authority, string? SourceIp, long ExpiresInMs);
-public sealed record DeviceRequests(DevicePairing[] Requests);
+public sealed record DevicePairing(string Id, string Code, string Authority, string? SourceIp, long ExpiresInMs)
+{
+    public bool Matches(DevicePairing other) => Id == other.Id && Code == other.Code &&
+        Authority == other.Authority && SourceIp == other.SourceIp;
+
+    public override string ToString() => nameof(DevicePairing);
+}
+public sealed record DeviceRequests(DevicePairing[] Requests, int PollIntervalMs);
+public sealed record BrowserLogin(string Id, string Authority, string Browser, long IssuedAt, long ExpiresAt, bool Current);
 
 /// <summary>Only the public invitation ID survives a refresh. Login links are bearer credentials.</summary>
 public sealed class RemoteDevices(DshRpcClient rpc)
 {
     private string? _invitationId;
+
+    public async Task<BrowserLogin[]> LoginsAsync(CancellationToken ct)
+    {
+        var logins = await rpc.CallAsync<BrowserLogin[]>("remoteConnection/browserSessions", new { }, ct);
+        if (logins == null || logins.Any(login => login == null || string.IsNullOrWhiteSpace(login.Id) ||
+            string.IsNullOrWhiteSpace(login.Authority) || string.IsNullOrWhiteSpace(login.Browser) ||
+            login.IssuedAt < 0 || login.ExpiresAt <= login.IssuedAt || login.ExpiresAt > 253402300799999L))
+            throw new InvalidDataException();
+        return logins;
+    }
+
+    public async Task<bool> RevokeAsync(BrowserLogin login, CancellationToken ct)
+    {
+        if (login.Current) throw new InvalidOperationException();
+        var result = await rpc.CallRawAsync("remoteConnection/revokeBrowserSession", new { id = login.Id }, ct);
+        return result.GetBoolean();
+    }
     private sealed record Invitation(string Id, string Url, long LifetimeMs)
     {
         public override string ToString() => nameof(Invitation);
@@ -25,14 +49,15 @@ public sealed class RemoteDevices(DshRpcClient rpc)
         return status;
     }
 
-    public async Task<DevicePairing[]> RequestsAsync(CancellationToken ct)
+    public async Task<DeviceRequests> PendingAsync(CancellationToken ct)
     {
         var pending = await rpc.CallAsync<DeviceRequests>("remoteConnection/pairingRequests", new { }, ct);
-        if (pending?.Requests == null || pending.Requests.Any(row => row == null ||
-            string.IsNullOrWhiteSpace(row.Id) || string.IsNullOrWhiteSpace(row.Code) ||
+        if (pending?.Requests == null || pending.PollIntervalMs <= 0 || pending.Requests.Any(row => row == null ||
+            string.IsNullOrWhiteSpace(row.Id) || row.Code is not { Length: 8 } ||
+            row.Code.Any(c => !"23456789ABCDEFGHJKLMNPQRSTUVWXYZ".Contains(c)) ||
             string.IsNullOrWhiteSpace(row.Authority)))
             throw new InvalidDataException();
-        return pending.Requests.Where(row => row.ExpiresInMs > 0).ToArray();
+        return pending with { Requests = pending.Requests.Where(row => row.ExpiresInMs > 0).ToArray() };
     }
 
     public async Task<string> LoginUrlAsync(CancellationToken ct) =>
@@ -56,19 +81,16 @@ public sealed class RemoteDevices(DshRpcClient rpc)
         return await StatusAsync(ct);
     }
 
-    public async Task<(string Outcome, DevicePairing[] Requests)> DecideAsync(
+    public async Task<string> DecideAsync(
         DevicePairing selected, bool allow, CancellationToken ct)
     {
         // Applicants supply their own IDs and can reuse them after expiry.
-        var current = await RequestsAsync(ct);
-        if (!current.Any(row => row.Id == selected.Id && row.Code == selected.Code &&
-            row.Authority == selected.Authority && row.SourceIp == selected.SourceIp))
-            return ("unavailable", current);
+        var current = await PendingAsync(ct);
+        if (!current.Requests.Any(selected.Matches)) return "unavailable";
 
         var result = await rpc.CallAsync<string>("remoteConnection/decidePairing",
             new { id = selected.Id, decision = allow ? "allow" : "deny" }, ct);
-        var updated = await RequestsAsync(ct);
         if (result is not ("approved" or "denied" or "unavailable")) throw new InvalidDataException();
-        return (result, updated);
+        return result;
     }
 }

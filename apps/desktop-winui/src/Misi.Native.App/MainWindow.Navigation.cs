@@ -56,6 +56,8 @@ public sealed partial class MainWindow
         Command("终端    Ctrl+J", ToggleTerminal);
         Command("刷新任务历史", () => _ = SafeLoadSessionsAsync());
         Command("模型与权限", () => NavigateRail("模型与权限"));
+        Command("账户与通知", () => _ = OpenSurfaceAsync("账户与通知"));
+        Command("打开同一服务的网页版", OpenHostClient);
         Command("设置", () => _ = ShowSettingsAsync());
         menu.Flyout = commands;
         row.Children.Add(menu);
@@ -336,26 +338,6 @@ public sealed partial class MainWindow
         _sessionSearchBox.Visibility = Visibility.Collapsed;
         _sessionSearchBox.TextChanged += (_, _) => RefreshFilteredSessionList();
         actions.Children.Add(_sessionSearchBox);
-        var location = new Grid
-        {
-            Background = _washBrush, Padding = new Thickness(4), Margin = new Thickness(4, 12, 4, 12),
-            CornerRadius = new CornerRadius(12),
-        };
-        location.ColumnDefinitions.Add(new ColumnDefinition());
-        location.ColumnDefinitions.Add(new ColumnDefinition());
-        var local = new Button { Content = "本机电脑", Background = _railBrush, BorderThickness = new Thickness(0) };
-        local.Click += (_, _) => _ = SafeLoadSessionsAsync();
-        var cloud = new Button { Content = "云端同步", IsEnabled = false, Background = _clearBrush, BorderThickness = new Thickness(0) };
-        LabelShellControl(cloud, "本机服务暂未提供云端同步");
-        Grid.SetColumn(cloud, 1);
-        foreach (var tab in new[] { local, cloud })
-        {
-            tab.FontSize = 12;
-            tab.HorizontalAlignment = HorizontalAlignment.Stretch;
-            tab.CornerRadius = new CornerRadius(6);
-            location.Children.Add(tab);
-        }
-        actions.Children.Add(location);
         Button Group(string title, FrameworkElement content)
         {
             var toggle = ShellButton("\uE70D", title, showText: true);
@@ -374,11 +356,16 @@ public sealed partial class MainWindow
         var folders = new Border { BorderBrush = _outlineBrush, BorderThickness = new Thickness(1, 0, 0, 0),
             Margin = new Thickness(16, 0, 0, 0), Padding = new Thickness(4, 0, 0, 0), Child = _folderItems };
         var folderToggle = Group("常用文件夹", folders);
+        folderToggle.Margin = new Thickness(0, 16, 0, 0);
         actions.Children.Add(folderToggle);
         actions.Children.Add(folders);
-        _workspaces.CollectionChanged += (_, _) => RefreshFolders();
         var recent = Group("最近任务", _sessionListView);
-        recent.Margin = new Thickness(0, 8, 0, 0);
+        _workspaces.CollectionChanged += (_, _) =>
+        {
+            RefreshFolders();
+            UpdateGroups();
+        };
+        recent.Margin = new Thickness(0, 12, 0, 0);
         actions.Children.Add(recent);
         panel.Children.Add(actions);
         _sessionListView.SelectionMode = ListViewSelectionMode.Single;
@@ -423,12 +410,15 @@ public sealed partial class MainWindow
         };
         Grid.SetRow(_sessionListView, 1);
         panel.Children.Add(_sessionListView);
-        panel.SizeChanged += (_, args) =>
+        void UpdateGroups()
         {
-            folderToggle.Visibility = args.NewSize.Height >= 520 ? Visibility.Visible : Visibility.Collapsed;
-            folders.MaxHeight = args.NewSize.Height >= 520 ? double.PositiveInfinity : 0;
-            location.Visibility = args.NewSize.Height >= 420 ? Visibility.Visible : Visibility.Collapsed;
-        };
+            var showFolders = panel.ActualHeight >= 520 && _workspaces.Count > 0;
+            folderToggle.Visibility = showFolders ? Visibility.Visible : Visibility.Collapsed;
+            folders.MaxHeight = showFolders ? double.PositiveInfinity : 0;
+            recent.Visibility = _sessions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        panel.SizeChanged += (_, _) => UpdateGroups();
+        _sessions.CollectionChanged += (_, _) => UpdateGroups();
         return panel;
     }
 

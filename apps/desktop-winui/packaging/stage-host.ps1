@@ -10,7 +10,9 @@ $manifest = [Collections.Generic.List[string]]::new()
 $manifest.AddRange([IO.File]::ReadAllLines("$OutputDirectory\remove.txt", [Text.Encoding]::Unicode))
 $versions = [ordered]@{}
 try {
-    foreach ($project in 'apps/desktop-host','apps/cli','packages/boot/app-boot','packages/boot/hmr','packages/memory/command-memory','packages/memory/memory-local') {
+    foreach ($project in 'apps/desktop-host','apps/cli','packages/boot/app-boot','packages/boot/hmr',
+        'packages/memory/command-memory','packages/memory/memory-local','packages/api/workspace-controller',
+        'packages/subagent/subagent','packages/goal/goal','packages/client/remote-connection') {
         $source = "$repo/$project"
         $package = Get-Content "$source/package.json" -Raw | ConvertFrom-Json
         $prefix = "dsh/node_modules/$($package.name)"

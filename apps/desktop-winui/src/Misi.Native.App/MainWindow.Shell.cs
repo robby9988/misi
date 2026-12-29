@@ -49,6 +49,9 @@ public sealed partial class MainWindow
     private readonly ColumnDefinition _documentColumn = new() { Width = new GridLength(0) };
     private readonly ColumnDefinition _chatColumn = new();
     private readonly TextBlock _sessionHeading = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly ProgressRing _startupProgress = new() { Width = 16, Height = 16, IsActive = true };
+    private readonly TextBlock _startupLabel = new() { Text = "正在连接本机服务", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid _startupBanner = new() { ColumnSpacing = 8 };
     private readonly TextBlock _notice = new()
     {
         Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 0, 12, 6),
@@ -269,8 +272,17 @@ public sealed partial class MainWindow
         _sessionHeading.Foreground = _inkBrush;
         _sessionHeading.FontWeight = FontWeights.Medium;
         header.Children.Add(_sessionHeading);
+        _sessionHeading.Visibility = Visibility.Collapsed;
+        _startupBanner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _startupBanner.ColumnDefinitions.Add(new ColumnDefinition());
+        _startupBanner.Children.Add(_startupProgress);
+        _startupLabel.Foreground = _inkBrush;
+        _startupLabel.TextWrapping = TextWrapping.Wrap;
+        Grid.SetColumn(_startupLabel, 1);
+        _startupBanner.Children.Add(_startupLabel);
+        header.Children.Add(_startupBanner);
+        _sendButton.IsEnabled = false;
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        tools.Children.Add(ShellButton("\uE700", "切换任务栏", ToggleSidebar));
         tools.Children.Add(ShellButton("\uE8A5", "打开文档工作区", () =>
         {
             if (_documentVisible) CloseDocument();

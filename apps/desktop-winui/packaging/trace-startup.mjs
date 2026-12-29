@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module'
 import { relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const startup = /^dsh\/node_modules\/@deepseek-ai\/(?:dsh-desktop-host|dsh-app-boot|dsh-hmr|dsh)\/lib\/.+\.js$/
+const startup = /^dsh\/node_modules\/@deepseek-ai\/(?:dsh-desktop-host|dsh-app-boot|dsh-hmr|dsh-api-workspace-controller|dsh-goal|dsh-subagent|dsh-client-remote-connection|dsh)\/lib\/.+\.js$/
 registerHooks({
   load(url, context, nextLoad) {
     const result = nextLoad(url, context)

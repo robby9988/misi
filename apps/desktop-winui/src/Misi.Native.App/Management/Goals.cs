@@ -1,5 +1,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
 using Misi.Native.Core.Goals;
 using Misi.Native.Core.Protocol;
 using System.Globalization;
@@ -27,18 +28,38 @@ internal sealed partial class ManagementPage
         await GoalChildren(children, client);
     }
 
-    private static StackPanel GoalActions(params Button[] buttons)
+    private static Grid GoalRow(UIElement content, FrameworkElement action)
     {
-        var panel = new StackPanel { Spacing = 8 };
-        foreach (var button in buttons) panel.Children.Add(button);
-        panel.SizeChanged += (_, e) =>
+        var row = new Grid { ColumnSpacing = 12 };
+        row.ColumnDefinitions.Add(new());
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        row.Children.Add(content);
+        Grid.SetColumn(action, 1);
+        row.Children.Add(action);
+        return row;
+    }
+
+    private static DropDownButton GoalMenu(string name, MenuFlyout menu)
+    {
+        var button = new DropDownButton { Content = "操作", Flyout = menu, CornerRadius = new(8) };
+        AutomationProperties.SetName(button, name);
+        return button;
+    }
+
+    private MenuFlyoutItem GoalItem(string title, Func<Task> action, string? confirmation = null)
+    {
+        var item = new MenuFlyoutItem { Text = title };
+        item.Click += async (_, _) => await RunAsync(() => Request(async () =>
         {
-            var narrow = e.NewSize.Width < buttons.Length * 112;
-            panel.Orientation = narrow ? Orientation.Vertical : Orientation.Horizontal;
-            foreach (var button in buttons)
-                button.HorizontalAlignment = narrow ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-        };
-        return panel;
+            if (confirmation != null)
+            {
+                var dialog = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ActualTheme,
+                    Title = title, Content = confirmation, PrimaryButtonText = "确认", CloseButtonText = "取消" };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary || Token.IsCancellationRequested) return;
+            }
+            await action();
+        }));
+        return item;
     }
 
     private void RenderGoal(StackPanel section, GoalClient client, GoalState? goal)
@@ -52,7 +73,7 @@ internal sealed partial class ManagementPage
         };
         var rounds = new TextBox
         {
-            Header = "轮次上限", PlaceholderText = "使用服务默认值",
+            Header = "最多执行轮数", PlaceholderText = "默认",
             Text = goal?.MaxGoalRounds.ToString(CultureInfo.InvariantCulture) ?? "",
         };
         async Task Save()
@@ -77,48 +98,58 @@ internal sealed partial class ManagementPage
             RenderGoal(section, client, await client.SaveAsync(goal, text, cap, Token));
         }
 
-        if (goal != null)
+        var editor = new StackPanel { Spacing = 10, Visibility = Visibility.Collapsed };
+        editor.Children.Add(objective);
+        editor.Children.Add(rounds);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        buttons.Children.Add(Command(goal == null ? "创建目标" : "保存修改", Save, true));
+        buttons.Children.Add(Command("取消", () =>
+        {
+            RenderGoal(section, client, goal);
+            return Task.CompletedTask;
+        }));
+        editor.Children.Add(buttons);
+        Task Edit()
+        {
+            editor.Visibility = Visibility.Visible;
+            DispatcherQueue.TryEnqueue(() => objective.Focus(FocusState.Programmatic));
+            return Task.CompletedTask;
+        }
+
+        if (goal == null)
+        {
+            var create = Command("设置目标", Edit, true);
+            var empty = GoalRow(Label("尚未设置目标", 15, Secondary), create);
+            create.Click += (_, _) => empty.Visibility = Visibility.Collapsed;
+            card.Children.Add(empty);
+        }
+        else
         {
             var state = goal.Phase switch
             {
                 "paused" => "已暂停",
-                "blocked" => "受阻",
+                "blocked" => "需要处理",
                 "complete" => "已完成",
-                _ => goal.Activation == "armed" ? "自动继续已开启" : "等待恢复",
+                _ => goal.Activation == "armed" ? "已开启自动执行" : "等待恢复",
             };
-            section.Children.Add(Feature("\uE7C1", state, goal.Objective));
-            card.Children.Add(Label($"已启动 {goal.RoundsStarted} / {goal.MaxGoalRounds} 轮", 14, heading: true));
+            async Task Change(string action) =>
+                RenderGoal(section, client, await client.TransitionAsync(goal, action, Token));
+            var menu = new MenuFlyout();
+            menu.Items.Add(GoalItem("编辑目标", Edit));
+            if (goal.Phase == "active") menu.Items.Add(GoalItem("暂停", () => Change("pause")));
+            if (goal.CanResume) menu.Items.Add(GoalItem("恢复", () => Change("resume")));
+            if (goal.Phase != "complete")
+                menu.Items.Add(GoalItem("标为完成", () => Change("complete"), "完成后将停止自动执行，且无法恢复此目标。"));
+            menu.Items.Add(GoalItem("清除目标", () => Change("clear"), "清除当前目标后可以创建新目标。"));
+            card.Children.Add(GoalRow(Label(goal.Objective, 17, heading: true), GoalMenu("目标操作", menu)));
+            card.Children.Add(Label($"{state} · 已启动 {goal.RoundsStarted} / {goal.MaxGoalRounds} 轮", 13, Secondary));
             card.Children.Add(new ProgressBar { Maximum = goal.MaxGoalRounds,
                 Value = Math.Min(goal.RoundsStarted, goal.MaxGoalRounds), Foreground = AccentText });
             if (goal.BlockReason != null) card.Children.Add(Label(goal.BlockReason, 13, Amber));
             if (goal.RoundsStarted >= goal.MaxGoalRounds && goal.Phase != "complete")
-                card.Children.Add(Label("轮次已用尽，请提高上限后恢复", 13, Secondary));
-
-            async Task Change(string action) =>
-                RenderGoal(section, client, await client.TransitionAsync(goal, action, Token));
-            var actions = new List<Button>();
-            if (goal.Phase == "active") actions.Add(Command("暂停", () => Change("pause")));
-            if (goal.CanResume) actions.Add(Command("恢复", () => Change("resume"), true));
-            if (goal.Phase != "complete")
-                actions.Add(ConfirmButton("标为完成", "完成后将停止自动继续，且无法恢复此目标。", () => Change("complete")));
-            actions.Add(ConfirmButton("清除目标", "清除当前目标后可以创建新目标。", () => Change("clear")));
-            card.Children.Add(GoalActions(actions.ToArray()));
+                card.Children.Add(Label("已达到执行上限，请提高轮数后恢复", 13, Secondary));
         }
-
-        var editor = new StackPanel { Spacing = 8 };
-        editor.Children.Add(objective);
-        editor.Children.Add(rounds);
-        editor.Children.Add(Command(goal == null ? "创建目标" : "保存修改", Save, true));
-        if (goal == null)
-        {
-            card.Children.Add(Label("创建目标", 15, heading: true));
-            card.Children.Add(editor);
-        }
-        else
-        {
-            card.Children.Add(new Expander { Header = "编辑目标", Content = editor,
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
-        }
+        card.Children.Add(editor);
         section.Children.Add(SurfaceCard(card));
     }
 }

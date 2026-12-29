@@ -31,6 +31,24 @@ public sealed class Devices17Tests
     };
 
     [Fact]
+    public async Task RevokeTargetsOnlyTheSelectedBrowserAndRefreshesTheList()
+    {
+        var a = new BrowserLogin("a", "localhost", "Edge", 10, 200, true);
+        var b = new BrowserLogin("b", "localhost", "Chrome", 20, 210, false);
+        var host = new Host(new[] { b, a }, true, new[] { a });
+        using var http = new HttpClient(host);
+        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        var devices = new RemoteDevices(rpc);
+        var logins = await devices.LoginsAsync(default);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => devices.RevokeAsync(logins[1], default));
+        Assert.True(await devices.RevokeAsync(logins[0], default));
+        Assert.Equal(a, Assert.Single(await devices.LoginsAsync(default)));
+        Assert.Equal(("remoteConnection/browserSessions", "{}"), host.Calls[0]);
+        Assert.Equal(("remoteConnection/revokeBrowserSession", "{\"id\":\"b\"}"), host.Calls[1]);
+        Assert.Equal(host.Calls[0], host.Calls[2]);
+    }
+
+    [Fact]
     public async Task CancelReadsBackRedemptionThatWonTheRace()
     {
         var host = new Host(Status("none"), new { id = "a", url = "https://example.invalid/#sample", lifetimeMs = 60000 },
@@ -67,27 +85,50 @@ public sealed class Devices17Tests
     [InlineData(true, "allow", "denied")]
     [InlineData(false, "deny", "approved")]
     [InlineData(true, "allow", "unavailable")]
-    public async Task PairingShowsCommittedOutcomeAndRefreshes(bool allow, string wire, string committed)
+    public async Task PairingReturnsCommittedOutcomeBeforeRefreshing(bool allow, string wire, string committed)
     {
-        var host = new Host(new { requests = new[] { Selected } }, committed, new { requests = Array.Empty<object>() });
+        var host = new Host(new DeviceRequests([Selected], 2000), committed);
         using var http = new HttpClient(host);
         using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
         var result = await new RemoteDevices(rpc).DecideAsync(Selected, allow, default);
-        Assert.Equal(committed, result.Outcome);
-        Assert.Empty(result.Requests);
+        Assert.Equal(committed, result);
+        Assert.Equal(2, host.Calls.Count);
         Assert.Equal(("remoteConnection/pairingRequests", "{}"), host.Calls[0]);
         Assert.Equal(("remoteConnection/decidePairing", "{\"id\":\"request\",\"decision\":\"" + wire + "\"}"), host.Calls[1]);
-        Assert.Equal(host.Calls[0], host.Calls[2]);
     }
 
     [Fact]
     public async Task ReusedApplicantIdRequiresFreshCodeComparison()
     {
-        var host = new Host(new { requests = new[] { Selected with { Code = "2345ABCD" } } });
+        var host = new Host(new DeviceRequests([Selected with { Code = "2345ABCD" }], 2000));
         using var http = new HttpClient(host);
         using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
         var result = await new RemoteDevices(rpc).DecideAsync(Selected, true, default);
-        Assert.Equal("unavailable", result.Outcome);
+        Assert.Equal("unavailable", result);
+        Assert.Single(host.Calls);
+    }
+
+    [Fact]
+    public async Task PendingUsesHostCadenceAndOmitsExpiredRequests()
+    {
+        var host = new Host(new DeviceRequests([Selected, Selected with { ExpiresInMs = 0 }], 1537));
+        using var http = new HttpClient(host);
+        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        var pending = await new RemoteDevices(rpc).PendingAsync(default);
+        Assert.Equal(1537, pending.PollIntervalMs);
+        Assert.Equal(Selected, Assert.Single(pending.Requests));
+    }
+
+    [Theory]
+    [InlineData("ABCD2345", 0)]
+    [InlineData("ABCD2340", 1000)]
+    [InlineData("ABCD", 1000)]
+    public async Task InvalidHostRequestDoesNotReachApproval(string code, int interval)
+    {
+        var host = new Host(new DeviceRequests([Selected with { Code = code }], interval));
+        using var http = new HttpClient(host);
+        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        await Assert.ThrowsAsync<InvalidDataException>(() => new RemoteDevices(rpc).DecideAsync(Selected, true, default));
         Assert.Single(host.Calls);
     }
 }

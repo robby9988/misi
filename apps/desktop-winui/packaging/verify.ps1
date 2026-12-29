@@ -43,6 +43,7 @@ $argsText = "--smoke-exit --smoke-report `"$report`" --profile-dir `"$root\profi
 $appPeak = [LimitedJob]::Run($exe, $argsText, $root, $true)
 $smoke = Get-Content $report -Raw | ConvertFrom-Json
 if (!$smoke.ok -or !$smoke.clientId -or $smoke.hostReadyMs -le 0) { throw 'Host handshake failed' }
+if ($smoke.workspaceCount -lt 1 -or $smoke.workspaceReadyMs -lt $smoke.totalConnectedMs) { throw 'Workspace initialization failed' }
 $node = "$install\runtime\primary-runtime\dependencies\node\bin\node.exe"
 $rpcArgs = "`"$PSScriptRoot\rpc-smoke.mjs`" `"$install`" `"$root`""
 $rpcArgs += " `"$fixture`""
@@ -61,7 +62,9 @@ $loaded = Get-Content $env:MISI_VERIFY_TRACE | ForEach-Object { $_ | ConvertFrom
 foreach ($module in $loaded) {
     if ($hashes[$module.path.Replace('/','\')] -ne $module.hash) { throw "Unexpected module: $($module.path)" }
 }
-foreach ($path in 'dsh-desktop-host/lib/index.js','dsh/lib/profile-boot-*.js','dsh-app-boot/lib/index.js','dsh-hmr/lib/index.js') {
+foreach ($path in 'dsh-desktop-host/lib/index.js','dsh/lib/profile-boot-*.js','dsh-app-boot/lib/index.js','dsh-hmr/lib/index.js',
+    'dsh-api-workspace-controller/lib/index.js','dsh-goal/lib/index.js','dsh-subagent/lib/index.js',
+    'dsh-client-remote-connection/lib/index.js') {
     if (!($loaded.path -like "dsh/node_modules/@deepseek-ai/$path")) { throw "Missing startup module: $path" }
 }
 Copy-Item $env:MISI_VERIFY_TRACE "$output\loaded.jsonl"
@@ -97,6 +100,7 @@ foreach ($dir in Get-ChildItem -LiteralPath $env:TMP,$env:TEMP -Force -Directory
     appPeakJobBytes = $appPeak
     hostReadyMs = $smoke.hostReadyMs
     connectedMs = $smoke.totalConnectedMs
+    workspaceReadyMs = $smoke.workspaceReadyMs
     workspaceCount = $smoke.workspaceCount
     rpc = 'session/list'
     extensionInstalledFromLoopback = $true

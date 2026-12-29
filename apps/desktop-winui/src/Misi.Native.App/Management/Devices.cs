@@ -17,6 +17,85 @@ internal sealed partial class ManagementPage
         Body.Children.Add(Tray(connection));
         Body.Children.Add(Label("配对请求", 15, heading: true));
         Body.Children.Add(Tray(requests));
+        var logins = new StackPanel { Spacing = 8 };
+        Body.Children.Add(Label("已配对的浏览器", 15, heading: true));
+        Body.Children.Add(logins);
+        BrowserLogin[]? known = null;
+        var loginRevision = 0;
+        var canList = true;
+        var timer = new DispatcherTimer();
+        DeviceRequests? displayed = null;
+        requests.Loaded += (_, _) => { if (displayed != null) timer.Start(); };
+        requests.Unloaded += (_, _) => timer.Stop();
+        timer.Tick += async (_, _) =>
+        {
+            if (Busy || Token.IsCancellationRequested || !requests.IsLoaded) return;
+            timer.Stop();
+            var previous = displayed;
+            try
+            {
+                var pending = await service.PendingAsync(Token);
+                if (!Busy && requests.IsLoaded && ReferenceEquals(previous, displayed) && !Token.IsCancellationRequested)
+                {
+                    RenderRequests(pending);
+                    if (canList) await ReadLogins(true);
+                }
+            }
+            catch (Exception)
+            {
+                if (!Busy && requests.IsLoaded && ReferenceEquals(previous, displayed) && !Token.IsCancellationRequested)
+                    ShowRefreshFailure();
+            }
+            finally
+            {
+                if (requests.IsLoaded && displayed != null && !Token.IsCancellationRequested) timer.Start();
+            }
+        };
+
+        async Task ReadLogins(bool polling = false)
+        {
+            var revision = ++loginRevision;
+            bool Stale() => revision != loginRevision || Token.IsCancellationRequested ||
+                (polling && (Busy || !requests.IsLoaded));
+            BrowserLogin[] rows;
+            try
+            {
+                rows = await service.LoginsAsync(Token);
+            }
+            catch (Exception error)
+            {
+                if (Stale()) return;
+                canList = false;
+                known = null;
+                logins.Children.Clear();
+                var missing = error is RemoteError { Code: "http/404" or "gateway/invocation-unavailable" };
+                logins.Children.Add(Label(missing ? "请更新本机服务后管理登录记录" : "登录状态未确认，请刷新重试", 13, Secondary));
+                return;
+            }
+            if (Stale()) return;
+            canList = true;
+            if (known != null && known.SequenceEqual(rows)) return;
+            known = rows;
+            logins.Children.Clear();
+            if (rows.Length == 0) logins.Children.Add(Label("暂无已配对的浏览器", 13, Secondary));
+            foreach (var login in rows)
+            {
+                var time = DateTimeOffset.FromUnixTimeMilliseconds(login.IssuedAt).ToLocalTime();
+                var detail = $"{login.Authority} · {time:yyyy-MM-dd HH:mm:ss} 登录";
+                var revoke = login.Current ? null : ConfirmButton("撤销访问",
+                    $"{login.Browser}\n{detail}\n撤销后，此浏览器需要重新配对。", async () =>
+                    {
+                        ++loginRevision;
+                        bool revoked;
+                        try { revoked = await service.RevokeAsync(login, Token); }
+                        finally { await ReadLogins(); }
+                        if (known == null || known.Any(item => item.Id == login.Id))
+                            Notice("撤销结果未确认，请刷新后检查", true);
+                        else Notice(revoked ? "已撤销访问" : "该登录已失效");
+                    });
+                logins.Children.Add(Feature("\uE774", login.Current ? $"{login.Browser}（当前）" : login.Browser, detail, revoke));
+            }
+        }
 
         void RenderConnection(DeviceStatus status)
         {
@@ -70,16 +149,31 @@ internal sealed partial class ManagementPage
             connection.Children.Add(Feature("\uE72D", "一次性邀请", state, action));
         }
 
-        void RenderRequests(DevicePairing[] rows)
+        void ShowRefreshFailure()
         {
+            timer.Stop();
+            displayed = null;
+            requests.Children.Clear();
+            requests.Children.Add(Feature("\uE7BA", "配对请求未更新", "请检查连接后刷新。", Command("刷新状态", RefreshDevices)));
+        }
+
+        void RenderRequests(DeviceRequests pending)
+        {
+            timer.Interval = TimeSpan.FromMilliseconds(pending.PollIntervalMs);
+            if (requests.IsLoaded) timer.Start();
+            var rows = pending.Requests;
+            var previous = displayed;
+            displayed = pending;
+            if (previous != null && previous.Requests.Length == rows.Length &&
+                previous.Requests.Zip(rows).All(pair => pair.First.Matches(pair.Second))) return;
             requests.Children.Clear();
             requests.Children.Add(Feature("\uE8CC", rows.Length == 0 ? "暂无待处理请求" : $"待处理请求（{rows.Length}）",
-                "在另一台设备的登录页发起配对，然后刷新并核对两端的配对码。",
+                "在另一台设备的登录页发起配对。请求会自动更新，请核对两端的配对码。",
                 Command("刷新状态", RefreshDevices)));
             foreach (var row in rows)
             {
                 var received = Environment.TickCount64;
-                var code = row.Code.Length == 8 ? row.Code.Insert(4, " ") : row.Code;
+                var code = row.Code.Insert(4, " ");
                 var source = $"{row.Authority}\n来源 IP  {row.SourceIp ?? "未知"}";
                 var panel = new StackPanel { Spacing = 8 };
                 panel.Children.Add(Label(code, 22, heading: true));
@@ -98,36 +192,52 @@ internal sealed partial class ManagementPage
 
                 async Task Decide(bool allow)
                 {
-                    if (Environment.TickCount64 - received >= row.ExpiresInMs)
+                    var expired = Environment.TickCount64 - received >= row.ExpiresInMs;
+                    string decision;
+                    try
                     {
-                        RenderRequests(await service.RequestsAsync(Token));
-                        Notice("配对码已过期，请重新核对");
-                        return;
+                        decision = expired ? "unavailable" : await service.DecideAsync(row, allow, Token);
                     }
-                    var decision = await service.DecideAsync(row, allow, Token);
-                    RenderRequests(decision.Requests);
-                    Notice(decision.Outcome switch
+                    catch
                     {
-                        "approved" => "已允许该设备配对",
+                        ShowRefreshFailure();
+                        throw;
+                    }
+                    Notice(decision switch
+                    {
+                        "approved" => "已允许配对，请在申请设备上完成登录",
                         "denied" => "已拒绝该设备配对",
                         _ => "请求已失效或已处理，请重新核对"
                     });
+                    try { RenderRequests(await service.PendingAsync(Token)); }
+                    catch (Exception) when (!Token.IsCancellationRequested) { ShowRefreshFailure(); }
                 }
             }
         }
 
         async Task RefreshDevices()
         {
+            ++loginRevision;
             try
             {
                 RenderConnection(await service.StatusAsync(Token));
-                RenderRequests(await service.RequestsAsync(Token));
+                RenderRequests(await service.PendingAsync(Token));
+                await ReadLogins();
             }
             catch (RemoteError error) when (error.Code == "remote-connection/owner-required")
             {
+                timer.Stop();
+                displayed = null;
                 connection.Children.Clear();
                 requests.Children.Clear();
+                logins.Children.Clear();
+                known = null;
                 connection.Children.Add(Feature("\uEA18", "需要所有者权限", "请使用所有者身份登录后刷新。"));
+            }
+            catch
+            {
+                ShowRefreshFailure();
+                throw;
             }
         }
 

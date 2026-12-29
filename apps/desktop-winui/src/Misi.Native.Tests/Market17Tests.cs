@@ -12,7 +12,8 @@ public sealed class Market17Tests
 {
     private static readonly MarketEntry Entry = new("repo/a", "a", "1", null, null, []);
     private static readonly MarketAudit Report = new("reviewed", "warn", true, false, [], [], []);
-    private static readonly ManagedSkill Skill = new("a", "workspace", true, false, true, []);
+    private static readonly ManagedSkill Skill = new("a", "workspace", true, false, true, [],
+        new MarketLock("local", "reviewed", "1"));
     private static readonly MarketInspection Review = new(Entry, [], null, Report);
 
     private sealed class Host(params object[] responses) : HttpMessageHandler
@@ -40,7 +41,7 @@ public sealed class Market17Tests
     public async Task SearchReviewInstallAndReadBackInSameWorkspace()
     {
         var host = new Host(new MarketResults("local", [Entry], 1, null, []), Review, new { },
-            new[] { Skill }, new LiveSkillAudit("a", "workspace", Report, false));
+            new[] { Skill }, new LiveSkillAudit("a", "workspace", Report, false, "reviewed"));
         using var http = new HttpClient(host);
         using var rpc = new DshRpcClient(new Uri("http://localhost/"), HostSecret.Generate(), http);
         var market = new SkillMarket(rpc, "workspace", @"C:\work");
@@ -74,12 +75,14 @@ public sealed class Market17Tests
     }
 
     [Theory]
-    [InlineData("changed", false)]
-    [InlineData("reviewed", true)]
-    public async Task RollbackChecksSelectedSnapshotAgainstLiveFiles(string digest, bool tampered)
+    [InlineData("changed", false, "reviewed")]
+    [InlineData("reviewed", true, "reviewed")]
+    [InlineData("reviewed", false, null)]
+    [InlineData("reviewed", false, "changed")]
+    public async Task RollbackChecksSelectedSnapshotAgainstLiveFiles(string digest, bool tampered, string? lockedHash)
     {
         var host = new Host(new { }, new[] { Skill },
-            new LiveSkillAudit("a", "workspace", Report with { Digest = digest }, tampered));
+            new LiveSkillAudit("a", "workspace", Report with { Digest = digest }, tampered, lockedHash));
         using var http = new HttpClient(host);
         using var rpc = new DshRpcClient(new Uri("http://localhost/"), HostSecret.Generate(), http);
         var market = new SkillMarket(rpc, "workspace", @"C:\work");
@@ -87,6 +90,34 @@ public sealed class Market17Tests
         await Assert.ThrowsAsync<InvalidDataException>(() => market.Rollback("a", snapshot, default));
         Assert.Equal("skillManager/rollback", host.Calls[0].Method);
         Assert.Equal("older", host.Calls[0].Args.GetProperty("request").GetProperty("snapshotId").GetString());
+    }
+
+    [Fact]
+    public async Task StaleSourceEditorDoesNotReplaceNewerSettings()
+    {
+        var changed = new MarketSource("new", null, null, "dsh-index", "https://example.org/index.json");
+        var host = new Host((object)new[] { changed });
+        using var http = new HttpClient(host);
+        using var rpc = new DshRpcClient(new Uri("http://localhost/"), HostSecret.Generate(), http);
+        var market = new SkillMarket(rpc, "user");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => market.SaveSources([], [], default));
+        Assert.Equal("skillMarket/listSources", Assert.Single(host.Calls).Method);
+    }
+
+    [Fact]
+    public async Task UninstallRequiresAbsenceOnlyInSelectedScope()
+    {
+        var user = Skill with { Scope = "user" };
+        var host = new Host(new { }, new[] { user, Skill }, new { }, new[] { user });
+        using var http = new HttpClient(host);
+        using var rpc = new DshRpcClient(new Uri("http://localhost/"), HostSecret.Generate(), http);
+        var market = new SkillMarket(rpc, "workspace", @"C:\work");
+        await Assert.ThrowsAsync<InvalidDataException>(() => market.Uninstall("a", default));
+        Assert.Empty(await market.Uninstall("a", default));
+        var request = host.Calls[0].Args.GetProperty("request");
+        Assert.Equal("workspace", request.GetProperty("scope").GetString());
+        Assert.Equal(@"C:\work", request.GetProperty("workspacePath").GetString());
+        Assert.Equal("a", request.GetProperty("name").GetString());
     }
 
     [Fact]

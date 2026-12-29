@@ -31,6 +31,20 @@ internal abstract class SettingsPage : UserControl
         };
     }
 
+    internal static async Task<bool> ConfirmLogoutAsync(FrameworkElement owner,
+        Misi.Native.Core.AccountControls.AccountClient client, CancellationToken ct)
+    {
+        var active = await client.RunningAsync(ct);
+        if (ct.IsCancellationRequested) return false;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = owner.XamlRoot, RequestedTheme = owner.ActualTheme, Title = "退出登录",
+            Content = active ? "有任务正在使用此账户，退出可能中断任务。仍要退出吗？" : "确定退出当前账户吗？",
+            PrimaryButtonText = "退出登录", CloseButtonText = "取消",
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary && !ct.IsCancellationRequested;
+    }
+
     protected abstract Task LoadAsync();
     protected virtual void ClearDraft() { }
 
@@ -161,7 +175,11 @@ internal sealed class LoginPage : SettingsPage
         if (_account?.Attempt is { Pending: true } attempt)
             await _settings.CancelLoginAsync(attempt.Id, Lifetime.Token);
         else if (_account?.Status == "credential-stored")
+        {
+            var client = new Misi.Native.Core.AccountControls.AccountClient(_api.Rpc);
+            if (!await ConfirmLogoutAsync(this, client, Lifetime.Token)) return;
             await _settings.SignOutAsync(Lifetime.Token);
+        }
         else
         {
             var started = await _settings.StartLoginAsync(Lifetime.Token);

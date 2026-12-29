@@ -16,7 +16,7 @@ public sealed partial class MainWindow
 {
     private readonly TextBlock _heading = new()
     {
-        Text = "今天想先处理哪件事？", FontWeight = FontWeights.Medium, CharacterSpacing = -15,
+        Text = "今天想做什么？", FontWeight = FontWeights.Medium, CharacterSpacing = -15,
         HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap,
     };
     private readonly Button _attachButton = new();
@@ -25,7 +25,7 @@ public sealed partial class MainWindow
     private readonly FontIcon _permissionIcon = new() { Glyph = "\uEA18", FontSize = 14 };
     private readonly FontIcon _documentIcon = new() { Glyph = "\uE8A5", FontSize = 15 };
     private readonly StackPanel _attachLabel = ComposerLabel("\uE723", "添加文件", false);
-    private readonly StackPanel _permissionLabel = ComposerLabel("\uEA18", "操作确认", true);
+    private readonly StackPanel _permissionLabel = ComposerLabel("\uEA18", "模型与权限", true);
     private readonly StackPanel _documentLabel = ComposerLabel("\uE8A5", "打开文档工作区", false);
     private readonly StackPanel _attachmentRow = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
     private readonly List<string> _attachments = [];
@@ -58,7 +58,7 @@ public sealed partial class MainWindow
         _intro.Children.Add(_heading);
         _composerGroup.Children.Add(_intro);
         var stack = new StackPanel { Spacing = 4 };
-        _promptInput.PlaceholderText = "输入想办的事，或直接把文件和文件夹拖到这里...";
+        _promptInput.PlaceholderText = "输入任务，或拖入文件和文件夹";
         _promptInput.AcceptsReturn = true;
         _promptInput.TextWrapping = TextWrapping.Wrap;
         _promptInput.MinHeight = 70;
@@ -68,7 +68,7 @@ public sealed partial class MainWindow
         _promptInput.Foreground = _inkBrush;
         _promptInput.PlaceholderForeground = _mutedBrush;
         _promptInput.Padding = new Thickness(2, 4, 2, 4);
-        _promptInput.FontSize = 14;
+        _promptInput.FontSize = 15;
         _promptInput.PreviewKeyDown += OnPromptKeyDown;
         _promptInput.AllowDrop = false;
         LabelShellControl(_promptInput, "任务输入框");
@@ -112,12 +112,11 @@ public sealed partial class MainWindow
         _workspaceCombo.HorizontalAlignment = HorizontalAlignment.Stretch;
         Grid.SetColumn(_workspaceCombo, 1);
         _workspaceCombo.CornerRadius = new CornerRadius(8);
-        _workspaceCombo.BorderBrush = _lineBrush;
+        _workspaceCombo.BorderBrush = _clearBrush;
+        _workspaceCombo.Background = _clearBrush;
         _workspaceCombo.Foreground = _secondaryBrush;
         left.Children.Add(_workspaceCombo);
         ShellButton("\uEA18", "操作确认与模型", target: _permissionButton);
-        _permissionButton.BorderBrush = _lineBrush;
-        _permissionButton.BorderThickness = new Thickness(1);
         _permissionButton.Flyout = BuildOptionsFlyout();
         Grid.SetColumn(_permissionButton, 2);
         left.Children.Add(_permissionButton);
@@ -131,6 +130,7 @@ public sealed partial class MainWindow
         ShellButton("\uE74A", "发送 (Ctrl+Enter)", () => _ = SendPromptAsync(), target: _sendButton);
         foreach (var button in new[] { _sendButton, _stopButton })
         {
+            button.CornerRadius = new(16);
             button.Background = _accentBrush;
             button.Foreground = new SolidColorBrush(Colors.White);
             right.Children.Add(button);
@@ -141,9 +141,11 @@ public sealed partial class MainWindow
         var card = new Border
         {
             BorderThickness = new Thickness(1), BorderBrush = _outlineBrush, Background = _cardBrush,
-            Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(18),
             Child = stack, MinHeight = 136, AllowDrop = true,
         };
+        _promptInput.GotFocus += (_, _) => card.BorderBrush = _accentBrush;
+        _promptInput.LostFocus += (_, _) => card.BorderBrush = _outlineBrush;
         card.DragOver += (_, e) =>
         {
             if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
@@ -151,10 +153,11 @@ public sealed partial class MainWindow
             card.BorderBrush = _accentBrush;
             e.Handled = true;
         };
-        card.DragLeave += (_, _) => card.BorderBrush = _outlineBrush;
+        void RestoreBorder() => card.BorderBrush = _promptInput.FocusState == FocusState.Unfocused ? _outlineBrush : _accentBrush;
+        card.DragLeave += (_, _) => RestoreBorder();
         card.Drop += async (_, e) =>
         {
-            card.BorderBrush = _outlineBrush;
+            RestoreBorder();
             if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
             e.Handled = true;
             var deferral = e.GetDeferral();
@@ -164,14 +167,6 @@ public sealed partial class MainWindow
             finally { deferral.Complete(); }
         };
         _composerGroup.Children.Add(card);
-        _suggestions.HorizontalAlignment = HorizontalAlignment.Center;
-        void Suggest(string glyph, string name, string prompt) =>
-            _suggestions.Children.Add(ShellButton(glyph, name, () => InsertSuggestion(prompt), true));
-        Suggest("\uE8B7", "整理文件夹", "请先只读检查文件夹，用 render_ui 展示原路径、目标路径和可勾选的整理方案，等待我确认后仅移动勾选项，跳过冲突，不删除文件：");
-        Suggest("\uE80A", "汇总文档表格", "请汇总以下资料，用 render_ui 展示可搜索排序的明细表和关键指标图表，注明来源和单位：");
-        Suggest("\uE721", "查资料", "请查找资料并注明来源：");
-        _suggestions.Children.Add(ShellButton("\uE7F4", "协助操作电脑", () => NavigateRail("电脑协助"), true));
-        _composerGroup.Children.Add(_suggestions);
         _composerGroup.Children.Add(BuildHomeActions());
         _composerViewport.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         _composerViewport.VerticalContentAlignment = VerticalAlignment.Stretch;

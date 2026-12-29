@@ -70,9 +70,17 @@ try {
       return result.value
     }
     assert.ok(await request('session/list', { _request: {} }) != null)
+    assert.ok(Array.isArray(await request('remoteConnection/browserSessions', {})))
     const bundles = await request('pluginManager/listBundles', {})
     assert.ok(Array.isArray(bundles) && bundles.length > 0)
     const { sessionId } = await request('session/create', { request: { cwd: data } })
+    await request('goals/get', { agentId: sessionId })
+    assert.ok(Array.isArray(await request('skillMarket/listSources', {})))
+    assert.ok(Array.isArray(await request('skillManager/list', { request: {} })))
+    const status = await request('remoteConnection/status', { id: null })
+    assert.equal(typeof status.loginUrlAllowed, 'boolean')
+    const pending = await request('remoteConnection/pairingRequests', {})
+    assert.ok(Array.isArray(pending.requests) && pending.pollIntervalMs > 0)
     const memory = await request('commands/execute', { agentId: sessionId, line: '/memory entries', submittedAttachments: [] })
     assert.equal(memory.result.kind, 'success')
     assert.ok(Array.isArray(JSON.parse(memory.result.text)))
@@ -83,6 +91,6 @@ try {
 } finally {
   bridge.stdin.end('{"type":"shutdown"}\n')
   const [code] = await exited
-  assert.equal(code, 0)
+  if (ready) assert.equal(code, 0)
 }
 assert.ok(ready)

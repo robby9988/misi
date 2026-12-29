@@ -2,11 +2,13 @@
 
 English | [中文](README.zh.md)
 
-After building the workspace Desktop Host on Windows x64, run `dotnet build apps/desktop-winui/Misi.Native.sln -c Release -p:Platform=x64`. When launching from the repository, pass `--repo-root` and the absolute repository path to `Misi.Native.App.exe`. Installed builds load the bundled Host from the installation directory.
+After building the workspace Desktop Host on Windows x64, run `dotnet build apps/desktop-winui/Misi.Native.sln -c Release -p:Platform=x64`. When launching from the repository, pass `--repo-root` and the absolute repository path to `Misi.Native.App.exe`. Installed builds load the bundled Host from the installation directory. You can draft a prompt during startup. Send becomes available after the Host handshake and initial workspace load.
 
 The sidebar's "Pinned folders" and "Recent tasks" sections collapse independently, and the arrow next to Misi collapses the entire sidebar. The usage and cost view displays a daily dot matrix of recent usage; click a day to select the queried date.
 
 The home view lets you re-add the six most recently selected files from the current run, inspect pending confirmation counts, and check scheduled task status. Choosing "Organize folder" or "Summarize document tables" creates an editable draft; after sending, the model decides whether to generate interactive cards.
+
+Interactive lists can offer controls to add and remove rows. The card keeps edits locally until you submit them. If a required field is empty, the card displays a message and disables submission until you fill it in or remove the row. A closed card stays read-only.
 
 Interactive tables let you pick a numeric column and plot a bar or line chart from the filtered and sorted rows. Totals, averages, and extrema aggregate all matching rows, while charts render up to 20 values. While awaiting action, tables bound to `rowsPath` support inline editing of text, numbers, and booleans; edits stay in a draft and submit against the original rows when the card is sent. Confirmations with a checklist display each option and its checked state. Diff cards locate the original text in the document and preview revisions, requiring selection first when paragraphs repeat, and save accepted changes to a separate copy.
 
@@ -14,11 +16,11 @@ Interactive tables let you pick a numeric column and plot a bar or line chart fr
 
 Open or pin "Task goals", "Skill market", and "Remote devices" from "More". Narrow windows switch among the same group from the top dropdown menu.
 
-"Task goals" manages the active task's objective, turn limit, and pause, resume, complete, and clear actions. The progress bar shows started turns as a share of the budget. For resumable subagents, you can queue instructions, guide the next step, or switch models. Refresh the view to fetch the latest status.
+"Task goals" manages the active task's objective, turn limit, and pause, resume, complete, and clear actions. The progress bar shows started turns as a share of the budget. For resumable subagents, you can queue instructions, guide the next step, or switch models. Active cards refresh every three seconds and show turn, queue, guidance, and model state. Confirm an interrupt to stop a running subagent.
 
-"Skill market" searches skills by source and previews files, diffs, and review findings before installation. When choosing workspace scope, enter a registered path. Installed skills support updating invocation policies and confirming rollbacks when historical snapshots exist.
+"Skill market" searches skills by source and previews files, diffs, and review findings before installation. When choosing workspace scope, enter a registered path. You can update invocation permissions and roll back installed files to a saved snapshot. Check the matching file digest after rollback. The lock version may still refer to the newer installation.
 
-"Remote devices" displays Host endpoint reachability and pending pairings. Refresh and verify the pairing code before approving or rejecting. Reachable, trusted endpoints support creating one-time invites; revoking an invite affects only unused links.
+"Remote devices" displays Host endpoint reachability and pending pairings. Pending requests refresh at the Host polling interval. Compare the codes on both devices before approving or rejecting. Reachable, trusted endpoints support creating one-time invites; revoking an invite affects only unused links. The Host cannot revoke individual signed-in browsers. Sign out on that browser or clear its site data.
 
 "Scheduled tasks" configures execution time, task prompt, and delivery target. Selecting "Weekday evenings" preselects Monday through Friday at 17:30, and individual days can be toggled. Verify the time zone and delivery target before saving.
 

@@ -25,28 +25,19 @@ internal sealed partial class ManagementPage : PreferenceSurface
         _profile = profile;
         _openTerminal = openTerminal;
         var back = Nav("返回工作区", "\uE72B", close);
-        var refresh = Nav("刷新", "\uE72C", () => _ = RefreshAsync());
-        var fullMenu = new StackPanel { Spacing = 4, Children = { back, _menu, refresh } };
+        var fullMenu = new StackPanel { Spacing = 16, Children = { back, _menu } };
         Sidebar.Children.Add(fullMenu);
         Sidebar.Children.Add(_compactMenu);
         _compactMenu.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         _compactMenu.ColumnDefinitions.Add(new());
         _compactMenu.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        Button Tool(string name, string glyph, Action action)
-        {
-            var button = new Button { Content = new FontIcon { Glyph = glyph, FontSize = 16, Foreground = Primary },
-                Width = 36, Height = 36, Padding = new(0), CornerRadius = new(16) };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
-            ToolTipService.SetToolTip(button, name);
-            button.Click += (_, _) => action();
-            return button;
-        }
         _compactMenu.Children.Add(Tool("返回工作区", "\uE72B", close));
         Add(_compactMenu, Tool("刷新", "\uE72C", () => _ = RefreshAsync()), 2);
         SizeChanged += (_, _) =>
         {
             fullMenu.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
             _compactMenu.Visibility = Compact ? Visibility.Visible : Visibility.Collapsed;
+            if (Body.Children.FirstOrDefault() is Grid title) title.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
         };
         Body.Spacing = 12;
         switch (section)
@@ -54,8 +45,9 @@ internal sealed partial class ManagementPage : PreferenceSurface
             case "技能市场":
             case "插件与 MCP":
                 Tab("扩展版本", "\uE8F1", Bundles);
-                Tab("技能市场", "\uE8F1", Market);
+                Tab("技能市场", "\uE74C", Market);
                 Tab("单个插件", "\uE74C", Plugins);
+                Tab("插件市场与授权", "\uE8B8", PluginControls);
                 Tab("MCP 服务", "\uE968", Servers);
                 Tab("连接器配置", "\uE71B", Connectors);
                 Tab("动态扩展", "\uE945", DynamicPlugins);
@@ -64,6 +56,7 @@ internal sealed partial class ManagementPage : PreferenceSurface
             case "电脑协助":
                 Tab("窗口预览", "\uE7F4", WindowPreview);
                 Tab("任务目标", "\uE7C1", Goals);
+                Tab("任务控制", "\uE9D5", SessionControls);
                 Tab("任务授权", "\uEA18", Permissions);
                 Tab("网页浏览", "\uE774", Browser);
                 Tab("操作记录与截图", "\uE722", Captures);
@@ -71,7 +64,9 @@ internal sealed partial class ManagementPage : PreferenceSurface
                 Tab("可用命令", "\uE756", Commands);
                 break;
             case "用量与记忆":
+            case "账户与通知":
                 Tab("用量与费用", "\uE9D2", Overview);
+                Tab("账户与通知", "\uE77B", AccountControls);
                 Tab("上下文与压缩", "\uE8A5", Context);
                 Tab("工作区记忆", "\uE8F1", Memory);
                 break;
@@ -93,6 +88,20 @@ internal sealed partial class ManagementPage : PreferenceSurface
     {
         if (_title.Length == 0) (_title, _load) = (title, load);
         _tabs.Add((title, glyph, load));
+    }
+
+    private Button Tool(string name, string glyph, Action action)
+    {
+        var button = new Button
+        {
+            Content = new FontIcon { Glyph = glyph, FontSize = 16, Foreground = Secondary },
+            Width = 36, Height = 36, Padding = new(0), CornerRadius = new(12),
+            Background = Surface, BorderThickness = new(0)
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
+        ToolTipService.SetToolTip(button, name);
+        button.Click += (_, _) => action();
+        return button;
     }
 
     private void UpdateMenu()
@@ -121,11 +130,11 @@ internal sealed partial class ManagementPage : PreferenceSurface
     protected override async Task LoadAsync()
     {
         Body.Children.Clear();
-        var current = _tabs.First(t => t.Title == _title);
-        var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        heading.Children.Add(new FontIcon { Glyph = current.Glyph, Foreground = IconTone(current.Glyph), FontSize = 16 });
-        heading.Children.Add(new FontIcon { Glyph = "\uE76C", Foreground = Secondary, FontSize = 10 });
-        heading.Children.Add(Label(_title, 18, heading: true));
+        var heading = new Grid { Visibility = Compact ? Visibility.Collapsed : Visibility.Visible, Margin = new(0, 0, 0, 8) };
+        heading.ColumnDefinitions.Add(new());
+        heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        heading.Children.Add(Label(_title, 20, heading: true));
+        Add(heading, Tool("刷新", "\uE72C", () => _ = RefreshAsync()), 1);
         Body.Children.Add(heading);
         Scroller.ChangeView(null, 0, null);
         try { await _load(); }
@@ -145,7 +154,7 @@ internal sealed partial class ManagementPage : PreferenceSurface
         catch (RemoteError error) when (!Token.IsCancellationRequested)
         {
             Notice(error.Code is "http/404" or "gateway/invocation-unavailable" ? "当前服务未开放此功能" :
-                $"操作未确认，请检查服务和权限后刷新（{error.Code}）", true);
+                "操作未确认，请刷新后检查结果", true);
         }
     }
 

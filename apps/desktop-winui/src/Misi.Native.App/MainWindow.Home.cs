@@ -7,46 +7,76 @@ namespace Misi.Native.App;
 
 public sealed partial class MainWindow
 {
-    private readonly StackPanel _homeActions = new() { Spacing = 8 };
-    private readonly TextBlock _pendingSummary = new() { Text = "暂无待确认操作" };
-    private readonly TextBlock _scheduleSummary = new() { Text = "正在连接…" };
-    private readonly TextBlock _recentSummary = new() { Text = "添加本机文件" };
+    private readonly StackPanel _homeActions = new() { HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly TextBlock _pendingSummary = new();
+    private readonly TextBlock _scheduleSummary = new();
+    private readonly TextBlock _recentSummary = new() { MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly List<string> _recentFiles = [];
     private int _scheduleRead;
 
     private StackPanel BuildHomeActions()
     {
-        Button Tile(string glyph, string title, TextBlock detail)
+        var shortcuts = new Grid { ColumnSpacing = 10, RowSpacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
+        void Shortcut(string glyph, string title, Action action)
         {
-            var row = new Grid { ColumnSpacing = 12 };
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new());
-            row.Children.Add(new Border
-            {
-                Background = _canvasBrush, Width = 36, Height = 36, CornerRadius = new(12),
-                Child = new FontIcon { Glyph = glyph, Foreground = ShellTone(glyph), FontSize = 16 }
-            });
-            var copy = new StackPanel { Spacing = 4 };
-            copy.Children.Add(new TextBlock { Text = title, Foreground = _inkBrush, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-            detail.FontSize = 12;
-            detail.Foreground = _secondaryBrush;
-            detail.TextTrimming = TextTrimming.CharacterEllipsis;
-            copy.Children.Add(detail);
-            Grid.SetColumn(copy, 1);
-            row.Children.Add(copy);
-            var tile = new Button
-            {
-                Background = _cardBrush, BorderBrush = _lineBrush, CornerRadius = new(12),
-                Content = row, Padding = new(16, 12, 16, 12), HorizontalContentAlignment = HorizontalAlignment.Stretch
-            };
-            LabelShellControl(tile, title);
-            _homeActions.Children.Add(tile);
-            return tile;
+            var button = ShellButton(glyph, title, action, true);
+            button.Background = _cardBrush;
+            button.BorderBrush = _lineBrush;
+            button.BorderThickness = new(1);
+            button.CornerRadius = new(18);
+            button.Height = 36;
+            button.Padding = new(14, 0, 14, 0);
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            shortcuts.Children.Add(button);
         }
-        var recent = Tile("\uE8E5", "最近文件", _recentSummary);
+        Shortcut("\uE8B7", "整理文件夹", () => InsertSuggestion("请列出文件原路径和建议的新路径，供我勾选。确认后只移动勾选的文件，跳过冲突，不删除文件。"));
+        Shortcut("\uE80A", "汇总文档", () => InsertSuggestion("请把文档和表格汇总成可搜索、排序的明细表，用图表展示关键数据，注明来源和单位。"));
+        Shortcut("\uE721", "查资料", () => InsertSuggestion("请查找以下资料并注明来源："));
+        Shortcut("\uE7F4", "电脑协助", () => NavigateRail("电脑协助"));
+        void ArrangeShortcuts(double width)
+        {
+            int columns = width >= 510 ? 4 : width >= 260 ? 2 : 1;
+            if (columns == shortcuts.ColumnDefinitions.Count) return;
+            shortcuts.ColumnDefinitions.Clear();
+            shortcuts.RowDefinitions.Clear();
+            for (int i = 0; i < columns; i++) shortcuts.ColumnDefinitions.Add(new());
+            for (int i = 0; i < shortcuts.Children.Count; i++)
+            {
+                if (i % columns == 0) shortcuts.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                var button = (Button)shortcuts.Children[i];
+                Grid.SetColumn(button, i % columns);
+                Grid.SetRow(button, i / columns);
+            }
+        }
+        ArrangeShortcuts(_composerViewport.ActualWidth);
+        _composerViewport.SizeChanged += (_, e) => ArrangeShortcuts(e.NewSize.Width);
+        var items = new StackPanel { Spacing = 8, Children = { shortcuts } };
+        _homeActions.Children.Add(items);
+
+        Button Summary(string glyph, string title, TextBlock detail)
+        {
+            var button = ShellButton(glyph, title);
+            button.Width = double.NaN;
+            button.HorizontalAlignment = HorizontalAlignment.Center;
+            button.Padding = new(8, 0, 8, 0);
+            detail.FontSize = 12;
+            button.Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal, Spacing = 8,
+                Children = { new FontIcon { Glyph = glyph, FontSize = 14 }, detail }
+            };
+            button.Visibility = Visibility.Collapsed;
+            detail.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
+            {
+                bool visible = detail == _pendingSummary ? _approvals.Count > 0 : detail.Text.Length > 0;
+                button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            });
+            items.Children.Add(button);
+            return button;
+        }
+        var recent = Summary("\uE8E5", "最近文件", _recentSummary);
         recent.Click += (_, _) =>
         {
-            if (_recentFiles.Count == 0) { _ = PickAttachmentsAsync(false); return; }
             var menu = new MenuFlyout();
             foreach (var path in _recentFiles)
             {
@@ -65,17 +95,8 @@ public sealed partial class MainWindow
             menu.Items.Add(browse);
             menu.ShowAt(recent);
         };
-        Tile("\uEA18", "待我确认", _pendingSummary).Click += (_, _) => NavigateRail("待我确认");
-        Tile("\uE823", "定时任务", _scheduleSummary).Click += (_, _) => NavigateRail("定时任务");
-        _homeActions.SizeChanged += (_, e) =>
-        {
-            var width = e.NewSize.Width;
-            foreach (var child in _homeActions.Children.OfType<Button>())
-                child.Width = width < 630 ? Math.Max(0, width - 16) : Math.Floor((width - 32) / 3);
-        };
-        _homeActions.Background = _canvasBrush;
-        _homeActions.CornerRadius = new(20);
-        _homeActions.Padding = new(8);
+        Summary("\uEA18", "待我确认", _pendingSummary).Click += (_, _) => NavigateRail("待我确认");
+        Summary("\uE823", "定时任务", _scheduleSummary).Click += (_, _) => NavigateRail("定时任务");
         return _homeActions;
     }
 
@@ -84,7 +105,7 @@ public sealed partial class MainWindow
         _recentFiles.RemoveAll(item => string.Equals(item, path, StringComparison.OrdinalIgnoreCase));
         _recentFiles.Insert(0, path);
         if (_recentFiles.Count > 6) _recentFiles.RemoveAt(6);
-        _recentSummary.Text = Path.GetFileName(path);
+        _recentSummary.Text = "最近文件 · " + Path.GetFileName(path);
     }
 
     private async Task RefreshScheduleSummaryAsync()
@@ -95,10 +116,10 @@ public sealed partial class MainWindow
         {
             var tasks = await new AutomationParityClient(_rpc).CatalogAsync(_windowLifetime.Token);
             if (read != _scheduleRead) return;
-            _scheduleSummary.Text = tasks.Length == 0 ? "创建自动化" :
-                $"{tasks.Count(t => t.Status == "active")} 已启用 · {tasks.Count(t => t.Status == "paused")} 已暂停";
+            _scheduleSummary.Text = tasks.Length == 0 ? "" :
+                $"定时任务 · {tasks.Length} 项，{tasks.Count(t => t.Status == "active")} 项已启用";
         }
         catch (OperationCanceledException) when (_windowLifetime.IsCancellationRequested) { }
-        catch (Exception) { if (read == _scheduleRead) _scheduleSummary.Text = "打开查看状态"; }
+        catch (Exception) { if (read == _scheduleRead) _scheduleSummary.Text = ""; }
     }
 }

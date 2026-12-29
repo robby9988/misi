@@ -51,6 +51,7 @@ $report = "$root\smoke.json"
 Invoke-Check $exe "--smoke-exit --smoke-report `"$report`" --profile-dir `"$root\profile`" --home-dir `"$root\home`""
 $smoke = Get-Content -LiteralPath $report -Raw -Encoding UTF8 | ConvertFrom-Json
 if (!$smoke.ok -or !$smoke.clientId -or $smoke.hostReadyMs -le 0) { throw 'Host handshake failed' }
+if ($smoke.workspaceCount -lt 1 -or $smoke.workspaceReadyMs -lt $smoke.totalConnectedMs) { throw 'Workspace initialization failed' }
 $node = "$install\runtime\primary-runtime\dependencies\node\bin\node.exe"
 Invoke-Check $node "`"$PSScriptRoot\rpc-smoke.mjs`" `"$install`" `"$root`""
 Invoke-Check "$install\Uninstall.exe" '/S'
@@ -64,6 +65,8 @@ while (Test-Path -LiteralPath $install) {
     installerSha256 = $digest
     publisher = $publisher
     connectedMs = $smoke.totalConnectedMs
+    workspaceReadyMs = $smoke.workspaceReadyMs
+    workspaceCount = $smoke.workspaceCount
     sessionList = $true
     removed = $true
 } | ConvertTo-Json | Tee-Object "$root\result.json"
