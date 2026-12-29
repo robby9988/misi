@@ -31,6 +31,7 @@ import type { CordisCatalogPolicy } from '@deepseek-ai/dsh-typert-generator'
 import { renderCordisCoreApiPages } from './cordis-core-api.ts'
 import { contextKeyMap, contextMergeFiles, eventNameList } from './cordis-walk.ts'
 import {
+  isTranslationPairingOptional,
   parseTranslationPairingManifest,
   translationPairSourcePredicate,
 } from './translation-pairing.ts'
@@ -1622,6 +1623,7 @@ export function localizePageRegion(region: string, pageRel: string, scanRoot: st
     repoRoot: scanRoot,
     sourcePath: pageRel,
     isTranslationPairSource: translationPairSourcePredicate(manifest),
+    isOptionalTranslation: (sourcePath: string) => isTranslationPairingOptional(sourcePath, manifest),
   }).content
 }
 

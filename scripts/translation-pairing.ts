@@ -105,6 +105,11 @@ export function spliceGeneratedRegion(content: string, region: string): string {
 export interface TranslationPairingManifest {
   /** Source documents exempt from pairing because they are generated, instructional, or bilingual by construction. */
   excluded: string[]
+  /**
+   * Internal documentation whose translation is optional: a document here may stay
+   * single-language, while a pair that exists at all is still validated whole.
+   */
+  optionalTranslation: string[]
 }
 
 const README_ARTIFACT = /(?:^|\/)readme(?:\.md|\.zh\.md|\.i18n\.yaml)$/i
@@ -167,14 +172,15 @@ export function isTranslationScopeFile(file: string): boolean {
 }
 
 /** Read the manifest exclusion list or fail before enforcement starts. */
-function excludedField(record: Record<string, unknown>): string[] {
-  const value = record.excluded
+function pathListField(record: Record<string, unknown>, field: 'excluded' | 'optionalTranslation'): string[] {
+  const value = record[field]
+  if (field === 'optionalTranslation' && value === undefined) return []
   if (!Array.isArray(value)) {
-    throw new Error('translation-pairing.manifest.json: excluded must be an array of strings')
+    throw new Error(`translation-pairing.manifest.json: ${field} must be an array of strings`)
   }
   const entries: unknown[] = value
   if (!entries.every((entry): entry is string => typeof entry === 'string')) {
-    throw new Error('translation-pairing.manifest.json: excluded must be an array of strings')
+    throw new Error(`translation-pairing.manifest.json: ${field} must be an array of strings`)
   }
   return entries
 }
@@ -186,11 +192,11 @@ export function parseTranslationPairingManifest(content: string): TranslationPai
     throw new Error('translation-pairing.manifest.json: expected an object')
   }
   const record = value as Record<string, unknown>
-  const unsupported = Object.keys(record).filter(field => field !== 'excluded')
+  const unsupported = Object.keys(record).filter(field => field !== 'excluded' && field !== 'optionalTranslation')
   if (unsupported.length > 0) {
-    throw new Error(`translation-pairing.manifest.json: unsupported field(s): ${unsupported.join(', ')}; every in-scope document is required`)
+    throw new Error(`translation-pairing.manifest.json: unsupported field(s): ${unsupported.join(', ')}; every in-scope document is required unless listed in optionalTranslation`)
   }
-  return { excluded: excludedField(record) }
+  return { excluded: pathListField(record, 'excluded'), optionalTranslation: pathListField(record, 'optionalTranslation') }
 }
 
 /** Whether a manifest entry excludes one exact file or a directory subtree. */
@@ -199,6 +205,43 @@ export function isTranslationPairingManifestExcluded(
   manifest: TranslationPairingManifest,
 ): boolean {
   return manifest.excluded.some(entry => (entry.endsWith('/') ? file.startsWith(entry) : file === entry))
+}
+
+/** Whether a manifest entry names one exact file or a directory subtree (trailing `/`). */
+function matchesManifestEntries(file: string, entries: readonly string[]): boolean {
+  return entries.some(entry => (entry.endsWith('/') ? file.startsWith(entry) : file === entry))
+}
+
+/**
+ * Whether one in-scope document's translation is optional. Exclusions win: an
+ * excluded document stays unpaired even inside an optional-translation subtree.
+ * Pass the English anchor (`foo.md`) of a pair.
+ */
+export function isTranslationPairingOptional(
+  file: string,
+  manifest: TranslationPairingManifest,
+): boolean {
+  return isTranslationScopeFile(file)
+    && !isTranslationPairingManifestExcluded(file, manifest)
+    && matchesManifestEntries(file, manifest.optionalTranslation)
+}
+
+/** Which of a pair's three files exist in the selected content plane. */
+export interface TranslationPairPresence {
+  source: boolean
+  zh: boolean
+  meta: boolean
+}
+
+/**
+ * Whether an optional-translation document is legitimately single-language:
+ * exactly one Markdown side exists and no consistency record claims a pair.
+ * Any second artifact (the other language or a lone `.i18n.yaml`) means a pair
+ * was started, and the ordinary completeness rules apply.
+ */
+export function isSingleLanguageOptionalPair(optional: boolean, have: TranslationPairPresence): boolean {
+  if (!optional || have.meta) return false
+  return have.source !== have.zh
 }
 
 /** Build the active bilingual-source predicate shared by every link consumer. */

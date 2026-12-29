@@ -20,6 +20,7 @@ import {
 import { rewriteTranslationLinkLocales } from './translation-links.ts'
 import {
   generatedRegions,
+  isTranslationPairingOptional,
   parseTranslationPairingManifest,
   renderGeneratedRegion,
   spliceGeneratedRegion,
@@ -1920,12 +1921,14 @@ function renderDocs(): GraphDoc[] {
  */
 function spliceChineseRegions(doc: GraphDoc): GraphDoc {
   const rel = doc.rel.replace(/\.md$/, '.zh.md')
+  const pairingManifest = parseTranslationPairingManifest(
+    readFileSync(resolve(root, 'scripts/translation-pairing.manifest.json'), 'utf8'),
+  )
   const context = {
     repoRoot: root,
     sourcePath: rel,
-    isTranslationPairSource: translationPairSourcePredicate(parseTranslationPairingManifest(
-      readFileSync(resolve(root, 'scripts/translation-pairing.manifest.json'), 'utf8'),
-    )),
+    isTranslationPairSource: translationPairSourcePredicate(pairingManifest),
+    isOptionalTranslation: (sourcePath: string) => isTranslationPairingOptional(sourcePath, pairingManifest),
   }
   let content = readFileSync(resolve(root, rel), 'utf8')
   for (const region of generatedRegions(doc.content)) {

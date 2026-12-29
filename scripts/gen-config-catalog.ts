@@ -20,6 +20,7 @@ import {
 } from './translation-pairing-record.ts'
 import {
   languageSwitcherTargets,
+  isTranslationPairingOptional,
   parseTranslationPairingManifest,
   renderGeneratedRegion,
   translationPairSourcePredicate,
@@ -1086,11 +1087,13 @@ export function render(entries: CatalogEntry[], locale: Locale = 'en'): string {
  */
 export function computeConfigCatalogOutputs(scanRoot: string = root): ReadonlyMap<string, string> {
   const entries = collectConfigCatalog()
+  const pairingManifest = parseTranslationPairingManifest(
+    readFileSync(resolve(scanRoot, 'scripts/translation-pairing.manifest.json'), 'utf8'),
+  )
   const context = {
     repoRoot: scanRoot,
-    isTranslationPairSource: translationPairSourcePredicate(parseTranslationPairingManifest(
-      readFileSync(resolve(scanRoot, 'scripts/translation-pairing.manifest.json'), 'utf8'),
-    )),
+    isTranslationPairSource: translationPairSourcePredicate(pairingManifest),
+    isOptionalTranslation: (sourcePath: string) => isTranslationPairingOptional(sourcePath, pairingManifest),
   }
   const en = render(entries, 'en')
   const zh = rewriteTranslationLinkLocales(

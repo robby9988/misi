@@ -1,7 +1,9 @@
 /**
  * Enforce complete English/Chinese pairs, matching structure, and recorded
  * per-section hashes for every in-scope document. The manifest contains only explicit
- * exclusions, which may have neither a counterpart nor a sidecar.
+ * exclusions, which may have neither a counterpart nor a sidecar, and
+ * `optionalTranslation` entries, whose documents may stay single-language
+ * until a second file of the pair exists.
  * `--list` reports state; `--write <pairs...>` records the named confirmed
  * pairs (`--write --all` records every complete pair); `--cached <pairs...>`
  * checks exact index bytes for hooks. A check or write named with pair paths
@@ -27,7 +29,9 @@ import {
   parseTranslationPairingManifest,
   generatedRegions,
   requiresSourceLanguageSwitcher,
+  isSingleLanguageOptionalPair,
   isTranslationPairingManifestExcluded,
+  isTranslationPairingOptional,
   isTranslationScopeFile,
   TRANSLATION_SCOPE_GLOB_EXCLUDES,
   translationPairSourcePredicate,
@@ -97,7 +101,12 @@ function isExcluded(file: string): boolean {
   return isTranslationPairingManifestExcluded(file, manifest)
 }
 
-const recordContext = { repoRoot: root, isTranslationPairSource, repositoryFileExists }
+/** Whether an internal document may stay single-language (manifest `optionalTranslation`). */
+function isOptionalTranslation(file: string): boolean {
+  return isTranslationPairingOptional(file, manifest)
+}
+
+const recordContext = { repoRoot: root, isTranslationPairSource, isOptionalTranslation, repositoryFileExists }
 
 // Enumerate the scope once: the whole corpus, or exactly the named pairs'
 // three files (a named pair whose files are absent is caught by the same
@@ -183,13 +192,22 @@ if (writeMode) {
 }
 
 const errors: string[] = []
-const state = new Map<string, 'ok' | 'out-of-sync' | 'missing'>()
+const state = new Map<string, 'ok' | 'optional' | 'out-of-sync' | 'missing'>()
 
 // 1. Every discovered, non-excluded source merges bilingual.
 for (const source of sources) {
   if (isExcluded(source)) continue
   const { zh } = translationPairPaths(source)
   if (!repositoryFileExists(zh)) {
+    const { meta } = translationPairPaths(source)
+    if (isSingleLanguageOptionalPair(isOptionalTranslation(source), {
+      source: true,
+      zh: false,
+      meta: repositoryFileExists(meta),
+    })) {
+      state.set(source, 'optional')
+      continue
+    }
     errors.push(`${source}: in-scope documentation must merge bilingual (docs/i18n/README.md); add the counterpart and record the pair`)
     state.set(source, 'missing')
   }
@@ -217,6 +235,11 @@ for (const source of [...pairAnchors].sort()) {
     continue
   }
   const missing = Object.entries(have).filter(([, ok]) => !ok).map(([k]) => (k === 'source' ? source : k === 'zh' ? zh : meta))
+  if (missing.length > 0 && isSingleLanguageOptionalPair(isOptionalTranslation(source), have)) {
+    // A Chinese-only internal note: its English anchor does not exist, so list it by the file that does.
+    state.set(have.source ? source : zh, 'optional')
+    continue
+  }
   if (missing.length > 0) {
     errors.push(`${source}: incomplete pair — missing ${missing.join(', ')} (pairs merge whole: both languages plus the .i18n.yaml record)`)
     continue
@@ -267,12 +290,14 @@ for (const source of [...pairAnchors].sort()) {
       repoRoot: root,
       sourcePath: source,
       isTranslationPairSource,
+      isOptionalTranslation,
       repositoryFileExists,
     }, zhSwitcherTargets, sourceTree),
     ...translationLinkLocaleViolations(zhText, {
       repoRoot: root,
       sourcePath: zh,
       isTranslationPairSource,
+      isOptionalTranslation,
       repositoryFileExists,
     }, sourceSwitcherTargets, zhTree),
   ]) {
@@ -298,12 +323,14 @@ for (const source of [...pairAnchors].sort()) {
     repoRoot: root,
     sourcePath: source,
     isTranslationPairSource,
+    isOptionalTranslation,
     repositoryFileExists,
   }))
   const normalizedZhRegions = zhRegions.map(region => normalizeTranslationMarkdownLinks(region, {
     repoRoot: root,
     sourcePath: zh,
     isTranslationPairSource,
+    isOptionalTranslation,
     repositoryFileExists,
   }))
   if (normalizedSourceRegions.length !== normalizedZhRegions.length
@@ -323,6 +350,7 @@ for (const source of [...pairAnchors].sort()) {
       repoRoot: root,
       sourcePath: source,
       isTranslationPairSource,
+      isOptionalTranslation,
       repositoryFileExists,
       markdown: sourceText,
     }),
@@ -330,6 +358,7 @@ for (const source of [...pairAnchors].sort()) {
       repoRoot: root,
       sourcePath: zh,
       isTranslationPairSource,
+      isOptionalTranslation,
       repositoryFileExists,
       markdown: zhText,
     }),
@@ -345,14 +374,14 @@ for (const source of sources) {
 }
 
 if (listMode) {
-  const order = { 'out-of-sync': 0, missing: 1, ok: 2 } as const
+  const order = { 'out-of-sync': 0, missing: 1, optional: 2, ok: 3 } as const
   const rows = [...state.entries()].sort((a, b) => order[a[1]] - order[b[1]] || a[0].localeCompare(b[0]))
   for (const [file, status] of rows) {
     console.log(`${status.padEnd(11)} ${file}${status === 'missing' ? '  (required)' : ''}`)
   }
-  const counts = { 'ok': 0, 'out-of-sync': 0, 'missing': 0 }
+  const counts = { 'ok': 0, 'optional': 0, 'out-of-sync': 0, 'missing': 0 }
   for (const status of state.values()) counts[status]++
-  console.log(`verify-translation-pairing: ${counts.ok} ok, ${counts['out-of-sync']} out-of-sync, ${counts.missing} missing (of ${state.size} in scope)`)
+  console.log(`verify-translation-pairing: ${counts.ok} ok, ${counts.optional} optional single-language, ${counts['out-of-sync']} out-of-sync, ${counts.missing} missing (of ${state.size} in scope)`)
   process.exit(0)
 }
 

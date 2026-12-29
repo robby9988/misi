@@ -20,6 +20,12 @@ export interface TranslationLinkContext {
   sourcePath: string
   /** Whether an English Markdown path belongs to the active bilingual corpus. */
   isTranslationPairSource: (sourcePath: string) => boolean
+  /**
+   * Whether an English Markdown path may stay single-language. When the
+   * expected locale sibling of such a target does not exist, a link to the
+   * language that does exist is accepted and never rewritten.
+   */
+  isOptionalTranslation?: (sourcePath: string) => boolean
   /** Selected content plane; defaults to regular files in the working tree. */
   repositoryFileExists?: (repoPath: string) => boolean
 }
@@ -198,8 +204,11 @@ function resolveTranslationLink(
   }
 }
 
-function hasExpectedLocale(resolved: ResolvedTranslationLink): boolean {
-  return resolved.targetPath === resolved.expectedPath
+function hasExpectedLocale(resolved: ResolvedTranslationLink, context: TranslationLinkContext): boolean {
+  if (resolved.targetPath === resolved.expectedPath) return true
+  // An optional-translation target that exists in only one language is linked in that language.
+  return context.isOptionalTranslation?.(resolved.pair.source) === true
+    && !repositoryFileExists(context, resolved.expectedPath)
 }
 
 function replacementFor(destination: MarkdownDestination, value: string): Replacement {
@@ -282,7 +291,7 @@ export function translationLinkLocaleViolations(
 ): TranslationLinkLocaleViolation[] {
   const violations: TranslationLinkLocaleViolation[] = []
   visitResolvedDocumentLinks(markdown, context, skipTargets, (node, destination, resolved) => {
-    if (hasExpectedLocale(resolved)) return
+    if (hasExpectedLocale(resolved, context)) return
     violations.push({
       sourcePath: context.sourcePath,
       line: node.position?.start.line ?? 0,
@@ -301,7 +310,7 @@ export function rewriteTranslationLinkLocales(
 ): TranslationLinkRewriteResult {
   const replacements: Replacement[] = []
   visitResolvedDocumentLinks(markdown, context, skipTargets, (_node, destination, resolved) => {
-    if (hasExpectedLocale(resolved)) return
+    if (hasExpectedLocale(resolved, context)) return
     replacements.push(replacementFor(destination, resolved.expectedUrl))
   })
   return { content: applyReplacements(markdown, replacements), rewritten: replacements.length }

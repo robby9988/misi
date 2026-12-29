@@ -17,7 +17,9 @@ import {
   type TranslationPairingRecord,
 } from './translation-pairing-record.ts'
 import {
+  isSingleLanguageOptionalPair,
   isTranslationPairingManifestExcluded,
+  isTranslationPairingOptional,
   isTranslationScopeFile,
   languageSwitcherTargets,
   pairAnchorOfArgument,
@@ -100,6 +102,23 @@ describe('translation pairing index reads', () => {
   })
 })
 
+describe('optional translation pairs', () => {
+  it('treats only a lone Markdown side without a record as single-language', () => {
+    expect(isSingleLanguageOptionalPair(true, { source: true, zh: false, meta: false })).toBe(true)
+    expect(isSingleLanguageOptionalPair(true, { source: false, zh: true, meta: false })).toBe(true)
+    expect(isSingleLanguageOptionalPair(true, { source: true, zh: false, meta: true })).toBe(false)
+    expect(isSingleLanguageOptionalPair(true, { source: false, zh: true, meta: true })).toBe(false)
+    expect(isSingleLanguageOptionalPair(true, { source: true, zh: true, meta: false })).toBe(false)
+    expect(isSingleLanguageOptionalPair(true, { source: false, zh: false, meta: true })).toBe(false)
+    expect(isSingleLanguageOptionalPair(true, { source: true, zh: true, meta: true })).toBe(false)
+  })
+
+  it('never relaxes a document whose translation is required', () => {
+    expect(isSingleLanguageOptionalPair(false, { source: true, zh: false, meta: false })).toBe(false)
+    expect(isSingleLanguageOptionalPair(false, { source: false, zh: true, meta: false })).toBe(false)
+  })
+})
+
 describe('translation pairing manifest', () => {
   it('accepts an exclusions-only manifest', () => {
     const manifest = parseTranslationPairingManifest(JSON.stringify({
@@ -107,6 +126,7 @@ describe('translation pairing manifest', () => {
     }))
     expect(manifest).toEqual({
       excluded: ['docs/generated/'],
+      optionalTranslation: [],
     })
     expect(isTranslationPairingManifestExcluded('docs/generated/page.md', manifest)).toBe(true)
     expect(translationPairSourcePredicate(manifest)('docs/generated/page.md')).toBe(false)
@@ -122,7 +142,35 @@ describe('translation pairing manifest', () => {
     expect(() => parseTranslationPairingManifest(JSON.stringify({
       excluded: [],
       [field]: value,
-    }))).toThrow(`unsupported field(s): ${field}; every in-scope document is required`)
+    }))).toThrow(`unsupported field(s): ${field}; every in-scope document is required unless listed in optionalTranslation`)
+  })
+
+  it('accepts an optionalTranslation list and lets exclusions win inside it', () => {
+    const manifest = parseTranslationPairingManifest(JSON.stringify({
+      excluded: ['.agents/notes/AGENTS.md'],
+      optionalTranslation: ['.agents/notes/', 'docs/internal-note.md'],
+    }))
+    expect(manifest.optionalTranslation).toEqual(['.agents/notes/', 'docs/internal-note.md'])
+    expect(isTranslationPairingOptional('.agents/notes/proposed/process/note.md', manifest)).toBe(true)
+    expect(isTranslationPairingOptional('.agents/notes/README.md', manifest)).toBe(true)
+    expect(isTranslationPairingOptional('.agents/notes/AGENTS.md', manifest)).toBe(false)
+    expect(isTranslationPairingOptional('.agents/notes/archived/process/old.md', manifest)).toBe(false)
+    expect(isTranslationPairingOptional('docs/internal-note.md', manifest)).toBe(true)
+    expect(isTranslationPairingOptional('docs/internal-note-extra.md', manifest)).toBe(false)
+    expect(isTranslationPairingOptional('.agents/notes-other/note.md', manifest)).toBe(false)
+    expect(isTranslationPairingOptional('docs/guide.md', manifest)).toBe(false)
+    expect(isTranslationPairingOptional('README.md', manifest)).toBe(false)
+  })
+
+  it('rejects a non-string optionalTranslation list', () => {
+    expect(() => parseTranslationPairingManifest(JSON.stringify({
+      excluded: [],
+      optionalTranslation: '.agents/notes/',
+    }))).toThrow('optionalTranslation must be an array of strings')
+    expect(() => parseTranslationPairingManifest(JSON.stringify({
+      excluded: [],
+      optionalTranslation: [1],
+    }))).toThrow('optionalTranslation must be an array of strings')
   })
 
   it('rejects a missing or non-string exclusion list', () => {
