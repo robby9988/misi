@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Misi.Native.Core.Experience;
 using Misi.Native.Core.Protocol;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -29,6 +30,11 @@ public sealed partial class MainWindow
     private List<string> _pins = ["首页", "定时任务", "待我确认", "扩展"];
     private string _pageSelection = "";
     private string? _movingPin;
+    private StackPanel? _moreMenuContent;
+    private Flyout? _moreMenuFlyout;
+
+    private string LocalizedRailName(string name) =>
+        _railNameKeys.TryGetValue(name, out var key) ? T(key) : name;
     private string PinPath => Path.Combine(_options.ProfileDir ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MisiNative", "profile"),
         "native-navigation.json");
@@ -40,23 +46,31 @@ public sealed partial class MainWindow
             Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(12, 0, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
         };
-        row.Children.Add(ShellButton("\uE8A1", "切换侧边栏 (Ctrl+B)", ToggleSidebar));
-        row.Children.Add(ShellButton("\uE72B", "后退", () => BrowseHistory(_previousSessions, _nextSessions), target: _back));
-        row.Children.Add(ShellButton("\uE72A", "前进", () => BrowseHistory(_nextSessions, _previousSessions), target: _forward));
-        var menu = ShellButton("\uE700", "应用菜单");
+        row.Children.Add(RememberLocalized(ShellButton("\uE8A1", T(AppStringKeys.TitleToggleSidebar), ToggleSidebar), AppStringKeys.TitleToggleSidebar));
+        row.Children.Add(RememberLocalized(ShellButton("\uE72B", T(AppStringKeys.TitleBack), () => BrowseHistory(_previousSessions, _nextSessions), target: _back), AppStringKeys.TitleBack));
+        row.Children.Add(RememberLocalized(ShellButton("\uE72A", T(AppStringKeys.TitleForward), () => BrowseHistory(_nextSessions, _previousSessions), target: _forward), AppStringKeys.TitleForward));
+        var menu = RememberLocalized(ShellButton("\uE700", T(AppStringKeys.TitleAppMenu)), AppStringKeys.TitleAppMenu);
         var commands = new MenuFlyout();
-        void Command(string label, Action run)
+        void Command(string key, Action run)
         {
-            var entry = new MenuFlyoutItem { Text = label };
+            var entry = new MenuFlyoutItem { Text = T(key) };
+            RememberLocalized(entry, key);
             entry.Click += (_, _) => run();
             commands.Items.Add(entry);
         }
-        Command("新任务    Ctrl+N", () => _ = CreateAndSelectSessionAsync());
-        Command("命令面板    Ctrl+K", () => _ = ShowCommandPaletteAsync());
-        Command("终端    Ctrl+J", ToggleTerminal);
-        Command("刷新任务历史", () => _ = SafeLoadSessionsAsync());
-        Command("模型与权限", () => NavigateRail("模型与权限"));
-        Command("设置", () => _ = ShowSettingsAsync());
+        Command(AppStringKeys.MenuNewTask, () => _ = CreateAndSelectSessionAsync());
+        Command(AppStringKeys.MenuCommandPalette, () => _ = ShowCommandPaletteAsync());
+        Command(AppStringKeys.MenuTerminal, ToggleTerminal);
+        Command(AppStringKeys.MenuRefreshHistory, () => _ = SafeLoadSessionsAsync());
+        Command(AppStringKeys.MenuModels, () => NavigateRail("模型与权限"));
+        Command(AppStringKeys.MenuAccountNotifications, () => _ = OpenSurfaceAsync("账户与通知"));
+        Command(AppStringKeys.MenuSettings, () => _ = ShowSettingsAsync());
+        commands.Items.Add(new MenuFlyoutSeparator());
+        commands.Items.Add(BuildLanguageMenu());
+        var onboarding = new MenuFlyoutItem { Text = T(AppStringKeys.MenuShowOnboarding) };
+        RememberLocalized(onboarding, AppStringKeys.MenuShowOnboarding);
+        onboarding.Click += (_, _) => _ = ShowOnboardingAsync(manual: true);
+        commands.Items.Add(onboarding);
         menu.Flyout = commands;
         row.Children.Add(menu);
         foreach (Button button in row.Children) button.Width = button.Height = 28;
@@ -83,6 +97,7 @@ public sealed partial class MainWindow
 
     private void GoHome(bool record)
     {
+        _pendingReconnectSessionId = null;
         CloseWorkspacePage();
         if (_documentVisible) CloseDocument();
         if (_narrow) _workspaceView.IsPaneOpen = false;
@@ -108,7 +123,7 @@ public sealed partial class MainWindow
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
         {
-            ShellNotice("无法读取导航设置，已使用默认顺序");
+            LocalizedShellNotice(AppStringKeys.NavigationLoadFailed);
         }
         Border Capsule(StackPanel items) => new()
         {
@@ -118,12 +133,12 @@ public sealed partial class MainWindow
         };
         BuildPinnedRail();
         var bottom = new StackPanel { Spacing = 4 };
-        ShellButton("\uE706", "切换主题", () => _ = ToggleThemeAsync(), target: _themeButton);
+        RememberLocalized(ShellButton("\uE706", T(AppStringKeys.NavTheme), () => _ = ToggleThemeAsync(), target: _themeButton), AppStringKeys.NavTheme);
         _themeIcon.FontSize = 16;
         _themeButton.Content = _themeIcon;
         bottom.Children.Add(_themeButton);
-        bottom.Children.Add(ShellButton("\uE713", "设置", () => _ = ShowSettingsAsync()));
-        var account = ShellButton("\uE77B", "账号与登录", () => _ = ShowSettingsAsync(true));
+        bottom.Children.Add(RememberLocalized(ShellButton("\uE713", T(AppStringKeys.NavSettings), () => _ = ShowSettingsAsync()), AppStringKeys.NavSettings));
+        var account = RememberLocalized(ShellButton("\uE77B", T(AppStringKeys.NavAccount), () => _ = ShowSettingsAsync(true)), AppStringKeys.NavAccount);
         account.Background = _washBrush;
         account.CornerRadius = new CornerRadius(16);
         bottom.Children.Add(account);
@@ -155,7 +170,8 @@ public sealed partial class MainWindow
             item.CornerRadius = new CornerRadius(16);
             _railItems.Children.Add(item);
         }
-        var more = ShellButton("\uE712", "更多");
+        ApplyRailLanguage();
+        var more = RememberLocalized(ShellButton("\uE712", T(AppStringKeys.NavMore)), AppStringKeys.NavMore);
         var content = new StackPanel { Width = 174, Spacing = 2 };
         var flyout = new Flyout
         {
@@ -173,6 +189,8 @@ public sealed partial class MainWindow
             },
         };
         flyout.Opening += (_, _) => PopulatePinMenu(content, flyout);
+        _moreMenuContent = content;
+        _moreMenuFlyout = flyout;
         more.Flyout = flyout;
         _railItems.Children.Add(more);
         UpdateRailSelection();
@@ -204,17 +222,17 @@ public sealed partial class MainWindow
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                ShellNotice("无法保存导航顺序，请检查配置目录权限");
+                LocalizedShellNotice(AppStringKeys.NavigationSaveFailed);
                 return;
             }
             _pins = next;
             flyout.Hide();
             BuildPinnedRail();
         }
-        panel.Children.Add(ShellCaption("拖动排序 · 点击固定"));
+        panel.Children.Add(ShellCaption(T(AppStringKeys.MoreDragHint)));
         foreach (bool pinned in new[] { true, false })
         {
-            var heading = ShellCaption(pinned ? "已固定到左侧" : "可添加更多");
+            var heading = ShellCaption(T(pinned ? AppStringKeys.MorePinned : AppStringKeys.MoreAvailable));
             if (pinned) heading.Foreground = _accentBrush;
             panel.Children.Add(heading);
             foreach (var name in pinned ? _pins.AsEnumerable() : _railGlyphs.Keys.Except(_pins))
@@ -248,13 +266,14 @@ public sealed partial class MainWindow
                         Save(next);
                     };
                 }
-                var open = ShellButton(_railGlyphs[name], name, () => { flyout.Hide(); NavigateRail(name); }, true);
+                var displayName = LocalizedRailName(name);
+                var open = ShellButton(_railGlyphs[name], displayName, () => { flyout.Hide(); NavigateRail(name); }, true);
                 open.HorizontalAlignment = HorizontalAlignment.Stretch;
                 open.HorizontalContentAlignment = HorizontalAlignment.Left;
                 open.Height = 28;
                 Grid.SetColumn(open, 1);
                 row.Children.Add(open);
-                var pin = ShellButton(pinned ? "\uE77A" : "\uE718", (pinned ? "取消固定" : "固定") + name,
+                var pin = ShellButton(pinned ? "\uE77A" : "\uE718", _strings.Format(pinned ? AppStringKeys.MoreUnpin : AppStringKeys.MorePin, displayName),
                     () => Save(pinned ? _pins.Except([name]).ToList() : [.. _pins, name]));
                 pin.Height = 28;
                 pin.Foreground = pinned ? _accentBrush : _secondaryBrush;
@@ -274,7 +293,7 @@ public sealed partial class MainWindow
             case "待我确认":
                 CloseWorkspacePage();
                 if (_documentVisible) CloseDocument();
-                if (_pendingApprovalEventId == null) ShellNotice("当前没有待确认的操作");
+                if (_pendingApprovalEventId == null) LocalizedShellNotice(AppStringKeys.NavigationNoPending);
                 else _approvalBar.StartBringIntoView();
                 break;
             case "扩展": _ = OpenExtensionsAsync(); break;
@@ -336,26 +355,6 @@ public sealed partial class MainWindow
         _sessionSearchBox.Visibility = Visibility.Collapsed;
         _sessionSearchBox.TextChanged += (_, _) => RefreshFilteredSessionList();
         actions.Children.Add(_sessionSearchBox);
-        var location = new Grid
-        {
-            Background = _washBrush, Padding = new Thickness(4), Margin = new Thickness(4, 12, 4, 12),
-            CornerRadius = new CornerRadius(12),
-        };
-        location.ColumnDefinitions.Add(new ColumnDefinition());
-        location.ColumnDefinitions.Add(new ColumnDefinition());
-        var local = new Button { Content = "本机电脑", Background = _railBrush, BorderThickness = new Thickness(0) };
-        local.Click += (_, _) => _ = SafeLoadSessionsAsync();
-        var cloud = new Button { Content = "云端同步", IsEnabled = false, Background = _clearBrush, BorderThickness = new Thickness(0) };
-        LabelShellControl(cloud, "本机服务暂未提供云端同步");
-        Grid.SetColumn(cloud, 1);
-        foreach (var tab in new[] { local, cloud })
-        {
-            tab.FontSize = 12;
-            tab.HorizontalAlignment = HorizontalAlignment.Stretch;
-            tab.CornerRadius = new CornerRadius(6);
-            location.Children.Add(tab);
-        }
-        actions.Children.Add(location);
         Button Group(string title, FrameworkElement content)
         {
             var toggle = ShellButton("\uE70D", title, showText: true);
@@ -374,11 +373,16 @@ public sealed partial class MainWindow
         var folders = new Border { BorderBrush = _outlineBrush, BorderThickness = new Thickness(1, 0, 0, 0),
             Margin = new Thickness(16, 0, 0, 0), Padding = new Thickness(4, 0, 0, 0), Child = _folderItems };
         var folderToggle = Group("常用文件夹", folders);
+        folderToggle.Margin = new Thickness(0, 16, 0, 0);
         actions.Children.Add(folderToggle);
         actions.Children.Add(folders);
-        _workspaces.CollectionChanged += (_, _) => RefreshFolders();
         var recent = Group("最近任务", _sessionListView);
-        recent.Margin = new Thickness(0, 8, 0, 0);
+        _workspaces.CollectionChanged += (_, _) =>
+        {
+            RefreshFolders();
+            UpdateGroups();
+        };
+        recent.Margin = new Thickness(0, 12, 0, 0);
         actions.Children.Add(recent);
         panel.Children.Add(actions);
         _sessionListView.SelectionMode = ListViewSelectionMode.Single;
@@ -423,12 +427,15 @@ public sealed partial class MainWindow
         };
         Grid.SetRow(_sessionListView, 1);
         panel.Children.Add(_sessionListView);
-        panel.SizeChanged += (_, args) =>
+        void UpdateGroups()
         {
-            folderToggle.Visibility = args.NewSize.Height >= 520 ? Visibility.Visible : Visibility.Collapsed;
-            folders.MaxHeight = args.NewSize.Height >= 520 ? double.PositiveInfinity : 0;
-            location.Visibility = args.NewSize.Height >= 420 ? Visibility.Visible : Visibility.Collapsed;
-        };
+            var showFolders = panel.ActualHeight >= 520 && _workspaces.Count > 0;
+            folderToggle.Visibility = showFolders ? Visibility.Visible : Visibility.Collapsed;
+            folders.MaxHeight = showFolders ? double.PositiveInfinity : 0;
+            recent.Visibility = _sessions.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        panel.SizeChanged += (_, _) => UpdateGroups();
+        _sessions.CollectionChanged += (_, _) => UpdateGroups();
         return panel;
     }
 

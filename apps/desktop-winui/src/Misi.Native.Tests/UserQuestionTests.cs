@@ -105,4 +105,18 @@ public sealed class UserQuestionTests
         Assert.Equal("call", args.GetProperty("callId").GetString());
         Assert.Equal(expected, args.GetProperty("answer").GetRawText());
     }
+
+    [Theory]
+    [InlineData(long.MinValue, 0)]
+    [InlineData(-5000L, 0)]
+    [InlineData(-1L, 0)]
+    [InlineData(0L, 0)]
+    [InlineData(1500L, 1500)]
+    [InlineData(int.MaxValue, int.MaxValue)]
+    [InlineData((long)int.MaxValue + 1L, int.MaxValue)]
+    [InlineData(long.MaxValue, int.MaxValue)]
+    public void ClampRemainingMsBoundsNegativeAndOverflowValues(long raw, int expected)
+    {
+        Assert.Equal(expected, UserQuestionClient.ClampRemainingMs(raw));
+    }
 }

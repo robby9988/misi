@@ -217,6 +217,9 @@ export function apply(ctx: Context, config: Config): void {
     const providerSource = config.modelDiscovery === true ? ' Use a provider id listed by `list_subagent_models`.' : ''
     const definition = defineTool({
       name: toolName,
+      discovery: subagentProvider.inheritsParentContext
+        ? { summary: 'Delegate to a child that inherits this conversation.', keywords: ['委派', '子智能体', '继承上下文', '继承对话'] }
+        : { summary: 'Delegate a self-contained task to a child with independent context.', keywords: ['委派', '子智能体', '独立上下文', '独立任务'] },
       guidance: {
         section: DELEGATION_SECTION,
         order: 'TOOL_SUBAGENT',

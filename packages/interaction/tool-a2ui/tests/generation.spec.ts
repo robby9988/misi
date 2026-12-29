@@ -62,3 +62,20 @@ it('scores every fixture including corrective calls and rejects a false success'
   if (!first) throw new Error('Missing first task')
   expect(await measure(ctx, first, 'scripted', 'fixture', 30)).toMatchObject({ passed: false, calls: 0 })
 }, 60_000)
+
+it('rejects a matching old surface when the final write fails', async () => {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await generationHarness(ctx)
+  const adapter = new Scripted([
+    render({ type: 'Text', props: { text: 'Ready' } }),
+    { name: 'update_ui', args: { surfaceId: 'panel', tree: { type: 'Missing' } } },
+    undefined,
+  ])
+  onTestFinished(ctx.llm.registerAdapter(['scripted'], adapter))
+  const first = tasks.at(0)
+  if (!first) throw new Error('Missing first task')
+  expect(await measure(ctx, first, 'scripted', 'fixture', 0)).toMatchObject({
+    calls: 2, failures: 1, passed: false, oneRepair: false,
+  })
+})

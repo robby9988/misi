@@ -9,9 +9,9 @@ internal sealed partial class ManagementPage
 {
     protected override void ArrangeContent(double width)
     {
-        var gap = width < 610 ? 12 : 36;
-        Body.Width = Math.Min(928, Math.Max(0, width - 16));
-        Body.Padding = new(gap, width < 610 ? 16 : 44, gap, 36);
+        var gap = width < 610 ? 16 : 32;
+        Body.Width = Math.Min(880, Math.Max(0, width - 8));
+        Body.Padding = new(gap, width < 610 ? 16 : 40, gap, 32);
     }
 
     private Border SurfaceCard(UIElement child, bool selected = false) => new()
@@ -54,7 +54,8 @@ internal sealed partial class ManagementPage
 
     private Button Command(string text, Func<Task> action, bool primary = false)
     {
-        var button = new Button { Content = text, CornerRadius = new(8), Padding = new(16, 8, 16, 8) };
+        var button = new Button { Content = text, CornerRadius = new(10), Padding = new(16, 8, 16, 8),
+            BorderThickness = new(0), Background = Muted, Foreground = Primary };
         if (primary)
         {
             button.Background = AccentText;

@@ -2,6 +2,8 @@ import { createRequire } from 'node:module'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRegistry, { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { describe, expect, it } from 'vitest'
@@ -51,7 +53,7 @@ describe('the first-party Host inspect providers', () => {
     await fiber
     const registry = ctx.cordisInspect
 
-    expect(registry.list().map(provider => provider.id)).toEqual(['Service', 'Event', 'Config', 'Runtime', 'Tool'])
+    expect(registry.list().map(provider => provider.id)).toEqual(['Service', 'Event', 'Config', 'Runtime', 'Tool', 'Agent'])
 
     await fiber.dispose()
     expect(registry.list()).toEqual([])
@@ -67,7 +69,7 @@ describe('the first-party Host inspect providers', () => {
     await ctx.fiber.dispose()
   })
 
-  it('lists the tools an Agent can call directly from its root', async () => {
+  it('keeps the root listing separate from the calling step and excludes program-only bindings', async () => {
     const ctx = new Context()
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
@@ -81,16 +83,113 @@ describe('the first-party Host inspect providers', () => {
     const program = tool('program')
     ctx.tools.setRoot({ register: () => () => {}, include: () => () => {}, get: name => name === 'program' ? program : undefined, getAll: () => [program] })
     const provider = hostInspectProviders(ctx).find(candidate => candidate.manifest.id === 'Tool')!
-    const listed = await provider.query('listTools', undefined, { agent: undefined as never, signal: new AbortController().signal }) as { tools: { name: string }[] }
-    // A root that binds tools in programs offers only its program entry.
-    expect(listed.tools.map(entry => entry.name)).toEqual(['program'])
+    const agent = { ctx } as Agent
+    const signal = new AbortController().signal
+    const toolStep = ToolStep.capture(ctx.tools, agent)
+    expect(await provider.query('listTools', undefined, { agent, signal })).toMatchObject({
+      basis: 'registry', names: ['program'], tools: [{ name: 'program' }],
+    })
+    expect(await provider.query('listTools', undefined, { agent, signal, toolStep })).toMatchObject({
+      basis: 'step', names: ['program'], tools: [{ name: 'program' }],
+    })
+    expect(await provider.query('searchTools', { query: 'read' }, { agent, signal, toolStep }))
+      .toEqual({ total: 0, results: [], nextOffset: null })
+    await ctx.fiber.dispose()
+  })
+
+  it('ranks task keywords and exact names, pages matches and rejects missing evidence', async () => {
+    const ctx = await host()
+    await ctx.plugin(DynamicCordisRunnerService, {})
+    const agent = { ctx } as Agent
+    const signal = new AbortController().signal
+    for (const name of ['read', 'read_a', 'read_b', 'read_c', 'read_d', 'read_e']) {
+      ctx.tools.register(defineTool({
+        name, description: 'Internal fixture description.', parameters: {},
+        discovery: { summary: 'Read a document.', keywords: ['读取', '文档'] },
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        execute: () => { throw new Error('search invoked a candidate') },
+      }))
+    }
+    const step = ToolStep.capture(ctx.tools, agent)
+    const search = (query: string, offset = 0) => ctx.cordisInspect.query('host', 'Tool', 'searchTools', { query, offset }, agent, signal, step)
+    expect(await search('读取文档')).toMatchObject({ total: 6, nextOffset: 5 })
+    expect(await search('READ', 5)).toEqual({
+      total: 6, nextOffset: null, results: [{ name: 'read_e', status: 'direct', summary: 'Read a document.' }],
+    })
+    expect(await search('READ_E')).toHaveProperty('results.0.name', 'read_e')
+    expect(await search('unrelated')).toEqual({ total: 0, nextOffset: null, results: [] })
+    for (const query of [' ', '!', 'a'.repeat(257)]) await expect(search(query)).rejects.toMatchObject({ code: 'INSPECT_INVALID_INPUT' })
+    await expect(search('read', -1)).rejects.toMatchObject({ code: 'INSPECT_INVALID_INPUT' })
+    await expect(ctx.cordisInspect.query('host', 'Tool', 'searchTools', { query: 'read' }, agent, signal))
+      .rejects.toMatchObject({ code: 'INSPECT_TARGET_NOT_FOUND' })
+    await ctx.fiber.dispose()
+  })
+
+  it('pins declarations across loading and removes replaced or withdrawn entries from the current step', async () => {
+    const ctx = await host()
+    await ctx.plugin(DynamicCordisRunnerService, {})
+    const agent = { ctx } as Agent
+    const signal = new AbortController().signal
+    const register = (name: string) => ctx.tools.register(defineTool({
+      name, description: name, parameters: {},
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+      execute: () => Promise.resolve(name),
+    }))
+    const remove = register('read')
+    const step = ToolStep.capture(ctx.tools, agent)
+    await expect(ctx.cordisInspect.query('host', 'Tool', 'listTools', { namesOnly: 'yes' }, agent, signal, step))
+      .rejects.toMatchObject({ code: 'INSPECT_INVALID_INPUT' })
+    expect(await ctx.cordisInspect.query('host', 'Tool', 'listTools', { namesOnly: true }, agent, signal, step))
+      .toEqual({ basis: 'step', names: ['read'] })
+    const list = (snapshot: ToolStep) => ctx.cordisInspect.query('host', 'Tool', 'listTools', undefined, agent, signal, snapshot)
+    register('later')
+    expect(await list(step)).toMatchObject({ names: ['read'] })
+    remove()
+    expect(await list(step)).toMatchObject({ names: [], tools: [] })
+    register('read')
+    expect(await list(step)).toMatchObject({ names: [], tools: [] })
+    expect(await ctx.cordisInspect.query('host', 'Tool', 'searchTools', { query: 'read' }, agent, signal, step))
+      .toMatchObject({ total: 0 })
+    expect(await list(ToolStep.capture(ctx.tools, agent))).toMatchObject({ names: ['later', 'read'] })
+    await expect(list(ToolStep.capture(ctx.tools, { ctx } as Agent))).rejects.toMatchObject({ code: 'INSPECT_INVALID_INPUT' })
+    const foreign = ToolStep.capture({ observationKey: {}, getAll: () => [] }, agent)
+    await expect(list(foreign)).rejects.toMatchObject({ code: 'INSPECT_INVALID_INPUT' })
+    await ctx.fiber.dispose()
+  })
+
+  it('reports missing step and optional sources without revealing prompt or route controls', async () => {
+    const ctx = await host()
+    await ctx.plugin(DynamicCordisRunnerService, {})
+    const agent = Object.assign({ ctx } as Agent, {
+      status: 'idle',
+      session: {
+        header: { agentPreset: 'example' },
+        requestHeader: () => ({ config: { provider: 'a', model: 'previous', extra: 'omit-me' } }),
+        requestContext: () => ({ contextWindow: 8192 }),
+        toolHistory: () => ({ updates: [] }),
+      },
+      inbox: { nextTurn: [{ text: 'omit-me' }], nextStep: [] },
+      model: { current: () => ({ provider: 'b', model: 'next' }) },
+    })
+    const signal = new AbortController().signal
+    const query = (input?: { session: string }) => ctx.cordisInspect.query('host', 'Agent', 'overview', input, agent, signal)
+    const view = await query()
+    expect(view).toMatchObject({
+      status: 'idle', preset: 'example',
+      lastRequest: { provider: 'a', model: 'previous' }, nextSelection: { provider: 'b', model: 'next' },
+      tools: { basis: 'unknown', direct: null, loadTools: null, catalog: null, pending: null },
+      context: { nextTurnMessages: 1, nextStepMessages: 0, windowTokens: 8192, lastReportedInputTokens: null },
+      goal: null, ownedJobs: null, subagent: { treeSlots: null, entry: null },
+    })
+    expect(JSON.stringify(view)).not.toContain('omit-me')
+    await expect(query({ session: 'other' })).rejects.toMatchObject({ code: 'INSPECT_INVALID_INPUT' })
     await ctx.fiber.dispose()
   })
 
   it('reports an undeclared provider method with an error code', async () => {
     const ctx = await host()
     const signal = new AbortController().signal
-    for (const provider of hostInspectProviders(ctx).filter(candidate => ['Service', 'Runtime', 'Tool'].includes(candidate.manifest.id))) {
+    for (const provider of hostInspectProviders(ctx).filter(candidate => ['Service', 'Runtime', 'Tool', 'Agent'].includes(candidate.manifest.id))) {
       await expect(Promise.resolve().then(() => provider.query('undeclared', undefined, { agent: undefined as never, signal })))
         .rejects.toMatchObject({ name: 'InspectError', code: 'INSPECT_METHOD_NOT_FOUND' })
     }

@@ -128,6 +128,29 @@ describe('inspectContext', () => {
     await ctx.fiber.dispose()
   })
 
+  it('ends model attribution after release even if automatic activation reuses the header', async () => {
+    const { ctx, persistence } = await mount({ tokenMeter: false })
+    const loader: ToolSchema = {
+      name: 'load_tools', description: 'Adjust tools',
+      parameters: { properties: { tools: { items: { enum: ['grep'] } } } },
+    }
+    const log = new LogBuilder().header(MONDAY, DEEPSEEK, [loader])
+      .step(MONDAY + 1, 1, 1, usage(30, 4), 'load', { name: 'load_tools', callId: 'load', result: 'Loaded.' })
+      .header(MONDAY + 200, DEEPSEEK, [loader, TOOLS[1]!])
+      .step(MONDAY + 201, 1, 2, usage(40, 4), 'release', { name: 'load_tools', callId: 'release', result: 'Released.' })
+      .step(MONDAY + 401, 2, 1, usage(40, 4))
+    const results = log.events.filter(event => event.type === 'tool/result')
+    results[0]!.data.meta = { loadedTools: ['grep'] }
+    results[1]!.data.meta = { releasedTools: ['grep'] }
+    persistence.store('reused', log)
+    const id = sid('reused')
+    const earlier = await ctx.sessionInsights.inspectContext(id, { requestSeq: 10 })
+    expect(earlier.requestInput?.items[0]).toHaveProperty('declarations.1.loading', 'model')
+    const latest = await ctx.sessionInsights.inspectContext(id)
+    expect(latest.requestInput?.items[0]).toHaveProperty('declarations.1.loading', 'auto')
+    await ctx.fiber.dispose()
+  })
+
   it('uses the input and route before each settlement, including a retry after a replacement', async () => {
     const { ctx, persistence } = await mount({ tokenMeter: false })
     const log = new LogBuilder().header(MONDAY, DEEPSEEK, TOOLS)

@@ -4,6 +4,7 @@ import { existsSync, globSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { load } from 'js-yaml'
+import { inject as workflowServices } from '@deepseek-ai/dsh-tool-workflow'
 import { composeEntries, loadOverlayPatches } from '../packages/boot/app-boot/src/index.ts'
 import { isCordisGroupEntry, presetDefinitions } from './cordis-yaml.ts'
 import { contributionGraph, dependencyImpact, type Contribution, type ContributionId, type ContributionLink } from './contribution-model.ts'
@@ -291,7 +292,7 @@ export async function collectContributions() {
 
   const workflow = define('tool-workflow', 'composite', 'workflow', 'Run a script inline or deliver its result through an owned job')
   const script: ContributionId = 'tool-workflow:tool:workflow'
-  for (const key of ['tools', 'workflowEngine', 'systemPrompt']) {
+  for (const key of workflowServices) {
     links.push({ from: workflow, relation: 'requires', to: service(key), phase: 'mount' })
   }
   links.push(

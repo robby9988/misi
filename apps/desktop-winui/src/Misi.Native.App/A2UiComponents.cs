@@ -148,19 +148,41 @@ internal sealed partial class A2UiView
                 RegisterModal(stateKey, title, Box(stack, true), DismissModal);
                 return new Border { Visibility = Visibility.Collapsed };
             case "List":
+            {
                 var pointer = expressions.Bind(Get("itemsPath"));
-                if (A2UiData.Read(_model, pointer) is not JsonArray { Count: > 0 } itemsList)
+                if (pointer is null || A2UiData.Read(_model, pointer) is not JsonArray itemsList)
                     return Label("暂无数据", 12, colors.Secondary);
                 var limit = (int)Math.Clamp(Number(Prop("maxItems")) ?? 200, 1, 200);
+                var listGeneration = _generation;
+                var removable = Prop("removable")?.GetValueKind() == System.Text.Json.JsonValueKind.True;
+                Button EditRow(string caption, int? removeIndex)
+                {
+                    var control = new Button { Content = caption, IsEnabled = !_busy && _surface.Status != "closed"
+                        && (removeIndex.HasValue || itemsList.Count < limit) };
+                    control.Click += (_, _) =>
+                    {
+                        if (listGeneration != _generation || A2UiData.Read(_model, pointer) is not JsonArray current) return;
+                        if (removeIndex is int row ? row >= current.Count : current.Count >= limit) return;
+                        var next = current.DeepClone().AsArray();
+                        if (removeIndex is int index) next.RemoveAt(index);
+                        else next.Add(new A2UiExpressions(_model, scope).ResolveProp(props["newItem"])?.DeepClone());
+                        Change([new JsonObject { ["path"] = pointer, ["value"] = next }]);
+                    };
+                    return control;
+                }
                 stack.Spacing = 0;
+                if (itemsList.Count == 0) stack.Children.Add(Label("暂无数据", 12, colors.Secondary));
                 for (var i = 0; i < Math.Min(limit, itemsList.Count); i++)
                 {
                     var row = new StackPanel { Spacing = gap, Padding = new Thickness(0, 4, 0, 4), MinHeight = 40,
                         BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = colors.Line };
                     AddChildren(row, $"{pointer}/{i}");
+                    if (removable) row.Children.Add(EditRow($"删除第 {i + 1} 行", i));
                     stack.Children.Add(row);
                 }
+                if (props.ContainsKey("newItem")) stack.Children.Add(EditRow("添加一行", null));
                 return stack;
+            }
             case "Text":
             case "Badge":
             case "Status":
@@ -215,19 +237,20 @@ internal sealed partial class A2UiView
                 return Box(stack, true);
             case "Button":
                 if (component["action"] is not JsonObject action) return Label(label);
-                var button = new Button { Content = Label(label), CornerRadius = new CornerRadius(8),
+                var caption = new TextBlock { FontSize = 13, TextWrapping = TextWrapping.Wrap };
+                var button = new Button { Content = caption, CornerRadius = new CornerRadius(8),
                     Padding = new Thickness(12, 5, 12, 5), MinHeight = 32 };
                 if (Get("variant") == "primary")
                 {
                     button.Background = colors.Accent;
                     button.HorizontalAlignment = HorizontalAlignment.Right;
-                    ((TextBlock)button.Content).Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+                    button.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
                 }
                 var generation = _generation;
                 _actions.Add(() =>
                 {
                     var current = new A2UiExpressions(_model, scope);
-                    ((TextBlock)button.Content).Text = Text(current.Evaluate(props["label"]));
+                    caption.Text = Text(current.Evaluate(props["label"]));
                     button.IsEnabled = !_busy && _surface.Status != "closed" && !Truth(current.Evaluate(props["disabled"]))
                         && (!_invalid || Text(action["kind"]) == "setData");
                 });

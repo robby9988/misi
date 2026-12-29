@@ -32,6 +32,10 @@ public sealed record GoalState(string Id, long Revision, string Objective, strin
         value.GetProperty(key).GetString() is { Length: > 0 } text ? text : throw new InvalidDataException(key);
 }
 
+/// <summary>One child session cut. An open turn can outlive an interrupt acknowledgement.</summary>
+public sealed record ChildProgress(bool OpenTurn, bool? LastTurnCompleted, int? Queued, int? Steering,
+    string? LastModel, string? NextModel, string? NextProvider, string? NextEffort);
+
 /// <summary>Mutations use the displayed revision. A fresh read includes process-local activation.</summary>
 public sealed class GoalClient(DshRpcClient rpc, string agentId)
 {
@@ -67,20 +71,29 @@ public sealed class GoalClient(DshRpcClient rpc, string agentId)
         return await GetAsync(ct).ConfigureAwait(false);
     }
 
-    public async Task<(bool OpenTurn, string? NextModel)> ReadChildAsync(string childSessionId, CancellationToken ct)
+    public async Task<ChildProgress> ReadChildAsync(string childSessionId, CancellationToken ct)
     {
         var snapshot = await rpc.CallRawAsync(RemoteEndpoint.Session.Projections,
             new { request = new { sessionId = childSessionId } }, ct).ConfigureAwait(false);
         if (snapshot.ValueKind != JsonValueKind.Object || snapshot.GetProperty("kind").GetString() != "sequenced")
             throw new InvalidDataException("Missing child projection.");
         var values = snapshot.GetProperty("values");
-        var open = values.GetProperty("subagentTiming").TryGetProperty("active", out var active)
-            && active.ValueKind == JsonValueKind.Object;
-        string? model = null;
-        if (values.TryGetProperty("modelSelection", out var selection) && selection.TryGetProperty("next", out var next)
-            && next.ValueKind == JsonValueKind.Object)
-            model = next.GetProperty("model").GetString();
-        return (open, model);
+        var timing = values.GetProperty("subagentTiming");
+        var open = timing.TryGetProperty("active", out var active);
+        if (open && active.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("Invalid active child turn.");
+        bool? completed = timing.TryGetProperty("lastTurnCompleted", out var closed) ? closed.GetBoolean() : null;
+        var hasInbox = values.TryGetProperty("inbox", out var inbox);
+        values.TryGetProperty("modelSelection", out var selection);
+        string? ModelField(string route, string field) =>
+            selection.ValueKind == JsonValueKind.Object && selection.TryGetProperty(route, out var choice)
+            && choice.ValueKind == JsonValueKind.Object && choice.TryGetProperty(field, out var value)
+                ? value.GetString() : null;
+        return new(open, completed,
+            hasInbox ? inbox.GetProperty("next-turn").GetArrayLength() : null,
+            hasInbox ? inbox.GetProperty("next-step").GetArrayLength() : null,
+            ModelField("lastUsed", "model"), ModelField("next", "model"),
+            ModelField("next", "provider"), ModelField("next", "reasoningEffort"));
     }
 
     public async Task PromptAsync(string childSessionId, string text, string delivery, CancellationToken ct)

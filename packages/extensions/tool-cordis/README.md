@@ -25,7 +25,13 @@ Inspect Host and Client runtime APIs before writing plugin code. The Desktop Sta
 <a id="use-this-package"></a>
 ## Use this package
 
+Use `cordis_inspect({ query: { platform: "host", provider: "Tool", method: "searchTools", input: { query: "search project code" } } })` to find tools. Use a `direct` result in this step or pass a `loadable` name to `load_tools` for the next step. Search uses local keywords. Try a shorter query or an exact name if no tools match.
+
+Call `cordis_inspect({ query: { platform: "host", provider: "Agent", method: "overview" } })` for a [read-only summary](../cordis-host-runner/README.md#host-inspect-providers) of your own Agent. Repeat after a new step to check how tool availability changed.
+
 With [native on-demand loading](../../core/tool-registry-native/README.md) enabled, the model requests `cordis_inspect` through `load_tools` before using it.
+
+Query Host `Tool.listTools` with `input: { "namesOnly": true }` for the calling step's direct tools in `data.names` and the lookup source in `data.basis`. Omit the option for full schemas. The `load_tools` directory lists candidates for later steps.
 
 The Desktop Standard and Creator modes and the SDK profile include this tool. Other compositions mount `@deepseek-ai/dsh-cordis-host-runner` once in the host composition, which provides `cordisInspect` and registers the [Host providers](../cordis-host-runner/README.md#host-inspect-providers), and `@deepseek-ai/dsh-tool-cordis` in each agent preset that exposes the tool. Call `cordis_inspect` without `query` to discover providers, then pass a `query` object with `platform`, `provider`, `method`, and optional `input` to read a provider's exact methods and types. A query without an Agent fails with `ToolContextUnavailableError`. Use [Plugin Manager](../../boot/plugin-manager/README.md) to install bundles containing plugin code or MCP configuration.
 

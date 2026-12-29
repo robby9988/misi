@@ -102,6 +102,7 @@ export async function measure(ctx: Context, task: Task, provider: string, model:
   }
   await send('Use render_ui once without waiting for actions. ' + task.prompt)
   const initial = ctx.a2ui.listSurfaces(agent.session)[0]
+  const initialEventCount = agent.session.snapshotEvents().length
   if (task.followup && initial) await send(task.followup)
   const elapsedMs = Math.round(performance.now() - start)
   const events = agent.session.snapshotEvents()
@@ -111,12 +112,17 @@ export async function measure(ctx: Context, task: Task, provider: string, model:
   const calls = events.filter(event => event.type === 'tool/call')
     .filter(event => event.data.name === 'render_ui' || event.data.name === 'update_ui')
   const ids = new Set(calls.map(event => event.data.callId))
-  const failures = events.filter(event => event.type === 'tool/result'
-    && ids.has(event.data.message.toolCallId) && event.data.message.isError).length
+  const results = events.filter(event => event.type === 'tool/result')
+    .filter(event => ids.has(event.data.message.toolCallId))
+  const failures = results.filter(event => event.data.message.isError).length
+  const lastCall = calls.at(-1)
+  const finalWriteSucceeded = lastCall !== undefined && results.some(event =>
+    event.data.message.toolCallId === lastCall.data.callId && !event.data.message.isError)
   const messages = events.filter(event => event.type === 'assistant/message')
   const usage = messages.flatMap(event => event.data.usage ? [event.data.usage] : [])
-  const passed = replayed.length === 1 && surface !== undefined && surface.status !== 'closed'
-    && (!task.followup || (surface.surfaceId === initial?.surfaceId && calls.some(event => event.data.name === 'update_ui')))
+  const passed = finalWriteSucceeded && replayed.length === 1 && surface !== undefined && surface.status !== 'closed'
+    && (!task.followup || (surface.surfaceId === initial?.surfaceId && events.slice(initialEventCount).some(event =>
+      event.type === 'a2ui/update' && event.data.callId === lastCall.data.callId && event.data.surfaceId === surface.surfaceId)))
     && task.accepts(surface)
   const retries = Math.max(0, calls.length - (task.followup ? 2 : 1))
   return {

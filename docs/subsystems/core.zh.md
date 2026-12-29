@@ -76,6 +76,8 @@
 
 ### 验证贡献项架构
 
+Workflow 的工具目录和贡献目录从插件的 `inject` 读取共享服务。Jobs 控制器只属于后台操作。挂载检查默认采用贡献 ID 中的所属包，Web 委派由 `tool-subagent` 挂载。
+
 调整协议入口、模型使用方、适配器或组合时运行 `pnpm run verify-contribution-architecture`。`doc-sync` 和 `ci-static` 也会执行这项检查。[源码检查](../../scripts/contribution-architecture.ts)扫描工作区包的 TypeScript 源码。某个包从主入口具名导入的值全部属于协议辅助函数时，改用协议子入口。Agent 和 Session 必须能独立于 LLM 主入口加载。协议入口可以使用本地辅助模块和已认可的基础包。诊断会列出本地导入与转导出经过的依赖路径。
 
 [贡献目录](../../scripts/contributions.ts)须与直接调用 `llm.stream`、`llm.prepareCall` 和 `llm.registerAdapter` 的源码一致。调用检查按文件核对，接收者别名和动态计算的方法名需单独复核。记忆、Office、工作区读取、工作流和委派组合的共享挂载需求应与所属插件的字面量 `inject` 声明一致。专用依赖放在实际使用它的成员上。[解析场景](../../scripts/contribution-participation.spec.ts)每次撤掉一项依赖，同时检查受影响操作和同组其他操作。新增具有独立前提的操作时应补充相应场景。

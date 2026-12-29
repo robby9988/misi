@@ -247,7 +247,7 @@ describe('tool-recall plugin', () => {
     expect(stubRead.transcript).toContain(`[state checkpoint c${stateSummarySeq}:`)
     expect(stubRead.truncated).toBe(false)
     expect(stubRead.nextOffset).toBeNull()
-    expect(readTool!.output.render({}, JSON.parse(JSON.stringify(stubRead)))).toEqual([
+    expect(readTool!.output.render({}, JSON.parse(JSON.stringify(stubRead)) as unknown as Parameters<NonNullable<typeof readTool>['output']['render']>[1])).toEqual([
       { type: 'text', text: JSON.stringify(stubRead) },
     ])
 
@@ -294,7 +294,7 @@ describe('tool-recall plugin', () => {
       role: 'user',
     })
     expect(twoHop.hits[0]?.snippet).toContain('RARE_TOKEN_IN_STATE')
-    expect(searchTool!.output.render({}, JSON.parse(JSON.stringify(twoHop)))).toEqual([
+    expect(searchTool!.output.render({}, JSON.parse(JSON.stringify(twoHop)) as unknown as Parameters<NonNullable<typeof searchTool>['output']['render']>[1])).toEqual([
       { type: 'text', text: JSON.stringify(twoHop) },
     ])
 

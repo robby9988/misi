@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+`device_act` 的发现摘要说明操作需要设备快照，并提示高风险操作需要审批。
+
 此插件无配置项；在同时具备 `ctx.tools` 与 `ctx.deviceControl` 的上下文中直接挂载。
 
 ```yaml

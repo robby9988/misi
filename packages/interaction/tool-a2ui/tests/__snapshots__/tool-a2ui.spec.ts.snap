@@ -6,7 +6,7 @@ Use update_ui with the same surfaceId for changes. Each tree node has type, prop
 Bind inputs with bind:"/key" in props. Read dataModel with {"path":"/key"} or calculate locally with {"call":"mul","args":[{"path":"/key"},2]}.
 Put action beside props on a Button, e.g. {"kind":"event","name":"submit","includePaths":["/key"]}.
 For Table use columns with matching rows or rowsPath. Chart data records use label and numeric value or named series keys.
-Use describe_ui for examples. Built-in props (! marks required record keys):
+Use describe_ui for examples and expressions:true for local functions, conditional fields, checks and list edits. Built-in props (! marks required record keys):
 Column(gap:number,align:start|center|end|stretch)
 Row(gap:number,align:start|center|end,justify:start|center|end|between,wrap:boolean)
 Grid(columns:number,gap:number)
@@ -15,7 +15,7 @@ Section(title:text,open:boolean)
 Divider(label:text)
 Tabs(title:text,tabs:[{key!:text,label:text}])
 Modal(title:text,open:boolean,bind:pointer)
-List(itemsPath:pointer,maxItems:number)
+List(itemsPath:pointer,maxItems:number,newItem:json,removable:boolean)
 Text(text:text,variant:body|h1|h2|h3|h4|caption|mono,tone:default|secondary|muted|brand|success|warning|error)
 Markdown(content:text)
 Badge(label:text,tone:default|secondary|muted|brand|success|warning|error)

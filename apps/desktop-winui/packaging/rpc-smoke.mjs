@@ -127,6 +127,9 @@ try {
     assert.equal(await request('userQuestions/answer', {
       agentId: sessionId, callId: 'missing', answer: { answers: [{ id: 'q1', selected: ['A'] }] },
     }), false)
+    await request('goals/get', { agentId: sessionId })
+    assert.ok(Array.isArray(await request('skillMarket/listSources', {})))
+    assert.ok(Array.isArray(await request('skillManager/list', { request: {} })))
     const memory = await request('commands/execute', { agentId: sessionId, line: '/memory entries', submittedAttachments: [] })
     assert.equal(memory.result.kind, 'success')
     assert.ok(Array.isArray(JSON.parse(memory.result.text)))
@@ -138,6 +141,6 @@ try {
   bridge.stdin.end('{"type":"shutdown"}\n')
   const [code] = await exited
   if (!directory) await rm(data, { recursive: true, force: true })
-  assert.equal(code, 0)
+  if (ready) assert.equal(code, 0)
 }
 assert.ok(ready)

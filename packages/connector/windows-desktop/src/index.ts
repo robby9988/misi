@@ -80,7 +80,7 @@ async function resolveCapabilities(
       refs: 0,
     }
     void created.promise.catch(() => {
-      if (byExec?.get(cacheKey) === created) byExec.delete(cacheKey)
+      if (byExec.get(cacheKey) === created) byExec.delete(cacheKey)
     })
     byExec.set(cacheKey, created)
     entry = created
@@ -89,7 +89,7 @@ async function resolveCapabilities(
   const held = entry
   ctx.effect(() => () => {
     held.refs--
-    if (held.refs <= 0 && byExec?.get(cacheKey) === held) {
+    if (held.refs <= 0 && byExec.get(cacheKey) === held) {
       byExec.delete(cacheKey)
     }
   })

@@ -200,11 +200,11 @@ it('skips missing guides directories cleanly and treats non-file non-dir entries
   vi.mocked(fsp.lstat).mockImplementation(async (target) => {
     const stats = await actualFs.lstat(target)
     if (String(target) !== oddPath) return stats
-    return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, {
+    return Object.assign(Object.create(Object.getPrototypeOf(stats) as object), stats, {
       isSymbolicLink: () => false,
       isDirectory: () => false,
       isFile: () => false,
-    })
+    }) as typeof stats
   })
   ctx.skills.register({
     name: 'plain-ext',
@@ -369,11 +369,11 @@ it('skips excluded paths, symlinks, and non-regular entries in assertDirectoryBo
   vi.mocked(fsp.lstat).mockImplementation(async (target) => {
     const stats = await actualFs.lstat(target)
     if (String(target).endsWith('skip.fifo')) {
-      return Object.assign(Object.create(Object.getPrototypeOf(stats)), stats, {
+      return Object.assign(Object.create(Object.getPrototypeOf(stats) as object), stats, {
         isSymbolicLink: () => false,
         isDirectory: () => false,
         isFile: () => false,
-      })
+      }) as typeof stats
     }
     return stats
   })

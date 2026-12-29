@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml.Controls;
+using Misi.Native.Core.Security;
 
 namespace Misi.Native.App;
 
@@ -52,8 +53,7 @@ internal sealed partial class ManagementPage
         actions.Children.Add(ConfirmButton("保存地址", "新分享将使用此中继。留空会清除已保存的地址。", async () =>
         {
             var value = address.Text.Trim();
-            if (value.Length > 0 && (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
-                !(uri.Scheme == "https" || uri.Scheme == "http" && uri.IsLoopback) || uri.UserInfo.Length > 0))
+            if (value.Length > 0 && !DesktopBoundarySecurity.ValidateRemoteServiceUri(value, allowLoopbackHttp: true).IsValid)
             {
                 Notice("请使用 HTTPS 地址或本机回环地址");
                 return;

@@ -25,7 +25,13 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+用 `cordis_inspect({ query: { platform: "host", provider: "Tool", method: "searchTools", input: { query: "搜索项目代码" } } })` 查找工具。`direct` 表示当前步骤已声明，`loadable` 表示可向 `load_tools` 提交名称，在下一步使用。查询按本地关键词匹配，找不到时可缩短查询或使用完整工具名。
+
+调用 `cordis_inspect({ query: { platform: "host", provider: "Agent", method: "overview" } })` 获取当前 Agent 的[只读概览](../cordis-host-runner/README.zh.md#host-inspect-providers)。进入新步骤后可再次查询，核对工具可用性变化。
+
 [原生按需加载](../../core/tool-registry-native/README.zh.md)启用时，模型通过 `load_tools` 请求 `cordis_inspect`，下一步即可使用。
+
+查询 Host 的 `Tool.listTools` 时传入 `input: { "namesOnly": true }`，可在 `data.names` 查看调用步骤的直接工具，在 `data.basis` 查看查询依据。省略该选项可获取完整 schema。后续步骤可加载的候选工具见 `load_tools` 目录。
 
 Desktop 标准模式、创造模式和 SDK profile 包含这个工具。其他组合需要在宿主组合里挂载一次 `@deepseek-ai/dsh-cordis-host-runner`，它提供 `cordisInspect` 并注册 [Host provider](../cordis-host-runner/README.zh.md#host-inspect-providers)；再在每个要暴露这个工具的 agent preset 里挂载 `@deepseek-ai/dsh-tool-cordis`。调用 `cordis_inspect` 时省略 `query` 以发现 provider，再传入包含 `platform`、`provider`、`method` 及可选 `input` 的 `query` 对象，读取 provider 的具体方法和类型。没有 Agent 的查询以 `ToolContextUnavailableError` 失败。通过 [Plugin Manager](../../boot/plugin-manager/README.zh.md) 安装包含插件代码或 MCP 配置的组合包。
 

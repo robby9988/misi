@@ -15,8 +15,8 @@
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-tools/use-this-package:
-  en: 53dc1df2e28d78ac
-  zh: 7400eb110705b0b1
+  en: d777d3b2049790f5
+  zh: 702347d33e6d9f39
 /deepseek-ai-dsh-tools/use-this-package/register-a-tool:
   en: 245737aeb7626beb
   zh: ee406d2c384dba1a
@@ -42,8 +42,11 @@
   en: 26b03d5bc6a5cd09
   zh: 2aa54f60ec3bcd54
 /deepseek-ai-dsh-tools/use-this-package/host-presentation-descriptors:
-  en: 258e16bb367229e5
-  zh: 7c1eb91062b4e4ad
+  en: 83ecf8d462f7aec1
+  zh: 1deb837bf1d0c323
+/deepseek-ai-dsh-tools/use-this-package/observe-tool-dispatch:
+  en: bc5b766863f6b72c
+  zh: d91e732ab64849df
 /deepseek-ai-dsh-tools/understand-the-implementation:
   en: ce7e776e9d516bdb
   zh: 59d2751743db7795
@@ -51,8 +54,8 @@
   en: 11697e4f03b60ad6
   zh: 45e4dfaeeed6dd3a
 /deepseek-ai-dsh-tools/understand-the-implementation/source-map:
-  en: d143158663c831ad
-  zh: 10101bc145c68093
+  en: 0bc236566478b086
+  zh: 22ab0923f0219a8c
 /deepseek-ai-dsh-tools/understand-the-implementation/execution-and-cancellation:
   en: 3f51215100e2cb56
   zh: c7bb073a5909ebfd

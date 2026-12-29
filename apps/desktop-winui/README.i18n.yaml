@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/desktop-winui/README.md
 /misi-native-desktop-client:
-  en: 1fb208768a6714e7
-  zh: 40b6de1168550daf
+  en: 00c3120d8356e4e6
+  zh: a7d8c8424adb2a8e

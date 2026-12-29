@@ -56,6 +56,9 @@ public sealed class UserQuestionClient(DshApiClient api)
     public Task<bool> AnswerAsync(string agentId, string callId, QuestionAnswers answer, CancellationToken ct) =>
         api.Rpc.CallAsync<bool>(RemoteEndpoint.UserQuestions.Answer, new { agentId, callId, answer }, ct);
 
+    public static int ClampRemainingMs(long remainingMs) =>
+        (int)Math.Clamp(remainingMs, 0L, int.MaxValue);
+
     /// <summary>Releasing the claim at the Host deadline lets the Host settle the timeout.</summary>
     public async Task AttachWaitAsync(string agentId, string callId, CancellationToken ct)
     {
@@ -63,9 +66,10 @@ public sealed class UserQuestionClient(DshApiClient api)
         await foreach (var item in stream.Reader.ReadAllAsync(ct))
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(TimeSpan.FromMilliseconds(item.Value.GetProperty("remainingMs").GetInt64()));
+            var remainingMs = ClampRemainingMs(item.Value.GetProperty("remainingMs").GetInt64());
+            deadline.CancelAfter(TimeSpan.FromMilliseconds(remainingMs));
             try { await stream.Reader.Completion.WaitAsync(deadline.Token); }
-            catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
             return;
         }
     }

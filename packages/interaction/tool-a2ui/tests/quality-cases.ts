@@ -1,10 +1,10 @@
 /** Synthetic tool arguments and independent Session expectations for offline A2UI evaluation. */
-import type { A2UITreeComponentInput, A2UIFunctionName } from '@deepseek-ai/dsh-util-a2ui-protocol'
+import type { A2UISurfaceCompileInput, A2UITreeComponentInput, A2UIFunctionName } from '@deepseek-ai/dsh-util-a2ui-protocol'
 
 interface Sample {
   readonly prompt: string
   readonly tree: A2UITreeComponentInput
-  readonly dataModel?: Record<string, unknown>
+  readonly dataModel?: A2UISurfaceCompileInput['dataModel']
   readonly update?: Record<string, unknown>
   readonly expected: Record<string, unknown>
 }

@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml.Controls;
+using Misi.Native.Core.Security;
 
 namespace Misi.Native.App;
 
@@ -14,14 +15,15 @@ internal sealed partial class ManagementPage
         var form = new StackPanel { Spacing = 10, Children = { server, address } };
         form.Children.Add(ConfirmButton("添加并连接", "将服务写入当前配置并立即连接？", async () =>
         {
-            if (string.IsNullOrWhiteSpace(server.Text) ||
-                !Uri.TryCreate(address.Text.Trim(), UriKind.Absolute, out var uri) ||
-                !(uri.Scheme == "https" || uri.Scheme == "http" && uri.IsLoopback) || uri.UserInfo.Length != 0)
+            var validatedName = DesktopBoundarySecurity.ValidateServiceDisplayName(server.Text);
+            var validatedUri = DesktopBoundarySecurity.ValidateRemoteServiceUri(address.Text, allowLoopbackHttp: true);
+            if (!validatedName.IsValid || validatedName.Value is not { } safeName ||
+                !validatedUri.IsValid || validatedUri.Value is not { } uri)
             {
-                Notice("请填写名称和 HTTPS 地址，本机回环可用 HTTP");
+                Notice("请填写有效服务名称（不含控制字符）和 HTTPS 地址，本机回环可用 HTTP");
                 return;
             }
-            await _management.SaveHttpServerAsync(server.Text.Trim(), uri.AbsoluteUri, revision, Token);
+            await _management.SaveHttpServerAsync(safeName, uri.AbsoluteUri, revision, Token);
             await LoadAsync();
         }, true));
         Body.Children.Add(SurfaceCard(form));

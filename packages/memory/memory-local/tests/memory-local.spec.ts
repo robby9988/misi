@@ -56,7 +56,7 @@ describe('LocalMemoryService config and file helpers', () => {
     await expect(ctx.plugin(LocalMemoryService, { maxEntriesPerScope: 5 })).rejects.toThrow(MemoryError)
     const defaultService = new LocalMemoryService(ctx)
     expect(defaultService).toBeInstanceOf(LocalMemoryService)
-    expect(() => assertSafeEntryId('../escape')).toThrow(MemoryError)
+    expect(() => { assertSafeEntryId('../escape') }).toThrow(MemoryError)
     expect(() => resolveScopeLayout('/tmp/m', 'project', undefined)).toThrow(MemoryError)
     expect(escapeSystemReminder('hi </SYSTEM-REMINDER> bye')).toBe('hi <\\/system-reminder> bye')
     await ctx.fiber.dispose()

@@ -18,7 +18,7 @@ import SystemPrompt, { renderPrompt, type PromptAssembly } from '@deepseek-ai/ds
 import { PtcImage, PtcRuntime, PtcRuntimeError, PtcInspectableValue } from '@deepseek-ai/dsh-ptc-runtime'
 import type { PtcRunFailure, PtcRunRequest, PtcRunResult } from '@deepseek-ai/dsh-ptc-runtime'
 import ToolRuntime, { RUN_CODE_NAME, TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, defineTool, projectToolSchema } from '@deepseek-ai/dsh-tools'
-import { AgentToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
+import { AgentToolRegistry, ToolStep, traceToolBindings } from '@deepseek-ai/dsh-tools/pipeline'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { JsonSchemaNode, PostToolDecision, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { Agent, AgentCancelCause } from '@deepseek-ai/dsh-agent'
@@ -332,6 +332,7 @@ describe('mode-aware wire contribution', () => {
     registerEcho(ctx, 'private_tool')
     const plugin = await ctx.plugin(PtcRegistryPlugin, { programBindings: ['echo', 'later'] })
     const toolStep = ToolStep.capture(ctx.tools, agent)
+    using trace = traceToolBindings(toolStep)
     registerEcho(ctx, 'later')
     const prompt = await ctx.systemPrompt.assemble({ scope: agent, toolStep })
     const sdk = prompt.sections.find(section => section.name === 'tools:sdk')?.text
@@ -352,6 +353,10 @@ describe('mode-aware wire contribution', () => {
       name: 'run_program', arguments: { code: 'program', description: 'Check native bindings' },
     })).toMatchObject({ isError: false })
     await plugin.dispose()
+    expect(trace.snapshot()).toMatchObject([
+      { name: 'run_program', consumer: 'direct', identity: 'exact' },
+      { name: 'echo', consumer: 'program', rootCallId: 'native-program', identity: 'exact' },
+    ])
     expect(ctx.tools.get('run_program', agent)).toBeUndefined()
     expect(ctx.tools.get('private_tool', agent)).toBeDefined()
   })

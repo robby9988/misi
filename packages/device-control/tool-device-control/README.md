@@ -25,6 +25,8 @@ Mount this plugin beside [`@deepseek-ai/dsh-device-control`](../device-control/R
 <a id="use-this-package"></a>
 ## Use this package
 
+The discovery hint for `device_act` highlights snapshot inspection and approval for high-risk actions.
+
 This plugin takes no configuration; mount it wherever `ctx.tools` and `ctx.deviceControl` are available.
 
 ```yaml

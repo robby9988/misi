@@ -738,3 +738,4 @@ export class AgentLoop extends Service implements AgentFactory {
 }
 
 export default AgentLoop
+export { observeTaskBindings, type TaskBinding } from './bindings.ts'

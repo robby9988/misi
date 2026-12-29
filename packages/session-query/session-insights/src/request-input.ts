@@ -13,7 +13,10 @@ import type { ContextToolSchemaItem, RequestInput, RequestInputItem, RequestTool
 const catalogSchema = z.object({
   properties: z.object({ tools: z.object({ items: z.object({ enum: z.array(z.string()) }) }) }),
 })
-const loadResult = z.object({ loadedTools: z.array(z.string()) })
+const loadResult = z.object({
+  loadedTools: z.array(z.string()).optional(),
+  releasedTools: z.array(z.string()).optional(),
+})
 
 /**
  * Price an individual declaration without array framing.
@@ -36,6 +39,8 @@ function toolDetails(
   const model = new Set<string>()
   // Resume starts a fresh Agent. A removal also ends the earlier activation of that name.
   if (catalog.size) {
+    // A released tool may be activated automatically before the next request reuses its header.
+    const cutoff = Math.max(header.seq, events.findLastIndex(event => event.type === 'step/start'))
     for (const event of events) {
       if (event.type === 'request/header') {
         if (event.data.reason === 'resume') model.clear()
@@ -45,8 +50,9 @@ function toolDetails(
       } else if (event.type === 'tool/result' && !event.data.message.isError && toolNames.get(event.seq) === 'load_tools') {
         const result = loadResult.safeParse(event.data.meta)
         for (const name of result.data?.loadedTools ?? []) model.add(name)
+        for (const name of result.data?.releasedTools ?? []) model.delete(name)
       }
-      if (event.seq === header.seq) break
+      if (event.seq === cutoff) break
     }
   }
   const declarations = tools.map((tool): RequestToolDeclaration => ({
@@ -137,7 +143,8 @@ export function inspectRequestInput(
   const previousSeq = previous?.settlement.seq ?? null
   const nextSeq = attempts[index + 1]?.settlement.seq ?? null
   const { turn, step } = settlement.data
-  const surface = inspectSurface(events.slice(0, settlement.seq))
+  const prefix = events.slice(0, settlement.seq)
+  const surface = inspectSurface(prefix)
   const items: RequestInputItem[] = []
   const { config, tools } = header.data.header
   const estimatedTokens = estimateToolsTokens(header.data.header)
@@ -147,7 +154,7 @@ export function inspectRequestInput(
       seq: header.seq, time: header.time, role: 'tools', source: 'request/header',
       form: null, blocks: [], names: tools?.map(tool => tool.name) ?? [], reason: 'declaration',
       estimatedTokens,
-      ...toolDetails(events, header, toolNames),
+      ...toolDetails(prefix, header, toolNames),
       ...previous ? { toolTokenDelta: estimatedTokens - previousTokens } : {},
     })
   }

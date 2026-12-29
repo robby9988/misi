@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml.Controls;
 using System.Diagnostics;
 using System.Text.Json;
+using Misi.Native.Core.Security;
 
 namespace Misi.Native.App;
 
@@ -8,9 +9,7 @@ internal sealed partial class ManagementPage
 {
     private sealed record SshTarget(string Host, string User, int Port)
     {
-        public bool Valid => Host is { Length: > 0 } && Host[0] != '-' &&
-            Uri.CheckHostName(Host) != UriHostNameType.Unknown && Port is >= 1 and <= 65535 &&
-            User != null && User.All(c => char.IsLetterOrDigit(c) || c is '_' or '-' or '.');
+        public bool Valid => DesktopBoundarySecurity.ValidateSshTarget(Host, User, Port).IsValid;
     }
 
     private async Task SshTargets()
@@ -71,14 +70,10 @@ internal sealed partial class ManagementPage
             var connect = ConfirmButton("连接", $"使用 Windows OpenSSH 在独立终端连接 {label}，端口 {target.Port}？", () =>
             {
                 var start = new ProcessStartInfo(executable) { UseShellExecute = true };
-                start.ArgumentList.Add("-p");
-                start.ArgumentList.Add(target.Port.ToString());
-                if (target.User.Length > 0)
+                foreach (var arg in DesktopBoundarySecurity.BuildSafeSshArguments(target.Host, target.User, target.Port))
                 {
-                    start.ArgumentList.Add("-l");
-                    start.ArgumentList.Add(target.User);
+                    start.ArgumentList.Add(arg);
                 }
-                start.ArgumentList.Add(target.Host);
                 using var process = Process.Start(start);
                 Notice("请在终端中核对主机指纹和连接结果");
                 return Task.CompletedTask;

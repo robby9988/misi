@@ -93,15 +93,14 @@ export function prepareContent(
     }
   }
 
-  let cleanedChanged = false
   const cleaned: RetainableBlock[] = config.stripTerminalControl
     ? raw.map((block) => {
       if (block.type !== 'text') return block
       const next = stripTerminalControl(block.text)
-      if (next !== block.text) cleanedChanged = true
       return next === block.text ? block : { type: 'text', text: next }
     })
     : [...raw]
+  const cleanedChanged = cleaned.some((block, index) => block !== raw[index])
   const cleanedTextBytes = cleanedChanged ? countTextBytes(cleaned) : rawTextBytes
 
   if (!config.enabled || cleanedTextBytes < config.minBytes || cleanedTextBytes === 0) {

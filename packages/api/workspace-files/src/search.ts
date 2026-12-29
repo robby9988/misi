@@ -125,7 +125,7 @@ export async function searchWorkspace(
       try {
         listing = await scan(true)
       } catch (error: unknown) {
-        if (!timeout.signal.aborted || signal.aborted) throw error
+        if (!isAborted(timeout.signal) || isAborted(signal)) throw error
       }
     }
     const matches = [...listing.entries.values()].sort((a, b) => {
@@ -140,4 +140,8 @@ export async function searchWorkspace(
   } finally {
     clearTimeout(timer)
   }
+}
+
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted
 }

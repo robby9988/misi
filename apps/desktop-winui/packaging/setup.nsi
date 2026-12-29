@@ -41,6 +41,10 @@ Section
   SetOutPath "$INSTDIR\host-bridge"
   File "..\host-bridge\launcher.mjs"
   SetOutPath "$INSTDIR"
+  WriteRegStr HKCU "Software\Classes\misi" "" "URL:Misi Protocol"
+  WriteRegStr HKCU "Software\Classes\misi" "URL Protocol" ""
+  WriteRegStr HKCU "Software\Classes\misi\DefaultIcon" "" '"$INSTDIR\Misi.Native.App.exe",0'
+  WriteRegStr HKCU "Software\Classes\misi\shell\open\command" "" '"$INSTDIR\Misi.Native.App.exe" "%1"'
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   IfErrors 0 +2
     Abort "Installation incomplete."
@@ -69,6 +73,10 @@ Section "Uninstall"
   FileClose $0
   Delete "$INSTDIR\host-bridge\launcher.mjs"
   RMDir "$INSTDIR\host-bridge"
+  ReadRegStr $4 HKCU "Software\Classes\misi\shell\open\command" ""
+  StrCmp $4 '"$INSTDIR\Misi.Native.App.exe" "%1"' 0 skipProtocolRemove
+    DeleteRegKey HKCU "Software\Classes\misi"
+  skipProtocolRemove:
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   Goto done

@@ -488,6 +488,10 @@ export function apply(ctx: Context): void {
 
   ctx.tools.register(defineTool({
     name: 'device_act',
+    discovery: {
+      summary: 'Act on an inspected device snapshot. High-risk actions wait for host approval.',
+      keywords: ['点击', '操作设备', '鼠标', '键盘', 'click'],
+    },
     description: 'Execute one privacy-screened, risk-gated action against a previously inspected snapshotId. High-risk actions wait for host approval; returns <action_feedback> XML and L0-L3 visual segments.',
     parameters: {
       deviceId: { type: 'string', required: true, description: 'Registered device identity.' },

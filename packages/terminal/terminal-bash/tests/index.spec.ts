@@ -710,8 +710,8 @@ describe('terminal-bash plugin shape', () => {
     expect(ctx.terminals.listBackends()).toEqual([])
     expect(() => { setSandboxMode(session, 'read-only') }).toThrow(expect.objectContaining({
       errors: expect.arrayContaining([expect.objectContaining({
-        message: expect.stringContaining('cannot change sandbox mode from "danger-full-access" to "read-only" while persistent terminal sessions are open or being created; wait for creation to settle and close them first'),
-      })]),
+        message: expect.stringContaining('cannot change sandbox mode from "danger-full-access" to "read-only" while persistent terminal sessions are open or being created; wait for creation to settle and close them first') as unknown,
+      })]) as unknown,
     }))
     expect(session.snapshotEvents().filter(event => event.type === 'sandbox/mode')).toHaveLength(1)
 
@@ -719,7 +719,7 @@ describe('terminal-bash plugin shape', () => {
     const second = await ctx.terminals.spawn(owner, { type: 'stub' })
     await replacementFiber.dispose()
     expect(() => { setSandboxMode(session, 'read-only') }).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('open or being created') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('open or being created') as unknown })]) as unknown,
     }))
 
     await ctx.terminals.kill(owner, created.sessionId)
@@ -758,7 +758,7 @@ describe('terminal-bash plugin shape', () => {
 
     expect(ctx.terminals.hasOwnerActivity(owner)).toBe(true)
     expect(() => { setSandboxMode(session, 'read-only') }).toThrow(expect.objectContaining({
-      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('open or being created') })]),
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('open or being created') as unknown })]) as unknown,
     }))
     gate.resolve(undefined)
     const created = await spawning

@@ -400,7 +400,7 @@ describe('insights Gateway access', () => {
         },
         estimatedCostUsd: null, unpricedRequests: 2, turns: 2, steps: 2,
       },
-    } as never)
+    })
     const scoped = ctx.extend({ invocation: { peer: peer(ctx, GUEST), request: { namespace: 'insights', method: 'getFleet', args: { sessionId: SESSION } } } as never }).get('insightsController')!
     const result = await scoped.getFleet(SESSION)
     expect(result.root.sessionId).toBe(SESSION)

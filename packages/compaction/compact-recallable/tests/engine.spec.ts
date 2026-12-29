@@ -30,7 +30,7 @@ import LlmRuntime, {
   type StreamChunk,
   type ToolCallId,
 } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionLogOffset, SessionSeq, type Session, type SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { SessionLogOffset, SessionSeq, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionQuerySqlite from '@deepseek-ai/dsh-session-query-sqlite'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -201,10 +201,10 @@ function requestError(
 }
 
 function failOnAppend(session: Session, failType: string, message: string): void {
-  const origAppend = session.append
-  vi.spyOn(session, 'append').mockImplementation((...args) => {
+  const origAppend = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(session) as object, 'append')?.value as Session['append']
+  vi.spyOn(session, 'append').mockImplementation(function (this: Session, ...args) {
     if (args[0] === failType) throw new Error(message)
-    return Reflect.apply(origAppend, session, args)
+    return Reflect.apply(origAppend, this, args) as SessionEvent
   })
 }
 
@@ -810,13 +810,13 @@ describe('RecallableCompactionEngine end-to-end', () => {
     appendTurn(swStrFail, 1, `Big ${'sf '.repeat(900)}`, 'ok', { withHeader: true })
     appendTurn(swStrFail, 2, 'tail '.repeat(120), 'tail')
     swStrFail.append('turn/start', { turn: 3 })
-    engine.stateHandler = () => Promise.reject('switch string boom')
+    engine.stateHandler = () => { const pending = Promise.withResolvers<never>(); pending.reject('switch string boom'); return pending.promise }
     await expect(preStep(ctx, makeAgent(swStrFail), { provider: SMALL_MODEL, model: SMALL_MODEL })).rejects.toMatchObject({
       code: 'MODEL_SWITCH_COMPACTION_FAILED',
     })
 
     // Non-TargetPressureConfigError non-Error warning in agent/pre-step continues turn.
-    engine.stateHandler = () => Promise.reject('non-config string failure')
+    engine.stateHandler = () => { const pending = Promise.withResolvers<never>(); pending.reject('non-config string failure'); return pending.promise }
     const autoWarn = ctx.sessions.create(brandString<SessionId>('auto-warn'))
     appendTurn(autoWarn, 1, `Big ${'warn '.repeat(500)}`, 'ok', { withHeader: true })
     appendTurn(autoWarn, 2, 'tail '.repeat(120), 'tail')
@@ -928,7 +928,7 @@ describe('RecallableCompactionEngine end-to-end', () => {
     appendTurn(ovStrErr, 1, 'old text', 'ok', { withHeader: true })
     appendTurn(ovStrErr, 2, 'tail', 'ok')
     ovStrErr.append('turn/start', { turn: 3 })
-    engine.stateHandler = () => Promise.reject('plain overflow failure')
+    engine.stateHandler = () => { const pending = Promise.withResolvers<never>(); pending.reject('plain overflow failure'); return pending.promise }
     expect(await requestError(ctx, makeAgent(ovStrErr), new LlmError('too long', CONTEXT_WINDOW_EXCEEDED_CODE))).toBeUndefined()
 
     // Single huge turn above pressure threshold leaves no compactable range -> returns null.
@@ -1022,7 +1022,7 @@ describe('RecallableCompactionEngine end-to-end', () => {
     appendTurn(nonErrStub, 2, `B ${'c '.repeat(600)}`, `R ${'d '.repeat(200)}`)
     appendTurn(nonErrStub, 3, 'tail', 'ok')
     nonErrStub.append('turn/start', { turn: 4 })
-    engine.stubHandler = () => Promise.reject('plain string failure')
+    engine.stubHandler = () => { const pending = Promise.withResolvers<never>(); pending.reject('plain string failure'); return pending.promise }
     engine.stateHandler = () => ({ summary: [{ type: 'text', text: 'ok' }], provider: MODEL, model: MODEL })
     const nonErrRes = await engine.compactIfNeeded(makeAgent(nonErrStub), 'pressure', SIGNAL)
     expect(nonErrRes).not.toBeNull()

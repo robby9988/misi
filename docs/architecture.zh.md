@@ -66,7 +66,7 @@ Electron 使用 Electron Node 模式启动私有 Desktop Host。Host 调用共�
 
 ## 模型输入与输出
 
-[主循环](../packages/core/agent-loop/README.zh.md#model-io) 负责步骤调度、重试和取消。
+[主循环](../packages/core/agent-loop/README.zh.md#model-io) 负责步骤调度、重试和取消。[运行时绑定](../packages/core/agent-loop/README.zh.md#runtime-bindings)区分模型选择与程序按规则执行的分派。
 
 | 方向 | 职责分工 |
 |---|---|

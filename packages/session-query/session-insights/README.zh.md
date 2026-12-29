@@ -59,6 +59,8 @@ kind: "package-reference"
 
 `inspectContext(sessionId, { topItemsLimit, requestSeq })` 返回当前上下文构成、最大条目、压缩记录与占用率。`requestInput` 根据所选 `assistant/message` 或 `assistant/attempt` 之前的日志，还原工具声明与有序消息。`requestSeq` 指定结算事件的序号，默认选取有请求头的最近一次结算。首次结算前该字段为 `null`，指定未知序号会触发 `INSIGHTS_INVALID_REQUEST`。 工具条目根据该请求的 `load_tools` 枚举及已成功调用的 `loadedTools` 结果元数据区分常驻、自动加载和模型加载，并给出待加载名称与相邻请求的声明估算差。
 
+成功结果中的 `releasedTools` 从下一步起结束对应工具的模型加载标记。若新用户消息立即重新激活同名自动工具，即使沿用同一请求头，下一步也显示为自动加载。
+
 清单逐项给出来源事件与估算 token 数。服务方提供用量时，`reportedTokens` 包含缓存读取与写入。清单反映 Agent 交给服务适配器的逻辑输入，省略消息正文和工具参数。
 
 `getFleet(sessionId)` 返回从最外层已知祖先向下到目标会话及其后代的谱系树，并带每个节点的用量、上下文压力、耗时与费用。`listPricingCatalog(options)` 返回生效目录：先是对已配置的覆盖，再是已验证的行，最后可选地附上目录回退行；在 options 中额外传入的 `overrides` 排在已配置的覆盖之前。

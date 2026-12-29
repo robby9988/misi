@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.Market;
 using Misi.Native.Core.Protocol;
@@ -9,162 +10,276 @@ internal sealed partial class ManagementPage
 {
     private async Task Market()
     {
-        var scope = new ComboBox
+        var market = new SkillMarket(Api.Rpc, "user");
+        var scopes = new[] { "当前用户", "工作区", "本次会话" };
+        var scopeIndex = 0;
+        var workspace = "";
+        string Destination() => scopeIndex == 1 ? workspace : scopes[scopeIndex];
+        MarketSource[] sources = [];
+        ManagedSkill[] skills = [];
+        await Request(async () => skills = await market.Installed(Token));
+        await Request(async () => sources = await market.Sources(Token));
+        var defaultSource = sources.FirstOrDefault(item => item.Error == null);
+        var source = defaultSource;
+        var installed = skills.Length > 0;
+        var discoveryText = "";
+        var installedText = "";
+        var segments = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new());
+        header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        header.Children.Add(new Border
         {
-            Header = "安装范围", ItemsSource = new[] { "当前用户", "工作区", "本次会话" },
-            SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
-        var path = new TextBox { Header = "已注册的工作区路径", Visibility = Visibility.Collapsed };
-        var source = new ComboBox { Header = "技能源", HorizontalAlignment = HorizontalAlignment.Stretch };
-        var query = new TextBox { Header = "搜索技能", PlaceholderText = "名称、描述或标签" };
-        var results = new StackPanel { Spacing = 8 };
-        var installed = new StackPanel { Spacing = 8 };
-        var filters = new StackPanel { Spacing = 12 };
-        var browse = Command("查看已安装技能", async () =>
-        {
-            if (Target() is not { } market) return;
-            var items = await market.Installed(Token);
-            results.Children.Clear();
-            ShowInstalled(market, items);
-            installed.StartBringIntoView();
+            Background = Muted, CornerRadius = new(14), Padding = new(3),
+            Child = segments, HorizontalAlignment = HorizontalAlignment.Left,
         });
-        var search = new StackPanel { Spacing = 8 };
-        filters.Children.Add(Fields(scope, source, browse));
-        filters.Children.Add(path);
-        var submit = Command("搜索", () => SearchPage(0), true);
-        submit.IsEnabled = false;
-        filters.Children.Add(Fields(query, null, submit));
-        filters.Children.Add(search);
-        Body.Children.Add(Tray(SurfaceCard(filters)));
+        Body.Children.Add(header);
 
-        Grid Fields(Control first, Control? second, Button command)
-        {
-            var grid = new Grid { ColumnSpacing = 12, RowSpacing = 8 };
-            grid.ColumnDefinitions.Add(new());
-            grid.ColumnDefinitions.Add(new());
-            grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-            grid.Children.Add(first);
-            if (second != null) Add(grid, second, 1);
-            command.VerticalAlignment = VerticalAlignment.Bottom;
-            Add(grid, command, 2);
-            grid.SizeChanged += (_, e) =>
-            {
-                var narrow = e.NewSize.Width < 520;
-                var rows = narrow ? grid.Children.Count : 1;
-                while (grid.RowDefinitions.Count < rows) grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
-                for (var i = 0; i < grid.Children.Count; i++)
-                {
-                    var child = (FrameworkElement)grid.Children[i];
-                    Grid.SetColumn(child, narrow ? 0 : child == command ? 2 : i);
-                    Grid.SetColumnSpan(child, narrow ? 3 : child == first && second == null ? 2 : 1);
-                    Grid.SetRow(child, narrow ? i : 0);
-                }
-                while (grid.RowDefinitions.Count > rows) grid.RowDefinitions.RemoveAt(rows);
-                command.HorizontalAlignment = narrow ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-            };
-            return grid;
-        }
+        var bar = new Grid { ColumnSpacing = 8 };
+        bar.ColumnDefinitions.Add(new());
+        bar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        var query = new TextBox { VerticalAlignment = VerticalAlignment.Stretch };
+        AutomationProperties.SetName(query, "搜索技能");
+        bar.Children.Add(query);
+        Body.Children.Add(bar);
+        var results = new StackPanel { Spacing = 4 };
         Body.Children.Add(results);
-        Body.Children.Add(installed);
+        Button submit = null!;
+        Button filter = null!;
+        submit = Command("搜索", () => SearchPage(0), true);
+        filter = Command("筛选", Filter);
+        Add(header, filter, 1);
+        Add(bar, submit, 1);
 
-        SkillMarket? Target()
+        void Select(bool local)
         {
-            if (scope.SelectedIndex == 1 && string.IsNullOrWhiteSpace(path.Text))
+            if (installed == local) return;
+            _ = RunAsync(() => Request(async () =>
             {
-                Notice("请输入已注册的工作区路径");
-                return null;
-            }
-            return new SkillMarket(Api.Rpc, scope.SelectedIndex switch { 1 => "workspace", 2 => "session", _ => "user" },
-                path.Text.Trim());
+                SetView(local);
+                if (local) await LoadInstalled();
+                else await SearchPage(0);
+            }));
         }
 
-        string Destination() => scope.SelectedIndex == 1 ? path.Text.Trim() : (string)scope.SelectedItem;
-
-        void ShowInstalled(SkillMarket market, ManagedSkill[] items)
+        void SetView(bool local)
         {
-            installed.Children.Clear();
-            installed.Children.Add(Label($"已安装 · {items.Length}", 15, heading: true));
-            foreach (var skill in items)
+            installed = local;
+            segments.Children.Clear();
+            segments.Children.Add(Segment("发现", "\uE74C", !local, () => Select(false)));
+            segments.Children.Add(Segment("已安装", "\uE73E", local, () => Select(true)));
+            query.PlaceholderText = local ? "搜索已安装的技能" : "搜索名称、描述或标签";
+            query.Text = local ? installedText : discoveryText;
+            submit.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
+            submit.IsEnabled = source != null;
+            results.Children.Clear();
+            Scroller.ChangeView(null, 0, null);
+        }
+
+        async Task Filter()
+        {
+            var scope = new ComboBox
             {
-                var state = skill.Enabled ? "已启用" : "已停用";
-                var permission = skill.ModelInvocable ? "允许模型调用" : "禁止模型调用";
-                var manage = Command("审查与回滚", async () =>
+                Header = "安装范围", ItemsSource = scopes, SelectedIndex = scopeIndex,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            var path = new TextBox { Header = "已注册的工作区路径", Text = workspace };
+            var panel = new StackPanel { Spacing = 12 };
+            var provider = new ComboBox { Header = "技能源", HorizontalAlignment = HorizontalAlignment.Stretch };
+            if (!installed)
+            {
+                foreach (var item in sources)
+                {
+                    var choice = new ComboBoxItem
+                    {
+                        Tag = item, Content = (item.Title ?? item.Id) + (item.Error == null ? "" : "（不可用）"),
+                        IsEnabled = item.Error == null,
+                    };
+                    provider.Items.Add(choice);
+                    if (item == source) provider.SelectedItem = choice;
+                }
+                panel.Children.Add(provider);
+            }
+            panel.Children.Add(scope);
+            panel.Children.Add(path);
+            var dialog = MarketDialog("筛选", panel, "应用");
+            dialog.SecondaryButtonText = "管理技能源";
+            void Validate()
+            {
+                path.Visibility = scope.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+                dialog.IsPrimaryButtonEnabled = scope.SelectedIndex != 1 || !string.IsNullOrWhiteSpace(path.Text);
+            }
+            scope.SelectionChanged += (_, _) => Validate();
+            path.TextChanged += (_, _) => Validate();
+            Validate();
+            var result = await dialog.ShowAsync();
+            if (Token.IsCancellationRequested) return;
+            if (result == ContentDialogResult.Secondary)
+            {
+                sources = await EditMarketSources(market);
+                defaultSource = sources.FirstOrDefault(item => item.Error == null);
+                source = sources.FirstOrDefault(item => item.Id == source?.Id && item.Error == null) ?? defaultSource;
+                submit.IsEnabled = source != null;
+                filter.Content = scopeIndex == 0 && source == defaultSource ? "筛选" : "筛选 · 已选";
+                if (!installed)
+                {
+                    results.Children.Clear();
+                    results.Children.Add(Label(source == null ? "暂无可用技能源" : $"当前技能源 · {source.Title ?? source.Id}"));
+                }
+                return;
+            }
+            if (result != ContentDialogResult.Primary) return;
+            if (provider.SelectedItem is ComboBoxItem { Tag: MarketSource selected }) source = selected;
+            scopeIndex = scope.SelectedIndex;
+            workspace = path.Text.Trim();
+            market = new SkillMarket(Api.Rpc, scopeIndex switch { 1 => "workspace", 2 => "session", _ => "user" }, workspace);
+            filter.Content = scopeIndex == 0 && source == defaultSource ? "筛选" : "筛选 · 已选";
+            if (installed) await LoadInstalled();
+            else await SearchPage(0);
+        }
+
+        async Task LoadInstalled()
+        {
+            skills = [];
+            results.Children.Clear();
+            skills = await market.Installed(Token);
+            ShowInstalled();
+        }
+
+        void ShowInstalled()
+        {
+            results.Children.Clear();
+            foreach (var skill in skills)
+            {
+                if (!skill.Name.Contains(installedText.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+                var manage = Command("详情", async () =>
                 {
                     var audit = await market.Audit(skill.Name, Token);
                     var changed = await ManageMarketSkill(market, skill, audit, Destination());
-                    if (changed != null)
-                    {
-                        ShowInstalled(market, changed);
-                        Notice("已核对技能状态");
-                    }
+                    if (changed == null) return;
+                    skills = changed;
+                    ShowInstalled();
                 });
-                installed.Children.Add(Feature("\uE73E", skill.Name, $"{state} · {permission}", manage));
+                var version = skill.MatchingSnapshot?.Version ?? skill.Lock?.Version;
+                var state = skill.Enabled ? "已启用" : "已停用";
+                results.Children.Add(MarketRow(skill.Name, version == null ? state : $"{state} · {version}", manage));
+            }
+            if (results.Children.Count == 0)
+                results.Children.Add(Label(skills.Length == 0 ? "此范围内还没有安装技能" : "未找到匹配的技能", 14, Secondary));
+            results.Children.Add(MarketRow("本地 SKILL.md", Destination(), Command("导入", async () =>
+            {
+                var updated = await ImportMarketDocument(market, Destination());
+                if (updated == null) return;
+                skills = updated;
+                query.Text = "";
+                ShowInstalled();
+                Notice("已安装并核对本地技能");
+            })));
+            if (scopeIndex != 2)
+            {
+                results.Children.Add(MarketRow("外部技能", "审查文件和管理调用权限",
+                    Command("管理", () => ManageExternalSkills(market))));
+                results.Children.Add(MarketRow("技能治理", "目录预算和使用建议",
+                    Command("查看", () => ShowGovernance(market))));
             }
         }
 
         async Task SearchPage(int offset)
         {
-            if (source.SelectedItem is not ComboBoxItem { Tag: MarketSource selected } || Target() is not { } market)
-                return;
-            var page = await market.Search(selected.Id, query.Text.Trim(), offset, Token);
             results.Children.Clear();
-            results.Children.Add(Label($"搜索结果 · 共 {page.Total} 项", 15, heading: true));
-            foreach (var warning in page.Warnings) results.Children.Add(Label(warning, 13, Amber));
-            if (offset > 0)
-                results.Children.Add(Command("上一页", () => SearchPage(Math.Max(0, offset - 20))));
+            Scroller.ChangeView(null, 0, null);
+            if (source is not { } selected)
+            {
+                results.Children.Add(Label("暂无可用技能源", 14, Secondary));
+                return;
+            }
+            var page = await market.Search(selected.Id, discoveryText.Trim(), offset, Token);
+            if (page.Entries.Length == 0) results.Children.Add(Label("未找到匹配的技能", 14, Secondary));
             foreach (var entry in page.Entries)
             {
                 var preview = Command("预览", async () =>
                 {
                     var review = await market.Inspect(selected.Id, entry.Id, Token);
                     var changed = await PreviewMarketSkill(market, selected.Id, review, Destination());
-                    if (changed != null)
-                    {
-                        ShowInstalled(market, changed);
-                        Notice($"已安装并核对 {review.Entry.Name}");
-                        installed.StartBringIntoView();
-                    }
+                    if (changed == null) return;
+                    skills = changed;
+                    installedText = "";
+                    SetView(true);
+                    ShowInstalled();
+                    Notice($"已安装并核对 {review.Entry.Name}");
                 });
-                results.Children.Add(Feature("\uE74C", MarketTitle(entry), entry.Description ?? "", preview));
+                results.Children.Add(MarketRow(MarketTitle(entry), entry.Description ?? "", preview));
             }
-            if (page.NextOffset is int next) results.Children.Add(Command("下一页", () => SearchPage(next)));
+            var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            if (offset > 0) footer.Children.Add(Command("上一页", () => SearchPage(Math.Max(0, offset - 20))));
+            footer.Children.Add(Label($"共 {page.Total} 项", 13, Secondary));
+            if (page.NextOffset is int next) footer.Children.Add(Command("下一页", () => SearchPage(next)));
+            results.Children.Add(footer);
+            foreach (var warning in page.Warnings) results.Children.Add(Label(warning, 13, Amber));
         }
 
-        scope.SelectionChanged += (_, _) =>
+        query.TextChanged += (_, _) =>
         {
-            path.Visibility = scope.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-            installed.Children.Clear();
-            results.Children.Clear();
+            if (installed)
+            {
+                installedText = query.Text;
+                ShowInstalled();
+            }
+            else if (discoveryText != query.Text)
+            {
+                discoveryText = query.Text;
+                results.Children.Clear();
+            }
         };
-        path.TextChanged += (_, _) => { installed.Children.Clear(); results.Children.Clear(); };
-        source.SelectionChanged += (_, _) => results.Children.Clear();
-        query.TextChanged += (_, _) => results.Children.Clear();
         query.KeyDown += async (_, e) =>
         {
-            if (e.Key != Windows.System.VirtualKey.Enter || !submit.IsEnabled) return;
+            if (installed || e.Key != Windows.System.VirtualKey.Enter || !submit.IsEnabled) return;
             e.Handled = true;
             await RunAsync(() => Request(() => SearchPage(0)));
         };
+        SetView(installed);
+        if (installed) ShowInstalled();
+        else await SearchPage(0);
+    }
 
-        var initial = new SkillMarket(Api.Rpc, "user");
-        await Request(async () => ShowInstalled(initial, await initial.Installed(Token)));
-        foreach (var item in await initial.Sources(Token))
+    private Grid MarketRow(string title, string description, Button action)
+    {
+        var row = new Grid
         {
-            var choice = new ComboBoxItem
-            {
-                Tag = item, Content = (item.Title ?? item.Id) + (item.Error == null ? "" : "（不可用）"),
-                IsEnabled = item.Error == null,
-            };
-            source.Items.Add(choice);
-            if (choice.IsEnabled && source.SelectedIndex < 0) source.SelectedItem = choice;
+            ColumnSpacing = 12, Padding = new(0, 10, 0, 10),
+            BorderBrush = Stroke, BorderThickness = new(0, 0, 0, 1),
+        };
+        row.ColumnDefinitions.Add(new());
+        row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        var copy = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        copy.Children.Add(Label(title, 15, heading: true));
+        if (description.Length > 0)
+        {
+            var summary = Label(description, 13, Secondary);
+            summary.MaxLines = 2;
+            summary.TextTrimming = TextTrimming.CharacterEllipsis;
+            copy.Children.Add(summary);
         }
-        submit.IsEnabled = source.SelectedIndex >= 0;
-        if (!submit.IsEnabled) search.Children.Add(Label("暂无可用技能源，请检查技能源配置", 13, Secondary));
+        row.Children.Add(copy);
+        action.VerticalAlignment = VerticalAlignment.Center;
+        Add(row, action, 1);
+        return row;
     }
 
     private static string MarketTitle(MarketEntry entry) =>
         string.IsNullOrEmpty(entry.Version) ? entry.Name : $"{entry.Name} · {entry.Version}";
+
+    private static string VersionSummary(ManagedSkill skill) =>
+        skill.MatchingSnapshot is { } snapshot ? $"匹配快照 {snapshot.Version ?? snapshot.Id}" :
+        skill.Lock?.Version is { } version ? $"安装版本 {version}" : "未标注版本";
+
+    private Border MarketDigest(string title, string digest)
+    {
+        var value = Label($"{title}\n{digest}", 13);
+        value.IsTextSelectionEnabled = true;
+        value.TextWrapping = TextWrapping.Wrap;
+        return Tray(value);
+    }
 
     private ContentDialog MarketDialog(string title, StackPanel content, string action) => new()
     {
@@ -182,10 +297,12 @@ internal sealed partial class ManagementPage
             "blocked" => "禁止安装", _ => audit.RiskLevel,
         };
         panel.Children.Add(Label($"安全审查 · {risk}", 15, audit.Blocked ? Brick : Primary, true));
+        panel.Children.Add(MarketDigest("文件摘要", audit.Digest));
         foreach (var script in audit.CompanionScripts) panel.Children.Add(Label($"附带脚本 · {script}", 13, Secondary));
         foreach (var binary in audit.BlockedBinaries) panel.Children.Add(Label($"已拦截 · {binary}", 13, Brick));
         foreach (var finding in audit.Findings)
-            panel.Children.Add(Label($"{finding.File}:{finding.Line} · {finding.Severity}\n{finding.Summary}"));
+            panel.Children.Add(MarketDigest($"{finding.File}:{finding.Line} · {finding.Severity} · {finding.RuleId}",
+                $"{finding.Summary}\n{finding.Excerpt}"));
     }
 
     private async Task<ManagedSkill[]?> PreviewMarketSkill(SkillMarket market, string sourceId,
@@ -198,12 +315,7 @@ internal sealed partial class ManagementPage
         if (entry.Author != null) panel.Children.Add(Label($"作者 · {entry.Author}"));
         if (entry.Tags.Length > 0) panel.Children.Add(Label(string.Join(" · ", entry.Tags), 13, Secondary));
         MarketReport(panel, review.Audit);
-        foreach (var diff in review.Diff ?? [])
-        {
-            if (diff.Status == "unchanged") continue;
-            var change = diff.Status switch { "added" => "新增", "modified" => "修改", "removed" => "删除", _ => diff.Status };
-            panel.Children.Add(Label($"{change} · {diff.Path}", 13, Secondary));
-        }
+        if (review.Diff != null) MarketDifferences(panel, review.Diff);
         var files = new ComboBox { Header = "文件预览", HorizontalAlignment = HorizontalAlignment.Stretch,
             ItemsSource = review.Files.Select(file => file.Path).ToArray() };
         var content = Label("");
@@ -212,8 +324,7 @@ internal sealed partial class ManagementPage
         {
             if (files.SelectedIndex < 0) return;
             var file = review.Files[files.SelectedIndex];
-            content.Text = $"{file.Size:N0} 字节" + (file.Truncated ? " · 仅显示部分内容" : "") + "\n" +
-                (file.Binary ? "二进制文件" : file.Content);
+            content.Text = MarketFileText(file);
         };
         panel.Children.Add(files);
         panel.Children.Add(Tray(content));
@@ -252,8 +363,15 @@ internal sealed partial class ManagementPage
         LiveSkillAudit audit, string destination)
     {
         var panel = new StackPanel { Spacing = 8 };
-        panel.Children.Add(Label(destination, 13, Secondary));
-        if (audit.Tampered) panel.Children.Add(Label("文件与安装记录不一致", 14, Brick));
+        panel.Children.Add(Label($"{destination} · {VersionSummary(skill)}", 13, Secondary));
+        if (skill.Lock != null) panel.Children.Add(Label($"安装来源 · {skill.Lock.Source}", 13, Secondary));
+        if (skill.Files is { Length: > 0 }) InstalledFiles(panel, market, skill);
+        if (audit.Tampered)
+        {
+            panel.Children.Add(Label("文件与安装记录不一致", 14, Brick));
+            if (audit.LockedHash != null) panel.Children.Add(MarketDigest("锁定摘要", audit.LockedHash));
+        }
+        else if (audit.LockedHash == audit.Report.Digest) panel.Children.Add(Label("文件与锁定摘要一致", 13, Success));
         MarketReport(panel, audit.Report);
         panel.Children.Add(Label(skill.UserInvocable ? "允许手动调用" : "禁止手动调用", 13, Secondary));
         var enabled = new CheckBox { Content = "启用技能", IsChecked = skill.Enabled };
@@ -261,6 +379,8 @@ internal sealed partial class ManagementPage
         panel.Children.Add(enabled);
         panel.Children.Add(model);
         var dialog = MarketDialog(skill.Name, panel, "保存权限");
+        dialog.SecondaryButtonText = "卸载";
+        var rollback = false;
         var snapshots = new ComboBox { Header = "恢复历史文件", HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var snapshot in skill.Snapshots.Reverse())
         {
@@ -270,21 +390,40 @@ internal sealed partial class ManagementPage
         if (snapshots.Items.Count > 0)
         {
             panel.Children.Add(snapshots);
-            dialog.SecondaryButtonText = "回滚";
-            dialog.IsSecondaryButtonEnabled = false;
-            snapshots.SelectionChanged += (_, _) => dialog.IsSecondaryButtonEnabled = snapshots.SelectedIndex >= 0;
+            var restore = new Button { Content = "回滚", IsEnabled = false };
+            snapshots.SelectionChanged += (_, _) => restore.IsEnabled = snapshots.SelectedIndex >= 0;
+            restore.Click += (_, _) => { rollback = true; dialog.Hide(); };
+            panel.Children.Add(restore);
         }
         else panel.Children.Add(Label("暂无可回滚的快照", 13, Secondary));
         var result = await dialog.ShowAsync();
         if (Token.IsCancellationRequested) return null;
         if (result == ContentDialogResult.Primary)
-            return await market.SetPolicy(skill.Name, enabled.IsChecked == true, model.IsChecked == true, Token);
-        if (result != ContentDialogResult.Secondary ||
+        {
+            var updated = await market.SetPolicy(skill.Name, enabled.IsChecked == true, model.IsChecked == true, Token);
+            Notice($"已保存并核对 {skill.Name} 的权限");
+            return updated;
+        }
+        if (result == ContentDialogResult.Secondary)
+        {
+            var removal = new StackPanel { Spacing = 8 };
+            removal.Children.Add(Label($"将删除 {destination} 中的 {skill.Name}、全部文件、快照和锁记录。此操作无法撤销。"));
+            if (await MarketDialog("确认卸载", removal, "卸载").ShowAsync() != ContentDialogResult.Primary ||
+                Token.IsCancellationRequested) return null;
+            var remaining = await market.Uninstall(skill.Name, Token);
+            Notice($"已卸载并核对 {skill.Name}");
+            return remaining;
+        }
+        if (!rollback ||
             snapshots.SelectedItem is not ComboBoxItem { Tag: MarketSnapshot selected } choice) return null;
         var confirm = new StackPanel { Spacing = 8 };
         confirm.Children.Add(Label($"将用 {choice.Content} 覆盖 {destination} 中的 {skill.Name} 文件。"));
+        confirm.Children.Add(MarketDigest("目标快照摘要", selected.Digest));
+        confirm.Children.Add(Label("回滚将保留已保存的启用状态和模型调用权限。", 13, Secondary));
         if (await MarketDialog("确认回滚", confirm, "恢复文件").ShowAsync() != ContentDialogResult.Primary ||
             Token.IsCancellationRequested) return null;
-        return await market.Rollback(skill.Name, selected, Token);
+        var restored = await market.Rollback(skill.Name, selected, Token);
+        Notice($"已恢复 {skill.Name} 至 {selected.Version ?? selected.Id} 并核对文件摘要");
+        return restored;
     }
 }

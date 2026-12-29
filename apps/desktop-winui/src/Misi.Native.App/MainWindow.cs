@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Misi.Native.Core.Experience;
 using Misi.Native.Core.Host;
 using Misi.Native.Core.Interaction;
 using Misi.Native.Core.Protocol;
@@ -31,7 +32,7 @@ public sealed partial class MainWindow : Window
     private static readonly FontFamily MonoFont = new("Cascadia Code, Consolas, Courier New");
 
     private readonly AppStartupOptions _options;
-    private readonly HostProcessManager _hostManager = new();
+    private HostProcessManager _hostManager = new();
     private DshRpcClient? _rpc;
     private RemoteMuxClient? _mux;
     private DshApiClient? _api;
@@ -97,8 +98,13 @@ public sealed partial class MainWindow : Window
         Title = "Misi";
 
         ApplyWindows11Chrome();
+        AppWindow.Closing += OnSystemIntegrationWindowClosing;
+        LoadUiPreferences();
         BuildLayout();
+        ApplyShellLanguage();
         RegisterKeyboardShortcuts();
+        InitializeSystemIntegration();
+        InitializeMultimodal();
         _themeButton.IsEnabled = false;
 
         _windowReadyMs = Program.ProcessStopwatch.ElapsedMilliseconds;
@@ -137,7 +143,8 @@ public sealed partial class MainWindow : Window
         area.RowDefinitions.Add(_inputRow);
         area.RowDefinitions.Add(_terminalRow); // Collapsible terminal
 
-        _transcriptScroll.Content = _transcriptPanel;
+        // Center the width-limited transcript within the viewport, independent of message length.
+        _transcriptScroll.Content = new Grid { Children = { _transcriptPanel } };
         _transcriptScroll.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         _transcriptScroll.HorizontalScrollMode = ScrollMode.Disabled;
         _transcriptPanel.SizeChanged += (_, change) =>
@@ -276,6 +283,11 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            if (_options.AttachStartupError is not null)
+            {
+                throw new HostAttachException(_options.AttachStartupError);
+            }
+
             var conn = await _hostManager.StartAsync(new HostLaunchOptions
             {
                 AttachUrl = _options.AttachUrl,
@@ -283,10 +295,13 @@ public sealed partial class MainWindow : Window
                 RepoRoot = _options.RepoRoot,
                 ProfileDir = _options.ProfileDir,
                 HomeDir = _options.HomeDir,
-            });
+            }, _windowLifetime.Token);
+            _windowLifetime.Token.ThrowIfCancellationRequested();
 
+            RegisterHostSecret(conn.Secret);
             _rpc = new DshRpcClient(conn.BaseUri, conn.Secret);
             _mux = new RemoteMuxClient(conn.BaseUri, conn.Secret);
+            _mux.Disconnected += HandleMuxDisconnected;
             _mux.WaterfallRequested += req => DispatcherQueue.TryEnqueue(() => HandleWaterfall(req));
             _mux.WaterfallCancelled += id => DispatcherQueue.TryEnqueue(() =>
             {
@@ -297,7 +312,9 @@ public sealed partial class MainWindow : Window
             _api = new DshApiClient(_rpc, _mux);
             _questions = new UserQuestionClient(_api);
 
-            var ready = await _mux.ConnectAsync();
+            var ready = await _mux.ConnectAsync(_windowLifetime.Token);
+            _windowLifetime.Token.ThrowIfCancellationRequested();
+            SetStartupLabel(AppStringKeys.StartupLoadingWorkspace);
 
             var hostMs = _hostManager.StartupMilliseconds ?? 0;
             var totalMs = Program.ProcessStopwatch.ElapsedMilliseconds;
@@ -305,24 +322,25 @@ public sealed partial class MainWindow : Window
             var wsMiB = proc.WorkingSet64 / (1024.0 * 1024.0);
             var privMiB = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
 
-            SetStatus(connected: true, "已连接", $"UI {_windowReadyMs}ms · Host {hostMs}ms · {wsMiB:F1} MiB");
+            SetLocalizedStatus(connected: true, AppStringKeys.StatusConnected, $"UI {_windowReadyMs}ms · Host {hostMs}ms · {wsMiB:F1} MiB");
 
             // Load initial workspaces, model catalog, and sessions in parallel
             var catalogTask = SafeLoadCatalogAsync();
             var sessionsTask = SafeLoadSessionsAsync();
             var wsStreamTask = StartWorkspaceFollowAsync();
             await Task.WhenAll(catalogTask, sessionsTask, wsStreamTask, LoadAppearanceAsync());
+            _windowLifetime.Token.ThrowIfCancellationRequested();
 
             if (_workspaces.Count == 0)
             {
                 try
                 {
-                    var defWs = await _api.InitializeDefaultWorkspaceAsync();
+                    var defWs = await _api.InitializeDefaultWorkspaceAsync(_windowLifetime.Token);
                     if (defWs is not null) UpdateWorkspace(defWs);
                 }
-                catch (Exception)
+                catch (Exception) when (!_windowLifetime.IsCancellationRequested)
                 {
-                    ShellNotice("无法初始化默认工作文件夹");
+                    LocalizedShellNotice(AppStringKeys.StartupDefaultWorkspaceFailed);
                 }
             }
 
@@ -332,7 +350,22 @@ public sealed partial class MainWindow : Window
             }
 
             _ready = true;
-            if (!_options.SmokeExit) _ = RefreshScheduleSummaryAsync();
+            UpdateRecoveryBanner(_recovery.OnConnected());
+            var workspaceReadyMs = Program.ProcessStopwatch.ElapsedMilliseconds;
+            _startupProgress.IsActive = false;
+            _startupBanner.Visibility = Visibility.Collapsed;
+            _sessionHeading.Visibility = Visibility.Visible;
+            _sendButton.IsEnabled = true;
+            if (_options.AttachWarning is not null)
+            {
+                ShellNotice(_options.AttachWarning);
+            }
+            if (!_options.SmokeExit)
+            {
+                _ = RefreshScheduleSummaryAsync();
+                _ = FlushPendingDeepLinkAsync();
+            }
+            _ = MaybeShowOnboardingAsync();
             _themeButton.IsEnabled = true;
             if (_options.SmokeExit)
             {
@@ -348,6 +381,7 @@ public sealed partial class MainWindow : Window
                     windowReadyMs = _windowReadyMs,
                     hostReadyMs = hostMs,
                     totalConnectedMs = totalMs,
+                    workspaceReadyMs,
                     appWorkingSetMiB = Math.Round(wsMiB, 2),
                     appPrivateCommitMiB = Math.Round(privMiB, 2),
                     appLoadedWebView2Dll = hasWebView2Module,
@@ -368,11 +402,25 @@ public sealed partial class MainWindow : Window
                 Close();
             }
         }
+        catch (Exception) when (_windowLifetime.IsCancellationRequested)
+        {
+            // The window closed during startup.
+            return;
+        }
         catch (Exception ex)
         {
+            if (_reconnectingHost) throw;
+            _startupProgress.IsActive = false;
+            _startupProgress.Visibility = Visibility.Collapsed;
+            SetStartupLabel(AppStringKeys.StartupConnectionFailed);
             _themeButton.IsEnabled = true;
-            SetStatus(connected: false, "本机服务连接失败", "");
-            ShellNotice("本机服务连接失败，请重新打开应用");
+            SetLocalizedStatus(connected: false, AppStringKeys.StatusConnectionFailed, "");
+            if (ex is HostAttachException) ShellNotice(ex.Message);
+            else LocalizedShellNotice(AppStringKeys.StartupConnectionFailedNotice);
+            if (ex is not HostAttachException)
+            {
+                HandleHostStartupFailure(ex);
+            }
             if (_options.SmokeExit)
             {
                 if (!string.IsNullOrWhiteSpace(_options.SmokeReportPath))
@@ -409,7 +457,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception)
         {
-            ShellNotice("无法读取模型目录，请检查账号设置");
+            LocalizedShellNotice(AppStringKeys.StartupModelCatalogFailed);
         }
         finally { _loadingModels = false; }
     }
@@ -419,19 +467,21 @@ public sealed partial class MainWindow : Window
 
     private async Task SafeLoadSessionsAsync()
     {
-        if (_api is null) return;
+        if (_api is not { } api) return;
         try
         {
             var request = ++_sessionListRequest;
-            var items = await _api.ListSessionsAsync(_windowLifetime.Token);
+            var items = await api.ListSessionsAsync(_windowLifetime.Token);
             if (request != _sessionListRequest || _windowLifetime.IsCancellationRequested) return;
+            if (!ReferenceEquals(api, _api)) return;
             _allSessions = items.OrderByDescending(s => s.UpdatedAt).ToList();
+            _sessionListApi = api;
             RefreshFilteredSessionList();
             UpdateConversationLayout();
         }
         catch (Exception)
         {
-            ShellNotice("无法加载任务历史，请从应用菜单刷新");
+            LocalizedShellNotice(AppStringKeys.StartupHistoryFailed);
         }
     }
 
@@ -501,7 +551,7 @@ public sealed partial class MainWindow : Window
 
     private async Task<string?> CreateAndSelectSessionAsync(bool transferDraft = false)
     {
-        if (!_ready || _api == null) { ShellNotice("本机服务尚未连接，请稍后重试"); return null; }
+        if (!_ready || _api == null) { LocalizedShellNotice(AppStringKeys.ServiceNotConnected); return null; }
         if (_creating) return null;
         int generation = _conversationGeneration;
         _creating = true;
@@ -528,6 +578,17 @@ public sealed partial class MainWindow : Window
         CloseWorkspacePage();
         if (_narrow) _workspaceView.IsPaneOpen = false;
         if (_activeSessionId == sessionId && !_followTask.IsCompleted) return Task.CompletedTask;
+        if (_activeSessionId == sessionId && _pendingReconnectSessionId == sessionId && !transferDraft)
+        {
+            // Reopening the same conversation during recovery must not reset its composer.
+            if (!_reconnectingHost && _ready &&
+                _allSessions.Any(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal)))
+            {
+                RestoreSessionSubscription(sessionId);
+                _pendingReconnectSessionId = null;
+            }
+            return Task.CompletedTask;
+        }
         if (record && _activeSessionId != sessionId)
         {
             _previousSessions.Push(_activeSessionId);
@@ -535,6 +596,7 @@ public sealed partial class MainWindow : Window
         }
         SwitchConversation(sessionId, transferDraft);
         _followLifetime = CancellationTokenSource.CreateLinkedTokenSource(_windowLifetime.Token);
+        _followApi = _api;
         _followTask = FollowAsync(_api, sessionId, _followLifetime);
         return Task.CompletedTask;
     }
@@ -587,7 +649,7 @@ public sealed partial class MainWindow : Window
                         if (previousTitle != transcript.TitleSequence && !(wasRunning && !transcript.Running))
                             _ = SafeLoadSessionsAsync();
                         RedrawTranscript();
-                        if (failures > 0) SetStatus(true, "已连接", "");
+                        if (failures > 0) SetLocalizedStatus(true, AppStringKeys.StatusConnected, "");
                         failures = 0;
                     }
                 }
@@ -595,7 +657,7 @@ public sealed partial class MainWindow : Window
                     error is InvalidDataException or System.Net.WebSockets.WebSocketException
                         or RemoteError { Code: "gateway/carrier-lost" })
                 {
-                    SetStatus(false, "正在重新连接…", "");
+                    SetLocalizedStatus(false, AppStringKeys.StatusReconnecting, "");
                 }
                 finally
                 {
@@ -821,7 +883,7 @@ public sealed partial class MainWindow : Window
         if (_rpc is null) return;
         try { ApplyAppearance(await new HostSettings(_rpc).AppearanceAsync(_windowLifetime.Token)); }
         catch (OperationCanceledException) when (_windowLifetime.IsCancellationRequested) { }
-        catch (Exception) { ShellNotice("无法读取外观设置，请打开设置重试"); }
+        catch (Exception) { LocalizedShellNotice(AppStringKeys.StartupAppearanceFailed); }
     }
 
     private void ApplyAppearance(Appearance appearance)
@@ -870,8 +932,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void SetLocalizedStatus(bool connected, string key, string metrics)
+    {
+        SetStatus(connected, T(key), metrics);
+        _statusKey = key;
+        if (!connected) _noticeKey = key;
+    }
+
     private void SetStatus(bool connected, string text, string metrics)
     {
+        _statusKey = null;
         _statusDot.Foreground = connected
             ? new SolidColorBrush(Color.FromArgb(255, 34, 197, 94))
             : new SolidColorBrush(Color.FromArgb(255, 239, 68, 68));
@@ -883,6 +953,9 @@ public sealed partial class MainWindow : Window
     private async Task TeardownAsync()
     {
         if (_windowLifetime.IsCancellationRequested) return;
+        TeardownSystemIntegration();
+        DisposeMultimodal();
+        _hostClient?.Close();
         ResetInteractiveSurfaces();
         if (_documentVisible) CloseDocument();
         _windowLifetime.Cancel();

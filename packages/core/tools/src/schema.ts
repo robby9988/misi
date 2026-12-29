@@ -501,6 +501,8 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
   readonly deferLoading?: true
   /** Host-only declaration policy for native roots that support on-demand tools. */
   readonly loading?: ToolDefinition['loading']
+  /** Short usage conditions and local search terms, independent of the loading policy. */
+  readonly discovery?: ToolDefinition['discovery']
   /** Optional positive cooperative timeout budget in milliseconds. */
   readonly timeoutMs?: number
   /** Existing prompt guidance; see {@link ToolDefinition.guidance}. */
@@ -630,6 +632,7 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
     },
     ...(options.deferLoading === true ? { deferLoading: options.deferLoading } : {}),
     ...(options.loading === undefined ? {} : { loading: options.loading }),
+    ...(options.discovery === undefined ? {} : { discovery: options.discovery }),
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.guidance !== undefined ? { guidance: options.guidance } : {}),
     ...(options.accessMode !== undefined ? { accessMode: options.accessMode } : {}),
@@ -701,4 +704,20 @@ export function projectToolSchema(definition: ToolDefinition, detachParameters: 
   const detached = detachParameters ? snapshotJsonValue(parameters) : parameters
   if (detached === undefined) throw new Error(`tool "${name}" parameters must be lossless JSON before schema projection`)
   return { name, description, parameters: detached, ...deferLoading === true ? { deferLoading } : {} }
+}
+
+/**
+ * Share the same one-line hint between native tool discovery and search.
+ * @param tool - Visible definition in the caller's scope.
+ * @returns A concise usage hint with an explicit ellipsis for an incomplete first sentence.
+ */
+export function toolDiscoverySummary(tool: ToolDefinition): string {
+  const policy = tool.loading
+  const hint = tool.discovery?.summary ?? (policy && policy.mode !== 'eager' ? policy.summary : undefined)
+  const line = (hint ?? tool.description).trim().split('\n', 1)[0]?.trim() || tool.name
+  const chars = Array.from(line)
+  if (chars.length <= 100) return line
+  const prefix = chars.slice(0, 99).join('')
+  const sentence = prefix.match(/^.*[。！？]|^.*[.!?](?=\s)/u)?.[0]
+  return sentence ?? prefix.trimEnd() + '…'
 }

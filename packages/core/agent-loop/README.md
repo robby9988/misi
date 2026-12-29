@@ -145,6 +145,16 @@ The runtime-context projection compares the ordered names and text in committed 
 
 Final adapter selection, dispatch, and iteration failures arrive as terminal finishes and enter `agent/request-error`; a handling listener returns `{ kind: 'retry' }` without calling `next()`, while an unhandled failure is terminal. Middleware, result-processing, tool, and other extension failures remain thrown and close the turn directly — plugin failure ends the turn, not the loop. Undispatched model tool calls after cancellation receive synthetic `tool/call` plus `ABORTED_BEFORE_DISPATCH` result pairs.
 
+<a id="runtime-bindings"></a>
+
+### Runtime bindings
+
+Call `const trace = observeTaskBindings(agent)` before a step. Read `trace.drain()` after the attempt settles and `await trace.dispose()` when finished. The Agent context also owns teardown. Each observer receives detached records for one Agent. Drain regularly to release buffered records. Correlate the runtime ID, viewer, captured step, attempt and committed Session sequence. Retries reuse the step and obtain distinct attempts.
+
+The model supplies inference and uses its own capability at adapter entry. `model.requests` identifies tool blocks emitted by that adapter. `requests` records the committed assistant calls after middleware. `uses` credits a direct call to the model only when both observations match one body entry by ID and name. Program dispatches remain program uses. This attribution concerns tool identity only. The driver schedules calls mechanically. Denied requests can lack a body, and middleware can produce calls without model inference.
+
+Each [record](src/bindings.ts) keeps root declarations and body-time tool identities separately. Missing evidence stays unknown. Host-only traces omit arguments, message content and results.
+
 <a id="returned-input"></a>
 
 The `inbox` projection derives queues and claims from the same splices. The Host checkpoint stores the queues and claims for unopened steps. Those claims come from the current turn or from the most recent closed turn if it ended as interrupted. The client view exposes the queues.

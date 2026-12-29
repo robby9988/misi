@@ -391,6 +391,9 @@ describe('LlmRuntime', () => {
     }(oldFailure))
     const prepared = await ctx.llm.prepareCall({ provider: 'route', model: 'model' })
 
+    const instance = ctx.llm.inspectRegistrations()[0]!.registration.instanceId
+    expect(prepared.binding?.selected).toMatchObject({ instanceId: instance, state: 'active' })
+    expect(prepared.binding?.entered).toBeUndefined()
     disposeOld()
     ctx.llm.registerAdapter(['route'], new class extends ScriptedAdapter {
       override providerRetryPolicy(): typeof newPolicy {
@@ -407,6 +410,9 @@ describe('LlmRuntime', () => {
       },
     })
     expect(prepared.retryPolicy).toBe(oldPolicy)
+    expect(prepared.binding?.entered).toMatchObject({ instanceId: instance, state: 'disposed' })
+    expect(prepared.binding?.selected.state).toBe('active')
+    expect(ctx.llm.inspectRegistrations()[0]?.registration.instanceId).not.toBe(instance)
     expect(ctx.llm.providerRetryPolicy('route')).toBe(newPolicy)
   })
 

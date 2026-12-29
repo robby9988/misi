@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.Protocol;
+using Misi.Native.Core.Security;
 using Windows.System;
 
 namespace Misi.Native.App;
@@ -29,6 +30,20 @@ internal abstract class SettingsPage : UserControl
             Lifetime.Cancel();
             ClearDraft();
         };
+    }
+
+    internal static async Task<bool> ConfirmLogoutAsync(FrameworkElement owner,
+        Misi.Native.Core.AccountControls.AccountClient client, CancellationToken ct)
+    {
+        var active = await client.RunningAsync(ct);
+        if (ct.IsCancellationRequested) return false;
+        var dialog = new ContentDialog
+        {
+            XamlRoot = owner.XamlRoot, RequestedTheme = owner.ActualTheme, Title = "退出登录",
+            Content = active ? "有任务正在使用此账户，退出可能中断任务。仍要退出吗？" : "确定退出当前账户吗？",
+            PrimaryButtonText = "退出登录", CloseButtonText = "取消",
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary && !ct.IsCancellationRequested;
     }
 
     protected abstract Task LoadAsync();
@@ -151,7 +166,11 @@ internal sealed class LoginPage : SettingsPage
 
     private async Task OpenBrowserAsync()
     {
-        if (_account?.Attempt?.AuthorizeUrl is not { IsAbsoluteUri: true, Scheme: "https" } url
+        var validated = DesktopBoundarySecurity.ValidateExternalOpenUri(
+            _account?.Attempt?.AuthorizeUrl?.OriginalString,
+            requireHttps: true,
+            allowLoopbackHttp: false);
+        if (!validated.IsValid || validated.Value is not { } url
             || !await Launcher.LaunchUriAsync(url))
             Notice.Text = "无法打开登录页，请重试";
     }
@@ -161,7 +180,11 @@ internal sealed class LoginPage : SettingsPage
         if (_account?.Attempt is { Pending: true } attempt)
             await _settings.CancelLoginAsync(attempt.Id, Lifetime.Token);
         else if (_account?.Status == "credential-stored")
+        {
+            var client = new Misi.Native.Core.AccountControls.AccountClient(_api.Rpc);
+            if (!await ConfirmLogoutAsync(this, client, Lifetime.Token)) return;
             await _settings.SignOutAsync(Lifetime.Token);
+        }
         else
         {
             var started = await _settings.StartLoginAsync(Lifetime.Token);

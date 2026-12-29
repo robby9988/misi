@@ -437,7 +437,7 @@ describe('three-wave end-to-end integration (output compaction + native memory +
       expect(latestBaselineText).toContain('[stale:')
 
       // Assert Wave 2 dual-track background extraction ran and classified high vs low confidence.
-      await vi.waitFor(() => expect(adapter.extractionRequests.length).toBeGreaterThanOrEqual(1))
+      await vi.waitFor(() => { expect(adapter.extractionRequests.length).toBeGreaterThanOrEqual(1) })
       await vi.waitFor(async () => {
         const listed = await ctx.memory.list({ cwd: linkedWorktree, state: 'all' })
         expect(listed.some(e => e.title === 'Never mock databases in E2E')).toBe(true)

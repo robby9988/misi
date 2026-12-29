@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Misi.Native.Core.Experience;
 using Misi.Native.Core.Protocol;
 using Windows.UI;
 
@@ -49,6 +50,9 @@ public sealed partial class MainWindow
     private readonly ColumnDefinition _documentColumn = new() { Width = new GridLength(0) };
     private readonly ColumnDefinition _chatColumn = new();
     private readonly TextBlock _sessionHeading = new() { TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly ProgressRing _startupProgress = new() { Width = 16, Height = 16, IsActive = true };
+    private readonly TextBlock _startupLabel = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Grid _startupBanner = new() { ColumnSpacing = 8 };
     private readonly TextBlock _notice = new()
     {
         Visibility = Visibility.Collapsed, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12, 0, 12, 6),
@@ -93,7 +97,7 @@ public sealed partial class MainWindow
         _tintBrush.Color = Tone(0xE9F4FE, 0x2D1A1C);
         _washBrush.Color = Tone(0xEDEEF0, 0x272B34);
         _themeIcon.Glyph = dark ? "\uE708" : "\uE706";
-        LabelShellControl(_themeButton, dark ? "切换浅色主题" : "切换深色主题");
+        LabelShellControl(_themeButton, T(AppStringKeys.NavTheme));
         AppWindow.TitleBar.ButtonForegroundColor = _secondaryBrush.Color;
         AppWindow.TitleBar.ButtonHoverForegroundColor = _inkBrush.Color;
         AppWindow.TitleBar.ButtonHoverBackgroundColor = _washBrush.Color;
@@ -163,9 +167,11 @@ public sealed partial class MainWindow
         var drag = new Grid { Background = _clearBrush, Margin = new Thickness(144, 0, 144, 0) };
         _rootGrid.Children.Add(drag);
         _rootGrid.Children.Add(BuildTitleBar());
-        Grid.SetRow(_notice, 1);
+        BuildRecoveryBanner();
         _notice.Tapped += (_, _) => _notice.Visibility = Visibility.Collapsed;
-        _rootGrid.Children.Add(_notice);
+        var topBanners = new StackPanel { Children = { _notice, _recoveryBanner } };
+        Grid.SetRow(topBanners, 1);
+        _rootGrid.Children.Add(topBanners);
         var body = new Grid { Margin = new Thickness(0, 0, 8, 8) };
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(56) });
         body.ColumnDefinitions.Add(new ColumnDefinition());
@@ -198,8 +204,25 @@ public sealed partial class MainWindow
         UpdateConversationLayout();
     }
 
+    private string _startupLabelKey = AppStringKeys.StartupConnecting;
+    private string? _statusKey;
+    private string? _noticeKey;
+
+    private void SetStartupLabel(string key)
+    {
+        _startupLabelKey = key;
+        _startupLabel.Text = T(key);
+    }
+
+    private void LocalizedShellNotice(string key)
+    {
+        ShellNotice(T(key));
+        _noticeKey = key;
+    }
+
     private void ShellNotice(string message)
     {
+        _noticeKey = null;
         _notice.Text = message;
         _notice.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -269,13 +292,23 @@ public sealed partial class MainWindow
         _sessionHeading.Foreground = _inkBrush;
         _sessionHeading.FontWeight = FontWeights.Medium;
         header.Children.Add(_sessionHeading);
+        _sessionHeading.Visibility = Visibility.Collapsed;
+        _startupBanner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _startupBanner.ColumnDefinitions.Add(new ColumnDefinition());
+        _startupBanner.Children.Add(_startupProgress);
+        _startupLabel.Text = T(_startupLabelKey);
+        _startupLabel.Foreground = _inkBrush;
+        _startupLabel.TextWrapping = TextWrapping.Wrap;
+        Grid.SetColumn(_startupLabel, 1);
+        _startupBanner.Children.Add(_startupLabel);
+        header.Children.Add(_startupBanner);
+        _sendButton.IsEnabled = false;
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        tools.Children.Add(ShellButton("\uE700", "切换任务栏", ToggleSidebar));
-        tools.Children.Add(ShellButton("\uE8A5", "打开文档工作区", () =>
+        tools.Children.Add(RememberLocalized(ShellButton("\uE8A5", T(AppStringKeys.OpenDocuments), () =>
         {
             if (_documentVisible) CloseDocument();
             else _ = OpenDocumentAsync();
-        }, target: _openDocument));
+        }, target: _openDocument), AppStringKeys.OpenDocuments));
         Grid.SetColumn(tools, 1);
         header.Children.Add(tools);
         _chatBody.Children.Add(header);

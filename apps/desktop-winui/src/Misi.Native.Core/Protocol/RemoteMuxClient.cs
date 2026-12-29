@@ -119,6 +119,7 @@ public sealed class RemoteMuxClient : IAsyncDisposable
 
     public RemoteMuxClient(Uri baseHttpUri, string desktopSecret)
     {
+        HostAttachSecurity.ValidateUri(baseHttpUri);
         var builder = new UriBuilder(baseHttpUri)
         {
             Scheme = baseHttpUri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ? "wss" : "ws",

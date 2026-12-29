@@ -100,6 +100,29 @@ public sealed class Goals17Tests
     }
 
     [Fact]
+    public async Task ChildProgressDistinguishesPendingMessagesAndRecordedModelFromNextSelection()
+    {
+        var host = new Host { Reply = new { kind = "sequenced", values = new
+        {
+            subagentTiming = new { lastTurnCompleted = false },
+            inbox = new Dictionary<string, object>
+            {
+                ["next-turn"] = new[] { new { id = "q" } },
+                ["next-step"] = new[] { new { id = "a" }, new { id = "b" } },
+            },
+            modelSelection = new { lastUsed = new { model = "previous" },
+                next = new { provider = "p", model = "next", reasoningEffort = "high" } },
+        } } };
+        using var http = new HttpClient(host);
+        using var rpc = new DshRpcClient(new Uri("http://localhost/"), "", http);
+        var client = new GoalClient(rpc, "parent");
+        Assert.Equal(new ChildProgress(false, false, 1, 2, "previous", "next", "p", "high"),
+            await client.ReadChildAsync("child", Token));
+        host.Reply = new { kind = "sequenced", values = new { subagentTiming = new { active = "bad" } } };
+        await Assert.ThrowsAsync<InvalidDataException>(() => client.ReadChildAsync("child", Token));
+    }
+
+    [Fact]
     public async Task ChildInterventionsUseChildAddressAndSeparateSubmissionIds()
     {
         var host = new Host { Reply = new { messageId = "m" } };

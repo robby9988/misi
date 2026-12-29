@@ -311,6 +311,10 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
 
   const tool = defineTool({
     name: 'grep',
+    discovery: {
+      summary: `Search file contents by regex. Show up to ${caps.maxMatches} matches and save larger lists.`,
+      keywords: ['搜索', '查找', '代码', '内容', '正则', 'search', 'source', 'code', 'regex'],
+    },
     guidance: {
       order: 'TOOL_GREP',
       text: 'Use the grep tool — not shell grep or rg — to search file contents. Use read on a matched file when you need surrounding context.',

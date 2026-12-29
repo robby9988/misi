@@ -3,7 +3,7 @@ import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
-import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import AgentLoop, { observeTaskBindings } from '@deepseek-ai/dsh-agent-loop'
 import LlmRuntime, { createUserMessage, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import SessionStore, { type SessionId } from '@deepseek-ai/dsh-session'
@@ -70,6 +70,77 @@ const headerEvents = (agent: Agent) => agent.session.snapshotEvents().filter(eve
 const developerContent = (request: GenerateOptions) => request.messages.filter(message => message.role === 'developer').map(message => message.content)
 
 describe('tool update emission', () => {
+  it('separates model self-use and structured requests from exact tool body entries', async () => {
+    const { ctx, agent } = await harness(new MockAdapter([
+      toolCallResponse('first', 'conditional', { private: 'omit-argument' }),
+      toolCallResponse('denied', 'withdrawn', {}), textResponse('done'), textResponse('later'),
+    ]))
+    const remove = ctx.tools.register(conditional('Original'), 'fixture:tool:conditional')
+    const trace = observeTaskBindings(agent)
+    await send(agent, 'omit-prompt')
+    remove()
+    const rows = trace.drain()
+    expect(rows).toHaveLength(3)
+    expect(rows[0]?.model).toMatchObject({ provider: 'mock', selfUse: 'inference', adapter: { entered: { state: 'active' } } })
+    expect(rows[0]?.requests).toEqual([{ id: 'first', name: 'conditional' }])
+    expect(rows[0]?.model.requests).toEqual(rows[0]?.requests)
+    expect(rows[0]?.uses[0]?.consumer).toBe('model')
+    expect(rows[0]?.uses[0]?.provider).toEqual(rows[0]?.dispatches[0]?.paths[0]?.registration)
+    expect(rows[0]?.declarations?.[0]?.registration).toEqual(rows[0]?.dispatches[0]?.paths[0]?.registration)
+    expect(rows[0]?.seq).toBe(agent.session.snapshotEvents().find(event => event.type === 'assistant/message')?.seq)
+    expect(rows[0]?.dispatches).toMatchObject([{
+      callId: 'first', consumer: 'direct', identity: 'exact',
+      paths: [{ definitionId: 'fixture:tool:conditional', registration: { state: 'active' } }],
+    }])
+    expect(rows[1]?.requests[0]?.id).toBe('denied')
+    expect(rows[1]?.dispatches).toEqual([])
+    expect(rows[2]?.model.selfUse).toBe('inference')
+    expect(rows[2]?.requests).toEqual([])
+    expect(JSON.stringify(rows)).not.toContain('omit-')
+    expect(trace.drain()).toEqual([])
+    await trace.dispose()
+    await send(agent, 'later')
+    expect(trace.drain()).toEqual([])
+  })
+
+  it('keeps mechanically supplied calls distinct from the adapter’s own choices', async () => {
+    const { ctx, agent } = await harness(new MockAdapter([]))
+    tool(ctx, 'mechanical')
+    let first = true
+    ctx.on('llm/stream', () => (async function* () {
+      if (first) {
+        first = false
+        yield* toolCallResponse('policy', 'mechanical', {})
+      } else yield* textResponse('done')
+    })())
+    const trace = observeTaskBindings(agent)
+    await send(agent, 'go')
+    const [row] = trace.drain()
+    expect(row?.model).toMatchObject({ selfUse: 'unknown', requests: [], adapter: { entered: undefined } })
+    expect(row?.requests).toEqual([{ id: 'policy', name: 'mechanical' }])
+    expect(row?.dispatches[0]?.name).toBe('mechanical')
+    expect(row?.uses[0]?.consumer).toBe('unknown')
+    await trace.dispose()
+  })
+
+  it('retains a withdrawn declaration without attributing a body to its replacement', async () => {
+    const adapter = new MockAdapter([() => {
+      withdraw()
+      ctx.tools.register(conditional('Replacement'), 'other:tool:conditional')
+      return toolCallResponse('stale', 'conditional', {})
+    }, textResponse('done')])
+    const { ctx, agent } = await harness(adapter)
+    const withdraw = ctx.tools.register(conditional('Original'), 'original:tool:conditional')
+    const trace = observeTaskBindings(agent)
+    await send(agent, 'go')
+    const [first, second] = trace.drain()
+    expect(first?.declarations?.[0]?.definitionId).toBe('original:tool:conditional')
+    expect(first?.dispatches).toEqual([])
+    expect(second?.declarations?.[0]?.definitionId).toBe('other:tool:conditional')
+    expect(toolResultError(agent, 'stale')?.code).toBe('UNKNOWN_TOOL')
+    await trace.dispose()
+  })
+
   it.each([undefined, 'addition-only'] as const)('declares matching tools before capture and requested tools on the following step (%s)', async (route) => {
     const adapter = new MockAdapter([
       toolCallResponse('load', 'load_tools', { tools: ['conditional'] }),
@@ -95,6 +166,27 @@ describe('tool update emission', () => {
     const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
     expect(results[0]?.data.meta).toEqual({ loadedTools: ['conditional'] })
     expect(results[1]?.data.message.content).toEqual([{ type: 'text', text: 'unused' }])
+  })
+
+  it.each([undefined, 'addition-only'] as const)('releases an automatic tool until the next matching user message (%s)', async (route) => {
+    const adapter = new MockAdapter([
+      toolCallResponse('release', 'load_tools', { action: 'release', tools: ['conditional'] }),
+      toolCallResponse('late', 'conditional', {}), textResponse('done'), textResponse('again'),
+    ])
+    if (route) adapter.toolUpdate = route
+    const { ctx, agent } = await harness(adapter, true)
+    ctx.tools.register({
+      ...conditional('Automatic lookup.'),
+      loading: { mode: 'auto', summary: 'Read a record.', matches: text => text.includes('find') },
+    })
+    await send(agent, 'find a record')
+    await send(agent, 'find another')
+    expect(adapter.requests.map(request => request.tools?.some(tool => tool.name === 'conditional')))
+      .toEqual([true, false, false, true])
+    expect(toolResultError(agent, 'late')?.code).toBe('UNKNOWN_TOOL')
+    const result = agent.session.snapshotEvents().find(event => event.type === 'tool/result')
+    expect(result?.data.meta).toEqual({ releasedTools: ['conditional'] })
+    expect(developerEvents(agent)[0]?.data.message.content).toEqual([{ type: 'tool-removal', toolName: 'conditional' }])
   })
 
   it('logs additions bound to the new header and removals without one, after the first header', async () => {
@@ -212,7 +304,14 @@ describe('step tool capture', () => {
       name: 'retry:guidance', order: 0, complete: true,
       text: context => `${context.modelSelection?.model}:${context.toolStep?.declarations.map(tool => tool.name).join(',')}`,
     })
+    const trace = observeTaskBindings(agent)
     await send(agent, 'retry once')
+    const rows = trace.drain()
+    expect(rows).toHaveLength(2)
+    expect(rows[0]?.observation).toEqual(rows[1]?.observation)
+    expect(rows[0]?.attempt).not.toBe(rows[1]?.attempt)
+    expect(rows[0]?.seq).not.toBe(rows[1]?.seq)
+    await trace.dispose()
     expect(adapter.requests.map(request => request.model)).toEqual(['first', 'first'])
     expect(adapter.requests.map(request => request.tools ?? [])).toEqual([[], []])
     expect(adapter.requests.map(request => request.messages.find(message => message.role === 'system')?.content))

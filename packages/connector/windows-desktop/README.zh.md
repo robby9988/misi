@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+可用“工作簿”“单元格”“读取 Excel”等关键词查找工具。先列出已打开的文档，再选择已连接的工作簿。写入数值需要审批。
+
 将此可选插件与现有工具和本地 Windows 子进程提供方一起挂载。插件在 POSIX 执行环境中不注册任何工具。它在加载时探测 Office 注册情况并省略未安装应用的工具；安装 Office 后请重新加载。基于文件的 Office 处理仍可通过 [Office kit](../../document/office-kit/README.zh.md) 使用。
 
 ```yaml

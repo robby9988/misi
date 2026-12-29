@@ -6,6 +6,7 @@ import type { ModelAttempt, StepEndReason } from '../step.ts'
 import { AssistantStreamAttempt } from './assistant-stream.ts'
 import { AttemptPrefetcher } from './prefetch.ts'
 import { executeToolCalls, prefetchToolCall } from './tool-calls.ts'
+import { beginAttemptTrace } from '../bindings.ts'
 
 /** One Agent owns the live frame sequence across steps and retries. */
 export class ModelOutput {
@@ -34,8 +35,12 @@ export class ModelOutput {
       () => ++this.assistantStreamRevision,
       turn,
       step,
-      (frame) => { this.dispatch.emit('agent/assistant-stream', { frame }) },
+      (frame) => {
+        if (frame.type === 'end' && frame.outcome.kind === 'committed') trace?.committed(frame.outcome.seq)
+        this.dispatch.emit('agent/assistant-stream', { frame })
+      },
     )
+    using trace = beginAttemptTrace(attempt, live.attemptId)
     await using prefetcher = this.loopCtx.agentLoop.config.toolPrefetch ? new AttemptPrefetcher(signal) : undefined
     let started = false
     try {
@@ -95,9 +100,9 @@ export class ModelOutput {
       }
 
       const message = live.commitMessage(request, live.blocks(), false)
-      if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
-
       const toolCalls = message.content.filter(block => block.type === 'tool-call')
+      trace?.requested(toolCalls)
+      if (finish.kind === 'max-tokens') return { kind: 'max-tokens' }
       if (toolCalls.length === 0) return { kind: 'completed' }
       return await executeToolCalls(this.loopCtx, attempt, toolCalls)
     } catch (error: unknown) {
