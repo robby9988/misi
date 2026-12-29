@@ -3,7 +3,7 @@
  * rollback copies, policy toggles, and live integrity verification.
  *
  * Every public method is a Typert `@Remote` method of the `skillManager`
- * namespace. Durable data lives in `<dshHome>/skills`, `<workspace>/.dsh/skills`,
+ * namespace. Durable data lives in `<dshHome>/skills`, `<workspace>/.misi/skills`,
  * and `<stateDir>/state.json`; session-scoped skills stay in memory only.
  * @module @deepseek-ai/dsh-skill-manager
  */
@@ -78,7 +78,7 @@ const SESSION_SOURCE = 'session'
 
 /** Configuration of the skill manager service. */
 export interface Config {
-  /** DSH home override; omission resolves `DSH_HOME` or `~/.dsh`. */
+  /** DSH home override; omission resolves `MISI_HOME` or `~/.misi`. */
   readonly dshHome?: string
   /** Absolute directory of the durable sidecar state; omission uses `<dshHome>/cache/skill-manager`. */
   readonly stateDir?: string
@@ -1025,7 +1025,7 @@ export default class SkillManager extends TypertRemoteService {
       return {
         stateKey: skillStateKey(scope, resolved, name),
         workspacePath: resolved,
-        disk: this.diskOf(join(resolved, '.dsh', 'skills'), name),
+        disk: this.diskOf(join(resolved, '.misi', 'skills'), name),
       }
     }
     if (scope !== 'user' && scope !== 'session') {

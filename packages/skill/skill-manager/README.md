@@ -39,7 +39,7 @@ Choose it when a product surface owns skill installation: a proposed tree arrive
 
 | Config | Default | Meaning |
 |---|---|---|
-| `dshHome` | `DSH_HOME` or `~/.dsh` | Home that owns the user-scope skills and the default sidecar state. |
+| `dshHome` | `MISI_HOME` or `~/.misi` | Home that owns the user-scope skills and the default sidecar state. |
 | `stateDir` | `<dshHome>/cache/skill-manager` | Directory of the durable `state.json`. |
 | `maxSkillBytes` | `5242880` | Largest accepted skill tree in bytes. |
 | `maxFiles` | `200` | Largest accepted file count of one tree. |
@@ -75,7 +75,7 @@ A failed call reports `skill-manager/invalid-request`, `skill-manager/not-found`
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-A user skill lives in `<dshHome>/skills/<name>` and a workspace skill in `<workspace>/.dsh/skills/<name>`; each scope root keeps a `skills-lock.json` version 2 file. A disk install takes that lock file's lock, copies a replaced tree into `<root>/snapshots/<name>/<id>` (pruning to `maxSnapshotsPerSkill`), writes the proposal into a staging directory, swaps it into place, then commits the lock and the sidecar state together. A session install writes nothing: it registers an in-memory provider on `ctx.skills` and keeps the files in a map.
+A user skill lives in `<dshHome>/skills/<name>` and a workspace skill in `<workspace>/.misi/skills/<name>`; each scope root keeps a `skills-lock.json` version 2 file. A disk install takes that lock file's lock, copies a replaced tree into `<root>/snapshots/<name>/<id>` (pruning to `maxSnapshotsPerSkill`), writes the proposal into a staging directory, swaps it into place, then commits the lock and the sidecar state together. A session install writes nothing: it registers an in-memory provider on `ctx.skills` and keeps the files in a map.
 
 The sidecar `state.json` records one entry per scope and name for managed skills (including optional `installedAt`), optional `externalPolicies` keyed by skill name for unmanaged local or bundled skills, and optional bounded `sessionUsage` rollups keyed by session id. When `sessionProjections` and `sessions` are mounted, the service optionally registers the host-only `skillUsage` projection unit (no wire view, keeping its handle private) and overwrites each session's rollup on `turn/end` and session disposal. The service registers one `skill-manager` policy on `ctx.skills`; a managed skill record matches first by name and path (or session provider), and otherwise `externalPolicies` applies by name. Every policy change invalidates the registry's policies and emits `skill-manager/changed`.
 

@@ -153,8 +153,8 @@ it('lists a durable skill and a session skill that share a name', async () => {
 it('installs a workspace skill below the workspace', async () => {
   const { manager, workspace } = await mount()
   const result = await manager.installSkill(installRequest('scoped', { scope: 'workspace', workspacePath: workspace }))
-  expect(result.entry.path).toBe(join(workspace, '.dsh', 'skills', 'scoped'))
-  expect(await readFile(join(workspace, '.dsh', 'skills', 'scoped', 'SKILL.md'), 'utf8')).toContain('name: scoped')
+  expect(result.entry.path).toBe(join(workspace, '.misi', 'skills', 'scoped'))
+  expect(await readFile(join(workspace, '.misi', 'skills', 'scoped', 'SKILL.md'), 'utf8')).toContain('name: scoped')
 })
 
 it('registers a session skill in the registry without touching disk', async () => {

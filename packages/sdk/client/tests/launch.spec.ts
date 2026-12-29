@@ -80,7 +80,7 @@ describe('SDK dsh launch resolution', () => {
       disposeEofGraceMs: 12,
       disposeGraceMs: 34,
     })
-    expect(launch.environment()).toEqual({ PATH: '/bin', MISI_HOME: join(caller, 'home'), DSH_HOME: join(caller, 'home') })
+    expect(launch.environment()).toEqual({ PATH: '/bin', MISI_HOME: join(caller, 'home'), DSH_HOME: '/stale' })
   })
 
   it('falls back to the same package source entry through an absolute tsx loader', () => {

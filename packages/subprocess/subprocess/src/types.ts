@@ -15,8 +15,8 @@ export const DSH_ENV_PREFIX = 'DSH_' as const
 /** One environment key inside the managed {@link DSH_ENV_PREFIX} namespace. */
 export type DshEnvironmentKey = `${typeof DSH_ENV_PREFIX}${string}`
 
-/** Trusted DeepSeek Harness variables for one child-process execution. */
-export type DshEnvironment = Readonly<Record<DshEnvironmentKey, string>>
+/** Trusted DeepSeek Harness variables for one child-process execution, plus the resolved Misi home. */
+export type DshEnvironment = Readonly<Record<DshEnvironmentKey, string> & { MISI_HOME?: string }>
 
 /** One captured stream: the (possibly truncated) text plus recovery info. */
 export interface CollectedOutput {

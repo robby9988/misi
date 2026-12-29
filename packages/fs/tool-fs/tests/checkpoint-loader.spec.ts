@@ -30,7 +30,7 @@ describe('file checkpoints through the shipped headless profile', () => {
         expect(await readFile(join(cwd, 'tracked.txt'))).toEqual(Buffer.from('original content\r\n'))
         expect(await readFile(join(cwd, 'removed.txt'))).toEqual(Buffer.from('keep these bytes\n'))
         await expect(readFile(join(cwd, 'created.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
-        const sessionsRoot = join(cwd, '.dsh', 'sessions')
+        const sessionsRoot = join(cwd, '.misi', 'sessions')
         const paths = (await readdir(sessionsRoot, { recursive: true })).filter(path => /session\.v\d+\.jsonl$/.test(path))
         expect(paths).toHaveLength(1)
         session = await readFile(join(sessionsRoot, paths[0]!), 'utf8')

@@ -6,17 +6,17 @@
   en: abffba1bcc44698c
   zh: d58c479481cfa5fe
 /dsh-cli-behavior-reference/profile-boot:
-  en: 6be5ef8a35c54328
-  zh: cc4841411574a35e
+  en: da71dd7132ecce45
+  zh: 3f55ebd3e07614e1
 /dsh-cli-behavior-reference/profile-boot/app-arguments:
-  en: 60b4e6837299427e
-  zh: 88eac566a2e63881
+  en: b6a953b9753f3198
+  zh: 16154bab6bc67f1b
 /dsh-cli-behavior-reference/profile-boot/config-schema-dump:
   en: a356f8a68f3b3685
   zh: c718713b5d709295
 /dsh-cli-behavior-reference/startup-diagnostics:
-  en: d6368bf97a02bd57
-  zh: 2ab7888a108961ce
+  en: 0262ed46f6d84358
+  zh: b38b18daa8441555
 /dsh-cli-behavior-reference/plugin-management:
   en: 8d2cfff9bab7327f
   zh: 21515ab6e6798504
@@ -24,8 +24,8 @@
   en: b9bf517793555b80
   zh: 3dd96ecaaa6faea3
 /dsh-cli-behavior-reference/shared-deployment-behavior:
-  en: 46bc78d51053b312
-  zh: cb887219504b8882
+  en: 043f7e6825fc9841
+  zh: dfaa6f0e9ade581f
 /dsh-cli-behavior-reference/source-execution:
   en: 63bd1b439782d873
   zh: a4d021e662b9a9f5

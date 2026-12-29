@@ -23,7 +23,7 @@ export function memoryBenchEnvironment(cwd: string): NodeJS.ProcessEnv {
     SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, ComSpec: process.env.ComSpec,
     PATH: process.env.PATH, PATHEXT: process.env.PATHEXT, TEMP: cwd, TMP: cwd,
     HOME: cwd, USERPROFILE: cwd, APPDATA: cwd, LOCALAPPDATA: cwd,
-    MISI_HOME: join(cwd, 'home'), DSH_HOME: join(cwd, 'home'), DSH_AGENTS_HOME: join(cwd, 'agents'),
+    MISI_HOME: join(cwd, 'home'), DSH_AGENTS_HOME: join(cwd, 'agents'),
     DSH_MEMORY_TIER: 'low', NO_COLOR: '1',
   }
 }

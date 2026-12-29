@@ -6,9 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AGENTS_HOME_DIR_NAME,
   DEFAULT_AGENTS_HOME_DISPLAY,
-  DEFAULT_DSH_HOME_DISPLAY,
   DEFAULT_MISI_HOME_DISPLAY,
-  DSH_HOME_DIR_NAME,
   MISI_HOME_DIR_NAME,
   MISI_HOME_ENV,
   agentsHomeDisplay,
@@ -31,10 +29,8 @@ afterEach(() => {
 describe('misi home path helpers', () => {
   it('owns the shared default Misi home directory name (~/.misi) and never defaults to ~/.dsh', () => {
     expect(MISI_HOME_DIR_NAME).toBe('.misi')
-    expect(DSH_HOME_DIR_NAME).toBe('.misi')
     expect(MISI_HOME_ENV).toBe('MISI_HOME')
     expect(DEFAULT_MISI_HOME_DISPLAY).toBe('~/.misi')
-    expect(DEFAULT_DSH_HOME_DISPLAY).toBe('~/.misi')
     expect(defaultDshHome()).toBe(join(homedir(), '.misi'))
   })
 
@@ -46,7 +42,7 @@ describe('misi home path helpers', () => {
     expect(expandHomePath('~other/.misi')).toBe('~other/.misi')
   })
 
-  it('prefers explicit directories over MISI_HOME and DSH_HOME and treats blank overrides as unset', () => {
+  it('prefers an explicit directory over MISI_HOME, ignores DSH_HOME, and treats blank overrides as unset', () => {
     const spaces = fc.array(fc.constantFrom(' ', '\t', '\n', '\u00a0', '\u3000')).map(chars => chars.join(''))
     fc.assert(fc.property(spaces, fc.nat(), (blank, suffix) => {
       const explicit = `/tmp/config-${suffix}`
@@ -54,8 +50,8 @@ describe('misi home path helpers', () => {
       const dshOnlyEnv = { MISI_HOME: blank, DSH_HOME: `~/env-${suffix}` }
       expect(resolveDshHome(explicit, misiEnv)).toBe(resolve(explicit))
       expect(resolveDshHome(undefined, misiEnv)).toBe(join(homedir(), `misi-${suffix}`))
-      expect(resolveDshHome(undefined, dshOnlyEnv)).toBe(join(homedir(), `env-${suffix}`))
-      expect(resolveDshHome(undefined, { MISI_HOME: blank, DSH_HOME: blank })).toBe(defaultDshHome())
+      expect(resolveDshHome(undefined, dshOnlyEnv)).toBe(defaultDshHome())
+      expect(resolveDshHome(undefined, { MISI_HOME: blank })).toBe(defaultDshHome())
     }), { examples: [['', 0], ['   ', 1]] })
     expect(resolveDshHome(undefined, {})).toBe(defaultDshHome())
   })
@@ -66,8 +62,8 @@ describe('misi home path helpers', () => {
     expect(dshHomePath('storages', 'cache')).toBe(join(homedir(), 'env-misi', 'storages', 'cache'))
     vi.stubEnv('MISI_HOME', '')
     vi.stubEnv('DSH_HOME', '~/env-dsh')
-    expect(dshHomePath()).toBe(join(homedir(), 'env-dsh'))
-    expect(dshHomePath('storages', 'cache')).toBe(join(homedir(), 'env-dsh', 'storages', 'cache'))
+    expect(dshHomePath()).toBe(defaultDshHome())
+    expect(dshHomePath('storages', 'cache')).toBe(join(defaultDshHome(), 'storages', 'cache'))
   })
 
   it('labels a resolved home as ~/.misi or $MISI_HOME by whether it is the default root', () => {
@@ -105,9 +101,9 @@ describe('misi home path helpers', () => {
     ['   ', join(homedir(), '.misi')],
     ['~/env-dsh', join(homedir(), 'env-dsh')],
     ['./relative-dsh', resolve('./relative-dsh')],
-  ] as const)('resolves cache paths with DSH_HOME=%j', (home, expectedHome) => {
+  ] as const)('resolves cache paths with MISI_HOME=%j', (home, expectedHome) => {
     vi.stubEnv('MISI_HOME', undefined)
-    vi.stubEnv('DSH_HOME', home)
+    vi.stubEnv('MISI_HOME', home)
     try {
       expect(dshCachePath()).toBe(join(expectedHome, 'cache'))
       expect(dshCachePath('models', 'index.json')).toBe(join(expectedHome, 'cache', 'models', 'index.json'))
@@ -118,7 +114,7 @@ describe('misi home path helpers', () => {
 
   it('resolves configured cache homes before the environment', () => {
     vi.stubEnv('MISI_HOME', undefined)
-    vi.stubEnv('DSH_HOME', '~/env-dsh')
+    vi.stubEnv('MISI_HOME', '~/env-dsh')
     try {
       expect(dshCachePath({ dshHome: '~/explicit-dsh' })).toBe(join(homedir(), 'explicit-dsh', 'cache'))
       expect(dshCachePath({ dshHome: './explicit-dsh' }, 'attachments', 'request-images'))
@@ -134,9 +130,9 @@ describe('misi home path helpers', () => {
     ['', join(homedir(), '.misi')],
     ['~/env-dsh', join(homedir(), 'env-dsh')],
     ['./relative-dsh', resolve('./relative-dsh')],
-  ] as const)('resolves category paths with DSH_HOME=%j', (home, expectedHome) => {
+  ] as const)('resolves category paths with MISI_HOME=%j', (home, expectedHome) => {
     vi.stubEnv('MISI_HOME', undefined)
-    vi.stubEnv('DSH_HOME', home)
+    vi.stubEnv('MISI_HOME', home)
     for (const category of ['config', 'data', 'state', 'cache', 'backup'] as const) {
       expect(dshPath(category)).toBe(join(expectedHome, category))
       expect(dshPath(category, 'owner', 'file.json')).toBe(join(expectedHome, category, 'owner', 'file.json'))
@@ -145,7 +141,7 @@ describe('misi home path helpers', () => {
 
   it('resolves a configured category home before the environment', () => {
     vi.stubEnv('MISI_HOME', undefined)
-    vi.stubEnv('DSH_HOME', '~/env-dsh')
+    vi.stubEnv('MISI_HOME', '~/env-dsh')
     expect(dshPath({ category: 'state', dshHome: '~/explicit-dsh' }, 'logs')).toBe(join(homedir(), 'explicit-dsh', 'state', 'logs'))
     expect(dshPath({ category: 'data', dshHome: undefined })).toBe(join(homedir(), 'env-dsh', 'data'))
   })

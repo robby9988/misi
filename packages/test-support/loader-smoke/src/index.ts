@@ -148,7 +148,7 @@ interface LoaderSmokeBaseOptions {
   readonly mode?: ExampleMode
   /** Source hook selection; see {@link ExampleLaunchOptions.sourceImport}. */
   readonly sourceImport?: 'tsx/esm'
-  /** Environment overrides. MISI_HOME and DSH_HOME default to the fixture's .dsh directory. */
+  /** Environment overrides. MISI_HOME defaults to the fixture's .misi directory. */
   readonly env?: Readonly<NodeJS.ProcessEnv>
   /** Process deadline override for harness tests. */
   readonly processTimeoutMs?: number
@@ -218,7 +218,7 @@ export async function runLoaderSmoke(options: LoaderSmokeOptions): Promise<Loade
   const processTimeoutMs = options.processTimeoutMs ?? DEFAULT_PROCESS_TIMEOUT_MS
   try {
     await options.prepare?.(cwd)
-    const fixtureHome = options.env?.MISI_HOME ?? options.env?.DSH_HOME ?? join(cwd, '.dsh')
+    const fixtureHome = options.env?.MISI_HOME ?? join(cwd, '.misi')
     const launch = resolveExampleLaunch({
       srcBin: options.binScript,
       libBin: options.libBinScript,
@@ -228,7 +228,6 @@ export async function runLoaderSmoke(options: LoaderSmokeOptions): Promise<Loade
       tsconfigPath: options.tsconfigPath,
       env: {
         MISI_HOME: fixtureHome,
-        DSH_HOME: fixtureHome,
         DSH_AGENTS_HOME: join(cwd, '.agents'),
         ...options.env,
       },

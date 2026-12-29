@@ -143,7 +143,6 @@ rl.on('line', (line) => {
     if (typeof command.homeDir === 'string' && command.homeDir.length > 0) {
       mkdirSync(command.homeDir, { recursive: true })
       env.MISI_HOME = command.homeDir
-      env.DSH_HOME = command.homeDir
     }
     // Never inherit ambient proxy overrides onto loopback desktop IPC.
     for (const key of ['ALL_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY', 'all_proxy', 'http_proxy', 'https_proxy', 'NODE_USE_ENV_PROXY']) {

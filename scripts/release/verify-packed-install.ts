@@ -41,7 +41,6 @@ function consumerEnvironment(consumerRoot: string): NodeJS.ProcessEnv {
   delete environment.NODE_OPTIONS
   delete environment.NODE_PATH
   environment.MISI_HOME = resolve(consumerRoot, '.misi')
-  environment.DSH_HOME = resolve(consumerRoot, '.misi')
   environment.DSH_AGENTS_HOME = resolve(consumerRoot, '.agents')
   return environment
 }

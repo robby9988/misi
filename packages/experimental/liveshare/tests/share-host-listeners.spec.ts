@@ -79,7 +79,7 @@ interface Mounted {
 async function mount(
   config: Partial<Config> & {
     readonly state?: ReturnType<typeof stateFile>
-    /** Mount with no owner state file configured, so the DSH_HOME default is read. */
+    /** Mount with no owner state file configured, so the MISI_HOME default is read. */
     readonly useDshHome?: boolean
     /** Services provided on the root context before the plugin body runs. */
     readonly services?: Readonly<Record<string, unknown>>
@@ -163,7 +163,7 @@ describe('configuration guards', () => {
     })
   })
 
-  it('derives its default owner state file from MISI_HOME before DSH_HOME and expands tilde paths', async () => {
+  it('derives its default owner state file from MISI_HOME and expands tilde paths', async () => {
     const root = mkdtempSync(join(tmpdir(), 'liveshare-misi-home-'))
     roots.push(root)
     vi.stubEnv('HOME', root)
@@ -182,11 +182,13 @@ describe('configuration guards', () => {
     await bareTilde.ctx.fiber.dispose()
   })
 
-  it('derives its default owner state file from DSH_HOME when MISI_HOME is blank', async () => {
+  it('ignores DSH_HOME when MISI_HOME is blank', async () => {
     const root = mkdtempSync(join(tmpdir(), 'liveshare-dsh-home-'))
     roots.push(root)
+    vi.stubEnv('HOME', root)
+    vi.stubEnv('USERPROFILE', root)
     vi.stubEnv('MISI_HOME', '   ')
-    vi.stubEnv('DSH_HOME', root)
+    vi.stubEnv('DSH_HOME', join(root, 'ignored-dsh-home'))
     vi.stubEnv('LIVESHARE_OWNER_STATE_FILE', '')
     vi.stubEnv('LIVESHARE_OWNER_CREDENTIAL_FILE', '')
     const mounted = await mount({ useDshHome: true })
@@ -194,7 +196,7 @@ describe('configuration guards', () => {
     await mounted.ctx.fiber.dispose()
   })
 
-  it('falls back to the user home when neither MISI_HOME, DSH_HOME nor a state file is named', async () => {
+  it('falls back to the user home when neither MISI_HOME nor a state file is named', async () => {
     const root = mkdtempSync(join(tmpdir(), 'liveshare-home-'))
     roots.push(root)
     vi.stubEnv('HOME', root)
