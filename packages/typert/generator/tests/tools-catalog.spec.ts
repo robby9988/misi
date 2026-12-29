@@ -43,11 +43,12 @@ describe('model-driven tool package generation', () => {
     expect(executor?.model.events.map(event => event.name)).toEqual(['tools/ptc-dispatch-log'])
     const service = record?.model.services.find(candidate => candidate.key === 'tools')
     expect(service).toBeDefined()
+    // The catalog lists public properties such as `observationKey` alongside methods.
     expect({
       key: service?.key,
       summary: service?.summary,
       methods: service?.members
-        .filter(member => member.kind === 'method' && !member.name.startsWith('['))
+        .filter(member => (member.kind === 'method' || member.kind === 'property') && !member.name.startsWith('['))
         .map(member => member.signature),
     }).toEqual((() => {
       const api = SERVICE_API.find(candidate => candidate.key === 'tools')
@@ -71,8 +72,11 @@ describe('model-driven tool package generation', () => {
       signature: event.signature,
       summary: event.summary,
     })))
-    expect(service?.types.find(type => type.name === 'ToolDefinition')).toEqual(
-      TYPE_API.find(type => type.name === 'ToolDefinition'),
+    // Compare declarations modulo formatting: the catalog printer wraps nested object types.
+    const compact = (value: unknown) => JSON.stringify(value, (_key, item: unknown) =>
+      typeof item === 'string' ? item.replace(/\s+/g, ' ').replace(/\{ /g, '{').replace(/ }/g, '}') : item)
+    expect(compact(service?.types.find(type => type.name === 'ToolDefinition'))).toBe(
+      compact(TYPE_API.find(type => type.name === 'ToolDefinition')),
     )
 
     await ctx.fiber.dispose()
