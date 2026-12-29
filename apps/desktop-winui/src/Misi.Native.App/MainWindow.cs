@@ -100,6 +100,7 @@ public sealed partial class MainWindow : Window
         BuildLayout();
         RegisterKeyboardShortcuts();
         InitializeSystemIntegration();
+        InitializeMultimodal();
         _themeButton.IsEnabled = false;
 
         _windowReadyMs = Program.ProcessStopwatch.ElapsedMilliseconds;
@@ -897,6 +898,7 @@ public sealed partial class MainWindow : Window
     {
         if (_windowLifetime.IsCancellationRequested) return;
         TeardownSystemIntegration();
+        DisposeMultimodal();
         _hostClient?.Close();
         ResetInteractiveSurfaces();
         if (_documentVisible) CloseDocument();
