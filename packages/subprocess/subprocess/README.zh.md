@@ -81,6 +81,8 @@ const output = handle.collected.stdout?.readFrom(0)
 
 子进程永远不会隐式继承 harness 的环境秘密：形似凭据的名称与环境中的 `DSH_*` 事实都会被清除，调用方显式的 `env` 在该清除之后合并。有意转发的凭据或当前的 `DSH_*` 部署事实仍会到达子进程；显式的 `undefined` 墓碑值则移除一个普通的环境项。
 
+子进程同样不会继承 Git 的索引式命令行配置：环境中的 `GIT_CONFIG_COUNT`、`GIT_CONFIG_KEY_*` 和 `GIT_CONFIG_VALUE_*` 会被整体移除，不区分大小写，即使只存在其中一部分也会移除。这样可以避免 Git 因缺少配置键而失败，并防止包含凭据或 HTTP 标头的配置值传递给子进程。调用方可以通过显式 `env` 提供自己的完整配置组。其他 Git 变量，例如 `GIT_AUTHOR_NAME`、`GIT_DIR` 以及独立的旧版 `GIT_CONFIG_PARAMETERS`，遵循常规的按名称清除规则。
+
 ### 可能出错的地方
 
 带 code 的失败都是 `SubprocessError`，其 `code` 属于 `SUBPROCESS_ERROR_CODES`：argv 为空是 `SUBPROCESS_INVALID_ARGV`，可执行文件查找未命中是 `SubprocessExecutableNotFoundError`（`SUBPROCESS_EXECUTABLE_NOT_FOUND`），提供方私有 runner 失败或通道损坏是 `SUBPROCESS_RUNNER_FAILED` 或 `SUBPROCESS_RUNNER_IPC_FAILED`，终端实现无法加载是 `SUBPROCESS_PTY_UNAVAILABLE`。在已 abort 的 signal 上请求 spawn 会抛出名为 `AbortError` 的错误。从未启动成功的 spawn 会让 `done` 以平台原始错误 reject，便于消费者检查 errno 字段；把该 reject 报告为自身失败的消费者用 `subprocessSpawnFailure()` 转换：带字符串 errno `code` 的错误中，`ENOENT` 得到 `SUBPROCESS_SPAWN_NOT_FOUND`，其余 errno 得到 `SUBPROCESS_SPAWN_FAILED`；其他值原样返回。从未运行过的进程没有任何缓冲输出。提供方无法证明所选范围为空时，`waitForExit()` 也会 reject；提供方 fallback 可能无法拥有逃离其进程组或已观察会话的后代。当传输拥有自己的 spawn（SDK 客户端、MCP）时，请绕开本服务并直接导入 `scrubbedParentEnv`，让环境策略保持单一来源。

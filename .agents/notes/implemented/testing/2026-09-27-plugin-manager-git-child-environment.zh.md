@@ -26,4 +26,4 @@ Status: implemented
 
 ## Consequences
 
-这两个 spec 在导出 Git 命令行配置的宿主机上通过。产品对此类宿主机的处理未变，因此同一环境仍会破坏共享清洗的其他消费者；将来若改动 `scrubbedParentEnv`，必须回头审视本记录。
+这两个 spec 在导出 Git 命令行配置的宿主机上通过，并继续阻止宿主机的旧版 `GIT_CONFIG_PARAMETERS` 传入它们的 Git 子进程。共享的 `scrubbedParentEnv` 现在会在任何子进程启动之前，移除环境中的整组索引式 Git 配置。

@@ -26,4 +26,4 @@ Both spec files delete Git's command-line configuration group from their own pro
 
 ## Consequences
 
-The two specs pass on a host that exports Git command-line configuration. The product's treatment of such hosts is unchanged, so the same environment still breaks any other consumer of the shared scrub; a future product change to `scrubbedParentEnv` must revisit this note.
+The two specs pass on a host that exports Git command-line configuration and continue to keep the host's legacy `GIT_CONFIG_PARAMETERS` out of their Git children. The shared `scrubbedParentEnv` now removes the whole ambient indexed Git configuration group before any child starts.

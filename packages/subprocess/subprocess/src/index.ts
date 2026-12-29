@@ -53,6 +53,9 @@ export type {
  */
 export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i
 
+/** Git's indexed command-line configuration: every key is credential-shaped by name, and values may carry credentials. */
+const INDEXED_GIT_CONFIG_ENV_PATTERN = /^GIT_CONFIG_(?:COUNT$|(?:KEY|VALUE)_)/i
+
 /**
  * The ambient parent environment minus credential-shaped names and minus all
  * `DSH_*` names — the canonical base every harness child starts from. `PATH`,
@@ -66,6 +69,14 @@ export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i
  * that cannot route through the service (node-pty backends, SDK-managed
  * transports) share the one scrub definition.
  *
+ * Ambient `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, and `GIT_CONFIG_VALUE_*`
+ * are removed together, including incomplete groups: Git fails when the count
+ * survives without its keys, and the values may contain credentials or HTTP
+ * headers. Other Git variables, including `GIT_CONFIG_GLOBAL`,
+ * `GIT_CONFIG_NOSYSTEM`, and the independent legacy `GIT_CONFIG_PARAMETERS`,
+ * follow the ordinary name-based scrub. Explicit child environments can supply
+ * a new indexed configuration group after this scrub.
+ *
  * When a proxy is active the result also carries the resolved proxy names and the flag a child Node
  * needs to honor them, so a child inherits the same routing as its parent.
  * @returns a fresh environment object safe to hand to a child spawn.
@@ -73,7 +84,8 @@ export const SENSITIVE_ENV_PATTERN = /KEY|PASSWORD|SECRET|TOKEN/i
 export function scrubbedParentEnv(): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !SENSITIVE_ENV_PATTERN.test(key) && !key.toUpperCase().startsWith(DSH_ENV_PREFIX)) env[key] = value
+    if (value !== undefined && !SENSITIVE_ENV_PATTERN.test(key) && !INDEXED_GIT_CONFIG_ENV_PATTERN.test(key)
+      && !key.toUpperCase().startsWith(DSH_ENV_PREFIX)) env[key] = value
   }
   // A child Node ignores the inherited proxy variables unless the flag this adds is set, so an MCP
   // stdio server or subagent CLI would connect directly while its parent proxies. The same overlay
