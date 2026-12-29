@@ -31,10 +31,10 @@ git clone https://github.com/robby9988/misi.git
 cd misi
 pnpm install
 pnpm run build
-pnpm misi web
+dotnet build apps/desktop-winui/Misi.Native.sln -c Release -p:Platform=x64
 ```
 
-`pnpm run build` 会准备仓库产物。`pnpm misi web` 默认在 `http://127.0.0.1:3080` 启动 Web UI 并于本机打开默认浏览器（传入 `--no-open` 可仅运行服务器）。用户数据独立存放在 `~/.misi`（可通过 `MISI_HOME` 覆盖）。详见 [Web UI 指南](docs/user/guide/index.zh.md)。
+桌面客户端是原生 WinUI 3 应用，只能在 Windows x64 上运行，需要 .NET 8 SDK，并且 `PATH` 中要有 Node.js。`pnpm run build` 会准备仓库产物，其中包括 Desktop Host 入口 `apps/desktop-host/lib/index.js`，客户端通过 `apps/desktop-winui/host-bridge/launcher.mjs` 启动它。`dotnet build` 完成后，启动生成的 `Misi.Native.App.exe`，并传入 `--repo-root` 和仓库的绝对路径，让客户端使用仓库中的 Desktop Host。用户数据独立存放在 `~/.misi`（可通过 `MISI_HOME` 覆盖）。详见[原生桌面客户端 README](apps/desktop-winui/README.zh.md)和[安装包指南](apps/desktop-winui/packaging/README.zh.md)。
 
 ## 品牌资产
 
@@ -48,7 +48,7 @@ pnpm misi web
 
 请先阅读[开发指南](docs/development.zh.md)与[架构文档](docs/architecture.zh.md)。
 
-`pnpm run dev:web` 会在一个终端里完成构建、启动，并在源码修改时重建 client bundle；`make help` 列出 Web 与 Desktop 对应的 Make target。完整表格见开发指南的「应用命令」一节。
+`make help` 列出仓库构建与清理命令对应的 Make 简写；底层的 package 脚本见开发指南。
 
 面向 agent：请遵循 [AGENTS.md](AGENTS.md)。
 
