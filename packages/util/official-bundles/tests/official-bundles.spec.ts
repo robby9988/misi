@@ -26,7 +26,9 @@ describe('Official catalogs', () => {
 
 describe('Optional bundles', () => {
   it('retires removed frontend bundles and keeps shipped experimental bundles off default templates', () => {
-    expect(RETIRED_BUNDLES.has('@deepseek-ai/dsh-office-frame-forwarding-bundle')).toBe(true)
+    const officeFrames = '@deepseek-ai/dsh-office-frame-forwarding-bundle'
+    expect(RETIRED_BUNDLES.has(officeFrames)).toBe(false)
+    expect(OPTIONAL_BUNDLES).toContain(officeFrames)
     const timeline = '@deepseek-ai/dsh-timeline'
     expect(OPTIONAL_BUNDLES).toContain(timeline)
     expect(MORE_BUNDLES).toContain(timeline)

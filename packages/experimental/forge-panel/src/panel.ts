@@ -89,6 +89,11 @@ export class SessionPanel {
   private blocker: ForgeWorktreeBlocker | null = null
   private missing: ForgeMissingWorktree | null = null
   private inspection: Promise<void> | null = null
+  /**
+   * Whether the Session moved while its requested worktree was being created, until an inspection that started
+   * after that creation ended has published.
+   */
+  private settlingCreation = false
   private rerun: Promise<void> | null = null
   /** Remote URL and branch of the upstream that the last branch lookup covered, until the next lookup is due. */
   private discovered: string | null = null
@@ -181,12 +186,17 @@ export class SessionPanel {
    * panel and reinspects; a tool result reinspects, because the tool may have
    * changed the checkout; a sandbox mode change reinspects, because it decides
    * whether a worktree can be created; the first turn, the first step, and
-   * worktree records update the worktree facts.
+   * worktree records update the worktree facts. A move made while the
+   * requested worktree is being created is inspected again once that creation
+   * ends, because the move's directory access registers the linked worktree's
+   * Git directory grant, and the creation records the worktree, only after
+   * the move.
    * @param event - committed Session event.
    */
   observe(event: SessionEvent): void {
     if (event.type === 'workspace-root/change') {
       this.publish({ ...this.current, directory: event.data.cwd, checkout: { state: 'pending' }, local: null })
+      if (this.creations.of(this.session) !== null) this.settlingCreation = true
       void this.inspect()
     } else if (event.type === 'tool/result' || event.type === 'sandbox/mode') {
       void this.inspect()
@@ -197,6 +207,12 @@ export class SessionPanel {
 
   /** Republish the worktree facts when they changed, such as after a creation moved or a worktree service appeared or left. */
   updateWorktree(): void {
+    if (this.settlingCreation) {
+      // Until the creation ends, a publication would carry the blocker and local changes of an inspection that ran
+      // before the grant and the created record; once it ends, one more inspection reads both.
+      if (this.creations.of(this.session) === null) void this.inspect()
+      return
+    }
     const worktree = this.worktree()
     if (!sameWorktree(worktree, this.current.worktree)) this.publish({ ...this.current, worktree })
   }
@@ -336,6 +352,8 @@ export class SessionPanel {
 
   private async inspectOnce(): Promise<void> {
     const directory = this.current.directory
+    // An inspection that starts while the creation still runs can read the checkout before the grant and the record.
+    const premature = this.settlingCreation && this.creations.of(this.session) !== null
     let checkout: ForgeCheckoutState
     let repository: ForgeRepository | null = null
     let blocker: ForgeWorktreeBlocker | null = null
@@ -364,6 +382,8 @@ export class SessionPanel {
       // Without an answer from the filesystem or Git the panel offers no restoration.
     }
     if (this.lifetime.signal.aborted || this.current.directory !== directory) return
+    if (premature && this.settlingCreation) return
+    this.settlingCreation = false
     this.blocker = blocker
     this.missing = missing
     const sameHost = repository !== null && this.current.repository !== null && hostOf(repository) === hostOf(this.current.repository)
