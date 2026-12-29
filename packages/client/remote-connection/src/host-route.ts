@@ -10,6 +10,16 @@ interface LoginRoute {
   readonly signal: AbortSignal
 }
 
+/** Read abort state afresh after an await; earlier narrowing does not survive a later abort. */
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted
+}
+
+/** Read the response's destroyed state afresh after an await. */
+function isDestroyed(response: ServerResponse): boolean {
+  return response.destroyed
+}
+
 const HEADERS = {
   'cache-control': 'no-store',
   'referrer-policy': 'no-referrer',
@@ -98,12 +108,12 @@ export async function handleLogin(route: LoginRoute, request: IncomingMessage, r
     cookie = await route.issueCookie(request)
   } catch (_storageFailure) {
     // The invitation was consumed. A new login requires a fresh invitation.
-    if (route.signal.aborted || response.destroyed) return
+    if (isAborted(route.signal) || isDestroyed(response)) return
     response.writeHead(503, HEADERS)
     response.end()
     return
   }
-  if (route.signal.aborted || response.destroyed) return
+  if (isAborted(route.signal) || isDestroyed(response)) return
   if (cookie === undefined) {
     response.writeHead(403, HEADERS)
     response.end()

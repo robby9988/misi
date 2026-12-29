@@ -4,6 +4,8 @@ English | [中文](README.zh.md)
 
 After building the workspace Desktop Host on Windows x64, run `dotnet build apps/desktop-winui/Misi.Native.sln -c Release -p:Platform=x64`. When launching from the repository, pass `--repo-root` and the absolute repository path to `Misi.Native.App.exe`. Installed builds load the bundled Host from the installation directory. You can draft a prompt during startup. Send becomes available after the Host handshake and initial workspace load.
 
+To attach to an existing local Desktop Host, pass `--attach-url` with an `http` or `https` loopback URL, such as `http://127.0.0.1:3080`, `http://localhost:3080`, or `http://[::1]:3080`. Non-loopback addresses and URLs containing user information, queries, or fragments are rejected. Pass the desktop secret as one line on redirected standard input with `--attach-secret-stdin`, or through the `MISI_ATTACH_SECRET` environment variable. Standard input is read only when explicitly requested and redirected, with a 10-second timeout. Explicit standard input takes precedence over the environment variable, which takes precedence over the deprecated `--attach-secret` argument. The legacy argument remains supported for existing callers but emits a deprecation warning without printing the secret.
+
 The sidebar's "Pinned folders" and "Recent tasks" sections collapse independently, and the arrow next to Misi collapses the entire sidebar. The usage and cost view displays a daily dot matrix of recent usage; click a day to select the queried date.
 
 The home view lets you re-add the six most recently selected files from the current run, inspect pending confirmation counts, and check scheduled task status. Choosing "Organize folder" or "Summarize document tables" creates an editable draft; after sending, the model decides whether to generate interactive cards.
@@ -20,7 +22,7 @@ Open or pin "Task goals", "Skill market", and "Remote devices" from "More". Narr
 
 "Skill market" searches skills by source and previews files, diffs, and review findings before installation. When choosing workspace scope, enter a registered path. You can update invocation permissions and roll back installed files to a saved snapshot. Check the matching file digest after rollback. The lock version may still refer to the newer installation.
 
-"Remote devices" displays Host endpoint reachability and pending pairings. Pending requests refresh at the Host polling interval. Compare the codes on both devices before approving or rejecting. Reachable, trusted endpoints support creating one-time invites; revoking an invite affects only unused links. The Host cannot revoke individual signed-in browsers. Sign out on that browser or clear its site data.
+"Remote devices" displays Host endpoint reachability and pending pairings. Pending requests refresh at the Host polling interval. Compare the codes on both devices before approving or rejecting. Reachable, trusted endpoints support creating one-time invites; revoking an invite affects only unused links. "Remote devices" also lists signed-in browsers, and the Host can revoke an individual browser session; after revocation, that browser must pair again.
 
 "Scheduled tasks" configures execution time, task prompt, and delivery target. Selecting "Weekday evenings" preselects Monday through Friday at 17:30, and individual days can be toggled. Verify the time zone and delivery target before saving.
 

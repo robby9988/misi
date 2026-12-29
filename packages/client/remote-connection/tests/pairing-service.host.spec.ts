@@ -758,7 +758,7 @@ it('drains a pending login write during unload and ends the poll without deliver
   const pending = post('status', { id: ticket.id, secret: ticket.secret })
   await started.promise
   const unloading = fiber.dispose()
-  await vi.waitFor(() => expect(() => owner.service.browserSessions()).toThrow())
+  await vi.waitFor(() => { expect(() => owner.service.browserSessions()).toThrow() })
   saved.resolve(true)
   await unloading
   const response = await pending

@@ -270,6 +270,11 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            if (_options.AttachStartupError is not null)
+            {
+                throw new HostAttachException(_options.AttachStartupError);
+            }
+
             var conn = await _hostManager.StartAsync(new HostLaunchOptions
             {
                 AttachUrl = _options.AttachUrl,
@@ -280,6 +285,7 @@ public sealed partial class MainWindow : Window
             }, _windowLifetime.Token);
             _windowLifetime.Token.ThrowIfCancellationRequested();
 
+            RegisterHostSecret(conn.Secret);
             _rpc = new DshRpcClient(conn.BaseUri, conn.Secret);
             _mux = new RemoteMuxClient(conn.BaseUri, conn.Secret);
             _mux.Disconnected += HandleMuxDisconnected;
@@ -334,6 +340,10 @@ public sealed partial class MainWindow : Window
             _startupBanner.Visibility = Visibility.Collapsed;
             _sessionHeading.Visibility = Visibility.Visible;
             _sendButton.IsEnabled = true;
+            if (_options.AttachWarning is not null)
+            {
+                ShellNotice(_options.AttachWarning);
+            }
             if (!_options.SmokeExit)
             {
                 _ = RefreshScheduleSummaryAsync();
@@ -388,8 +398,13 @@ public sealed partial class MainWindow : Window
             _startupLabel.Text = "连接失败，请尝试重启本机服务";
             _themeButton.IsEnabled = true;
             SetStatus(connected: false, "本机服务连接失败", "");
-            ShellNotice("本机服务连接失败，请尝试点击上方“重新连接 / 重启 Host”");
-            HandleHostStartupFailure(ex);
+            ShellNotice(ex is HostAttachException
+                ? ex.Message
+                : "本机服务连接失败，请尝试点击上方“重新连接 / 重启 Host”");
+            if (ex is not HostAttachException)
+            {
+                HandleHostStartupFailure(ex);
+            }
             if (_options.SmokeExit)
             {
                 if (!string.IsNullOrWhiteSpace(_options.SmokeReportPath))

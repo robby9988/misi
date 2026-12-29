@@ -142,6 +142,8 @@ public sealed class TrayIconService : IDisposable
     private bool _iconAdded;
     private int _disposed;
 
+    public bool IsCreated => Volatile.Read(ref _disposed) == 0 && _iconAdded;
+
     public event Action? ActivateRequested;
     public event Action? ToggleWindowRequested;
     public event Action? NewTaskRequested;

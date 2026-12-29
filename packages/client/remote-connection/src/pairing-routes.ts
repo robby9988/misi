@@ -47,6 +47,11 @@ export function registerPairingRoutes(
   })
 }
 
+/** Read abort state afresh after an await; earlier narrowing does not survive a later abort. */
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted
+}
+
 async function handleRequest(
   ctx: Context, requests: PairingRequests, lifetime: AbortSignal,
   auth: RemoteBrowserAuth,
@@ -74,7 +79,7 @@ async function handleRequest(
   try {
     const body = await readBody(request, AbortSignal.any([lifetime, disconnected.signal]))
     if (response.destroyed) return
-    if (lifetime.aborted || body.status === 'unavailable') {
+    if (isAborted(lifetime) || body.status === 'unavailable') {
       send(response, 503, { status: 'unavailable' })
       return
     }
@@ -116,7 +121,7 @@ async function handleRequest(
     if (result.status === 'completed') {
       const saved = await auth.save(request, secure, result.cookie)
       if (disconnected.signal.aborted) return
-      if (lifetime.aborted) {
+      if (isAborted(lifetime)) {
         send(response, 503, { status: 'unavailable' })
         return
       }

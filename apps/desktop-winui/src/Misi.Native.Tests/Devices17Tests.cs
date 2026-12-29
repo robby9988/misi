@@ -37,7 +37,7 @@ public sealed class Devices17Tests
         var b = new BrowserLogin("b", "localhost", "Chrome", 20, 210, false);
         var host = new Host(new[] { b, a }, true, new[] { a });
         using var http = new HttpClient(host);
-        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        using var rpc = new DshRpcClient(new("https://localhost/"), "test", http);
         var devices = new RemoteDevices(rpc);
         var logins = await devices.LoginsAsync(default);
         await Assert.ThrowsAsync<InvalidOperationException>(() => devices.RevokeAsync(logins[1], default));
@@ -54,7 +54,7 @@ public sealed class Devices17Tests
         var host = new Host(Status("none"), new { id = "a", url = "https://example.invalid/#sample", lifetimeMs = 60000 },
             Status("pending"), "used", Status("used"));
         using var http = new HttpClient(host);
-        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        using var rpc = new DshRpcClient(new("https://localhost/"), "test", http);
         var devices = new RemoteDevices(rpc);
         Assert.Equal("none", (await devices.StatusAsync(default)).Ticket);
         Assert.NotNull((await devices.CreateAsync(default)).Link);
@@ -72,7 +72,7 @@ public sealed class Devices17Tests
         var host = new Host(new { url = "http://localhost/", availability = "unreachable-host",
             loginUrlAllowed = true, ticket = "none" }, "http://localhost/#sample");
         using var http = new HttpClient(host);
-        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        using var rpc = new DshRpcClient(new("https://localhost/"), "test", http);
         var devices = new RemoteDevices(rpc);
         Assert.True((await devices.StatusAsync(default)).LoginUrlAllowed);
         Assert.Equal("http://localhost/#sample", await devices.LoginUrlAsync(default));
@@ -89,7 +89,7 @@ public sealed class Devices17Tests
     {
         var host = new Host(new DeviceRequests([Selected], 2000), committed);
         using var http = new HttpClient(host);
-        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        using var rpc = new DshRpcClient(new("https://localhost/"), "test", http);
         var result = await new RemoteDevices(rpc).DecideAsync(Selected, allow, default);
         Assert.Equal(committed, result);
         Assert.Equal(2, host.Calls.Count);
@@ -102,7 +102,7 @@ public sealed class Devices17Tests
     {
         var host = new Host(new DeviceRequests([Selected with { Code = "2345ABCD" }], 2000));
         using var http = new HttpClient(host);
-        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        using var rpc = new DshRpcClient(new("https://localhost/"), "test", http);
         var result = await new RemoteDevices(rpc).DecideAsync(Selected, true, default);
         Assert.Equal("unavailable", result);
         Assert.Single(host.Calls);
@@ -113,7 +113,7 @@ public sealed class Devices17Tests
     {
         var host = new Host(new DeviceRequests([Selected, Selected with { ExpiresInMs = 0 }], 1537));
         using var http = new HttpClient(host);
-        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        using var rpc = new DshRpcClient(new("https://localhost/"), "test", http);
         var pending = await new RemoteDevices(rpc).PendingAsync(default);
         Assert.Equal(1537, pending.PollIntervalMs);
         Assert.Equal(Selected, Assert.Single(pending.Requests));
@@ -127,7 +127,7 @@ public sealed class Devices17Tests
     {
         var host = new Host(new DeviceRequests([Selected with { Code = code }], interval));
         using var http = new HttpClient(host);
-        using var rpc = new DshRpcClient(new("https://example.invalid/"), "test", http);
+        using var rpc = new DshRpcClient(new("https://localhost/"), "test", http);
         await Assert.ThrowsAsync<InvalidDataException>(() => new RemoteDevices(rpc).DecideAsync(Selected, true, default));
         Assert.Single(host.Calls);
     }
