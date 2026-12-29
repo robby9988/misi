@@ -44,6 +44,8 @@ Linux x64/arm64 包包含静态 Landlock 可执行文件，以及分别用于 gl
 
 在本目录运行 `pnpm build:ts` 构建入口、`pnpm build:native` 构建当前宿主声明的原生产物。在 Linux/macOS 上，先用 `pnpm build:test-oracle` 构建独立的 flock 系统调用 fixture（测试前置数据），再运行 `pnpm test`。Linux 完整构建需要 musl-gcc；macOS 使用 cc。Windows 使用固定版本的 Rust 和 MSVC；其原生工作流会构建并强制使用自有 Win32 测试窗口。参见 [UIA 验证命令](docs/uia.md#verification)与[发布预检](docs/release.md#preflight)。根目录 `pnpm run build:native-system` 只构建源码测试所需的当前宿主 addon。
 
+POSIX flock 构建在设置了 `DSH_NODE_INCLUDE` 时使用该目录中的 Node-API 头文件，否则使用当前 Node 安装的头文件，再否则使用已安装的 `node-api-headers` 开发依赖。如果所有头文件都不存在，普通构建会失败。根目录的 `pnpm test` 和 `pnpm run test:coverage` 使用 `build:native-system:test`：在本地，它会复用可加载且不早于源码的现有 addon，或者发出警告并删除不可用的 addon，然后继续运行无关测试。缺少 addon 时，获取 flock 仍会失败。CI 和 `DSH_REQUIRE_NATIVE_FLOCK=1` 会禁用此仅用于测试的容错行为。
+
 [架构](docs/architecture.md)、[打包](docs/packaging.md)和[发布流程](docs/release.md)分别负责实现与发布细节。
 
 ### Dev Note

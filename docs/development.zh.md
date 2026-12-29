@@ -162,6 +162,8 @@ pi-ai 检查会在内存中重新生成预期元数据。数据过期时，检�
 
 在 CI 之外（`CI` 不为 `true`），默认 worker 数遵循[本地 worker 预算](../scripts/parallelism.ts)：门禁调度器、`build`、`typecheck`、Oxlint 与 publint 为 12，Vitest fork 与本地覆盖率为 48。`doc-sync`、`test:docs`、`hygiene` 与 `check:all` 最多同时运行 8 个门禁，CI 中同样如此。`os.availableParallelism()` 报告的是宿主 CPU 数而不是容器的 CPU 配额，因此不设上限的默认值会在共享主机上超额订阅。CI 仍使用 runner 的 CPU 数。`DSH_GATE_CONCURRENCY`、`DSH_OXLINT_THREADS`、`DSH_COVERAGE_MAX_WORKERS` 与 Vitest 的 `--maxWorkers` 可覆盖这些默认值。
 
+`scripts/run-oxlint.ts` 可通过 `--batched` 或 `DSH_OXLINT_BATCHED=1` 将 Host 和 Client 文件按包分批顺序执行。在 CI 之外，如果机器或容器的内存不超过 18 GiB，全仓类型感知 Lint 会自动采用此模式。每个批次最多包含 800 个文件。每个批次退出后才会启动下一批次，从而释放 TypeScript 分析占用的内存。在此类机器上，本地 Oxlint 默认最多使用两个工作线程；显式设置的 `DSH_OXLINT_THREADS` 或 `--threads` 保留原有优先级。`DSH_OXLINT_BATCHED=0` 会禁用自动分批。除非显式请求分批，否则 CI 和暂存文件 Lint 仍以单进程执行。
+
 `run-gates` 让 CLI 帮助生成器每次只运行一个子进程；直接执行 `pnpm run verify-cli-help` 时使用独立运行的 worker 预算。`DSH_CLI_HELP_CONCURRENCY` 可用正整数覆盖该子进程上限，并在启动前校验。每次调用仍使用独立的 `DSH_HOME` 与 `DSH_AGENTS_HOME`，超时限制仍为 30 秒。
 
 ### CI 门禁

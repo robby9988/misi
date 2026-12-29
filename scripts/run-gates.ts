@@ -1004,7 +1004,7 @@ function coverageShardGates(): Gate[] {
 // per-file timestamps for a 15–30 minute run.
 function ciUnitGates(): Gate[] {
   return [
-    pnpmScript('native-system', 'build:native-system'),
+    pnpmScript('native-system', 'build:native-system:test'),
     pnpmScript('native-windows', 'build:native-windows'),
     pnpmExec('unit', ['vitest', 'run'], {
       label: 'test',

@@ -44,6 +44,8 @@ Linux x64/arm64 packages contain the static Landlock executable and separate gli
 
 From this directory, `pnpm build:ts` builds the entry and `pnpm build:native` builds the host's declared native payload. On Linux/macOS, `pnpm build:test-oracle` builds the independent flock syscall fixture before `pnpm test`. Linux requires musl-gcc for a complete build; macOS uses cc. Windows uses pinned Rust and MSVC; its native workflow builds and requires an owned Win32 test window. See the [UIA verification commands](docs/uia.md#verification) and [release preflight](docs/release.md#preflight). The root `pnpm run build:native-system` builds only the current host addon for source tests.
 
+POSIX flock builds use the Node-API headers in `DSH_NODE_INCLUDE` when that variable is set, otherwise the running Node installation's headers, then the installed `node-api-headers` development dependency. If all headers are missing, normal builds fail. The root `pnpm test` and `pnpm run test:coverage` use `build:native-system:test`: locally, it reuses a loadable addon that is no older than the source, or warns and removes an unusable addon before continuing with unrelated tests. Acquiring a flock without the addon still fails. CI and `DSH_REQUIRE_NATIVE_FLOCK=1` disable this test-only tolerance.
+
 The [architecture](docs/architecture.md), [packaging](docs/packaging.md), and [release procedure](docs/release.md) own implementation and publication details.
 
 ### Dev Note

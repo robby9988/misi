@@ -179,7 +179,8 @@ function selectChecks(
     else addItem(manual, 'script-test-selection', 'No companion unit spec was found; review which script or process tests cover this change.', [path])
   }
   if (unitFiles.size > 0) {
-    const native = script('native', 'build:native-system', 'The root unit-test entry builds the host native addon before Vitest.')
+    const nativeScript = scripts.has('build:native-system:test') ? 'build:native-system:test' : 'build:native-system'
+    const native = script('native', nativeScript, 'The root unit-test entry builds the host native addon before Vitest.')
     const nativeWindows = script('native-windows', 'build:native-windows', 'The root unit-test entry prepares the Windows process addon before Vitest; other hosts request no Windows artifact.')
     if (native && nativeWindows) {
       // argv are literal file filters; a user-authored path never becomes a Vitest option.
