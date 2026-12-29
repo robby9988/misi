@@ -307,11 +307,11 @@ export class RemoteBrowserAuth {
         const now = Date.now()
         const sessions = grant.sessions.filter(item => item.expiresAt > now)
         const previous = sessions.find(item => item.id === row.id)
-        if (row.expiresAt <= now || previous?.revoked || (previous && !row.revoked)) return undefined
+        if (row.expiresAt <= now || previous?.revoked || (previous && !row.revoked)) return Promise.resolve(undefined)
         outcome.changed = true
         const next = sessions.filter(item => item.id !== row.id)
         next.push(row)
-        return { kind: 'grant', payload: { version: VERSION, secret: encode(this.secret), sessions: next } }
+        return Promise.resolve({ kind: 'grant', payload: { version: VERSION, secret: encode(this.secret), sessions: next } })
       })
       if (!outcome.changed && row.expiresAt <= Date.now()) return false
       const saved = readGrant(stored)?.sessions.find(item => item.id === row.id)
