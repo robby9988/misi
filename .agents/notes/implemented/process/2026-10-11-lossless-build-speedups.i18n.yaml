@@ -15,8 +15,8 @@
   en: 2ab844073ec7c336
   zh: b25e39f2f80b0d7e
 /agent-note-build-speed-ups-that-keep-outputs-unchanged/decision/1-only-the-root-manifest-declares-react-type-packages:
-  en: 51dd6fcfab8e722e
-  zh: 67a308d51be4fbab
+  en: 73bc879b2fbd511a
+  zh: 00edfdfe3e681a09
 /agent-note-build-speed-ups-that-keep-outputs-unchanged/decision/2-typert-selects-packages-by-manifest-first:
   en: 1ae4b65792db0975
   zh: a11c0d90842a3b55
@@ -36,8 +36,8 @@
   en: b5ad6b5506c150d5
   zh: 25f09e4ab74696ad
 /agent-note-build-speed-ups-that-keep-outputs-unchanged/decision/8-client-tsdown-presets-read-the-manifest-from-the-package-directory:
-  en: ffe3d7b12382eef8
-  zh: d45b86e427f02cb9
+  en: b4de0dc3f2dbe48b
+  zh: 7b9a39a6bd570e0e
 /agent-note-build-speed-ups-that-keep-outputs-unchanged/alternatives-considered:
   en: 8def70ac09c5250c
   zh: 5385aa58fc4b0b3b

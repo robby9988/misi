@@ -6,7 +6,7 @@ A2UI is Misi's declarative interactive-surface subsystem: the model composes a s
 
 ## What the model can do
 
-The `adaptive`, `standard`, `ptc`, and `cordis` presets expose three tools. `describe_ui` looks up component examples, `render_ui` creates one surface (inline by default, or in the sidebar or a floating panel), and `update_ui` changes or closes a surface the Session already retains. The `minimal` preset exposes none of these tools.
+The `preset-adaptive`, `preset-standard`, `preset-ptc`, and `preset-cordis` presets expose three tools. `describe_ui` looks up component examples, `render_ui` creates one surface (inline by default, or in the sidebar or a floating panel), and `update_ui` changes or closes a surface the Session already retains. The `preset-minimal` preset exposes none of these tools.
 
 A surface is compiled against the built-in catalog (`dsh.a2ui.v1`), which renders 29 component types shared by every presentation. Bindings are JSON Pointers over one reactive data model, so `update_ui` can patch the data model, components, title, root, or placement for a partial change without re-rendering the whole surface. A `render_ui` call may pass `waitForAction: true` to hold for the user's action up to its timeout; an action, a close, or the timeout settles the wait while the surface stays usable.
 

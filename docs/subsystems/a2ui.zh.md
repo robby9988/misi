@@ -180,7 +180,7 @@ General 设置行 `a2ui-presentation`（在 `settings.general.group.display.item
 
 ## 面向模型的工具
 
-[dsh-tool-a2ui](../../packages/interaction/tool-a2ui) 注册 `render_ui`、`update_ui` 和 `describe_ui`。提示词小节（顺序 2950）列出内置属性，`describe_ui` 按组件名返回示例。Web 的 `adaptive`、`standard`、`ptc` 和 `cordis` 预设挂载此插件。
+[dsh-tool-a2ui](../../packages/interaction/tool-a2ui) 注册 `render_ui`、`update_ui` 和 `describe_ui`。提示词小节（顺序 2950）列出内置属性，`describe_ui` 按组件名返回示例。桌面端的 `preset-adaptive`、`preset-standard`、`preset-ptc` 和 `preset-cordis` 预设挂载此插件。
 
 `render_ui` 接收 `surfaceId` 与 `title`，可选的 `placement`（默认取 `defaultPlacement`）、`catalogId`、嵌套 `tree` 或扁平 `root` 加 `components`、`dataModel`、`waitForAction` 与 `timeoutSeconds`。它以结构化方式读取模型提交的树或组件列表，携带工具调用 id 将界面传给 `ctx.a2ui.createSurface`，并把被拒绝的界面转换为模型可修正的 `ToolArgsError`。未设置 `waitForAction` 时返回 `{ status: 'rendered', surfaceId, placement, componentCount }`；设置时，`timeoutSeconds` 必须是 1 到 `maxWaitTimeoutSeconds`（默认 300）之间的整数，结果为 `pending`，或携带已分发动作字段的 `action`。`update_ui` 对已保留界面应用局部变更，也可以关闭它；关闭不能与其他变更组合。`defaultPlacement` 默认 `inline`。
 

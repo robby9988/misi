@@ -57,10 +57,8 @@ describe('Hosted CI', () => {
     expect(job).not.toHaveProperty('continue-on-error')
     if (!Array.isArray(job.steps)) throw new Error('Missing steps')
     const steps = job.steps.filter(isRecord)
-    expect(steps).toContainEqual(expect.objectContaining({
-      uses: expect.stringMatching(/^actions\/setup-node@/),
-      with: expect.objectContaining({ 'node-version': BUILD_BACKED_NODE_COMPAT_VERSION }),
-    }))
+    expect(steps.find(step => step.uses === 'actions/setup-node@v7.0.0')?.with)
+      .toMatchObject({ 'node-version': BUILD_BACKED_NODE_COMPAT_VERSION })
     let previous = -1
     for (const command of ['pnpm install --frozen-lockfile', 'pnpm run build:artifacts', ...commands]) {
       const index = steps.findIndex(step => step.run === command)

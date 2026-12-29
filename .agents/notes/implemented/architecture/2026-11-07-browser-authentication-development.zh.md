@@ -20,7 +20,7 @@ Connection 插件提供独立嵌套服务 `connection.authentication`。Provider
 
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
-import type { ConnectionTrustRequest, Principal } from '@deepseek-ai/dsh-client-connection'
+import type { ConnectionTrustRequest, Principal } from '@deepseek-ai/dsh-host-connection'
 
 export const name = 'example-authentication'
 export const inject = ['connection', 'connection.authentication']

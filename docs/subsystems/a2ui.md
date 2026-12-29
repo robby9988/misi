@@ -180,7 +180,7 @@ A settled Markdown fence whose info string is `a2ui` renders a live preview thro
 
 ## Model-facing tools
 
-[dsh-tool-a2ui](../../packages/interaction/tool-a2ui) registers `render_ui`, `update_ui` and `describe_ui`. The prompt section at order 2950 lists built-in properties. `describe_ui` returns examples by component name. The Web `adaptive`, `standard`, `ptc` and `cordis` presets mount the plugin.
+[dsh-tool-a2ui](../../packages/interaction/tool-a2ui) registers `render_ui`, `update_ui` and `describe_ui`. The prompt section at order 2950 lists built-in properties. `describe_ui` returns examples by component name. The desktop `preset-adaptive`, `preset-standard`, `preset-ptc` and `preset-cordis` presets mount the plugin.
 
 `render_ui` takes `surfaceId` and `title`, optional `placement` (defaulting to `defaultPlacement`), `catalogId`, either a nested `tree` or a flat `root` plus `components`, `dataModel`, `waitForAction`, and `timeoutSeconds`. It structurally reads the model-submitted tree or components, passes the surface to `ctx.a2ui.createSurface` with the tool call id, and turns a rejected surface into a `ToolArgsError` the model can correct. Without `waitForAction` it returns `{ status: 'rendered', surfaceId, placement, componentCount }`; with it, `timeoutSeconds` must be an integer from 1 through `maxWaitTimeoutSeconds` (default 300), and the result is `pending`, or `action` carrying the dispatched action fields. `update_ui` applies a partial change to a retained surface and can close it; closing cannot be combined with other changes. `defaultPlacement` defaults to `inline`.
 

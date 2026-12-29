@@ -304,4 +304,4 @@ Assembler 会记录这项依赖。如果后续 older prepend 带来了更近的�
 8. 创建 target source 不执行 builder 工作；显式选择或首次订阅执行一次完整 replace，后续更新送达所有 active target，重复激活不会再次 replace。
 9. Definition 在增量 flush 中抛错后，每个 active target 都显示已加载窗口的完整重建结果，后续事件继续更新它。
 
-流式与中断处理可参考 `packages/client/ui-chat/src/client/conversation-nodes/assistant.ts`，前序查询可参考 `inbox.ts` 与 `message.ts`，只发布 Turn data 而不创建自有 Node 的例子见 `packages/client/ui-deliverables`。
+原浏览器客户端使用助手节点处理流式输出和中断，通过交付物定义发布 Turn 数据。

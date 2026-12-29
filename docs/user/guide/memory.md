@@ -6,7 +6,7 @@ Misi keeps durable user and project memories across Sessions without invalidatin
 
 ## What the model can do
 
-The `adaptive`, `standard`, `ptc`, and `cordis` presets expose four memory tools to the model: `memory_search`, `memory_read`, `memory_write`, and `memory_delete`. The `minimal` preset exposes none of them. `memory_search` matches titles, summaries, and bodies by keyword and filters by scope, kind, and lifecycle state; `memory_read` returns one entry; `memory_write` stores or updates one after the admission checks; and `memory_delete` removes one permanently.
+The `preset-adaptive`, `preset-standard`, `preset-ptc`, and `preset-cordis` presets expose four memory tools to the model: `memory_search`, `memory_read`, `memory_write`, and `memory_delete`. The `preset-minimal` preset exposes none of them. `memory_search` matches titles, summaries, and bodies by keyword and filters by scope, kind, and lifecycle state; `memory_read` returns one entry; `memory_write` stores or updates one after the admission checks; and `memory_delete` removes one permanently.
 
 Misi injects a frozen `MEMORY.md` baseline snapshot once at session start and again after each `compaction/summary` checkpoint. The baseline does not change in between, so the prompt prefix stays cacheable. Entries shown as `[stale: ...]` are unverified and the model checks the underlying files before relying on them.
 
@@ -25,7 +25,7 @@ When the `llm` and `sessionQuery` services are available, a background extractor
 
 ## The `/memory` command
 
-The `/memory` slash command is available in the same `adaptive`, `standard`, `ptc`, and `cordis` presets. It runs on the human side, and its output never enters model requests.
+The `/memory` slash command is available in the same `preset-adaptive`, `preset-standard`, `preset-ptc`, and `preset-cordis` presets. It runs on the human side, and its output never enters model requests.
 
 - `/memory` or `/memory status` — workspace key, counts per state, baseline bytes, and top active and candidate entries.
 - `/memory list [active|candidate|stale|archived|all]` — list entries filtered by lifecycle state.

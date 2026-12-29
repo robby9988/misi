@@ -29,7 +29,7 @@
 
 ## 模型侧市场搜索工具
 
-只读的 `skill_market` 工具默认在 `adaptive`、`standard`、`ptc` 与 `cordis` 预设（以及非 Web 配置的 `dsh-base`）中启用，仅 `minimal` 预设不挂载；内置的 `pathfinder` Skill Pack 也默认开启 `modelInvocable: true`。可用时，模型在限定的 HTTP 与归档上限内搜索一个已配置来源，把条目连同同一份确定性审计报告与变更一起预览，并把确认的安装委派给技能管理器。被拦截的文件树永不落盘，有风险的文件树必须提供用户已确认的审计摘要。
+只读的 `skill_market` 工具默认在 `preset-adaptive`、`preset-standard`、`preset-ptc` 与 `preset-cordis` 预设中启用，仅 `preset-minimal` 预设不挂载；内置的 `pathfinder` Skill Pack 也默认开启 `modelInvocable: true`。可用时，模型在限定的 HTTP 与归档上限内搜索一个已配置来源，把条目连同同一份确定性审计报告与变更一起预览，并把确认的安装委派给技能管理器。被拦截的文件树永不落盘，有风险的文件树必须提供用户已确认的审计摘要。
 
 技能标签与**发现**标签中的插件索引共用同一个插件页；组合包发现与只读的 `plugin_market` 工具见[插件索引](./plugin-market.zh.md)。
 

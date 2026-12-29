@@ -194,7 +194,7 @@ Construct producers inside their owning `ctx.effect`. In this example, the integ
 ```ts
 import type { Context } from '@deepseek-ai/cordis'
 import type { AutomationCandidate } from '@deepseek-ai/dsh-schedule'
-import type { ScheduleId } from '@deepseek-ai/dsh-schedule/client'
+import type { ScheduleId } from '@deepseek-ai/dsh-schedule/types'
 
 class ObservationSource {
   constructor(private readonly submit: (candidate: AutomationCandidate) => Promise<void>) {}

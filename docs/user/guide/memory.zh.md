@@ -6,7 +6,7 @@ Misi 会在不同 Session 之间保留持久的用户与项目记忆，同时不
 
 ## 模型能做什么
 
-`adaptive`、`standard`、`ptc` 和 `cordis` 预设向模型提供四个记忆工具：`memory_search`、`memory_read`、`memory_write` 和 `memory_delete`。`minimal` 预设不提供其中任何一个。`memory_search` 按关键词匹配标题、摘要和正文，并可按范围、类别和生命周期状态筛选；`memory_read` 返回单条记录；`memory_write` 在准入检查后保存或更新一条记忆；`memory_delete` 永久删除一条目录（记录）。
+`preset-adaptive`、`preset-standard`、`preset-ptc` 和 `preset-cordis` 预设向模型提供四个记忆工具：`memory_search`、`memory_read`、`memory_write` 和 `memory_delete`。`preset-minimal` 预设不提供其中任何一个。`memory_search` 按关键词匹配标题、摘要和正文，并可按范围、类别和生命周期状态筛选；`memory_read` 返回单条记录；`memory_write` 在准入检查后保存或更新一条记忆；`memory_delete` 永久删除一条目录（记录）。
 
 Misi 在会话开始时注入一份冻结的 `MEMORY.md` 基线快照，并在每个 `compaction/summary` 检查点之后再次注入。两次注入之间基线保持不变，因此提示词前缀仍可缓存。显示为 `[stale: ...]` 的记录是未核实的，模型在依赖它之前会检查所引用的文件。
 
@@ -25,7 +25,7 @@ Misi 在会话开始时注入一份冻结的 `MEMORY.md` 基线快照，并在�
 
 ## `/memory` 斜杠命令
 
-`/memory` 斜杠命令在同样的 `adaptive`、`standard`、`ptc` 和 `cordis` 预设中可用。它在人工侧运行，其输出从不进入模型请求。
+`/memory` 斜杠命令在同样的 `preset-adaptive`、`preset-standard`、`preset-ptc` 和 `preset-cordis` 预设中可用。它在人工侧运行，其输出从不进入模型请求。
 
 - `/memory` 或 `/memory status` — 显示工作区键、各状态计数、基线字节数以及主要的活跃与候选记录。
 - `/memory list [active|candidate|stale|archived|all]` — 按生命周期状态筛选并列出记录。

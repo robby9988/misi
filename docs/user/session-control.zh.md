@@ -8,7 +8,7 @@ description: "在 Web profile 中启用跨 Session 消息，并理解独立对�
 
 ## 概述
 
-`session_send_message` 已在交互式 Web 预设（`adaptive`、`standard`、`ptc` 和 `cordis`）中默认启用，让 Agent 可向另一个普通 Session 发送指令或发现。接收方可以属于其他 Workspace 或目录。你需要一个包含 `@deepseek-ai/dsh-web-app` bundle 的 profile（例如 `web`），以及目标 Session 的 id。`minimal`、`headless`、`sdk` 和 `sdk-minimal` 中没有该工具。
+`session_send_message` 已在交互式桌面预设（`preset-adaptive`、`preset-standard`、`preset-ptc` 和 `preset-cordis`）中默认启用，让 Agent 可向另一个普通 Session 发送指令或发现。接收方可以属于其他 Workspace 或目录。你需要一个包含 `@deepseek-ai/dsh-web-app` bundle 的 profile（例如 `web`），以及目标 Session 的 id。`preset-minimal`、`headless`、`sdk` 和 `sdk-minimal` 中没有该工具。
 
 ## 目录
 
@@ -23,7 +23,7 @@ description: "在 Web profile 中启用跨 Session 消息，并理解独立对�
 <a id="enable-messaging"></a>
 ## 启用消息
 
-交互式 Web 预设（`adaptive`、`standard`、`ptc` 和 `cordis`）默认挂载并启用 `tool-session-control`。这些预设中的任何 Agent（包括 subagent）都可以向 Web Session 控制器能打开的任意普通 Session 发消息，包括当前 Workspace 或 cwd 之外的 Session。
+交互式桌面预设（`preset-adaptive`、`preset-standard`、`preset-ptc` 和 `preset-cordis`）默认挂载并启用 `tool-session-control`。这些预设中的任何 Agent（包括 subagent）都可以向 Web Session 控制器能打开的任意普通 Session 发消息，包括当前 Workspace 或 cwd 之外的 Session。
 
 若还需在 Host 层暴露 `tool-session-control`（或在自定义 profile patch 中切换 Host 行），将以下 patch 追加到某个 Web profile 的 `$MISI_HOME/profiles/<profile>/cordis.patch.yml`，保留已有条目。未设置 `MISI_HOME`（或 `DSH_HOME` 别名）时使用 `~/.misi`：
 

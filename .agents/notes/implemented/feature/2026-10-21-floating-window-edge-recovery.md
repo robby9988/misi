@@ -14,7 +14,7 @@ The change keeps these obligations: a panel header is always reachable; one gest
 
 ## Decision
 
-The behavior lives entirely in `packages/client/ui-dockkit`, inside `useFloatGestures` and the pure engine helpers it calls. Both float renderers take their rectangles from that hook through `rectOf`, so Web and Desktop share the behavior, and no embedder, shell or persisted format changed. The rule extends the floating panels of [right Sidebar docking](2026-09-04-right-sidebar-docking-infrastructure.md) and the fixed-position floating frames of the [retained tab layout](../architecture/2026-09-20-sidebar-retained-tab-layout.md); it supersedes neither note.
+The behavior lives entirely in `client/ui-dockkit`, inside `useFloatGestures` and the pure engine helpers it calls. Both float renderers take their rectangles from that hook through `rectOf`, so Web and Desktop share the behavior, and no embedder, shell or persisted format changed. The rule extends the floating panels of [right Sidebar docking](2026-09-04-right-sidebar-docking-infrastructure.md) and the fixed-position floating frames of the [retained tab layout](../architecture/2026-09-20-sidebar-retained-tab-layout.md); it supersedes neither note.
 
 ### Legal region and displayed position
 
@@ -63,14 +63,14 @@ The change touches one package, `@deepseek-ai/dsh-client-ui-dockkit`, and leaves
 
 | File | Change |
 |---|---|
-| `packages/client/ui-dockkit/src/client/engine/geometry.ts` | `FloatBounds`, `FLOAT_RESISTANCE`, `legalFloatRect`, `resistedRect`, `unresistedRect`, `boundedResize` |
-| `packages/client/ui-dockkit/src/client/engine/spring.ts` | the pure spring integrator, its rest predicate `springSettled`, `launchVelocity` and its timing limits |
-| `packages/client/ui-dockkit/src/client/components/FloatLayer.tsx` | `useFloatGestures`: viewport projection, resistance, release spring, drawn-velocity sampling, reduced motion, frame loop and cancellation; `rectOf` and `floatStyle` for both renderers |
-| `packages/client/ui-dockkit/src/client/components/TabLayout.tsx` | draws the hook's displayed rectangle through `floatStyle` |
-| `packages/client/ui-dockkit/src/client/components/TabBody.tsx` | the memoized body every layout (`FloatLayer`, `TabLayout`, `TabPanel`) draws |
-| `packages/client/ui-dockkit/src/client/contract/adapter.ts` | when `TabRenderer` is called again |
-| `packages/client/ui-dockkit/src/client/components/dockkit.module.css` | the resting clamp of position and size on `.float` |
-| `packages/client/ui-dockkit/README.md` pair | the edge rule beside the float renderer description |
+| `client/ui-dockkit/src/client/engine/geometry.ts` | `FloatBounds`, `FLOAT_RESISTANCE`, `legalFloatRect`, `resistedRect`, `unresistedRect`, `boundedResize` |
+| `client/ui-dockkit/src/client/engine/spring.ts` | the pure spring integrator, its rest predicate `springSettled`, `launchVelocity` and its timing limits |
+| `client/ui-dockkit/src/client/components/FloatLayer.tsx` | `useFloatGestures`: viewport projection, resistance, release spring, drawn-velocity sampling, reduced motion, frame loop and cancellation; `rectOf` and `floatStyle` for both renderers |
+| `client/ui-dockkit/src/client/components/TabLayout.tsx` | draws the hook's displayed rectangle through `floatStyle` |
+| `client/ui-dockkit/src/client/components/TabBody.tsx` | the memoized body every layout (`FloatLayer`, `TabLayout`, `TabPanel`) draws |
+| `client/ui-dockkit/src/client/contract/adapter.ts` | when `TabRenderer` is called again |
+| `client/ui-dockkit/src/client/components/dockkit.module.css` | the resting clamp of position and size on `.float` |
+| `client/ui-dockkit/README.md` pair | the edge rule beside the float renderer description |
 | `apps/web/tests/sidebar-right.e2e.ts` | a browser case for the resistance and the return |
 
 `ui-sidebar-right` and its persisted layout schema, the `apps/web` source, `apps/desktop`, the shared primitives and the theme are untouched. No dependency was added.

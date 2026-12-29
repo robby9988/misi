@@ -46,6 +46,6 @@ extensions 组为 agent 提供只读运行时 API 发现、供程序和浏览器
 <details>
 <summary>维护者的工作上下文——点击展开</summary>
 
-两个浏览器半包位于本组，而不是 `packages/client/` 下，因为它们分别是本子系统双半包的浏览器半；client 面经由 client program 编译它们，host program 只引用 host runner。
+Host 运行器根据生成的 Cordis 服务和事件目录执行扩展。
 
 </details>

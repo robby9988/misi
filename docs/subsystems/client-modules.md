@@ -2,15 +2,22 @@
 
 English | [中文](client-modules.zh.md)
 
+This page describes the former browser implementation at `v0.2.3-alpha.3.20261204.2.1`. See the [WinUI application](../../apps/desktop-winui/README.md) for the native client.
+
 The web plugin table: the Node half of the client module system in dsh-client-modules, provided as `ctx.clientModules` (`ClientModuleRegistry`). It scans the host Loader's entries for packages declaring `dsh.client`, composes the `window.__DSH_BOOT__` entry graph, serves versioned one-or-more-resource combo scripts under `/plugins`, and answers every index-injection collection with the boot protocol rows — the four faces of one service. It is an optional capability of the web GUI stack, not part of the agent-loop spine, and it is a consumer of [dsh-host-webserver](../../packages/host/webserver): the carrier described in [web-server.md](web-server.md) supplies the prefix route and the `webserver/index-inject` event this service answers. The same package's browser half (`ctx.modules`, the lazy-CJS module table that fetches and materializes these bundles) is kernel machinery documented in the package README, not here.
 
-Source: `packages/client/modules/src/client/manifest.ts`
+Former browser package source (`v0.2.3-alpha.3.20261204.2.1`, `packages/`) — `client/modules/src/client/manifest.ts`
 
 ## The wire
 
 The graph is the wire single source between the Node and browser halves. The host composes `WebBootEntry` rows and `WebBootBatch` descriptors from scanned packages, then contributes the registration facade, application preloads, bootstrap scripts, and graph global to the structured index-injection table before the Vite entry. The `global` row renders as `globalThis["__DSH_BOOT__"]` with `<` escaped so plugin-controlled strings cannot break out of the script element. A page without a valid manifest cannot boot: the browser parser rejects malformed rows or batches, unknown members, and entries whose descriptor membership contradicts their isolation — an entry with `isolation: style` or no isolation must belong to exactly one initial combo descriptor; entries with `script` or `scriptandstyle` must belong to none.
 
 ```ts
+type JsonValue = import('@deepseek-ai/dsh-util-values').JsonValue
+
+type SyncedConfigValues = { readonly [field: string]: JsonValue }
+type ClientIsolation = 'script' | 'style' | 'scriptandstyle'
+
 /**
  * One composed client entry pushed by the host (a graph row). Wire
  * single source: the host node half (package root) produces this same shape.
@@ -126,119 +133,6 @@ interface ClientArtifactBaseline {
 }
 ```
 
-`ClientModuleRegistry` (`ctx.clientModules`, defined in `packages/client/modules/src/index.ts`) exposes reads and the rebuild face; signatures are in the generated [service catalog](#ctxclientmodules--clientmoduleregistry). `graph()` returns the current composed graph (a stable object between changes), `clientPath(id)` returns the bundle's absolute path, and `artifactBaseline(id)` returns the bundle stat values captured before the current snapshot was read. `fetchBundle()` returns the same responses as the HTTP route: the lazy bundle responses, and package assets read on each request. `rebuilt(id)` publishes a bundle rebuilt without an entry restart: it derives the revision from filesystem metadata, and only a revision change reads the new bytes, recomposes the graph, and notifies; an entry restart publishes through reconciliation instead. `onRebuilt` fires per changed bundle with the new revision; `onGraphChanged` fires after any flush that recomposed the graph (row added or removed, or a rebuilt revision change) and is pull-model — listeners re-read `graph()`. Both notification paths contain listener exceptions so one throwing subscriber cannot skip later subscribers or kill whatever triggered the flush.
+`ClientModuleRegistry` (`ctx.clientModules`) exposes reads and the rebuild face. `graph()` returns the current composed graph (a stable object between changes), `clientPath(id)` returns the bundle's absolute path, and `artifactBaseline(id)` returns the bundle stat values captured before the current snapshot was read. `fetchBundle()` returns the same responses as the HTTP route: the lazy bundle responses, and package assets read on each request. `rebuilt(id)` publishes a bundle rebuilt without an entry restart: it derives the revision from filesystem metadata, and only a revision change reads the new bytes, recomposes the graph, and notifies; an entry restart publishes through reconciliation instead. `onRebuilt` fires per changed bundle with the new revision; `onGraphChanged` fires after any flush that recomposed the graph (row added or removed, or a rebuilt revision change) and is pull-model — listeners re-read `graph()`. Both notification paths contain listener exceptions so one throwing subscriber cannot skip later subscribers or kill whatever triggered the flush.
 
 `dsh-client-hmr` delivers live graph snapshots in the shipped Web composition. The Host forwards existing graph-change notifications immediately, and reconnect sends the current full graph. A graph describes desired browser entries without asserting that Host cleanup has completed. Its artifact poll separately reports rebuilt revisions. Source-map changes alone do not trigger a reload; a new combo-map URL appears only after a bundle revision changes, and each map body is fixed by its first `GET`. Client Modules validates snapshots and serializes reconciliation with those rebuilds; it owns the boot-created entry map, single-resource arrivals, asynchronous removal, unused-module/style cleanup and page-local retry status. Static platform modules and the bootstrap retain their page lifetime; Electron installation is a separate flow.
-
-<!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
-
-<a id="cordis-surface"></a>
-
-## Cordis API
-
-Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
-
-<a id="ctxclientmodules--clientmoduleregistry"></a>
-
-### `ctx.clientModules` — `ClientModuleRegistry`
-
-The web plugin table service: incremental `dsh.client` scan + wire composition + bundle and package-asset route + index injection rows. Construction runs the activation scan synchronously — a malformed declaration or missing bundle among the already-loaded entries aggregates into one loud throw (FAILED fiber; the boot activation audit reports it).
-
-```ts cordis-catalog
-/**
- * Current composed entry graph (stable object between changes), carrying the configured synced values.
- * @returns the graph served as the owner's `window.__DSH_BOOT__`.
- */
-graph(): WebBootGraph
-
-/**
- * The current graph as one Peer may see it: the owner receives the configured synced values, and every other Peer
- * receives each row's schema defaults in their place.
- * @param principal - the Peer's principal; undefined for the owner or an in-process caller.
- * @returns the graph served to that Peer at first render and in plugin-events frames.
- */
-graphFor(principal: Principal | undefined): WebBootGraph
-
-/**
- * Absolute path of an entry's client bundle.
- * @param id - entry id (package name).
- * @returns the path, or undefined for an unknown id.
- */
-clientPath(id: string): string | undefined
-
-/**
- * Serve an advertised revisioned bundle, source map, chunk, or package asset
- * without a Web server. Unknown URLs return 404, unsupported methods return
- * 405, and `HEAD` returns the same immutable headers without materializing a
- * body. Each bundle body is built once on its first `GET`; script
- * construction never reads maps. A package asset is read on every request
- * and answers 304 without a body when `If-None-Match` equals its entity tag;
- * its body holds the file open until the caller consumes or cancels it. A
- * bundle, map, or chunk body is the held buffer itself, not a copy, so a
- * caller must not modify its bytes.
- * @param request - shell-carrier request for a `/plugins` resource.
- * @returns the exact response also exposed by the optional Web route.
- */
-async fetchBundle(request: Request): Promise<Response>
-
-/**
- * Filesystem baseline captured before an entry's current bytes were read.
- * HMR compares it with the live files when installing a watch, so a write
- * between startup composition and watch installation cannot disappear into
- * the watcher's initial state.
- * @param id - entry id (package name).
- * @returns the path and baseline, or undefined for an unknown id.
- */
-artifactBaseline(id: string): ClientArtifactBaseline | undefined
-
-/**
- * Publish one completed bundle generation (the HMR watch's registration
- * hook; an entry restart publishes through reconciliation instead).
- * Unchanged mtime, ctime and size preserve the graph without reading the bundle.
- * @param id - entry id (package name).
- * @returns the current artifact rev, or undefined for an unknown id.
- */
-rebuilt(id: string): string | undefined
-
-/**
- * Subscribe to bundle rebuilds; fires when {@link rebuilt} changes a rev. A rev an
- * entry restart publishes reaches only {@link onGraphChanged} listeners.
- * @param listener - receives the entry id and its new bundle rev.
- * @returns the unsubscriber.
- */
-onRebuilt(listener: (id: string, rev: string) => void): () => void
-
-/**
- * Fires after the graph's rows or rev change: a flush that recomposed the
- * graph (row added/removed, or a rebuilt rev change), or a republication of
- * synced configuration alone, which leaves the batch artifacts unchanged.
- * Pull model: listeners re-read {@link graph}.
- * @param listener - notified with no payload.
- * @returns the unsubscriber.
- */
-onGraphChanged(listener: () => void): () => void
-```
-
-Types: [Principal](typert.md)
-
-Source: `packages/client/modules/src/index.ts`
-
-<a id="ctxconfig--syncedconfigservice"></a>
-
-### `ctx.config` — `SyncedConfigService`
-
-Read-only access to other packages' synced Config; a plugin receives its own through `apply`.
-
-```ts cordis-catalog
-/**
- * The synced Config object of a package's current plugin activation, as that activation's `apply` received it. Each
- * activation receives a new object, so the result changes when the plugin is replaced. The caller states the
- * package's shared Config type.
- * @param packageName - package name of the graph row.
- * @returns the object, or undefined while no activation of the package is running.
- */
-resolveConfigByPackage<C>(packageName: string): SyncedConfig<C> | undefined
-```
-
-Source: `packages/client/config/src/types.ts`
-<!-- END GENERATED cordis-surface -->

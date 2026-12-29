@@ -46,6 +46,6 @@ The extensions group provides read-only runtime API discovery for agents, proces
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The two browser-half packages live in this group rather than under `packages/client/` because they are halves of this subsystem's dual-half packages; the client face compiles them through the client program, while the host program references only the host runner.
+The Host runner executes extensions against the generated Cordis service and event catalog.
 
 </details>

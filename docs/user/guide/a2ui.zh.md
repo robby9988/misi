@@ -6,7 +6,7 @@ A2UI 是 Misi 的声明式交互界面子系统：模型用组件目录组合出
 
 ## 模型能做什么
 
-`adaptive`、`standard`、`ptc` 和 `cordis` 预设向模型提供三个工具。`describe_ui` 查询组件用法，`render_ui` 创建一张界面（默认在对话内，也可在右侧栏或悬浮面板中），`update_ui` 修改或关闭当前 Session 已保留的界面。`minimal` 预设不提供这些工具。
+`preset-adaptive`、`preset-standard`、`preset-ptc` 和 `preset-cordis` 预设向模型提供三个工具。`describe_ui` 查询组件用法，`render_ui` 创建一张界面（默认在对话内，也可在右侧栏或悬浮面板中），`update_ui` 修改或关闭当前 Session 已保留的界面。`preset-minimal` 预设不提供这些工具。
 
 界面按内置目录（`dsh.a2ui.v1`）编译，该目录提供 29 种组件类型，并在所有呈现形态间共享。数据绑定是同一份反应式数据模型上的 JSON Pointer，因此 `update_ui` 可以对数据模型、组件、标题、根组件或位置做局部变更，而不必重绘整张界面。`render_ui` 调用可带 `waitForAction: true`，在超时前等待用户的操作；一次操作、关闭或超时都会结束等待，而界面仍可继续使用。
 

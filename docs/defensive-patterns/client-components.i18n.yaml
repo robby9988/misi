@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/defensive-patterns/client-components.md
 /client-component-rules:
-  en: 2cae3b165b009fe2
-  zh: 85b5f812b4f0ea5d
+  en: 5b3e05acb8387bc1
+  zh: 78cf12c6dcbb0ae7
 /client-component-rules/state-arrives-through-injection:
   en: 112232a703ce472d
   zh: cf42bda22d8e4da4
@@ -45,5 +45,5 @@
   en: 1d6f9bdc2b267fef
   zh: cf4d579ca877c422
 /client-component-rules/each-shared-layer-keeps-its-own-isolation-level:
-  en: 8617dd85a4fe8fb1
-  zh: 69ecd90c515dfc07
+  en: d9bcddaea6e6b6dc
+  zh: 08a1b60a42ce871e

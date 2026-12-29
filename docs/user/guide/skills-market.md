@@ -29,7 +29,7 @@ Each skill row offers inline **Enabled** and **Model auto-invoke** toggles for m
 
 ## Model-side market search tool
 
-The read-only `skill_market` tool is enabled by default in the `adaptive`, `standard`, `ptc`, and `cordis` presets (and in `dsh-base` for non-Web profiles), while the `minimal` preset omits it; the bundled `pathfinder` Skill Pack also enables `modelInvocable: true` by default. When available, the model searches one configured source within bounded HTTP and archive limits, previews an entry together with the same deterministic audit report and diff, and delegates a confirmed install to the skill manager. A blocked tree never reaches disk, and a risky tree requires the audit digest the user acknowledged.
+The read-only `skill_market` tool is enabled by default in the `preset-adaptive`, `preset-standard`, `preset-ptc`, and `preset-cordis` presets, while the `preset-minimal` preset omits it; the bundled `pathfinder` Skill Pack also enables `modelInvocable: true` by default. When available, the model searches one configured source within bounded HTTP and archive limits, previews an entry together with the same deterministic audit report and diff, and delegates a confirmed install to the skill manager. A blocked tree never reaches disk, and a risky tree requires the audit digest the user acknowledged.
 
 The Skill tab and the plugin indexes in the **Discover** tab use the same Plugins page; see [Plugin indexes](./plugin-market.md) for bundle discovery and the read-only `plugin_market` tool.
 

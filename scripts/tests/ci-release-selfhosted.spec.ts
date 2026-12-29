@@ -20,7 +20,7 @@ describe('Hosted Windows packaging', () => {
     })
     expect(workflow).toHaveProperty('on', { workflow_dispatch: null })
     expect(source).not.toMatch(/self-hosted|secrets\.|-Sign\b|continue-on-error|github\.repository/i)
-    expect(steps[0]).toMatchObject({ uses: expect.stringMatching(/^actions\/checkout@/), with: { 'persist-credentials': false } })
+    expect(steps[0]).toMatchObject({ uses: 'actions/checkout@v7.0.1', with: { 'persist-credentials': false } })
   })
 
   it('prepares the toolchain, runtime and restored project before packaging', () => {
@@ -39,7 +39,7 @@ describe('Hosted Windows packaging', () => {
     }
     expect(steps.find(step => step.run?.includes('choco install'))?.run).toContain('\\NSIS" >> $env:GITHUB_PATH')
     expect(steps.at(-1)).toEqual({
-      uses: expect.stringMatching(/^actions\/upload-artifact@/),
+      uses: 'actions/upload-artifact@v7.0.1',
       with: {
         name: 'winui-x64-unsigned',
         'if-no-files-found': 'error',

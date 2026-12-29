@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/web-styling.md
 /web-ui-style-reference:
-  en: 54f780881dddbe3d
-  zh: d2e8312fccf8de30
+  en: 16322cc21aa55c3d
+  zh: 6a43cbd3820d71d7
 /web-ui-style-reference/ownership:
   en: fa8271094c8bf59e
   zh: 7df777ea8137ad1c

@@ -62,8 +62,8 @@ describe('desktop optional bundle overrides', () => {
 
   it('keeps timed questions available in every desktop preset', () => {
     const entries = composeEntries(profileLayers())
-    for (const id of ['adaptive', 'standard', 'ptc', 'cordis', 'minimal']) {
-      expect(presetRows(entries, 'preset-' + id).find(row => row.id === 'tool-ask-user')).toMatchObject({
+    for (const id of ['preset-adaptive', 'preset-standard', 'preset-ptc', 'preset-cordis', 'preset-minimal']) {
+      expect(presetRows(entries, id).find(row => row.id === 'tool-ask-user')).toMatchObject({
         name: '@deepseek-ai/dsh-tool-ask-user', config: { mode: 'timed' },
       })
     }

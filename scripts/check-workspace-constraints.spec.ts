@@ -465,7 +465,7 @@ describe('package payload constraints', () => {
     })).toEqual(['lib/index.js', 'lib/types/**/*.d.ts', 'lib/types/**/*.d.ts.map', 'lib/**/*.js.map', 'src'])
   })
 
-  it.each(['team/agent-team', 'experimental/voice-input-bundle', 'experimental/auto-review', 'client/ui-agent-team', 'team/tool-agent-team'])(
+  it.each(['team/agent-team', 'experimental/voice-input-bundle', 'experimental/auto-review', 'extensions/cordis-host-runner', 'team/tool-agent-team'])(
     'accepts the published locale files for %s and rejects their omission', (name) => {
       const dir = `packages/${name}`
       const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
@@ -517,64 +517,16 @@ describe('package payload constraints', () => {
     ])
   })
 
-  it.each([
-    'packages/client/ui-sidebar-documentpreview',
-    'packages/client/ui-sidebar-terminal',
-  ])('accepts package-local Client chunks from %s', (dir) => {
-    const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
-    expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
-  })
-
-  it.each([
-    { './assets/*': './lib/assets/*' },
-    { './assets/*': { default: './lib/assets/*' } },
-  ])('publishes built package assets after the browser Client entries: %j', (assets) => {
-    expect(expectedDshPackageFiles({
-      exports: {
-        './client': { types: './lib/types/client/index.d.ts', node: './lib/client.node.js', default: './lib/client.js' },
-        './loader': './lib/loader.js',
-        ...assets,
-      },
-    })).toEqual([
-      'lib/index.js', 'lib/client.js', 'lib/client.node.js', 'lib/assets', 'lib/loader.js', 'lib/types/**/*.d.ts',
-      'lib/types/**/*.d.ts.map', 'lib/**/*.js.map', 'src',
-    ])
-  })
-
-  it.each([
-    {},
-    { './assets/*': './assets/*' },
-    { './assets/*': { types: './lib/assets/*' } },
-    { './assets/extra': './lib/assets/*' },
-  ])('does not publish package assets without the exact asset export target: %j', (assets) => {
-    expect(expectedDshPackageFiles({ exports: { './client': './lib/client.js', ...assets } }))
-      .toEqual(['lib/index.js', 'lib/client.js', 'lib/types/**/*.d.ts', 'lib/types/**/*.d.ts.map', 'lib/**/*.js.map', 'src'])
-  })
-
-  it('rejects a package-asset export whose payload omits the built assets', () => {
-    const dir = 'packages/client/probe'
-    const manifest = {
-      name: '@deepseek-ai/dsh-client-probe',
-      type: 'module',
-      main: 'lib/index.js',
-      types: 'lib/types/index.d.ts',
-      exports: {
-        '.': { types: './lib/types/index.d.ts', default: './lib/index.js' },
-        './client': { types: './lib/types/client/index.d.ts', default: './lib/client.js' },
-        './assets/*': './lib/assets/*',
-      },
-      files: ['lib/index.js', 'lib/client.js', 'lib/assets', 'lib/types/**/*.d.ts', 'lib/types/**/*.d.ts.map', 'lib/**/*.js.map', 'src'],
-      peerDependencies: { '@deepseek-ai/cordis': 'workspace:~' },
-      devDependencies: { '@deepseek-ai/cordis': 'workspace:~' },
-    } satisfies WorkspaceManifest['manifest']
-    const payloadErrors = (candidate: WorkspaceManifest['manifest']): string[] =>
-      checkWorkspaceManifest({ dir, manifest: candidate }).filter(error => error.includes('package.json files must be'))
-    expect(payloadErrors(manifest)).toEqual([])
-    expect(payloadErrors({ ...manifest, files: manifest.files.filter(file => file !== 'lib/assets') })).toEqual([
-      expect.stringContaining('@deepseek-ai/dsh-client-probe: package.json files must be '
-        + '["lib/index.js","lib/client.js","lib/assets","lib/types/**/*.d.ts","lib/types/**/*.d.ts.map","lib/**/*.js.map","src"]'),
-    ])
-  })
+  it.each(['packages/skill/skill-office', 'packages/skill/skill-pack-pathfinder'])(
+    'requires the published assets of %s and rejects unrelated payloads', (dir) => {
+      const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
+      expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
+      for (const files of [manifest.files!.filter(file => file !== 'assets'), [...manifest.files!, 'lib/assets']]) {
+        expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } }))
+          .toEqual([expect.stringContaining('package.json files must be')])
+      }
+    },
+  )
 
   it.each(rustAddons)('requires the DLL and build record for $library', (addon) => {
     const dir = addon.directory
@@ -586,22 +538,27 @@ describe('package payload constraints', () => {
         .toEqual([expect.stringContaining('package.json files must be')])
     }
   })
-
-  it.each(['ui-chat', 'ui-settings-account'])(
-    'accepts the published package assets for %s and rejects their omission', (name) => {
-      const dir = `packages/client/${name}`
-      const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
-      expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
-      expect(checkWorkspaceManifest({ dir, manifest: {
-        ...manifest, files: manifest.files!.filter(file => file !== 'lib/assets'),
-      } })).toEqual([expect.stringContaining('package.json files must be')])
-    },
-  )
 })
 
 describe('package root declarations', () => {
-  const dir = 'packages/client/ui-slots'
-  const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
+  const dir = 'packages/util/brand'
+  const base = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
+  const manifest: WorkspaceManifest['manifest'] = {
+    ...base,
+    types: 'lib/types/client/index.d.ts',
+    exports: {
+      '.': { types: './lib/types/client/index.d.ts', default: './lib/index.js' },
+      './client': { types: './lib/types/client/index.d.ts', node: './lib/client.node.js', default: './lib/client.browser.js' },
+    },
+    files: ['lib/index.js', 'lib/client.browser.js', 'lib/client.node.js', 'lib/types/**/*.d.ts', 'lib/types/**/*.d.ts.map', 'lib/**/*.js.map', 'src'],
+  }
+
+  it.each(['lib/client.node.js', 'lib/client.browser.js'])('requires the exported entry %s', (omitted) => {
+    const files = manifest.files!.filter(file => file !== omitted)
+    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } }))
+      .toEqual([expect.stringContaining('package.json files must be')])
+  })
+
   const withRootTypes = (types: string, exports = manifest.exports): WorkspaceManifest['manifest'] =>
     ({ ...manifest, types, exports: { ...exports, '.': { types: `./${types}`, default: './lib/index.js' } } })
 
@@ -619,7 +576,7 @@ describe('package root declarations', () => {
   })
 
   it('rejects the ./client declarations at the root when the ./client entry declares other types', () => {
-    const exports = { ...manifest.exports, './client': { types: './lib/types/browser.d.ts', default: './lib/client.js' } }
+    const exports = { ...manifest.exports, './client': { types: './lib/types/browser.d.ts', node: './lib/client.node.js', default: './lib/client.browser.js' } }
     expect(checkWorkspaceManifest({ dir, manifest: withRootTypes('lib/types/client/index.d.ts', exports) })).toEqual([
       expect.stringContaining('package.json must set "types": "lib/types/index.d.ts" or "lib/types/browser.d.ts"'),
       expect.stringContaining('package.json exports["."].types must be "./lib/types/index.d.ts" or "./lib/types/browser.d.ts"'),
@@ -632,14 +589,6 @@ it('publishes CLI runtime declarations and rejects a payload that omits them', (
   expect(checkWorkspaceManifest({ dir: 'apps/cli', manifest })).toEqual([])
   expect(checkWorkspaceManifest({ dir: 'apps/cli', manifest: { ...manifest, files: ['lib/*.js'] } }))
     .toEqual([expect.stringContaining('@deepseek-ai/dsh: package.json files must be ["lib/*.js","lib/*.js.map","lib/types/*.d.ts","lib/types/*.d.ts.map","docs","src"]')])
-})
-
-it('requires the shared Web injection entry in the published payload', () => {
-  const manifest = JSON.parse(readFileSync(new URL('../packages/client/web/package.json', import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
-  expect(checkWorkspaceManifest({ dir: 'packages/client/web', manifest })).toEqual([])
-  expect(checkWorkspaceManifest({ dir: 'packages/client/web', manifest: {
-    ...manifest, files: ['lib/index.js', 'lib/**/*.css', 'lib/types/**/*.d.ts'],
-  } })).toEqual([expect.stringContaining('package.json files must be')])
 })
 
 it('requires Office skill bodies and helpers in the published payload', () => {
@@ -688,31 +637,8 @@ it('requires Node profile configuration and both execution bootstraps in the pub
   }
 })
 
-it('requires the Inspector Worker, Client chunks, and mirrored DevTools resources in the published payload', () => {
-  const dir = 'packages/experimental/inspector'
-  const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
-  expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
-  for (const omitted of ['lib/client.*.js', 'lib/worker.js', 'lib/devtools/**']) {
-    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files: manifest.files!.filter(file => file !== omitted) } }))
-      .toEqual([expect.stringContaining('package.json files must be')])
-  }
-})
-
-it('requires both physical Client entries only for opted-in packages', () => {
-  for (const dir of ['packages/client/connection', 'packages/api/gateway', 'packages/typert/registry']) {
-    const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
-    expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
-    for (const omitted of ['lib/client.node.js', 'lib/client.browser.js']) {
-      const files = manifest.files!.filter(file => file !== omitted)
-      expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } }))
-        .toEqual([expect.stringContaining('package.json files must be')])
-    }
-  }
-})
-
 it.each([
   { dir: 'packages/extensions/cordis-host-runner', chunk: 'lib/api-catalog-*.js' },
-  { dir: 'packages/extensions/cordis-client-runner', chunk: 'lib/client.*.js' },
 ])('requires lazy inspect chunks in $dir and rejects unrelated runtime payloads', ({ dir, chunk }) => {
   const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
   expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
@@ -723,19 +649,6 @@ it.each([
     [...files, 'lib/unrelated.js'],
   ]) {
     expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files: invalidFiles } }))
-      .toEqual([expect.stringContaining('package.json files must be')])
-  }
-})
-
-it('requires the standalone shortcut protocol and rejects unrelated runtime files', () => {
-  const dir = 'packages/client/shortcuts'
-  const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
-  expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
-  for (const files of [
-    ['lib/index.js', 'lib/client.js', 'lib/types/**/*.d.ts'],
-    ['lib/index.js', 'lib/client.js', 'lib/protocol.js', 'lib/extra.js', 'lib/types/**/*.d.ts'],
-  ]) {
-    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, files } }))
       .toEqual([expect.stringContaining('package.json files must be')])
   }
 })

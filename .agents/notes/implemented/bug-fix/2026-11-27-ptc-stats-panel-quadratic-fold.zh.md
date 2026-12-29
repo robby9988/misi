@@ -26,7 +26,7 @@ Code-Mode 节点改为通过 `innerCalls` 直接物化这段有界前缀，同�
 
 ## 校准
 
-表中所有数字都来自包内诊断，机器为 macOS arm64、Node 24.18.0，运行命令 `pnpm exec vitest run --config vitest.web.perf.config.ts packages/client/ui-insights/tests/ptc-dispatch-fold.perf.client.ts`。「改造前」的数值是把改造前的源码取回工作树后跑同一份诊断得到的，负载、harness 与断言完全一致。`fold` 指把同一批事件折叠进一个 Code-Mode State，`publish` 指构建一次节点，`republish` 指对同一 Context 再构建 50 次的平均耗时，`live` 指把每个事件逐个 append 进真实的 `ConversationNodeAssembler` 并激活统计目标。
+表中所有数字都来自包内诊断，机器为 macOS arm64、Node 24.18.0，运行命令 `pnpm exec vitest run --config vitest.web.perf.config.ts client/ui-insights/tests/ptc-dispatch-fold.perf.client.ts`。「改造前」的数值是把改造前的源码取回工作树后跑同一份诊断得到的，负载、harness 与断言完全一致。`fold` 指把同一批事件折叠进一个 Code-Mode State，`publish` 指构建一次节点，`republish` 指对同一 Context 再构建 50 次的平均耗时，`live` 指把每个事件逐个 append 进真实的 `ConversationNodeAssembler` 并激活统计目标。
 
 | 子调用数 | 事件数 | 折叠前 | 折叠后 | 发布前 | 发布后 | 复发布前 | live 前 | live 后 |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -49,6 +49,6 @@ Code-Mode 节点改为通过 `innerCalls` 直接物化这段有界前缀，同�
 
 一次分发只做常数次索引操作，因此宽 PTC 调用的开关成本与事件数成正比，面板也不必为了显示 12 行而重建整张调用表。每个 Code-Mode Context 最多保留 `CALL_LIMIT` 条调用、且不再残留已结算的开始时间；运行的真实总量仍记在标量计数与工具计数里。
 
-`packages/client/ui-insights` 的既有测试全部通过，发布输出不变。有三处断言随它们所固定的实现一起调整：State 集合改为 `Map`；调用顺序用例的 fixture 改为按 `seq` 递增构造，因为旧 fixture 故意让 key 顺序与 `seq` 相反；Code-Mode Definition 新增了发布节奏声明。包内测试补充了保留上限、已保留分发的就地替换、同节点复发布，以及节点未变时跳过快照重建；该包 17 个源文件的逐文件覆盖率仍为 100%。
+`client/ui-insights` 的既有测试全部通过，发布输出不变。有三处断言随它们所固定的实现一起调整：State 集合改为 `Map`；调用顺序用例的 fixture 改为按 `seq` 递增构造，因为旧 fixture 故意让 key 顺序与 `seq` 相反；Code-Mode Definition 新增了发布节奏声明。包内测试补充了保留上限、已保留分发的就地替换、同节点复发布，以及节点未变时跳过快照重建；该包 17 个源文件的逐文件覆盖率仍为 100%。
 
 诊断不设阈值、不进入任何 CI 通道，所以线性度靠复跑诊断来验证，而不是靠门禁。它覆盖的是单个根调用在冷折叠与 live 追加下的情形；没有覆盖同一 step 内的多个根调用、仍在流中的分发事件、错误结果，以及整段前缀共享文本预算的情况。

@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/web-client.md
 /web-client-architecture:
-  en: 1d1d375e827d44da
-  zh: 3c0c3c80eb4c6b4b
+  en: 5aae2719bbb291ac
+  zh: 1ba6ae90816bcd01
 /web-client-architecture/layers-and-ownership:
   en: c0454bca818f86ee
   zh: 427582150fd3b976

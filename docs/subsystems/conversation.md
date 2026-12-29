@@ -300,4 +300,4 @@ Add focused tests that establish these outcomes:
 8. Creating a target source performs no builder work; explicit selection or the first subscription performs one complete replacement, later updates reach every active target, and repeated activation performs no replacement.
 9. A Definition that throws during an incremental flush leaves every active target showing a complete rebuild of the loaded window, and later events keep updating it.
 
-Use `packages/client/ui-chat/src/client/conversation-nodes/assistant.ts` for streaming and interruption, `inbox.ts` plus `message.ts` for predecessor queries, and `packages/client/ui-deliverables` for a Definition that publishes Turn data without creating its own Node.
+The former browser client used assistant nodes for streaming and interruption, and deliverable definitions for Turn data.

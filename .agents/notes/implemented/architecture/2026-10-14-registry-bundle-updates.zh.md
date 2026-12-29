@@ -63,6 +63,6 @@ Status: implemented
 | 安装了另一个包、另一个版本，或缺少预期的组合包时，连同模块一起撤销的运行 | `packages/boot/plugin-manager/tests/operations.spec.ts` |
 | 对任意主机上 Git 仓库的连接检查 | `packages/boot/plugin-manager/tests/github-connection.spec.ts` |
 | 索引列表中被标为更新的、已安装副本所在目录的 Git 版本 | `packages/boot/plugin-market/tests/market.spec.ts` |
-| store 中的版本检查、更新状态与步骤进度，包括另一个标签页指定的 Git 更新 | `packages/client/ui-plugin-manager/tests/manager-store.client.spec.ts` |
-| 版本区块、工具栏检查、每种更新结果，以及对话框中 Git 目标的仓库 | `packages/client/ui-plugin-manager/tests/components.client.spec.tsx` |
-| 「发现」卡片和版本行上的 **更新**，以及不在已安装副本之上安装 | `packages/client/ui-plugin-market/tests/discover.client.spec.tsx` |
+| store 中的版本检查、更新状态与步骤进度，包括另一个标签页指定的 Git 更新 | `client/ui-plugin-manager/tests/manager-store.client.spec.ts` |
+| 版本区块、工具栏检查、每种更新结果，以及对话框中 Git 目标的仓库 | `client/ui-plugin-manager/tests/components.client.spec.tsx` |
+| 「发现」卡片和版本行上的 **更新**，以及不在已安装副本之上安装 | `client/ui-plugin-market/tests/discover.client.spec.tsx` |

@@ -57,7 +57,7 @@ it('extracts bounded workspace terms with TTL caching and ignores unreadable man
   await mkdir(path.join(root, 'src', 'voice'), { recursive: true })
   await writeFile(path.join(root, 'package.json'), JSON.stringify({
     name: '@deepseek-ai/demo-app',
-    dependencies: { '@deepseek-ai/cordis': 'workspace:*', '@types/node': '^24.0.0', zod: '4.0.0' },
+    dependencies: { '@deepseek-ai/dsh-brand': 'workspace:*', '@types/node': '^24.0.0', zod: '4.0.0' },
     peerDependencies: { react: '^19.0.0' },
     devDependencies: { vitest: '^4.0.0', '@types/react': '^19.0.0' },
     optionalDependencies: null,
@@ -67,7 +67,7 @@ it('extracts bounded workspace terms with TTL caching and ignores unreadable man
   const first = await extractWorkspaceHotwords([root], { ttlMs: 1000, now: () => clock })
   expect(first).toContain(path.basename(root))
   expect(first).toContain('demo-app')
-  expect(first).toContain('cordis')
+  expect(first).toContain('dsh-brand')
   expect(first).toContain('zod')
   expect(first).toContain('react')
   expect(first).toContain('vitest')

@@ -9,7 +9,7 @@ description: "移除 Electron 桌面端、Web 浏览器前端、web CLI 配置�
 
 ## 变更
 
-本次变更移除了 Electron 桌面壳层（`apps/desktop`）、Web 浏览器前端（`apps/web`）、浏览器静态资源服务（`@deepseek-ai/dsh-host-frontend-static`）、Web 组合包（`@deepseek-ai/dsh-web-app`）、`web` CLI 配置模板、`snapshots/web/` 以及全部浏览器客户端包（`packages/client/*`、客户端编译面与 `./client` 导出）。仓库仅保留基于 `apps/desktop-host` 的原生 Windows WinUI 3 桌面客户端（`apps/desktop-winui`）、CLI headless 配置以及 TypeScript SDK。自定义 MCP 服务器管理包由 `@deepseek-ai/dsh-client-ui-connectors` 更名为纯 Host 包 `@deepseek-ai/dsh-connectors`。仅服务浏览器的 Host 辅助包（`@deepseek-ai/dsh-host-directory-picker*`、`@deepseek-ai/dsh-util-file-drag`、`@deepseek-ai/dsh-message-quotes`、`@deepseek-ai/dsh-cordis-client-runner`、`@deepseek-ai/dsh-ui-cordis` 及仅限浏览器的实验性 UI/Worker 包）一并移除。
+本次变更移除了 Electron 桌面壳层（`apps/desktop`）、Web 浏览器前端（`apps/web`）、浏览器静态资源服务（`@deepseek-ai/dsh-host-frontend-static`）、Web 组合包（`@deepseek-ai/dsh-web-app`）、`web` CLI 配置模板、`snapshots/web/` 以及全部浏览器客户端包（`client` 包组、客户端编译面与 `./client` 导出）。仓库仅保留基于 `apps/desktop-host` 的原生 Windows WinUI 3 桌面客户端（`apps/desktop-winui`）、CLI headless 配置以及 TypeScript SDK。自定义 MCP 服务器管理包由 `@deepseek-ai/dsh-client-ui-connectors` 更名为纯 Host 包 `@deepseek-ai/dsh-connectors`。仅服务浏览器的 Host 辅助包（`@deepseek-ai/dsh-host-directory-picker*`、`@deepseek-ai/dsh-util-file-drag`、`@deepseek-ai/dsh-message-quotes`、`@deepseek-ai/dsh-cordis-client-runner`、`@deepseek-ai/dsh-ui-cordis` 及仅限浏览器的实验性 UI/Worker 包）一并移除。
 
 ## 迁移
 

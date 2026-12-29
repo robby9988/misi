@@ -20,7 +20,7 @@ Use two independent PRs. Stage one concentrates existing editor implementation i
 
 ### Stage one: five mechanical responsibility extractions
 
-The ui-conversation paths below are relative to `packages/client/ui-conversation/src/client/`. Every new file must contain logic already executed today, not placeholder interfaces or future features.
+The ui-conversation paths below are relative to `client/ui-conversation/src/client/`. Every new file must contain logic already executed today, not placeholder interfaces or future features.
 
 | Original location | Extraction destination | Location for later behavior changes |
 |---|---|---|

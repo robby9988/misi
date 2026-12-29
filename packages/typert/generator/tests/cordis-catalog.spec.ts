@@ -22,13 +22,6 @@ const workspaceRoot = resolve(import.meta.dirname, '../../../..')
 let cached: ReturnType<typeof projectCordisCatalog> | undefined
 const projection = (): ReturnType<typeof projectCordisCatalog> =>
   (cached ??= projectCordisCatalog(workspaceRoot, CORDIS_CATALOG_POLICY))
-let cachedClient: ReturnType<typeof projectCordisCatalog> | undefined
-const clientProjection = (): ReturnType<typeof projectCordisCatalog> =>
-  (cachedClient ??= projectCordisCatalog(workspaceRoot, {
-    ...CORDIS_CATALOG_POLICY,
-    runtimeDeclarationMaxChars: 4_096,
-  }, 'client'))
-
 const SOURCE_LINK_POLICY: CordisCatalogPolicy = {
   linkedTypePages: {},
   foundationTypeNames: new Set(),
@@ -99,22 +92,18 @@ describe('Typert-backed Cordis catalog', () => {
     expect(rendered).toContain('ACTIVE,')
   })
 
-  it('keeps the Slots service declaration and its referenced types within the display budget', { timeout: 480_000 }, () => {
-    const { projector, model } = clientProjection()
-    const slots = model.services.find(service => service.key === 'slots')
-    if (slots === undefined) throw new Error('Client slots service is missing')
-    const rendered = projector.renderRuntimeApi({
-      services: [{
-        ...slots,
-        methods: slots.methods.filter(method => /\b(?:inject|register|registerFactory)\b/u.test(method.signature)),
-      }],
-      events: [],
-    })
-    const slotCoreStart = rendered.indexOf("name: 'SlotCore'")
-    const slotCoreEnd = rendered.indexOf('\n  },', slotCoreStart)
-    expect(rendered.slice(slotCoreStart, slotCoreEnd)).not.toContain('truncated')
-    expect(rendered).toContain("name: 'StoredEntry'")
-    expect(rendered).toContain("name: 'SlotLabel'")
+  it('keeps the LSP provider and its referenced types within the display budget', { timeout: 480_000 }, () => {
+    const { projector, model } = projection()
+    const lsp = model.services.find(service => service.key === 'lsp')
+    if (lsp === undefined) throw new Error('Host LSP service is missing')
+    const rendered = projector.renderRuntimeApi({ services: [lsp], events: [] })
+    const provider = rendered.indexOf("name: 'LspProvider'")
+    expect(provider).toBeGreaterThanOrEqual(0)
+    const end = rendered.indexOf('\n  },', provider)
+    expect(end).toBeGreaterThan(provider)
+    expect(rendered.slice(provider, end)).not.toContain('truncated')
+    expect(rendered).toContain("name: 'LspProviderId'")
+    expect(rendered).toContain("name: 'LspProviderQuery'")
   })
 
   it('resolves each key to the declaration a caller meets, and drops keys no plugin provides', { timeout: 480_000 }, () => {

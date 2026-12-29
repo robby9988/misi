@@ -8,7 +8,7 @@ English | [中文](session-control.zh.md)
 
 ## Summary
 
-`session_send_message` is enabled by default in the interactive Web presets (`adaptive`, `standard`, `ptc`, and `cordis`) so an Agent can send instructions or findings to another ordinary Session. The recipient can belong to a different Workspace or directory. You need a profile that includes the `@deepseek-ai/dsh-web-app` bundle, such as `web`, and the target Session's id. The tool is unavailable in the `minimal`, `headless`, `sdk`, and `sdk-minimal` profiles.
+`session_send_message` is enabled by default in the interactive desktop presets (`preset-adaptive`, `preset-standard`, `preset-ptc`, and `preset-cordis`) so an Agent can send instructions or findings to another ordinary Session. The recipient can belong to a different Workspace or directory. You need a profile that includes the `@deepseek-ai/dsh-web-app` bundle, such as `web`, and the target Session's id. The tool is unavailable in the `preset-minimal`, `headless`, `sdk`, and `sdk-minimal` profiles.
 
 ## Table of Contents
 
@@ -23,7 +23,7 @@ English | [中文](session-control.zh.md)
 <a id="enable-messaging"></a>
 ## Enable messaging
 
-The interactive Web presets (`adaptive`, `standard`, `ptc`, and `cordis`) mount `tool-session-control` enabled by default. Any Agent in those presets, including a subagent, can address any ordinary Session that the Web Session controller can open, including Sessions outside its current Workspace or cwd.
+The interactive desktop presets (`preset-adaptive`, `preset-standard`, `preset-ptc`, and `preset-cordis`) mount `tool-session-control` enabled by default. Any Agent in those presets, including a subagent, can address any ordinary Session that the Web Session controller can open, including Sessions outside its current Workspace or cwd.
 
 To also expose `tool-session-control` at the Host plane (or to toggle the Host row in a custom profile patch), append this patch to `$MISI_HOME/profiles/<profile>/cordis.patch.yml` of a Web profile, preserving existing entries. If `MISI_HOME` (or the `DSH_HOME` alias) is unset, use `~/.misi`:
 

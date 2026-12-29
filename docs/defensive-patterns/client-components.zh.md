@@ -2,7 +2,7 @@
 
 [English](client-components.md) | 中文
 
-关于客户端组件、其状态与 effect 的规则。详细纪律见 packages/client/AGENTS.md；Slot 设计正家是 [slots.zh.md](../subsystems/slots.zh.md)，样式规则正家是 [web-styling.zh.md](../web-styling.zh.md)。以下每一节给出要求、评审判定方式、边界与例外，以及一正一反两个例子。
+关于客户端组件、其状态与 effect 的规则。Slot 设计正家是 [slots.zh.md](../subsystems/slots.zh.md)，样式规则正家是 [web-styling.zh.md](../web-styling.zh.md)。以下每一节给出要求、评审判定方式、边界与例外，以及一正一反两个例子。
 
 ## 状态经 Injection 到达
 
@@ -493,14 +493,14 @@ export function TurnList({ turns }: Props) {
 
 - 判定方式：diff 是否把业务专属的分支、字段或概念放进了功能自己包以外的任何一层。
 - 不在范围内：功能自己拥有的代码；以及确实属于通用需求、而不是某一个功能需要的共享层改动。
-- 例外：共享层的改动要带上所属领域专家的确认，并回归所有使用方；GUI 改动按 packages/client/AGENTS.md 的最低检查自验。
+- 例外：共享层的改动要带上所属领域专家的确认，并回归所有使用方。
 - 修法：把诉求吸收进功能包；确属通用需求时，在独立改动中连同 owner 的确认一起提升到共享层。
 
 功能自己拥有行渲染与排序规则，基座组件按原样消费：
 
 ```tsx
 // The feature owns its rows; the base is consumed, not edited.
-// packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx
+// WorkspaceBrowser.tsx
 export function WorkspaceBrowser({ rows, onArchive }: Props) {
   const ordered = [...rows].sort((a, b) => Number(b.archived) - Number(a.archived))
   return (

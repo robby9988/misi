@@ -20,7 +20,7 @@ Status: proposed
 
 ### 第一阶段：五处机械职责提取
 
-以下 ui-conversation 路径相对 `packages/client/ui-conversation/src/client/`。每个新文件必须承载当前已经执行的逻辑，不建立占位接口或未来功能。
+以下 ui-conversation 路径相对 `client/ui-conversation/src/client/`。每个新文件必须承载当前已经执行的逻辑，不建立占位接口或未来功能。
 
 | 原位置 | 提取位置 | 后续行为修改的落点 |
 |---|---|---|

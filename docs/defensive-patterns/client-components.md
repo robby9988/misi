@@ -2,7 +2,7 @@
 
 English | [中文](client-components.zh.md)
 
-Rules for client components, their state, and their effects. packages/client/AGENTS.md carries the detailed discipline; [slots.md](../subsystems/slots.md) owns the Slot design and [web-styling.md](../web-styling.md) the styling rules. Each section below states the requirement, how a reviewer judges it, where its boundary and exception sit, and a correct and a wrong example.
+Rules for client components, their state, and their effects. [slots.md](../subsystems/slots.md) owns the Slot design and [web-styling.md](../web-styling.md) the styling rules. Each section below states the requirement, how a reviewer judges it, where its boundary and exception sit, and a correct and a wrong example.
 
 ## State arrives through injection
 
@@ -491,14 +491,14 @@ A feature absorbs its requirement in its own package, and how much separation it
 
 - Judged by: whether the diff puts a feature-specific branch, field, or concept into any layer but the feature's own package.
 - Not covered: code the feature owns, and a change to a shared layer that is genuinely general rather than one feature's need.
-- Exception: a shared-layer change carries the owning domain expert's confirmation and regresses every consumer; a GUI change runs the minimum check in packages/client/AGENTS.md.
+- Exception: a shared-layer change carries the owning domain expert's confirmation and regresses every consumer.
 - Fix: absorb the requirement in the feature package, or, when the need is genuinely general, promote it to the shared layer in its own change with the owner's sign-off.
 
 The feature owns its row rendering and its ordering rule, and the base component is consumed unchanged:
 
 ```tsx
 // The feature owns its rows; the base is consumed, not edited.
-// packages/client/ui-workspace/src/client/rows/WorkspaceBrowser.tsx
+// WorkspaceBrowser.tsx
 export function WorkspaceBrowser({ rows, onArchive }: Props) {
   const ordered = [...rows].sort((a, b) => Number(b.archived) - Number(a.archived))
   return (
