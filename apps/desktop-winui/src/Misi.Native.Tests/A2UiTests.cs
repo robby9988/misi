@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Host;
 using Misi.Native.Core.Protocol;
 using Misi.Native.Core.Rendering;
@@ -260,7 +261,7 @@ public sealed class A2UiTests
             CompileCacheDir = Path.Combine(directory, "cache"),
         }, token);
         using var rpc = new DshRpcClient(connection.BaseUri, connection.Secret);
-        var catalogs = await rpc.CallRawAsync("a2ui/listCatalogs", new { }, token);
+        var catalogs = await rpc.CallRawAsync(RemoteEndpoint.A2ui.ListCatalogs, new { }, token);
         Assert.Contains(catalogs.EnumerateArray(), item => item.GetProperty("id").GetString() == "dsh.a2ui.v1");
         await using var mux = new RemoteMuxClient(connection.BaseUri, connection.Secret);
         await mux.ConnectAsync(token);

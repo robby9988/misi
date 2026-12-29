@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.Core.Documents;
@@ -63,7 +64,7 @@ public static class DocumentFiles
 
     public static async Task<string> ReadSessionTextAsync(DshApiClient api, string sessionId, string path, CancellationToken token)
     {
-        var page = await api.Rpc.CallRawAsync("workspaceFiles/read", new
+        var page = await api.Rpc.CallRawAsync(RemoteEndpoint.WorkspaceFiles.Read, new
         {
             workspaceFileScopeId = sessionId, path, range = new { }
         }, token);

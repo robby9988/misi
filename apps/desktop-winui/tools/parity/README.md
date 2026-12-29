@@ -4,6 +4,8 @@ English | [中文](README.zh.md)
 
 Build workspace artifacts first. Run `node apps/desktop-winui/tools/parity/generate.mjs` from the repository root after changing a Typert descriptor. The generator reads built package descriptors, including optional packages. The active Desktop profile and caller permissions determine runtime availability.
 
-Run `node apps/desktop-winui/tools/parity/generate.mjs --check` to detect stale generated C# and `node apps/desktop-winui/tools/parity/check.mjs` to print the JSON comparison. The comparison fails on unknown literal endpoints, mismatched unary or streaming calls, or an empty set of matched endpoints.
+Core clients use generated fields such as `RemoteEndpoint.Session.List`. Removing a field breaks compilation. HTTP and WebSocket clients check the declared mode before sending a request. App pages call Core operations.
 
-The scan recognizes direct RPC calls using literals or same-file string constants in App and Core. It excludes generated files, test projects and the transport's internal event channel. Review dynamic arguments in `unresolved` separately. Text matches can include unreachable code and comments. Confirm UI reachability, permissions and runtime results independently.
+Run `node apps/desktop-winui/tools/parity/generate.mjs --check` to detect stale C# and `node apps/desktop-winui/tools/parity/check.mjs` for the JSON report. The scan rejects App RPC calls and catalog literals, unknown Core targets, unresolved calls, mode mismatches and an empty set of matches.
+
+The scan counts Core calls at the field selection, including typed read and write helpers and binary downloads. It excludes tests, generated Core files and the internal Gateway event channel. Text matches can include unreachable code and comments.

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Misi.Native.Core.Parity;
 
 namespace Misi.Native.Core.Protocol;
 
@@ -35,27 +36,23 @@ public sealed record ExtensionInstallCancellation(string? Status);
 /// <summary>Drives the Host plugin manager's real inspection and installation flow over the Connection RPC.</summary>
 public sealed class ExtensionInstaller(DshRpcClient rpc)
 {
-    public const string InstallAction = "pluginManager/installBundle";
-    private const string InspectAction = "pluginManager/inspect";
-    private const string CancelAction = "pluginManager/cancelInstall";
-    private const string WaitAction = "pluginManager/waitForInstall";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>Whether the current peer carries the install action in the real remote-access basline.</summary>
     public static async Task<bool> CanInstallAsync(RemoteMuxClient mux, CancellationToken ct)
     {
-        await using var stream = await mux.OpenStreamAsync("remoteAccess/follow", new { }, ct).ConfigureAwait(false);
+        await using var stream = await mux.OpenStreamAsync(RemoteEndpoint.RemoteAccess.Follow, new { }, ct).ConfigureAwait(false);
         var frame = (await stream.Reader.ReadAsync(ct).ConfigureAwait(false)).Value;
         if (frame.GetProperty("type").GetString() != "baseline") return false;
         return frame.GetProperty("owner").GetBoolean() || frame.GetProperty("grants").EnumerateArray().Any(grant =>
             grant.GetProperty("resource").GetProperty("kind").GetString() == "global"
-            && grant.GetProperty("actions").EnumerateArray().Any(action => action.GetString() == InstallAction));
+            && grant.GetProperty("actions").EnumerateArray().Any(action => action.GetString() == RemoteEndpoint.PluginManager.InstallBundle.Name));
     }
 
     /// <summary>Ask the Host what one spec names without changing the profile.</summary>
     public async Task<ExtensionInspectResult> InspectAsync(string spec, CancellationToken ct)
     {
-        var raw = await rpc.CallRawAsync(InspectAction, new { spec }, ct).ConfigureAwait(false);
+        var raw = await rpc.CallRawAsync(RemoteEndpoint.PluginManager.Inspect, new { spec }, ct).ConfigureAwait(false);
         return raw.Deserialize<ExtensionInspectResult>(JsonOptions)
             ?? throw new InvalidDataException("Missing inspection result.");
     }
@@ -67,7 +64,7 @@ public sealed class ExtensionInstaller(DshRpcClient rpc)
         object options = approvedBuilds is null
             ? new { enabled, saveExact, requestId }
             : new { enabled, saveExact, requestId, approvedBuilds };
-        var raw = await rpc.CallRawAsync(InstallAction, new { spec, options }, ct).ConfigureAwait(false);
+        var raw = await rpc.CallRawAsync(RemoteEndpoint.PluginManager.InstallBundle, new { spec, options }, ct).ConfigureAwait(false);
         return raw.Deserialize<ExtensionChangeResult>(JsonOptions)
             ?? throw new InvalidDataException("Missing install result.");
     }
@@ -75,7 +72,7 @@ public sealed class ExtensionInstaller(DshRpcClient rpc)
     /// <summary>Recover the settlement of an installation whose unary reply was lost, without starting another.</summary>
     public async Task<ExtensionChangeResult?> WaitForInstallAsync(string requestId, CancellationToken ct)
     {
-        var raw = await rpc.CallRawAsync(WaitAction, new { requestId }, ct).ConfigureAwait(false);
+        var raw = await rpc.CallRawAsync(RemoteEndpoint.PluginManager.WaitForInstall, new { requestId }, ct).ConfigureAwait(false);
         if (raw.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null) return null;
         return raw.Deserialize<ExtensionChangeResult>(JsonOptions);
     }
@@ -83,7 +80,7 @@ public sealed class ExtensionInstaller(DshRpcClient rpc)
     /// <summary>Stop the installation under the id; the answer names whether it stopped or was too late.</summary>
     public async Task<string> CancelInstallAsync(string requestId, CancellationToken ct)
     {
-        var raw = await rpc.CallRawAsync(CancelAction, new { requestId }, ct).ConfigureAwait(false);
+        var raw = await rpc.CallRawAsync(RemoteEndpoint.PluginManager.CancelInstall, new { requestId }, ct).ConfigureAwait(false);
         if (raw.ValueKind != JsonValueKind.Object || !raw.TryGetProperty("status", out var status)) return "not-running";
         return status.GetString() ?? "not-running";
     }

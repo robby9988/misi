@@ -126,7 +126,7 @@ internal sealed class LoginPage : SettingsPage
     {
         try
         {
-            await using var watch = await _api.Mux.OpenStreamAsync("account/watch", new { }, Lifetime.Token);
+            await using var watch = await _api.WatchAccountAsync(Lifetime.Token);
             await foreach (var item in watch.Reader.ReadAllAsync(Lifetime.Token))
             {
                 Lifetime.Token.ThrowIfCancellationRequested();

@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Host;
 using Misi.Native.Core.Protocol;
 using Xunit;
@@ -173,7 +174,7 @@ public sealed class ExtensionInstallTests
             Assert.NotNull(failed.Error);
             var failText = ExtensionInstallText.Failure(failed);
             Assert.True(failText.Length > 0);
-            var listedAfterFailure = await rpc.CallAsync<ExtensionBundle[]>("pluginManager/listBundles", new { }, default);
+            var listedAfterFailure = await rpc.CallAsync<ExtensionBundle[]>(RemoteEndpoint.PluginManager.ListBundles, new { }, default);
             Assert.DoesNotContain(listedAfterFailure!, item => item.Name == "desktop-native-ext-fixture");
 
             var requestId = Guid.NewGuid().ToString("N");
@@ -184,7 +185,7 @@ public sealed class ExtensionInstallTests
             lock (events) { Assert.True(events.Count > 0); }
             lock (states) { Assert.True(states.Count > 0 || change.Application == "applied"); }
 
-            var listed = await rpc.CallAsync<ExtensionBundle[]>("pluginManager/listBundles", new { }, default);
+            var listed = await rpc.CallAsync<ExtensionBundle[]>(RemoteEndpoint.PluginManager.ListBundles, new { }, default);
             var installed = Assert.Single(listed!, item => item.Name == "desktop-native-ext-fixture");
             Assert.True(installed.Installed);
             Assert.True(installed.Enabled);

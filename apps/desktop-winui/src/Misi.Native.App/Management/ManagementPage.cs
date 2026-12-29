@@ -7,6 +7,7 @@ namespace Misi.Native.App;
 
 internal sealed partial class ManagementPage : PreferenceSurface
 {
+    private readonly ManagementClient _management;
     private readonly string? _session;
     private readonly string _profile;
     private readonly Action<string?> _openTerminal;
@@ -20,6 +21,7 @@ internal sealed partial class ManagementPage : PreferenceSurface
     public ManagementPage(DshApiClient api, string section, string? session, string profile, Action close, Action<string?> openTerminal, MainWindow owner)
         : base(api, 208, "")
     {
+        _management = new(api, session);
         _session = session;
         _owner = owner;
         _profile = profile;

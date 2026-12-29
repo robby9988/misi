@@ -9,7 +9,7 @@ internal sealed partial class ManagementPage
 {
     private async Task Overview()
     {
-        var summary = await Api.Rpc.CallRawAsync("insights/getOverview", new { }, Token);
+        var summary = await _management.OverviewAsync(Token);
         var totals = summary.GetProperty("kpis");
         var date = new CalendarDatePicker { Header = "查看指定日期（UTC）", Date = DateTimeOffset.UtcNow };
         Metrics(summary.GetProperty("dailySeries"), date,
@@ -26,7 +26,7 @@ internal sealed partial class ManagementPage
         {
             if (date.Date is not { } selected) { Notice("请选择日期"); return; }
             var day = selected.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-            var report = await Api.Rpc.CallRawAsync("insights/getDaySessions", new { request = new { day } }, Token);
+            var report = await _management.DaySessionsAsync(day, Token);
             var rows = report.GetProperty("sessions").EnumerateArray()
                 .Select(row => $"{Field(row, "sessionId")} · {Field(row, "totalTokens")} tokens");
             result.Text = string.Join("\n", rows.DefaultIfEmpty("当天没有任务"));
@@ -40,7 +40,7 @@ internal sealed partial class ManagementPage
         var commands = await CommandList();
         if (commands.Contains("compact"))
             Confirm("压缩上下文", "压缩当前任务的历史记录，可能产生模型费用。", () => ExecuteCommand("/compact"));
-        var context = await Api.Rpc.CallRawAsync("insights/inspectContext", new { sessionId = _session }, Token);
+        var context = await _management.InspectContextAsync(Token);
         var counts = context.GetProperty("breakdown");
         Line($"{Field(context, "provider")} · {Field(context, "model")}");
         Distribution("上下文估算 · tokens", ("系统", counts.GetProperty("systemTokens").GetDouble()),
@@ -53,14 +53,13 @@ internal sealed partial class ManagementPage
 
     private async Task<string[]> CommandList()
     {
-        var commands = await Api.Rpc.CallRawAsync("commands/list", new { agentId = _session }, Token);
+        var commands = await _management.CommandsAsync(Token);
         return commands.EnumerateArray().Select(c => Field(c, "name")).ToArray();
     }
 
     private async Task<string?> RunCommand(string line)
     {
-        var reply = await Api.Rpc.CallRawAsync("commands/execute",
-            new { agentId = _session, line, submittedAttachments = Array.Empty<object>() }, Token);
+        var reply = await _management.ExecuteCommandAsync(line, Token);
         if (reply.ValueKind != JsonValueKind.Object) { Notice("当前任务不支持该命令"); return null; }
         var result = reply.GetProperty("result");
         if (Field(result, "kind") == "error") { Notice(Field(result, "text")); return null; }
@@ -162,7 +161,7 @@ internal sealed partial class ManagementPage
         if (!HasSession()) return;
         var client = new SettingsParityClient(Api.Rpc);
         var catalog = await client.PermissionCatalogAsync(Token);
-        var snapshot = await Api.Rpc.CallRawAsync("session/projections", new { request = new { sessionId = _session } }, Token);
+        var snapshot = await _management.ProjectionsAsync(Token);
         var current = snapshot.TryGetProperty("values", out var values) && values.TryGetProperty("permissions", out var permission)
             ? Field(permission, "currentValue") : null;
         Body.Children.Add(Label("选择本次任务的访问范围", 14, Secondary));
@@ -196,7 +195,7 @@ internal sealed partial class ManagementPage
     private async Task Jobs()
     {
         if (!HasSession()) return;
-        var frame = await FirstFrame(Api.Mux.OpenStreamAsync("job/list", new { request = new { sessionId = _session } }, Token));
+        var frame = await FirstFrame(_management.WatchJobsAsync(Token));
         var jobs = frame.GetProperty("jobs");
         if (jobs.GetArrayLength() == 0) Body.Children.Add(Feature("\uE823", "没有后台作业", "任务启动后台进程后，可在这里查看状态和停止运行。"));
         foreach (var job in jobs.EnumerateArray())
@@ -207,7 +206,7 @@ internal sealed partial class ManagementPage
             if (Field(job, "status") == "running")
                 Confirm("停止作业", $"请求停止“{title}”？", async () =>
                 {
-                    await Api.Rpc.CallRawAsync("job/kill", new { request = new { sessionId = _session, jobId } }, Token);
+                    await _management.KillJobAsync(jobId, Token);
                     await LoadAsync();
                 });
         }
@@ -216,7 +215,7 @@ internal sealed partial class ManagementPage
     private async Task Commands()
     {
         if (!HasSession()) return;
-        var commands = await Api.Rpc.CallRawAsync("commands/list", new { agentId = _session }, Token);
+        var commands = await _management.CommandsAsync(Token);
         var input = new TextBox { Header = "命令与参数", PlaceholderText = "从下方选择命令，按需填写参数" };
         Body.Children.Add(input);
         ActionButton("运行命令", async () =>

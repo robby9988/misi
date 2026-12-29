@@ -27,10 +27,10 @@ internal sealed partial class ManagementPage
     {
         ActionButton("查看软件源", async () =>
         {
-            var sources = await Api.Rpc.CallRawAsync("pluginManager/registries", new { }, Token);
+            var sources = await _management.RegistriesAsync(Token);
             Line(Uri.TryCreate(Field(sources, "resolved"), UriKind.Absolute, out var url) ? url.Host : "未指定软件源");
         });
-        var bundles = await Api.Rpc.CallRawAsync("pluginManager/listBundles", new { }, Token);
+        var bundles = await _management.BundlesAsync(Token);
         var count = 0;
         foreach (var bundle in bundles.EnumerateArray())
         {
@@ -40,7 +40,7 @@ internal sealed partial class ManagementPage
             Line($"{name} · {Field(bundle, "version")}");
             ActionButton("选择版本", async () =>
             {
-                var listing = await Api.Rpc.CallRawAsync("pluginManager/listVersions", new { name }, Token);
+                var listing = await _management.VersionsAsync(name, Token);
                 if (Field(listing, "status") != "listed") { Notice("无法列出可安装版本，请检查软件源"); return; }
                 var versions = listing.GetProperty("versions").EnumerateArray()
                     .Where(v => v.GetProperty("bundle").GetBoolean() && !v.TryGetProperty("deprecated", out _))
@@ -52,16 +52,16 @@ internal sealed partial class ManagementPage
                     IsPrimaryButtonEnabled = false };
                 select.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = select.SelectedIndex >= 0;
                 if (await dialog.ShowAsync() == Microsoft.UI.Xaml.Controls.ContentDialogResult.Primary)
-                    await ChangePlugin(Api.Rpc.CallRawAsync("pluginManager/updateBundle", new { name, version = (string)select.SelectedItem }, Token));
+                    await ChangePlugin(_management.UpdateBundleAsync(name, (string)select.SelectedItem, Token));
             });
-            Confirm("卸载", $"从当前配置卸载 {name}？", () => ChangePlugin(Api.Rpc.CallRawAsync("pluginManager/removeBundle", new { name }, Token)));
+            Confirm("卸载", $"从当前配置卸载 {name}？", () => ChangePlugin(_management.RemoveBundleAsync(name, Token)));
         }
         if (count == 0) Body.Children.Add(Feature("\uE74C", "当前使用内置扩展", "从扩展页安装的独立软件包可在这里切换版本和卸载。"));
     }
 
     private async Task Plugins()
     {
-        var plugins = await Api.Rpc.CallRawAsync("pluginManager/listPlugins", new { }, Token);
+        var plugins = await _management.PluginsAsync(Token);
         var query = new Microsoft.UI.Xaml.Controls.TextBox { PlaceholderText = "搜索插件" };
         var state = new Microsoft.UI.Xaml.Controls.ComboBox
         {
@@ -90,7 +90,7 @@ internal sealed partial class ManagementPage
                 var title = name.Split('/').Last().Replace("dsh-", "");
                 FrameworkElement action = plugin.TryGetProperty("patchId", out _)
                     ? ConfirmButton(enabled ? "启用" : "停用", $"更改 {name}（{id}）的状态？", () =>
-                        ChangePlugin(Api.Rpc.CallRawAsync("pluginManager/setPluginEnabled", new { id, enabled }, Token)))
+                        ChangePlugin(_management.SetPluginEnabledAsync(id, enabled, Token)))
                     : Label("只读", 12, Secondary);
                 Body.Children.Add(Feature("\uE74C", title, (enabled ? "已停用" : "已启用") + "  ·  " + name, action));
             }
@@ -109,7 +109,7 @@ internal sealed partial class ManagementPage
 
     private async Task Servers()
     {
-        var servers = await FirstFrame(Api.Mux.OpenStreamAsync("mcpManager/watch", new { }, Token));
+        var servers = await FirstFrame(_management.WatchMcpAsync(Token));
         if (servers.GetArrayLength() == 0) Body.Children.Add(Feature("\uE968", "尚未连接 MCP 服务", "在连接器配置中添加服务后，可在此检测工具。"));
         foreach (var server in servers.EnumerateArray())
         {
@@ -118,14 +118,14 @@ internal sealed partial class ManagementPage
             if (!server.GetProperty("configured").GetBoolean()) continue;
             Confirm("检测工具", $"连接 {name} 并列出工具？", async () =>
             {
-                var probe = await Api.Rpc.CallRawAsync("mcpManager/probe", new { name }, Token);
+                var probe = await _management.ProbeMcpAsync(name, Token);
                 if (!probe.GetProperty("ok").GetBoolean()) { Notice("检测失败，请检查服务配置和授权"); return; }
                 Line($"{name} · " + string.Join("、", probe.GetProperty("toolNames").EnumerateArray().Select(n => n.GetString())));
                 if (probe.GetProperty("truncated").GetBoolean()) Notice("仅显示部分工具");
             });
             Confirm("重启", $"重启 {name}？", async () =>
             {
-                await Api.Rpc.CallRawAsync("mcpManager/restart", new { name }, Token);
+                await _management.RestartMcpAsync(name, Token);
                 await LoadAsync();
             });
         }
@@ -133,7 +133,7 @@ internal sealed partial class ManagementPage
 
     private async Task DynamicPlugins()
     {
-        var rows = await Api.Rpc.CallRawAsync("dynamicCordisRunner/inventory", new { }, Token);
+        var rows = await _management.InventoryAsync(Token);
         if (rows.GetArrayLength() == 0) Body.Children.Add(Feature("\uE945", "暂无动态扩展", "任务注册扩展后可查看用途和运行状态。"));
         foreach (var row in rows.EnumerateArray())
         {
@@ -145,7 +145,7 @@ internal sealed partial class ManagementPage
             if (row.TryGetProperty("activeRun", out _))
                 Confirm("停止扩展", $"停止 {pluginId}？", async () =>
                 {
-                    await Api.Rpc.CallRawAsync("dynamicCordisRunner/stopFromPanel", new { agentId, pluginId }, Token);
+                    await _management.StopPluginAsync(agentId, pluginId, Token);
                     await LoadAsync();
                 });
         }

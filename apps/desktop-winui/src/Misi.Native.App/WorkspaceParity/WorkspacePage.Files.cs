@@ -157,7 +157,7 @@ internal sealed partial class WorkspacePage
         }
         Option(menu, "添加到所属任务", async () =>
         {
-            var stat = await Api.Rpc.CallRawAsync("workspaceFiles/stat", new { workspaceFileScopeId = id, path }, Token);
+            var stat = await _client.StatFileAsync(id, path, Token);
             var absolute = stat.GetProperty("absolutePath").GetString();
             if (string.IsNullOrEmpty(absolute) || !Path.IsPathFullyQualified(absolute))
                 throw new InvalidDataException("无法解析本机文件路径");
@@ -184,7 +184,7 @@ internal sealed partial class WorkspacePage
     {
         if (IsImage(extension) || extension is ".docx" or ".xlsx" or ".pptx")
         {
-            var bytes = await Api.Rpc.ReadWorkspaceBytesAsync(id, path, Token);
+            var bytes = await _client.ReadBytesAsync(id, path, Token);
             if (IsImage(extension))
             {
                 using var stream = new InMemoryRandomAccessStream();

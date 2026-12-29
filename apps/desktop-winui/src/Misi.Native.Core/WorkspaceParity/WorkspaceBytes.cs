@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Misi.Native.Core.Parity;
 
 namespace Misi.Native.Core.Protocol;
 
@@ -10,7 +11,7 @@ public sealed partial class DshRpcClient
     /// <summary>Read a complete preview through Connection, checking the Host identity again after transfer.</summary>
     public async Task<byte[]> ReadWorkspaceBytesAsync(string workspaceFileScopeId, string path, CancellationToken ct)
     {
-        const string method = "workspaceFiles/readBytes";
+        var method = RemoteEndpoint.WorkspaceFiles.ReadBytes.RequireMode(ParityMethodMode.Unary);
         const int maxBytes = 32 * 1024 * 1024;
         var rpcId = Guid.NewGuid().ToString("N");
         var args = new { workspaceFileScopeId, path, options = new { } };
@@ -57,7 +58,7 @@ public sealed partial class DshRpcClient
         var version = value.GetProperty("version").GetString();
         var absolute = value.GetProperty("absolutePath").GetString();
         if (string.IsNullOrEmpty(version) || string.IsNullOrEmpty(absolute)) throw InvalidBytes();
-        var current = await CallRawAsync("workspaceFiles/stat", new { workspaceFileScopeId, path }, ct).ConfigureAwait(false);
+        var current = await CallRawAsync(RemoteEndpoint.WorkspaceFiles.Stat, new { workspaceFileScopeId, path }, ct).ConfigureAwait(false);
         if (current.GetProperty("version").GetString() != version || current.GetProperty("absolutePath").GetString() != absolute)
             throw new RemoteError("workspace-file/changed", "Workspace file changed during preview.");
         return data.ToArray();

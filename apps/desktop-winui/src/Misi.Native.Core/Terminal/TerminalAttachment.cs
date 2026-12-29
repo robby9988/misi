@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.Core.Terminal;
@@ -35,7 +36,7 @@ public sealed class TerminalAttachment(RemoteMuxClient mux, DshRpcClient rpc, st
     {
         try
         {
-            var limits = await rpc.CallRawAsync("terminal/environment", new { agentId = sessionId }, _stop.Token);
+            var limits = await rpc.CallRawAsync(RemoteEndpoint.Terminal.Environment, new { agentId = sessionId }, _stop.Token);
             _maxCols = Math.Min(1000, limits.GetProperty("maxCols").GetInt32());
             _maxRows = Math.Min(500, limits.GetProperty("maxRows").GetInt32());
             _inputLimit = limits.GetProperty("maxInputBytes").GetInt32();
@@ -45,16 +46,16 @@ public sealed class TerminalAttachment(RemoteMuxClient mux, DshRpcClient rpc, st
             object request = shellPath == null
                 ? new { id = terminalId, cols = size.Cols, rows = size.Rows }
                 : new { id = terminalId, cols = size.Cols, rows = size.Rows, shellPath };
-            await rpc.CallRawAsync("terminal/create", new
+            await rpc.CallRawAsync(RemoteEndpoint.Terminal.Create, new
             {
                 agentId = sessionId,
                 request,
             });
             _stop.Token.ThrowIfCancellationRequested();
-            await using var hold = await mux.OpenStreamAsync("terminal/retain", new { sessionId, id = terminalId });
+            await using var hold = await mux.OpenStreamAsync(RemoteEndpoint.Terminal.Retain, new { sessionId, id = terminalId });
             var retained = await hold.Reader.ReadAsync(_stop.Token);
             if (retained.Value.GetProperty("type").GetString() != "retained") throw new InvalidDataException();
-            await using var stream = await mux.OpenStreamAsync("terminal/attach", new { agentId = sessionId, id = terminalId });
+            await using var stream = await mux.OpenStreamAsync(RemoteEndpoint.Terminal.Attach, new { agentId = sessionId, id = terminalId });
             _stream = stream;
             int count = 0;
             await foreach (var item in stream.Reader.ReadAllAsync(_stop.Token))
@@ -206,5 +207,5 @@ public sealed class TerminalAttachment(RemoteMuxClient mux, DshRpcClient rpc, st
     }
 
     public static Task CloseAsync(DshRpcClient rpc, string sessionId, string terminalId) =>
-        rpc.CallRawAsync("terminal/close", new { agentId = sessionId, id = terminalId });
+        rpc.CallRawAsync(RemoteEndpoint.Terminal.Close, new { agentId = sessionId, id = terminalId });
 }

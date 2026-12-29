@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.Core.Interaction;
@@ -53,12 +54,12 @@ public sealed class UserQuestionClient(DshApiClient api)
         api.ReplyWaterfallAsync(clientId, eventId, new { kind = "result", value = answer }, ct);
 
     public Task<bool> AnswerAsync(string agentId, string callId, QuestionAnswers answer, CancellationToken ct) =>
-        api.Rpc.CallAsync<bool>("userQuestions/answer", new { agentId, callId, answer }, ct);
+        api.Rpc.CallAsync<bool>(RemoteEndpoint.UserQuestions.Answer, new { agentId, callId, answer }, ct);
 
     /// <summary>Releasing the claim at the Host deadline lets the Host settle the timeout.</summary>
     public async Task AttachWaitAsync(string agentId, string callId, CancellationToken ct)
     {
-        await using var stream = await api.Mux.OpenStreamAsync("userQuestions/attachWait", new { agentId, callId }, ct);
+        await using var stream = await api.Mux.OpenStreamAsync(RemoteEndpoint.UserQuestions.AttachWait, new { agentId, callId }, ct);
         await foreach (var item in stream.Reader.ReadAllAsync(ct))
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -98,7 +99,7 @@ public sealed class UserQuestionClient(DshApiClient api)
 
     public async IAsyncEnumerable<QuestionProjection> ObserveAsync(string sessionId, [EnumeratorCancellation] CancellationToken ct)
     {
-        await using var stream = await api.Mux.OpenStreamAsync("session/control", new { }, ct);
+        await using var stream = await api.Mux.OpenStreamAsync(RemoteEndpoint.Session.Control, new { }, ct);
         await foreach (var item in stream.Reader.ReadAllAsync(ct))
             if (ReadProjection(item.Value, sessionId) is { } projection) yield return projection;
     }

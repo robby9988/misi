@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Host;
 using Misi.Native.Core.Interaction;
 using Misi.Native.Core.Protocol;
@@ -13,6 +14,35 @@ namespace Misi.Native.Tests;
 
 public sealed class NativeCoreTests
 {
+    [Fact]
+    public void GeneratedTargetsCoverEveryCatalogMethodOnce()
+    {
+        var targets = typeof(RemoteEndpoint).GetNestedTypes()
+            .SelectMany(service => service.GetFields())
+            .Select(field => Assert.IsType<RemoteEndpoint>(field.GetValue(null)))
+            .ToDictionary(target => target.Name);
+
+        Assert.NotEmpty(targets);
+        Assert.Equal(RemoteCatalog.Methods.Count, targets.Count);
+        foreach (var (name, method) in RemoteCatalog.Methods)
+            Assert.Equal(method.Mode, targets[name].Mode);
+        Assert.Throws<KeyNotFoundException>(() => RemoteCatalog.Require("unknown/method"));
+    }
+
+    [Fact]
+    public async Task WrongModeFailsBeforeHttpOrWebSocketTraffic()
+    {
+        var origin = new Uri("http://localhost/");
+        using var rpc = new DshRpcClient(origin, HostSecret.Generate());
+        await using var mux = new RemoteMuxClient(origin, HostSecret.Generate());
+        var httpError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            rpc.CallAsync<JsonElement>(RemoteEndpoint.Session.Follow, new { }));
+        Assert.Contains("session/follow", httpError.Message);
+        var streamError = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            mux.OpenStreamAsync(RemoteEndpoint.Session.List, new { }));
+        Assert.Contains("session/list", streamError.Message);
+    }
+
     [Fact]
     public void HostSecret_GeneratesValid43CharBase64Url()
     {
@@ -144,6 +174,12 @@ public sealed class NativeCoreTests
 
                 object resp = method switch
                 {
+                    "commands/execute" or "liveshareShares/updatePermissions" or "connectors/saveServer" => new
+                    {
+                        type = "server-response",
+                        rpcId,
+                        result = new { ok = true, value = reqDoc.RootElement.GetProperty("payload").GetProperty("args") },
+                    },
                     "session/list" => new
                     {
                         type = "server-response",
@@ -192,7 +228,26 @@ public sealed class NativeCoreTests
         var frame = await follow.Reader.ReadAsync();
         Assert.Equal("baseline", frame.Value.GetProperty("type").GetString());
 
-        var err = await Assert.ThrowsAsync<RemoteError>(() => rpc.CallRawAsync("unknown/method", new { }));
+        var management = new ManagementClient(api, session.SessionId);
+        var command = await management.ExecuteCommandAsync("/help", serverCts.Token);
+        Assert.Equal("sess-1", command.GetProperty("agentId").GetString());
+        Assert.Equal("/help", command.GetProperty("line").GetString());
+        Assert.Empty(command.GetProperty("submittedAttachments").EnumerateArray());
+
+        var mode = await management.SetShareModeAsync("share", "view", serverCts.Token);
+        var permissions = mode.GetProperty("request");
+        Assert.Equal("share", permissions.GetProperty("shareId").GetString());
+        Assert.Equal("view", permissions.GetProperty("sessionMode").GetString());
+        Assert.False(permissions.TryGetProperty("allowsFork", out _));
+        var fork = await management.SetShareForkAsync("share", false, serverCts.Token);
+        Assert.False(fork.GetProperty("request").GetProperty("allowsFork").GetBoolean());
+        Assert.False(fork.GetProperty("request").TryGetProperty("sessionMode", out _));
+
+        var server = await management.SaveHttpServerAsync("local", "http://localhost/", "rev", serverCts.Token);
+        Assert.Equal("rev", server.GetProperty("revision").GetString());
+        Assert.Equal("streamable-http", server.GetProperty("draft").GetProperty("transport").GetString());
+
+        var err = await Assert.ThrowsAsync<RemoteError>(() => rpc.CallRawAsync(RemoteEndpoint.Session.Create, new { }));
         Assert.Equal("gateway/not-found", err.Code);
 
         await serverCts.CancelAsync();

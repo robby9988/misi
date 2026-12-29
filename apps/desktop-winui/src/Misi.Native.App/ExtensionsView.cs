@@ -293,8 +293,7 @@ internal sealed class ExtensionsView : PreferenceSurface
         panel.Children.Add(Label(bundle.Summary));
         try
         {
-            var result = await Api.Rpc.CallRawAsync("pluginManager/readBundleDetail",
-                new { name = bundle.Name, language = "zh-CN" }, Token);
+            var result = await Settings.BundleDetailAsync(bundle.Name, "zh-CN", Token);
             if (result.GetProperty("status").GetString() == "found")
             {
                 var markdown = result.GetProperty("markdown").GetString() ?? "";

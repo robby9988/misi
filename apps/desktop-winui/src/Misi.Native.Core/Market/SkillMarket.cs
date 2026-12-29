@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.Core.Market;
@@ -39,11 +40,11 @@ public sealed class SkillMarket(DshRpcClient rpc, string scope, string? workspac
         return request;
     }
 
-    private async Task<T> Read<T>(string method, object args, CancellationToken ct) where T : class =>
-        await rpc.CallAsync<T>(method, args, ct) ?? throw new InvalidDataException(method);
+    private async Task<T> Read<T>(RemoteEndpoint method, object args, CancellationToken ct) where T : class =>
+        await rpc.CallAsync<T>(method, args, ct) ?? throw new InvalidDataException(method.Name);
 
     public Task<MarketSource[]> Sources(CancellationToken ct) =>
-        Read<MarketSource[]>("skillMarket/listSources", new { }, ct);
+        Read<MarketSource[]>(RemoteEndpoint.SkillMarket.ListSources, new { }, ct);
 
     public async Task<MarketResults> Search(string sourceId, string text, int offset, CancellationToken ct)
     {
@@ -52,7 +53,7 @@ public sealed class SkillMarket(DshRpcClient rpc, string scope, string? workspac
         query["offset"] = offset;
         query["limit"] = 20;
         query["refresh"] = offset == 0;
-        var page = await Read<MarketResults>("skillMarket/search", new { sourceId, query }, ct);
+        var page = await Read<MarketResults>(RemoteEndpoint.SkillMarket.Search, new { sourceId, query }, ct);
         if (page.SourceId != sourceId || page.NextOffset <= offset) throw new InvalidDataException();
         return page;
     }
@@ -61,7 +62,7 @@ public sealed class SkillMarket(DshRpcClient rpc, string scope, string? workspac
     {
         var request = Target();
         request["refresh"] = true;
-        var review = await Read<MarketInspection>("skillMarket/inspect", new { sourceId, entryId, request }, ct);
+        var review = await Read<MarketInspection>(RemoteEndpoint.SkillMarket.Inspect, new { sourceId, entryId, request }, ct);
         if (review.Entry.Id != entryId || string.IsNullOrWhiteSpace(review.Audit.Digest))
             throw new InvalidDataException();
         return review;
@@ -69,13 +70,13 @@ public sealed class SkillMarket(DshRpcClient rpc, string scope, string? workspac
 
     public async Task<ManagedSkill[]> Installed(CancellationToken ct)
     {
-        var all = await Read<ManagedSkill[]>("skillManager/list", new { request = Options() }, ct);
+        var all = await Read<ManagedSkill[]>(RemoteEndpoint.SkillManager.List, new { request = Options() }, ct);
         return all.Where(item => item.Scope == scope).ToArray();
     }
 
     public async Task<LiveSkillAudit> Audit(string name, CancellationToken ct)
     {
-        var audit = await Read<LiveSkillAudit>("skillManager/auditInstalled", new { request = Target(name) }, ct);
+        var audit = await Read<LiveSkillAudit>(RemoteEndpoint.SkillManager.AuditInstalled, new { request = Target(name) }, ct);
         if (audit.Name != name || audit.Scope != scope) throw new InvalidDataException();
         return audit;
     }
@@ -89,7 +90,7 @@ public sealed class SkillMarket(DshRpcClient rpc, string scope, string? workspac
         var request = Target();
         request["modelInvocable"] = modelInvocable;
         if (audit.RequiresConfirmation) request["acknowledgedAuditDigest"] = audit.Digest;
-        await rpc.CallRawAsync("skillMarket/installSkill", new { sourceId, entryId = review.Entry.Id, request }, ct);
+        await rpc.CallRawAsync(RemoteEndpoint.SkillMarket.InstallSkill, new { sourceId, entryId = review.Entry.Id, request }, ct);
         return await Verify(review.Entry.Name, audit.Digest, modelInvocable, ct);
     }
 
@@ -99,7 +100,7 @@ public sealed class SkillMarket(DshRpcClient rpc, string scope, string? workspac
         ArgumentException.ThrowIfNullOrWhiteSpace(snapshot.Digest);
         var request = Target(name);
         request["snapshotId"] = snapshot.Id;
-        await rpc.CallRawAsync("skillManager/rollback", new { request }, ct);
+        await rpc.CallRawAsync(RemoteEndpoint.SkillManager.Rollback, new { request }, ct);
         return await Verify(name, snapshot.Digest, null, ct);
     }
 
@@ -118,7 +119,7 @@ public sealed class SkillMarket(DshRpcClient rpc, string scope, string? workspac
         var request = Target(name);
         request["enabled"] = enabled;
         request["modelInvocable"] = modelInvocable;
-        await rpc.CallRawAsync("skillManager/setPolicy", new { request }, ct);
+        await rpc.CallRawAsync(RemoteEndpoint.SkillManager.SetPolicy, new { request }, ct);
         var installed = await Installed(ct);
         var current = installed.Single(item => item.Name == name);
         if (current.Enabled != enabled || current.ModelInvocable != modelInvocable) throw new InvalidDataException();

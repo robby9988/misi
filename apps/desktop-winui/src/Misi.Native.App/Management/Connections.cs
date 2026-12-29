@@ -8,7 +8,7 @@ internal sealed partial class ManagementPage
     {
 
         if (!HasSession()) return;
-        var rows = await Api.Rpc.CallRawAsync("terminal/list", new { sessionId = _session }, Token);
+        var rows = await _management.TerminalsAsync(Token);
         var open = Command("打开任务终端", () => { _openTerminal(null); return Task.CompletedTask; }, true);
         Body.Children.Add(Feature("\uE756", "本机终端", $"当前任务 · {rows.GetArrayLength()} 个终端", open, true));
         foreach (var row in rows.EnumerateArray())
@@ -20,11 +20,11 @@ internal sealed partial class ManagementPage
             ActionButton("重命名", async () =>
             {
                 if (string.IsNullOrWhiteSpace(title.Text)) { Notice("请输入终端名称"); return; }
-                await Api.Rpc.CallRawAsync("terminal/rename", new { agentId = _session, id, title = title.Text.Trim() }, Token);
+                await _management.RenameTerminalAsync(id, title.Text.Trim(), Token);
                 await LoadAsync();
             });
         }
-        var shells = await Api.Rpc.CallRawAsync("terminal/shells", new { agentId = _session }, Token);
+        var shells = await _management.ShellsAsync(Token);
         Body.Children.Add(Label("选择启动环境", 17, heading: true));
         Body.Children.Add(Label("首次创建时使用所选环境，已有终端将继续运行。", 13, Secondary));
         foreach (var shell in shells.EnumerateArray())
@@ -42,8 +42,8 @@ internal sealed partial class ManagementPage
 
     private async Task Shares()
     {
-        var list = await Api.Rpc.CallRawAsync("liveshareShares/list", new { }, Token);
-        var relay = await Api.Rpc.CallRawAsync("liveshareShares/relay", new { }, Token);
+        var list = await _management.SharesAsync(Token);
+        var relay = await _management.RelayAsync(Token);
         var saved = relay.TryGetProperty("effective", out var effective) ? effective.GetString() : null;
         var address = new TextBox { Header = "分享中继地址", Text = saved ?? "", PlaceholderText = "https://relay.example.com" };
         var panel = new StackPanel { Spacing = 10 };
@@ -58,13 +58,13 @@ internal sealed partial class ManagementPage
                 Notice("请使用 HTTPS 地址或本机回环地址");
                 return;
             }
-            await Api.Rpc.CallRawAsync("liveshareShares/setRelay", new { request = new { relayUrl = value.Length == 0 ? null : value } }, Token);
+            await _management.SetRelayAsync(value.Length == 0 ? null : value, Token);
             await LoadAsync();
         }));
         if (saved != null)
             actions.Children.Add(Command("测试已保存地址", async () =>
             {
-                var state = await Api.Rpc.CallRawAsync("liveshareShares/testRelay", new { }, Token);
+                var state = await _management.TestRelayAsync(Token);
                 Notice(state.GetProperty("ok").GetBoolean() ? "中继连接正常" : "连接未通过，请检查中继地址");
             }));
         panel.Children.Add(actions);
@@ -72,8 +72,7 @@ internal sealed partial class ManagementPage
         if (_session != null && saved != null)
             Confirm("分享当前任务", "创建一小时有效的只读链接。持有链接的人可查看本任务内容。", async () =>
             {
-                await Api.Rpc.CallRawAsync("liveshareShares/create",
-                    new { request = new { sessionId = _session, ttlMinutes = 60, allowsFork = false, sessionMode = "view" } }, Token);
+                await _management.CreateShareAsync(Token);
                 await LoadAsync();
             });
         var shares = list.GetProperty("shares");
@@ -91,8 +90,7 @@ internal sealed partial class ManagementPage
             if (_session != null && !sessions.EnumerateArray().Any(item => item.GetString() == _session))
                 Confirm("加入当前任务", $"将当前任务加入“{title}”？原有访问者也能访问当前任务。", async () =>
                 {
-                    await Api.Rpc.CallRawAsync("liveshareShares/addSessions",
-                        new { request = new { shareId, sessionIds = new[] { _session } } }, Token);
+                    await _management.AddSessionAsync(shareId, Token);
                     await LoadAsync();
                 });
             ActionButton("查看链接", async () =>
@@ -103,24 +101,23 @@ internal sealed partial class ManagementPage
             });
             Confirm(writable ? "改为只读" : "允许编辑", $"更改“{title}”所有访问者的编辑权限？", async () =>
             {
-                await Api.Rpc.CallRawAsync("liveshareShares/updatePermissions",
-                    new { request = new { shareId, sessionMode = writable ? "view" : "write" } }, Token);
+                await _management.SetShareModeAsync(shareId, writable ? "view" : "write", Token);
                 await LoadAsync();
             });
             Confirm(fork ? "禁止分支" : "允许分支", $"更改“{title}”所有访问者的分支权限？", async () =>
             {
-                await Api.Rpc.CallRawAsync("liveshareShares/updatePermissions", new { request = new { shareId, allowsFork = !fork } }, Token);
+                await _management.SetShareForkAsync(shareId, !fork, Token);
                 await LoadAsync();
             });
             if (!share.GetProperty("online").GetBoolean())
                 ActionButton("重新连接", async () =>
                 {
-                    await Api.Rpc.CallRawAsync("liveshareShares/reconnect", new { request = new { shareId } }, Token);
+                    await _management.ReconnectShareAsync(shareId, Token);
                     await LoadAsync();
                 });
             Confirm("停止分享", $"停止分享“{title}”？", async () =>
             {
-                var result = await Api.Rpc.CallRawAsync("liveshareShares/stop", new { request = new { shareId } }, Token);
+                var result = await _management.StopShareAsync(shareId, Token);
                 if (Field(result, "relay") == "unreachable") Notice("中继暂时不可达，远端撤销尚未确认");
                 await LoadAsync();
             });

@@ -3874,3 +3874,381 @@ internal static class ParityEndpointIds
         return char.ToUpperInvariant(ns[0]) + ns[1..] + '_' + method;
     }
 }
+
+public sealed partial class RemoteEndpoint
+{
+    public static class A2ui
+    {
+        public static readonly RemoteEndpoint DispatchAction = new(RemoteCatalog.Require("a2ui/dispatchAction"));
+        public static readonly RemoteEndpoint ListCatalogs = new(RemoteCatalog.Require("a2ui/listCatalogs"));
+    }
+
+    public static class Account
+    {
+        public static readonly RemoteEndpoint CancelSignIn = new(RemoteCatalog.Require("account/cancelSignIn"));
+        public static readonly RemoteEndpoint GetBalance = new(RemoteCatalog.Require("account/getBalance"));
+        public static readonly RemoteEndpoint GetNotificationContent = new(RemoteCatalog.Require("account/getNotificationContent"));
+        public static readonly RemoteEndpoint GetNotifications = new(RemoteCatalog.Require("account/getNotifications"));
+        public static readonly RemoteEndpoint GetProfile = new(RemoteCatalog.Require("account/getProfile"));
+        public static readonly RemoteEndpoint GetState = new(RemoteCatalog.Require("account/getState"));
+        public static readonly RemoteEndpoint HasRunningAccountTasks = new(RemoteCatalog.Require("account/hasRunningAccountTasks"));
+        public static readonly RemoteEndpoint ReportNotificationEvent = new(RemoteCatalog.Require("account/reportNotificationEvent"));
+        public static readonly RemoteEndpoint SignOut = new(RemoteCatalog.Require("account/signOut"));
+        public static readonly RemoteEndpoint StartSignIn = new(RemoteCatalog.Require("account/startSignIn"));
+        public static readonly RemoteEndpoint Watch = new(RemoteCatalog.Require("account/watch"));
+        public static readonly RemoteEndpoint WatchExpiry = new(RemoteCatalog.Require("account/watchExpiry"));
+    }
+
+    public static class AgentPresets
+    {
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("agentPresets/list"));
+        public static readonly RemoteEndpoint Read = new(RemoteCatalog.Require("agentPresets/read"));
+        public static readonly RemoteEndpoint Select = new(RemoteCatalog.Require("agentPresets/select"));
+    }
+
+    public static class AgentTeams
+    {
+        public static readonly RemoteEndpoint SetEnabled = new(RemoteCatalog.Require("agentTeams/setEnabled"));
+    }
+
+    public static class Commands
+    {
+        public static readonly RemoteEndpoint Execute = new(RemoteCatalog.Require("commands/execute"));
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("commands/list"));
+    }
+
+    public static class ConnectorAccounts
+    {
+        public static readonly RemoteEndpoint Cancel = new(RemoteCatalog.Require("connectorAccounts/cancel"));
+        public static readonly RemoteEndpoint Start = new(RemoteCatalog.Require("connectorAccounts/start"));
+        public static readonly RemoteEndpoint Watch = new(RemoteCatalog.Require("connectorAccounts/watch"));
+    }
+
+    public static class Connectors
+    {
+        public static readonly RemoteEndpoint RemoveServer = new(RemoteCatalog.Require("connectors/removeServer"));
+        public static readonly RemoteEndpoint SaveServer = new(RemoteCatalog.Require("connectors/saveServer"));
+        public static readonly RemoteEndpoint SetServerEnabled = new(RemoteCatalog.Require("connectors/setServerEnabled"));
+        public static readonly RemoteEndpoint WatchServers = new(RemoteCatalog.Require("connectors/watchServers"));
+    }
+
+    public static class Credentials
+    {
+        public static readonly RemoteEndpoint Describe = new(RemoteCatalog.Require("credentials/describe"));
+        public static readonly RemoteEndpoint Set = new(RemoteCatalog.Require("credentials/set"));
+        public static readonly RemoteEndpoint Unset = new(RemoteCatalog.Require("credentials/unset"));
+    }
+
+    public static class DeepseekChatImport
+    {
+        public static readonly RemoteEndpoint Limits = new(RemoteCatalog.Require("deepseekChatImport/limits"));
+    }
+
+    public static class DynamicCordisRunner
+    {
+        public static readonly RemoteEndpoint GetClientCode = new(RemoteCatalog.Require("dynamicCordisRunner/getClientCode"));
+        public static readonly RemoteEndpoint Inventory = new(RemoteCatalog.Require("dynamicCordisRunner/inventory"));
+        public static readonly RemoteEndpoint Invoke = new(RemoteCatalog.Require("dynamicCordisRunner/invoke"));
+        public static readonly RemoteEndpoint ReportClientGuardFailure = new(RemoteCatalog.Require("dynamicCordisRunner/reportClientGuardFailure"));
+        public static readonly RemoteEndpoint ReportRenderFailure = new(RemoteCatalog.Require("dynamicCordisRunner/reportRenderFailure"));
+        public static readonly RemoteEndpoint ResolveInspectQuery = new(RemoteCatalog.Require("dynamicCordisRunner/resolveInspectQuery"));
+        public static readonly RemoteEndpoint ResolveRequestRun = new(RemoteCatalog.Require("dynamicCordisRunner/resolveRequestRun"));
+        public static readonly RemoteEndpoint RunHostHalf = new(RemoteCatalog.Require("dynamicCordisRunner/runHostHalf"));
+        public static readonly RemoteEndpoint SettleUserRun = new(RemoteCatalog.Require("dynamicCordisRunner/settleUserRun"));
+        public static readonly RemoteEndpoint StopFromPanel = new(RemoteCatalog.Require("dynamicCordisRunner/stopFromPanel"));
+        public static readonly RemoteEndpoint SyncInspectManifest = new(RemoteCatalog.Require("dynamicCordisRunner/syncInspectManifest"));
+        public static readonly RemoteEndpoint UndefineFromPanel = new(RemoteCatalog.Require("dynamicCordisRunner/undefineFromPanel"));
+    }
+
+    public static class FileReferences
+    {
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("fileReferences/list"));
+    }
+
+    public static class FileUploads
+    {
+        public static readonly RemoteEndpoint Upload = new(RemoteCatalog.Require("fileUploads/upload"));
+    }
+
+    public static class Goals
+    {
+        public static readonly RemoteEndpoint Clear = new(RemoteCatalog.Require("goals/clear"));
+        public static readonly RemoteEndpoint Complete = new(RemoteCatalog.Require("goals/complete"));
+        public static readonly RemoteEndpoint Create = new(RemoteCatalog.Require("goals/create"));
+        public static readonly RemoteEndpoint Edit = new(RemoteCatalog.Require("goals/edit"));
+        public static readonly RemoteEndpoint Get = new(RemoteCatalog.Require("goals/get"));
+        public static readonly RemoteEndpoint Pause = new(RemoteCatalog.Require("goals/pause"));
+        public static readonly RemoteEndpoint Resume = new(RemoteCatalog.Require("goals/resume"));
+    }
+
+    public static class Insights
+    {
+        public static readonly RemoteEndpoint GetDaySessions = new(RemoteCatalog.Require("insights/getDaySessions"));
+        public static readonly RemoteEndpoint GetFleet = new(RemoteCatalog.Require("insights/getFleet"));
+        public static readonly RemoteEndpoint GetOverview = new(RemoteCatalog.Require("insights/getOverview"));
+        public static readonly RemoteEndpoint InspectContext = new(RemoteCatalog.Require("insights/inspectContext"));
+        public static readonly RemoteEndpoint ListPricingCatalog = new(RemoteCatalog.Require("insights/listPricingCatalog"));
+    }
+
+    public static class Job
+    {
+        public static readonly RemoteEndpoint Follow = new(RemoteCatalog.Require("job/follow"));
+        public static readonly RemoteEndpoint Kill = new(RemoteCatalog.Require("job/kill"));
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("job/list"));
+    }
+
+    public static class LiveshareShares
+    {
+        public static readonly RemoteEndpoint AddSessions = new(RemoteCatalog.Require("liveshareShares/addSessions"));
+        public static readonly RemoteEndpoint Audit = new(RemoteCatalog.Require("liveshareShares/audit"));
+        public static readonly RemoteEndpoint Capabilities = new(RemoteCatalog.Require("liveshareShares/capabilities"));
+        public static readonly RemoteEndpoint Create = new(RemoteCatalog.Require("liveshareShares/create"));
+        public static readonly RemoteEndpoint Identity = new(RemoteCatalog.Require("liveshareShares/identity"));
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("liveshareShares/list"));
+        public static readonly RemoteEndpoint Reconnect = new(RemoteCatalog.Require("liveshareShares/reconnect"));
+        public static readonly RemoteEndpoint Relay = new(RemoteCatalog.Require("liveshareShares/relay"));
+        public static readonly RemoteEndpoint SetCapabilities = new(RemoteCatalog.Require("liveshareShares/setCapabilities"));
+        public static readonly RemoteEndpoint SetRelay = new(RemoteCatalog.Require("liveshareShares/setRelay"));
+        public static readonly RemoteEndpoint Stop = new(RemoteCatalog.Require("liveshareShares/stop"));
+        public static readonly RemoteEndpoint TestPublish = new(RemoteCatalog.Require("liveshareShares/testPublish"));
+        public static readonly RemoteEndpoint TestRelay = new(RemoteCatalog.Require("liveshareShares/testRelay"));
+        public static readonly RemoteEndpoint UpdatePermissions = new(RemoteCatalog.Require("liveshareShares/updatePermissions"));
+    }
+
+    public static class Llm
+    {
+        public static readonly RemoteEndpoint DiscoverModels = new(RemoteCatalog.Require("llm/discoverModels"));
+        public static readonly RemoteEndpoint ListConfigurableProviders = new(RemoteCatalog.Require("llm/listConfigurableProviders"));
+        public static readonly RemoteEndpoint ListProviders = new(RemoteCatalog.Require("llm/listProviders"));
+    }
+
+    public static class McpManager
+    {
+        public static readonly RemoteEndpoint Probe = new(RemoteCatalog.Require("mcpManager/probe"));
+        public static readonly RemoteEndpoint Restart = new(RemoteCatalog.Require("mcpManager/restart"));
+        public static readonly RemoteEndpoint Watch = new(RemoteCatalog.Require("mcpManager/watch"));
+    }
+
+    public static class MessageFeedback
+    {
+        public static readonly RemoteEndpoint Delete = new(RemoteCatalog.Require("messageFeedback/delete"));
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("messageFeedback/list"));
+        public static readonly RemoteEndpoint Put = new(RemoteCatalog.Require("messageFeedback/put"));
+    }
+
+    public static class OfficeKit
+    {
+        public static readonly RemoteEndpoint Generation = new(RemoteCatalog.Require("officeKit/generation"));
+        public static readonly RemoteEndpoint Render = new(RemoteCatalog.Require("officeKit/render"));
+    }
+
+    public static class PermissionPresets
+    {
+        public static readonly RemoteEndpoint Catalog = new(RemoteCatalog.Require("permissionPresets/catalog"));
+        public static readonly RemoteEndpoint Set = new(RemoteCatalog.Require("permissionPresets/set"));
+    }
+
+    public static class PluginInventory
+    {
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("pluginInventory/list"));
+    }
+
+    public static class PluginManager
+    {
+        public static readonly RemoteEndpoint CancelInstall = new(RemoteCatalog.Require("pluginManager/cancelInstall"));
+        public static readonly RemoteEndpoint Inspect = new(RemoteCatalog.Require("pluginManager/inspect"));
+        public static readonly RemoteEndpoint InstallBundle = new(RemoteCatalog.Require("pluginManager/installBundle"));
+        public static readonly RemoteEndpoint ListBundles = new(RemoteCatalog.Require("pluginManager/listBundles"));
+        public static readonly RemoteEndpoint ListPlugins = new(RemoteCatalog.Require("pluginManager/listPlugins"));
+        public static readonly RemoteEndpoint ListVersionExemptions = new(RemoteCatalog.Require("pluginManager/listVersionExemptions"));
+        public static readonly RemoteEndpoint ListVersions = new(RemoteCatalog.Require("pluginManager/listVersions"));
+        public static readonly RemoteEndpoint ReadBundleDetail = new(RemoteCatalog.Require("pluginManager/readBundleDetail"));
+        public static readonly RemoteEndpoint Registries = new(RemoteCatalog.Require("pluginManager/registries"));
+        public static readonly RemoteEndpoint RemoveBundle = new(RemoteCatalog.Require("pluginManager/removeBundle"));
+        public static readonly RemoteEndpoint SetBundleEnabled = new(RemoteCatalog.Require("pluginManager/setBundleEnabled"));
+        public static readonly RemoteEndpoint SetPluginEnabled = new(RemoteCatalog.Require("pluginManager/setPluginEnabled"));
+        public static readonly RemoteEndpoint SetVersionExemption = new(RemoteCatalog.Require("pluginManager/setVersionExemption"));
+        public static readonly RemoteEndpoint UpdateBundle = new(RemoteCatalog.Require("pluginManager/updateBundle"));
+        public static readonly RemoteEndpoint WaitForInstall = new(RemoteCatalog.Require("pluginManager/waitForInstall"));
+    }
+
+    public static class PluginMarket
+    {
+        public static readonly RemoteEndpoint ListIndexes = new(RemoteCatalog.Require("pluginMarket/listIndexes"));
+        public static readonly RemoteEndpoint ReadEntryDetail = new(RemoteCatalog.Require("pluginMarket/readEntryDetail"));
+        public static readonly RemoteEndpoint Search = new(RemoteCatalog.Require("pluginMarket/search"));
+        public static readonly RemoteEndpoint SetIndexes = new(RemoteCatalog.Require("pluginMarket/setIndexes"));
+    }
+
+    public static class ReadAloud
+    {
+        public static readonly RemoteEndpoint Configure = new(RemoteCatalog.Require("readAloud/configure"));
+        public static readonly RemoteEndpoint Follow = new(RemoteCatalog.Require("readAloud/follow"));
+        public static readonly RemoteEndpoint Plan = new(RemoteCatalog.Require("readAloud/plan"));
+        public static readonly RemoteEndpoint Sample = new(RemoteCatalog.Require("readAloud/sample"));
+        public static readonly RemoteEndpoint Synthesize = new(RemoteCatalog.Require("readAloud/synthesize"));
+    }
+
+    public static class RemoteAccess
+    {
+        public static readonly RemoteEndpoint Follow = new(RemoteCatalog.Require("remoteAccess/follow"));
+    }
+
+    public static class Schedule
+    {
+        public static readonly RemoteEndpoint Catalog = new(RemoteCatalog.Require("schedule/catalog"));
+        public static readonly RemoteEndpoint Create = new(RemoteCatalog.Require("schedule/create"));
+        public static readonly RemoteEndpoint DeleteInactive = new(RemoteCatalog.Require("schedule/deleteInactive"));
+        public static readonly RemoteEndpoint DeliveryLimits = new(RemoteCatalog.Require("schedule/deliveryLimits"));
+        public static readonly RemoteEndpoint Edit = new(RemoteCatalog.Require("schedule/edit"));
+        public static readonly RemoteEndpoint History = new(RemoteCatalog.Require("schedule/history"));
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("schedule/list"));
+        public static readonly RemoteEndpoint Run = new(RemoteCatalog.Require("schedule/run"));
+        public static readonly RemoteEndpoint View = new(RemoteCatalog.Require("schedule/view"));
+    }
+
+    public static class Session
+    {
+        public static readonly RemoteEndpoint Attachment = new(RemoteCatalog.Require("session/attachment"));
+        public static readonly RemoteEndpoint Cancel = new(RemoteCatalog.Require("session/cancel"));
+        public static readonly RemoteEndpoint CanOpenWorkspacePath = new(RemoteCatalog.Require("session/canOpenWorkspacePath"));
+        public static readonly RemoteEndpoint Control = new(RemoteCatalog.Require("session/control"));
+        public static readonly RemoteEndpoint Create = new(RemoteCatalog.Require("session/create"));
+        public static readonly RemoteEndpoint Events = new(RemoteCatalog.Require("session/events"));
+        public static readonly RemoteEndpoint Follow = new(RemoteCatalog.Require("session/follow"));
+        public static readonly RemoteEndpoint Fork = new(RemoteCatalog.Require("session/fork"));
+        public static readonly RemoteEndpoint InitializeDefaultModel = new(RemoteCatalog.Require("session/initializeDefaultModel"));
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("session/list"));
+        public static readonly RemoteEndpoint ModelCatalog = new(RemoteCatalog.Require("session/modelCatalog"));
+        public static readonly RemoteEndpoint ObserveEvent = new(RemoteCatalog.Require("session/observeEvent"));
+        public static readonly RemoteEndpoint ObserveProjections = new(RemoteCatalog.Require("session/observeProjections"));
+        public static readonly RemoteEndpoint ObserveState = new(RemoteCatalog.Require("session/observeState"));
+        public static readonly RemoteEndpoint OpenWorkspacePath = new(RemoteCatalog.Require("session/openWorkspacePath"));
+        public static readonly RemoteEndpoint Page = new(RemoteCatalog.Require("session/page"));
+        public static readonly RemoteEndpoint Projections = new(RemoteCatalog.Require("session/projections"));
+        public static readonly RemoteEndpoint Prompt = new(RemoteCatalog.Require("session/prompt"));
+        public static readonly RemoteEndpoint Rename = new(RemoteCatalog.Require("session/rename"));
+        public static readonly RemoteEndpoint Search = new(RemoteCatalog.Require("session/search"));
+        public static readonly RemoteEndpoint SelectModel = new(RemoteCatalog.Require("session/selectModel"));
+        public static readonly RemoteEndpoint State = new(RemoteCatalog.Require("session/state"));
+        public static readonly RemoteEndpoint Touch = new(RemoteCatalog.Require("session/touch"));
+        public static readonly RemoteEndpoint UpdateQueue = new(RemoteCatalog.Require("session/updateQueue"));
+        public static readonly RemoteEndpoint Wait = new(RemoteCatalog.Require("session/wait"));
+        public static readonly RemoteEndpoint WorkspacePathApplications = new(RemoteCatalog.Require("session/workspacePathApplications"));
+    }
+
+    public static class SessionFeedback
+    {
+        public static readonly RemoteEndpoint Record = new(RemoteCatalog.Require("sessionFeedback/record"));
+    }
+
+    public static class SessionReferenceResolver
+    {
+        public static readonly RemoteEndpoint Candidates = new(RemoteCatalog.Require("sessionReferenceResolver/candidates"));
+    }
+
+    public static class Settings
+    {
+        public static readonly RemoteEndpoint Describe = new(RemoteCatalog.Require("settings/describe"));
+        public static readonly RemoteEndpoint Mutate = new(RemoteCatalog.Require("settings/mutate"));
+        public static readonly RemoteEndpoint OpenSettingsDocument = new(RemoteCatalog.Require("settings/openSettingsDocument"));
+        public static readonly RemoteEndpoint Replace = new(RemoteCatalog.Require("settings/replace"));
+        public static readonly RemoteEndpoint Update = new(RemoteCatalog.Require("settings/update"));
+    }
+
+    public static class SkillManager
+    {
+        public static readonly RemoteEndpoint AuditExternal = new(RemoteCatalog.Require("skillManager/auditExternal"));
+        public static readonly RemoteEndpoint AuditInstalled = new(RemoteCatalog.Require("skillManager/auditInstalled"));
+        public static readonly RemoteEndpoint GetGovernance = new(RemoteCatalog.Require("skillManager/getGovernance"));
+        public static readonly RemoteEndpoint InstallSkill = new(RemoteCatalog.Require("skillManager/installSkill"));
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("skillManager/list"));
+        public static readonly RemoteEndpoint ListInventory = new(RemoteCatalog.Require("skillManager/listInventory"));
+        public static readonly RemoteEndpoint PreviewDiff = new(RemoteCatalog.Require("skillManager/previewDiff"));
+        public static readonly RemoteEndpoint PreviewFile = new(RemoteCatalog.Require("skillManager/previewFile"));
+        public static readonly RemoteEndpoint Rollback = new(RemoteCatalog.Require("skillManager/rollback"));
+        public static readonly RemoteEndpoint SetExternalPolicy = new(RemoteCatalog.Require("skillManager/setExternalPolicy"));
+        public static readonly RemoteEndpoint SetPolicy = new(RemoteCatalog.Require("skillManager/setPolicy"));
+        public static readonly RemoteEndpoint Uninstall = new(RemoteCatalog.Require("skillManager/uninstall"));
+    }
+
+    public static class SkillMarket
+    {
+        public static readonly RemoteEndpoint Inspect = new(RemoteCatalog.Require("skillMarket/inspect"));
+        public static readonly RemoteEndpoint InstallSkill = new(RemoteCatalog.Require("skillMarket/installSkill"));
+        public static readonly RemoteEndpoint ListSources = new(RemoteCatalog.Require("skillMarket/listSources"));
+        public static readonly RemoteEndpoint Search = new(RemoteCatalog.Require("skillMarket/search"));
+        public static readonly RemoteEndpoint SetSources = new(RemoteCatalog.Require("skillMarket/setSources"));
+    }
+
+    public static class Skills
+    {
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("skills/list"));
+    }
+
+    public static class Speech
+    {
+        public static readonly RemoteEndpoint CancelPreparation = new(RemoteCatalog.Require("speech/cancelPreparation"));
+        public static readonly RemoteEndpoint Catalog = new(RemoteCatalog.Require("speech/catalog"));
+        public static readonly RemoteEndpoint Configure = new(RemoteCatalog.Require("speech/configure"));
+        public static readonly RemoteEndpoint Follow = new(RemoteCatalog.Require("speech/follow"));
+        public static readonly RemoteEndpoint Prepare = new(RemoteCatalog.Require("speech/prepare"));
+        public static readonly RemoteEndpoint Transcribe = new(RemoteCatalog.Require("speech/transcribe"));
+    }
+
+    public static class Subagents
+    {
+        public static readonly RemoteEndpoint InterruptByUser = new(RemoteCatalog.Require("subagents/interruptByUser"));
+        public static readonly RemoteEndpoint Prompt = new(RemoteCatalog.Require("subagents/prompt"));
+        public static readonly RemoteEndpoint SelectModelByUser = new(RemoteCatalog.Require("subagents/selectModelByUser"));
+    }
+
+    public static class Terminal
+    {
+        public static readonly RemoteEndpoint Attach = new(RemoteCatalog.Require("terminal/attach"));
+        public static readonly RemoteEndpoint Close = new(RemoteCatalog.Require("terminal/close"));
+        public static readonly RemoteEndpoint Create = new(RemoteCatalog.Require("terminal/create"));
+        public static readonly RemoteEndpoint Environment = new(RemoteCatalog.Require("terminal/environment"));
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("terminal/list"));
+        public static readonly RemoteEndpoint Rename = new(RemoteCatalog.Require("terminal/rename"));
+        public static readonly RemoteEndpoint Retain = new(RemoteCatalog.Require("terminal/retain"));
+        public static readonly RemoteEndpoint Shells = new(RemoteCatalog.Require("terminal/shells"));
+        public static readonly RemoteEndpoint Watch = new(RemoteCatalog.Require("terminal/watch"));
+    }
+
+    public static class UserQuestions
+    {
+        public static readonly RemoteEndpoint Answer = new(RemoteCatalog.Require("userQuestions/answer"));
+        public static readonly RemoteEndpoint AttachWait = new(RemoteCatalog.Require("userQuestions/attachWait"));
+    }
+
+    public static class Web
+    {
+        public static readonly RemoteEndpoint ListProviders = new(RemoteCatalog.Require("web/listProviders"));
+    }
+
+    public static class Workspace
+    {
+        public static readonly RemoteEndpoint ArchiveSession = new(RemoteCatalog.Require("workspace/archiveSession"));
+        public static readonly RemoteEndpoint Create = new(RemoteCatalog.Require("workspace/create"));
+        public static readonly RemoteEndpoint Delete = new(RemoteCatalog.Require("workspace/delete"));
+        public static readonly RemoteEndpoint Follow = new(RemoteCatalog.Require("workspace/follow"));
+        public static readonly RemoteEndpoint InitializeDefault = new(RemoteCatalog.Require("workspace/initializeDefault"));
+        public static readonly RemoteEndpoint InsertBefore = new(RemoteCatalog.Require("workspace/insertBefore"));
+        public static readonly RemoteEndpoint InsertSessionBefore = new(RemoteCatalog.Require("workspace/insertSessionBefore"));
+        public static readonly RemoteEndpoint PinSession = new(RemoteCatalog.Require("workspace/pinSession"));
+        public static readonly RemoteEndpoint Rename = new(RemoteCatalog.Require("workspace/rename"));
+        public static readonly RemoteEndpoint UnarchiveSession = new(RemoteCatalog.Require("workspace/unarchiveSession"));
+        public static readonly RemoteEndpoint UnpinSession = new(RemoteCatalog.Require("workspace/unpinSession"));
+    }
+
+    public static class WorkspaceFiles
+    {
+        public static readonly RemoteEndpoint Changes = new(RemoteCatalog.Require("workspaceFiles/changes"));
+        public static readonly RemoteEndpoint List = new(RemoteCatalog.Require("workspaceFiles/list"));
+        public static readonly RemoteEndpoint Read = new(RemoteCatalog.Require("workspaceFiles/read"));
+        public static readonly RemoteEndpoint ReadBytes = new(RemoteCatalog.Require("workspaceFiles/readBytes"));
+        public static readonly RemoteEndpoint Search = new(RemoteCatalog.Require("workspaceFiles/search"));
+        public static readonly RemoteEndpoint Stat = new(RemoteCatalog.Require("workspaceFiles/stat"));
+    }
+}

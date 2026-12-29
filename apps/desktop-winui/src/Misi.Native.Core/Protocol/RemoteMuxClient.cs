@@ -3,6 +3,7 @@ using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Host;
 
 namespace Misi.Native.Core.Protocol;
@@ -29,7 +30,7 @@ public sealed class MuxStreamHandle : IAsyncDisposable
         _owner = owner;
         StreamId = streamId;
         Endpoint = endpoint;
-        _channel = endpoint == "session/follow"
+        _channel = endpoint == RemoteEndpoint.Session.Follow.Name
             ? Channel.CreateBounded<MuxStreamItem>(4096)
             : Channel.CreateUnbounded<MuxStreamItem>();
     }
@@ -161,7 +162,7 @@ public sealed class RemoteMuxClient : IAsyncDisposable
         _receiveTask = ReceiveLoopAsync(ws, _lifetimeCts.Token);
 
         var readyTcs = new TaskCompletionSource<RemoteEventReady>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var eventsStream = await OpenStreamAsync("$events", new { }, ct).ConfigureAwait(false);
+        var eventsStream = await OpenStreamAsync(RemoteEndpoint.Events, new { }, ct).ConfigureAwait(false);
         _eventsTask = PumpEventsAsync(eventsStream, readyTcs, _lifetimeCts.Token);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -169,8 +170,9 @@ public sealed class RemoteMuxClient : IAsyncDisposable
         return await readyTcs.Task.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
     }
 
-    public async Task<MuxStreamHandle> OpenStreamAsync(string endpoint, object? args, CancellationToken ct = default)
+    public async Task<MuxStreamHandle> OpenStreamAsync(RemoteEndpoint target, object? args, CancellationToken ct = default)
     {
+        var endpoint = target.RequireMode(ParityMethodMode.Stream);
         var streamId = Guid.NewGuid().ToString("N");
         var handle = new MuxStreamHandle(this, streamId, endpoint);
         if (!_streams.TryAdd(streamId, handle))

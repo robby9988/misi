@@ -12,8 +12,7 @@ internal sealed partial class SettingsParityView
         var models = new List<string>();
         try
         {
-            var reply = await Api.Rpc.CallRawAsync("llm/discoverModels",
-                new { settingsNs = provider.SettingsNs, request = new { provider = provider.Provider } }, Token);
+            var reply = await _client.DiscoverModelsAsync(provider, Token);
             foreach (var item in reply.EnumerateArray())
             {
                 var id = item.GetProperty("id").GetString()!;
@@ -42,7 +41,7 @@ internal sealed partial class SettingsParityView
 
     private async Task CompareRatesAsync()
     {
-        var catalog = await Api.Rpc.CallRawAsync("insights/listPricingCatalog", new { }, Token);
+        var catalog = await _client.PricingCatalogAsync(Token);
         var entries = catalog.EnumerateArray().OrderBy(row => row.GetProperty("key").GetString()).ToArray();
         if (entries.Length == 0) { Notice("当前没有可比较的费率"); return; }
         var keys = entries.Select(row => row.GetProperty("key").GetString()).ToArray();

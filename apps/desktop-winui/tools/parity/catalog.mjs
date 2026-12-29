@@ -58,3 +58,9 @@ export function collectEndpoints(artifacts) {
   }
   return endpoints
 }
+
+/** C# nested type and field for one Typert service/method pair. */
+export function endpointId(endpoint) {
+  if (!/^[a-zA-Z]\w*\/[a-zA-Z]\w*$/.test(endpoint)) throw new Error('Invalid Remote name: ' + endpoint)
+  return endpoint.split('/').map(part => part[0].toUpperCase() + part.slice(1)).join('.')
+}

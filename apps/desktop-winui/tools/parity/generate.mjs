@@ -9,7 +9,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { collectEndpoints, findRemoteArtifacts } from './catalog.mjs'
+import { collectEndpoints, endpointId, findRemoteArtifacts } from './catalog.mjs'
 
 const toolDir = resolve(dirname(fileURLToPath(import.meta.url)))
 const workspaceRoot = resolve(toolDir, '../../../..')
@@ -157,7 +157,24 @@ internal static class ParityEndpointIds
 }
 `
 
-const source = header + body + footer
+const groups = Map.groupBy(endpoints, info => endpointId(info.endpoint).split('.')[0])
+const services = []
+for (const [service, entries] of groups) {
+  const fields = entries.map(({ endpoint }) => {
+    const field = endpointId(endpoint).split('.')[1]
+    return `        public static readonly RemoteEndpoint ${field} = new(RemoteCatalog.Require("${endpoint}"));`
+  })
+  services.push(`    public static class ${service}
+    {
+${fields.join('\n')}
+    }`)
+}
+const source = header + body + footer + `
+public sealed partial class RemoteEndpoint
+{
+${services.join('\n\n')}
+}
+`
 if (process.argv.includes('--check')) {
   if (readFileSync(outputPath, 'utf8').replaceAll('\r\n', '\n') !== source) {
     throw new Error('RemoteCatalog.g.cs is stale. Run node apps/desktop-winui/tools/parity/generate.mjs')

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.Core.AutomationParity;
@@ -18,7 +19,7 @@ public sealed class AutomationParityClient(DshRpcClient rpc)
 
     public async Task<ScheduleTask[]> CatalogAsync(CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("schedule/catalog", new { }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Schedule.Catalog, new { }, ct).ConfigureAwait(false);
         if (raw.ValueKind != JsonValueKind.Array)
         {
             throw new InvalidDataException("schedule/catalog returned a non-array value");
@@ -36,7 +37,7 @@ public sealed class AutomationParityClient(DshRpcClient rpc)
     public async Task<ScheduleTask> CreateAsync(ScheduleDraft draft, CancellationToken ct = default)
     {
         var request = ScheduleDraftBuilder.BuildCreateRequest(draft);
-        var raw = await _rpc.CallRawAsync("schedule/create", new { request }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Schedule.Create, new { request }, ct).ConfigureAwait(false);
         return AutomationJson.ParseTask(raw);
     }
 
@@ -47,7 +48,7 @@ public sealed class AutomationParityClient(DshRpcClient rpc)
         object request = expectedUpdatedAt is null
             ? new { id, action = "update", patch }
             : new { id, action = "update", patch, expectedUpdatedAt };
-        var raw = await _rpc.CallRawAsync("schedule/edit", new { request }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Schedule.Edit, new { request }, ct).ConfigureAwait(false);
         return AutomationJson.ParseEditOutcome(raw);
     }
 
@@ -57,7 +58,7 @@ public sealed class AutomationParityClient(DshRpcClient rpc)
         object request = expectedUpdatedAt is null
             ? new { id, action = "update", patch = new { active } }
             : new { id, action = "update", patch = new { active }, expectedUpdatedAt };
-        var raw = await _rpc.CallRawAsync("schedule/edit", new { request }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Schedule.Edit, new { request }, ct).ConfigureAwait(false);
         return AutomationJson.ParseEditOutcome(raw);
     }
 
@@ -67,21 +68,21 @@ public sealed class AutomationParityClient(DshRpcClient rpc)
         object request = expectedUpdatedAt is null
             ? new { id, action = "delete" }
             : new { id, action = "delete", expectedUpdatedAt };
-        var raw = await _rpc.CallRawAsync("schedule/edit", new { request }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Schedule.Edit, new { request }, ct).ConfigureAwait(false);
         return AutomationJson.ParseEditOutcome(raw);
     }
 
     public async Task<ScheduleLookupOutcome> ViewAsync(string id, CancellationToken ct = default)
     {
         RequireId(id);
-        var raw = await _rpc.CallRawAsync("schedule/view", new { request = new { id } }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Schedule.View, new { request = new { id } }, ct).ConfigureAwait(false);
         return AutomationJson.ParseLookupOutcome(raw);
     }
 
     public async Task<ScheduleLookupOutcome> RunAsync(string id, CancellationToken ct = default)
     {
         RequireId(id);
-        var raw = await _rpc.CallRawAsync("schedule/run", new { request = new { id } }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Schedule.Run, new { request = new { id } }, ct).ConfigureAwait(false);
         return AutomationJson.ParseLookupOutcome(raw);
     }
 
@@ -94,7 +95,7 @@ public sealed class AutomationParityClient(DshRpcClient rpc)
         }
 
         object request = before is null ? new { id, limit } : new { id, limit, before };
-        var raw = await _rpc.CallRawAsync("schedule/history", new { request }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Schedule.History, new { request }, ct).ConfigureAwait(false);
         if (raw.ValueKind != JsonValueKind.Object)
         {
             throw new InvalidDataException("schedule/history payload is not an object");
@@ -116,13 +117,13 @@ public sealed class AutomationParityClient(DshRpcClient rpc)
 
     public async Task<ScheduleDeleteInactiveOutcome> DeleteInactiveAsync(CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("schedule/deleteInactive", new { }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Schedule.DeleteInactive, new { }, ct).ConfigureAwait(false);
         return AutomationJson.ParseDeleteInactive(raw);
     }
 
     public async Task<ScheduleDeliveryLimits> DeliveryLimitsAsync(CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("schedule/deliveryLimits", new { }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Schedule.DeliveryLimits, new { }, ct).ConfigureAwait(false);
         return AutomationJson.ParseDeliveryLimits(raw);
     }
 
@@ -133,7 +134,7 @@ public sealed class AutomationParityClient(DshRpcClient rpc)
             throw new ArgumentException("sessionId is required", nameof(sessionId));
         }
 
-        var raw = await _rpc.CallRawAsync("session/projections", new { request = new { sessionId } }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Session.Projections, new { request = new { sessionId } }, ct).ConfigureAwait(false);
         return AutomationJson.ParseProjectionSnapshot(raw);
     }
 
@@ -144,7 +145,7 @@ public sealed class AutomationParityClient(DshRpcClient rpc)
             throw new ArgumentException("agentId is required", nameof(agentId));
         }
 
-        await _rpc.CallRawAsync("agentTeams/setEnabled", new { agentId, enabled }, ct).ConfigureAwait(false);
+        await _rpc.CallRawAsync(RemoteEndpoint.AgentTeams.SetEnabled, new { agentId, enabled }, ct).ConfigureAwait(false);
     }
 
     private static void RequireId(string id)

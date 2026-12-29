@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.Core.SettingsParity;
@@ -15,24 +16,24 @@ public sealed class SettingsParityClient(DshRpcClient rpc)
 
     public async Task<SettingsDocumentView> DescribeAsync(CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("settings/describe", new { }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Settings.Describe, new { }, ct).ConfigureAwait(false);
         return ParseDescribe(raw);
     }
 
     /// <summary>Merge a patch into one namespace's user section at the caller's revision.</summary>
     public Task<NamespaceView> UpdateAsync(string ns, IReadOnlyDictionary<string, JsonElement> patch,
         long expectedRevision, CancellationToken ct = default) =>
-        WriteAsync("settings/update", new { ns, patch, expectedRevision }, ct);
+        WriteAsync(RemoteEndpoint.Settings.Update, new { ns, patch, expectedRevision }, ct);
 
     /// <summary>Replace one namespace's user section wholesale.</summary>
     public Task<NamespaceView> ReplaceAsync(string ns, IReadOnlyDictionary<string, JsonElement> section,
         long expectedRevision, CancellationToken ct = default) =>
-        WriteAsync("settings/replace", new { ns, section, expectedRevision }, ct);
+        WriteAsync(RemoteEndpoint.Settings.Replace, new { ns, section, expectedRevision }, ct);
 
     /// <summary>Describe several credential references in one batch.</summary>
     public async Task<Dictionary<string, CredentialInfo>> CredentialsAsync(string[] refs, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("credentials/describe", new { refs }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Credentials.Describe, new { refs }, ct).ConfigureAwait(false);
         var result = new Dictionary<string, CredentialInfo>(StringComparer.Ordinal);
         if (raw.ValueKind != JsonValueKind.Object) throw new InvalidDataException("credentials/describe returned a non-object value");
         foreach (var item in raw.EnumerateObject())
@@ -49,15 +50,15 @@ public sealed class SettingsParityClient(DshRpcClient rpc)
 
     /// <summary>Store one credential value; the value crosses the wire in this direction only.</summary>
     public Task SetCredentialAsync(string reference, string value, CancellationToken ct = default) =>
-        _rpc.CallRawAsync("credentials/set", new { @ref = reference, value }, ct);
+        _rpc.CallRawAsync(RemoteEndpoint.Credentials.Set, new { @ref = reference, value }, ct);
 
     /// <summary>Remove one stored credential value.</summary>
     public Task UnsetCredentialAsync(string reference, CancellationToken ct = default) =>
-        _rpc.CallRawAsync("credentials/unset", new { @ref = reference }, ct);
+        _rpc.CallRawAsync(RemoteEndpoint.Credentials.Unset, new { @ref = reference }, ct);
 
     public async Task<LlmProviderInfo[]> ListProvidersAsync(CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("llm/listProviders", new { }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Llm.ListProviders, new { }, ct).ConfigureAwait(false);
         if (raw.ValueKind != JsonValueKind.Array) throw new InvalidDataException("llm/listProviders returned a non-array value");
         return raw.EnumerateArray().Select(item => new LlmProviderInfo(
             item.GetProperty("id").GetString() ?? "",
@@ -66,7 +67,7 @@ public sealed class SettingsParityClient(DshRpcClient rpc)
 
     public async Task<LlmConfigurableProviderInfo[]> ListConfigurableProvidersAsync(CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("llm/listConfigurableProviders", new { }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Llm.ListConfigurableProviders, new { }, ct).ConfigureAwait(false);
         if (raw.ValueKind != JsonValueKind.Array)
         {
             throw new InvalidDataException("llm/listConfigurableProviders returned a non-array value");
@@ -76,7 +77,7 @@ public sealed class SettingsParityClient(DshRpcClient rpc)
 
     public async Task<PermissionCatalogView> PermissionCatalogAsync(CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("permissionPresets/catalog", new { }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.PermissionPresets.Catalog, new { }, ct).ConfigureAwait(false);
         return new(
             ParsePresets(raw.GetProperty("options")),
             ParsePresets(raw.GetProperty("defaultOptions")),
@@ -88,9 +89,15 @@ public sealed class SettingsParityClient(DshRpcClient rpc)
     /// or unknown sessions; the error carries the host message.
     /// </summary>
     public Task PermissionSetAsync(string sessionId, string preset, CancellationToken ct = default) =>
-        _rpc.CallRawAsync("permissionPresets/set", new { request = new { sessionId, preset } }, ct);
+        _rpc.CallRawAsync(RemoteEndpoint.PermissionPresets.Set, new { request = new { sessionId, preset } }, ct);
 
-    private async Task<NamespaceView> WriteAsync(string endpoint, object payload, CancellationToken ct)
+    public Task<JsonElement> DiscoverModelsAsync(LlmConfigurableProviderInfo provider, CancellationToken ct) =>
+        _rpc.CallRawAsync(RemoteEndpoint.Llm.DiscoverModels, new { settingsNs = provider.SettingsNs, request = new { provider = provider.Provider } }, ct);
+
+    public Task<JsonElement> PricingCatalogAsync(CancellationToken ct) =>
+        _rpc.CallRawAsync(RemoteEndpoint.Insights.ListPricingCatalog, new { }, ct);
+
+    private async Task<NamespaceView> WriteAsync(RemoteEndpoint endpoint, object payload, CancellationToken ct)
     {
         var raw = await _rpc.CallRawAsync(endpoint, payload, ct).ConfigureAwait(false);
         return ParseNamespace(raw);

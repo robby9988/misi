@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Misi.Native.Core.Parity;
 
 namespace Misi.Native.Core.Protocol;
 
@@ -51,7 +52,7 @@ public sealed class DshApiClient
 
     public async Task<WorkspaceItem?> InitializeDefaultWorkspaceAsync(CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("workspace/initializeDefault", new { }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Workspace.InitializeDefault, new { }, ct).ConfigureAwait(false);
         if (raw.ValueKind != JsonValueKind.Object || !raw.TryGetProperty("workspace", out var ws))
         {
             return null;
@@ -61,12 +62,12 @@ public sealed class DshApiClient
 
     public Task<MuxStreamHandle> FollowWorkspacesAsync(CancellationToken ct = default)
     {
-        return _mux.OpenStreamAsync("workspace/follow", new { }, ct);
+        return _mux.OpenStreamAsync(RemoteEndpoint.Workspace.Follow, new { }, ct);
     }
 
     public async Task<IReadOnlyList<SessionSummaryItem>> ListSessionsAsync(CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("session/list", new { _request = new { } }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Session.List, new { _request = new { } }, ct).ConfigureAwait(false);
         var list = new List<SessionSummaryItem>();
         if (raw.ValueKind == JsonValueKind.Object && raw.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
         {
@@ -91,14 +92,14 @@ public sealed class DshApiClient
             : !string.IsNullOrWhiteSpace(cwd)
                 ? new { cwd }
                 : new { };
-        var raw = await _rpc.CallRawAsync("session/create", new { request }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Session.Create, new { request }, ct).ConfigureAwait(false);
         return raw.GetProperty("sessionId").GetString()
             ?? throw new RemoteError("gateway/protocol", "session/create returned no sessionId.");
     }
 
     public async Task<ModelCatalogSnapshot> GetModelCatalogAsync(CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("session/modelCatalog", new { }, ct).ConfigureAwait(false);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Session.ModelCatalog, new { }, ct).ConfigureAwait(false);
         var defProvider = "";
         var defModel = "";
         string? defEffort = null;
@@ -150,7 +151,7 @@ public sealed class DshApiClient
         object request = string.IsNullOrWhiteSpace(reasoningEffort)
             ? new { sessionId, provider, model }
             : new { sessionId, provider, model, reasoningEffort };
-        return _rpc.CallRawAsync("session/selectModel", new { request }, ct);
+        return _rpc.CallRawAsync(RemoteEndpoint.Session.SelectModel, new { request }, ct);
     }
 
     public Task SendPromptAsync(string sessionId, string text, string mode = "queue", CancellationToken ct = default)
@@ -162,17 +163,17 @@ public sealed class DshApiClient
             mode,
             content = new[] { new { type = "text", text } },
         };
-        return _rpc.CallRawAsync("session/prompt", new { request }, ct);
+        return _rpc.CallRawAsync(RemoteEndpoint.Session.Prompt, new { request }, ct);
     }
 
     public Task CancelSessionAsync(string sessionId, CancellationToken ct = default)
     {
-        return _rpc.CallRawAsync("session/cancel", new { request = new { sessionId } }, ct);
+        return _rpc.CallRawAsync(RemoteEndpoint.Session.Cancel, new { request = new { sessionId } }, ct);
     }
 
     public Task<JsonElement> GetSessionEventsPageAsync(string sessionId, int limit = 200, CancellationToken ct = default)
     {
-        return _rpc.CallRawAsync("session/events", new { request = new
+        return _rpc.CallRawAsync(RemoteEndpoint.Session.Events, new { request = new
         {
             address = new { kind = "session", sessionId }, maxMessages = limit,
         } }, ct);
@@ -180,7 +181,7 @@ public sealed class DshApiClient
 
     public Task<MuxStreamHandle> FollowSessionAsync(string sessionId, CancellationToken ct = default)
     {
-        return _mux.OpenStreamAsync("session/follow", new { request = new
+        return _mux.OpenStreamAsync(RemoteEndpoint.Session.Follow, new { request = new
         {
             address = new { kind = "session", sessionId },
             assistantStream = true,
@@ -191,7 +192,7 @@ public sealed class DshApiClient
 
     public Task<JsonElement> CreateTerminalAsync(string sessionId, string terminalId, int cols = 120, int rows = 28, CancellationToken ct = default)
     {
-        return _rpc.CallRawAsync("terminal/create", new
+        return _rpc.CallRawAsync(RemoteEndpoint.Terminal.Create, new
         {
             agent = sessionId,
             request = new { id = terminalId, cols, rows },
@@ -200,12 +201,15 @@ public sealed class DshApiClient
 
     public Task<MuxStreamHandle> AttachTerminalAsync(string sessionId, string terminalId, CancellationToken ct = default)
     {
-        return _mux.OpenStreamAsync("terminal/attach", new { agent = sessionId, id = terminalId }, ct);
+        return _mux.OpenStreamAsync(RemoteEndpoint.Terminal.Attach, new { agent = sessionId, id = terminalId }, ct);
     }
+
+    public Task<MuxStreamHandle> WatchAccountAsync(CancellationToken ct) =>
+        _mux.OpenStreamAsync(RemoteEndpoint.Account.Watch, new { }, ct);
 
     public Task ReplyWaterfallAsync(string clientId, string eventId, object outcome, CancellationToken ct = default)
     {
-        return _rpc.CallRawAsync("$events/result", new { clientId, eventId, outcome }, ct);
+        return _rpc.CallRawAsync(RemoteEndpoint.EventResult, new { clientId, eventId, outcome }, ct);
     }
 
     public static WorkspaceItem ParseWorkspace(JsonElement ws)

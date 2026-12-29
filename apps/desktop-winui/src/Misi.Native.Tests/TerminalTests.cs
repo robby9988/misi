@@ -1,3 +1,4 @@
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Host;
 using Misi.Native.Core.Protocol;
 using Misi.Native.Core.Terminal;
@@ -107,7 +108,7 @@ public sealed class TerminalTests
             var api = new DshApiClient(rpc, mux);
             var session = await api.CreateSessionAsync(cwd: dir.FullName);
             var id = $"native-{Guid.NewGuid():N}";
-            var shells = await rpc.CallRawAsync("terminal/shells", new { agentId = session });
+            var shells = await rpc.CallRawAsync(RemoteEndpoint.Terminal.Shells, new { agentId = session });
             var path = shells.EnumerateArray().First().GetProperty("path").GetString();
             await using (var terminal = new TerminalAttachment(mux, rpc, session, id, path))
             {
@@ -132,8 +133,8 @@ public sealed class TerminalTests
                 Assert.True(done.Task.IsCompletedSuccessfully,
                     $"{terminal.Status} writable={terminal.Writable} queued={wrote} size={terminal.Screen?.Columns}x{terminal.Screen?.Rows}");
             }
-            await rpc.CallRawAsync("terminal/rename", new { agentId = session, id, title = "本机测试" });
-            var list = await rpc.CallRawAsync("terminal/list", new { sessionId = session });
+            await rpc.CallRawAsync(RemoteEndpoint.Terminal.Rename, new { agentId = session, id, title = "本机测试" });
+            var list = await rpc.CallRawAsync(RemoteEndpoint.Terminal.List, new { sessionId = session });
             var row = Assert.Single(list.EnumerateArray());
             Assert.Equal("本机测试", row.GetProperty("title").GetString());
             Assert.Equal(path, row.GetProperty("shell").GetProperty("path").GetString());
@@ -150,7 +151,7 @@ public sealed class TerminalTests
                 Assert.True(restored.Task.IsCompletedSuccessfully, again.Status);
             }
             await TerminalAttachment.CloseAsync(rpc, session, id);
-            var retained = await rpc.CallRawAsync("terminal/list", new { sessionId = session });
+            var retained = await rpc.CallRawAsync(RemoteEndpoint.Terminal.List, new { sessionId = session });
             Assert.Empty(retained.EnumerateArray());
         }
         finally

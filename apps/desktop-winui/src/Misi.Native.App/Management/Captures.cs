@@ -44,7 +44,7 @@ internal sealed partial class ManagementPage
 
     private async Task Preview(JsonElement attachment)
     {
-        var response = await Api.Rpc.CallRawAsync("session/attachment", new { request = new { sessionId = _session, attachment } }, Token);
+        var response = await _management.AttachmentAsync(attachment, Token);
         using var stream = new InMemoryRandomAccessStream();
         using (var writer = new DataWriter(stream))
         {

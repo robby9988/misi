@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/desktop-winui/tools/parity/README.md
 /winui-remote-catalog:
-  en: 887c59b594ee5baf
-  zh: 321e482343cedd61
+  en: 2b6fa7a1c9e240ae
+  zh: a0da2692a783d03d

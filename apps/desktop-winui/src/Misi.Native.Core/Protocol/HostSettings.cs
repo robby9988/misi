@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Misi.Native.Core.Parity;
 
 namespace Misi.Native.Core.Protocol;
 
@@ -23,45 +24,45 @@ public sealed class HostSettings(DshRpcClient rpc)
     };
 
     public async Task<AccountState> AccountAsync(CancellationToken ct = default) =>
-        await rpc.CallAsync<AccountState>("account/getState", new { }, ct).ConfigureAwait(false)
+        await rpc.CallAsync<AccountState>(RemoteEndpoint.Account.GetState, new { }, ct).ConfigureAwait(false)
         ?? throw new InvalidDataException("Missing account state.");
 
     public async Task<AccountState> StartLoginAsync(CancellationToken ct) =>
-        await rpc.CallAsync<AccountState>("account/startSignIn",
+        await rpc.CallAsync<AccountState>(RemoteEndpoint.Account.StartSignIn,
             new { client = Client, callbackOrigin = rpc.Origin, loginSource = "desktop" }, ct).ConfigureAwait(false)
         ?? throw new InvalidDataException("Missing sign-in attempt.");
 
     public Task CancelLoginAsync(string attemptId, CancellationToken ct) =>
-        rpc.CallRawAsync("account/cancelSignIn", new { attemptId }, ct);
+        rpc.CallRawAsync(RemoteEndpoint.Account.CancelSignIn, new { attemptId }, ct);
 
     public Task SignOutAsync(CancellationToken ct) =>
-        rpc.CallRawAsync("account/signOut", new { client = Client }, ct);
+        rpc.CallRawAsync(RemoteEndpoint.Account.SignOut, new { client = Client }, ct);
 
     public async Task<CredentialState> CredentialAsync(CancellationToken ct = default)
     {
-        var settings = await rpc.CallRawAsync("settings/describe", new { }, ct).ConfigureAwait(false);
+        var settings = await rpc.CallRawAsync(RemoteEndpoint.Settings.Describe, new { }, ct).ConfigureAwait(false);
         var reference = Namespace(settings, "llm-deepseek").GetProperty("value").GetProperty("apiKeyEnv").GetString()
             ?? throw new InvalidDataException("Missing DeepSeek credential reference.");
-        var result = await rpc.CallRawAsync("credentials/describe", new { refs = new[] { reference } }, ct).ConfigureAwait(false);
+        var result = await rpc.CallRawAsync(RemoteEndpoint.Credentials.Describe, new { refs = new[] { reference } }, ct).ConfigureAwait(false);
         var info = result.GetProperty(reference);
         return new(reference, info.GetProperty("configured").GetBoolean(), info.GetProperty("writable").GetBoolean());
     }
 
     public Task SetKeyAsync(CredentialState credential, string value, CancellationToken ct) =>
-        rpc.CallRawAsync("credentials/set", new { @ref = credential.Reference, value }, ct);
+        rpc.CallRawAsync(RemoteEndpoint.Credentials.Set, new { @ref = credential.Reference, value }, ct);
 
     public Task RemoveKeyAsync(CredentialState credential, CancellationToken ct) =>
-        rpc.CallRawAsync("credentials/unset", new { @ref = credential.Reference }, ct);
+        rpc.CallRawAsync(RemoteEndpoint.Credentials.Unset, new { @ref = credential.Reference }, ct);
 
     public async Task<Appearance> AppearanceAsync(CancellationToken ct = default)
     {
-        var settings = await rpc.CallRawAsync("settings/describe", new { }, ct).ConfigureAwait(false);
+        var settings = await rpc.CallRawAsync(RemoteEndpoint.Settings.Describe, new { }, ct).ConfigureAwait(false);
         return ReadAppearance(Namespace(settings, "ui-theme"), settings.GetProperty("writable").GetBoolean());
     }
 
     public async Task<Appearance> SaveAppearanceAsync(Appearance draft, CancellationToken ct = default)
     {
-        var updated = await rpc.CallRawAsync("settings/update", new
+        var updated = await rpc.CallRawAsync(RemoteEndpoint.Settings.Update, new
         {
             ns = "ui-theme",
             patch = new { draft.Preference, draft.FontSize },
@@ -72,7 +73,7 @@ public sealed class HostSettings(DshRpcClient rpc)
 
     public async Task<WorkPreferences> PreferencesAsync(CancellationToken ct)
     {
-        var settings = await rpc.CallRawAsync("settings/describe", new { }, ct).ConfigureAwait(false);
+        var settings = await rpc.CallRawAsync(RemoteEndpoint.Settings.Describe, new { }, ct).ConfigureAwait(false);
         var appearance = ReadAppearance(Namespace(settings, "ui-theme"), settings.GetProperty("writable").GetBoolean());
         var tools = Namespace(settings, "agent-loop");
         var agents = Namespace(settings, "subagent");
@@ -92,30 +93,28 @@ public sealed class HostSettings(DshRpcClient rpc)
             _ => throw new ArgumentOutOfRangeException(nameof(field)),
         };
         if (value < (field == "maxDepth" ? 0 : 1)) throw new ArgumentOutOfRangeException(nameof(value));
-        return rpc.CallRawAsync("settings/update", new
+        return rpc.CallRawAsync(RemoteEndpoint.Settings.Update, new
         {
             ns, patch = new Dictionary<string, int> { [field] = value }, expectedRevision = revision,
         }, ct);
     }
 
-    private const string SetBundle = "pluginManager/setBundleEnabled";
-
     private static async Task<bool> CanManageAsync(RemoteMuxClient mux, CancellationToken ct)
     {
-        await using var stream = await mux.OpenStreamAsync("remoteAccess/follow", new { }, ct).ConfigureAwait(false);
+        await using var stream = await mux.OpenStreamAsync(RemoteEndpoint.RemoteAccess.Follow, new { }, ct).ConfigureAwait(false);
         var frame = (await stream.Reader.ReadAsync(ct).ConfigureAwait(false)).Value;
         if (frame.GetProperty("type").GetString() != "baseline") return false;
         return frame.GetProperty("owner").GetBoolean() || frame.GetProperty("grants").EnumerateArray().Any(grant =>
             grant.GetProperty("resource").GetProperty("kind").GetString() == "global"
-            && grant.GetProperty("actions").EnumerateArray().Any(action => action.GetString() == SetBundle));
+            && grant.GetProperty("actions").EnumerateArray().Any(action => action.GetString() == RemoteEndpoint.PluginManager.SetBundleEnabled.Name));
     }
 
     public async Task<ExtensionCatalog> ExtensionsAsync(RemoteMuxClient mux, CancellationToken ct)
     {
-        var inventory = await rpc.CallRawAsync("pluginInventory/list", new { }, ct).ConfigureAwait(false);
+        var inventory = await rpc.CallRawAsync(RemoteEndpoint.PluginInventory.List, new { }, ct).ConfigureAwait(false);
         if (!inventory.TryGetProperty("managementAvailable", out var available) || !available.GetBoolean())
             return new(false, []);
-        var bundles = await rpc.CallAsync<ExtensionBundle[]>("pluginManager/listBundles", new { }, ct).ConfigureAwait(false)
+        var bundles = await rpc.CallAsync<ExtensionBundle[]>(RemoteEndpoint.PluginManager.ListBundles, new { }, ct).ConfigureAwait(false)
             ?? throw new InvalidDataException("Missing bundle list.");
         return new(await CanManageAsync(mux, ct).ConfigureAwait(false), bundles);
     }
@@ -124,9 +123,12 @@ public sealed class HostSettings(DshRpcClient rpc)
     {
         if (!bundle.CanToggle || !await CanManageAsync(mux, ct).ConfigureAwait(false))
             throw new InvalidOperationException("Read-only extension.");
-        var change = await rpc.CallRawAsync(SetBundle, new { bundle.Name, enabled }, ct).ConfigureAwait(false);
+        var change = await rpc.CallRawAsync(RemoteEndpoint.PluginManager.SetBundleEnabled, new { bundle.Name, enabled }, ct).ConfigureAwait(false);
         return change.GetProperty("application").GetString() ?? throw new InvalidDataException("Missing change outcome.");
     }
+
+    public Task<JsonElement> BundleDetailAsync(string? name, string language, CancellationToken ct) =>
+        rpc.CallRawAsync(RemoteEndpoint.PluginManager.ReadBundleDetail, new { name, language }, ct);
 
     private static JsonElement Namespace(JsonElement settings, string name) =>
         settings.GetProperty("namespaces").EnumerateArray().Single(item => item.GetProperty("ns").GetString() == name);

@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Host;
 
 namespace Misi.Native.Core.Protocol;
@@ -32,9 +33,9 @@ public sealed partial class DshRpcClient : IDisposable
         });
     }
 
-    public async Task<JsonElement> CallRawAsync(string endpoint, object? args, CancellationToken ct = default)
+    public async Task<JsonElement> CallRawAsync(RemoteEndpoint target, object? args, CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(endpoint);
+        var endpoint = target.RequireMode(ParityMethodMode.Unary);
         var rpcId = Guid.NewGuid().ToString("N");
         var requestUri = new Uri(_baseUri, $"api/{endpoint}");
         var payload = new
@@ -85,7 +86,7 @@ public sealed partial class DshRpcClient : IDisposable
             : default;
     }
 
-    public async Task<T?> CallAsync<T>(string endpoint, object? args, CancellationToken ct = default)
+    public async Task<T?> CallAsync<T>(RemoteEndpoint endpoint, object? args, CancellationToken ct = default)
     {
         var raw = await CallRawAsync(endpoint, args, ct).ConfigureAwait(false);
         if (raw.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)

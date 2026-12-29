@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.Core.Goals;
@@ -35,7 +36,7 @@ public sealed record GoalState(string Id, long Revision, string Objective, strin
 public sealed class GoalClient(DshRpcClient rpc, string agentId)
 {
     public async Task<GoalState?> GetAsync(CancellationToken ct) =>
-        GoalState.Read(await rpc.CallRawAsync("goals/get", new { agentId }, ct).ConfigureAwait(false));
+        GoalState.Read(await rpc.CallRawAsync(RemoteEndpoint.Goals.Get, new { agentId }, ct).ConfigureAwait(false));
 
     public Task<GoalState?> SaveAsync(GoalState? current, string objective, long? cap, CancellationToken ct)
     {
@@ -43,18 +44,24 @@ public sealed class GoalClient(DshRpcClient rpc, string agentId)
         if (cap is < 1 or > GoalState.MaxSafeInteger) throw new ArgumentOutOfRangeException(nameof(cap));
         object request = cap.HasValue ? new { objective, maxGoalRounds = cap.Value } : new { objective };
         return current == null
-            ? WriteAsync("goals/create", new { agentId, request }, ct)
-            : WriteAsync("goals/edit", new { agentId, @ref = new { current.Id, current.Revision }, request }, ct);
+            ? WriteAsync(RemoteEndpoint.Goals.Create, new { agentId, request }, ct)
+            : WriteAsync(RemoteEndpoint.Goals.Edit, new { agentId, @ref = new { current.Id, current.Revision }, request }, ct);
     }
 
     public Task<GoalState?> TransitionAsync(GoalState current, string action, CancellationToken ct)
     {
-        if (action is not ("pause" or "resume" or "complete" or "clear"))
-            throw new ArgumentOutOfRangeException(nameof(action));
-        return WriteAsync("goals/" + action, new { agentId, @ref = new { current.Id, current.Revision } }, ct);
+        var args = new { agentId, @ref = new { current.Id, current.Revision } };
+        return action switch
+        {
+            "pause" => WriteAsync(RemoteEndpoint.Goals.Pause, args, ct),
+            "resume" => WriteAsync(RemoteEndpoint.Goals.Resume, args, ct),
+            "complete" => WriteAsync(RemoteEndpoint.Goals.Complete, args, ct),
+            "clear" => WriteAsync(RemoteEndpoint.Goals.Clear, args, ct),
+            _ => throw new ArgumentOutOfRangeException(nameof(action)),
+        };
     }
 
-    private async Task<GoalState?> WriteAsync(string method, object args, CancellationToken ct)
+    private async Task<GoalState?> WriteAsync(RemoteEndpoint method, object args, CancellationToken ct)
     {
         await rpc.CallRawAsync(method, args, ct).ConfigureAwait(false);
         return await GetAsync(ct).ConfigureAwait(false);
@@ -62,7 +69,7 @@ public sealed class GoalClient(DshRpcClient rpc, string agentId)
 
     public async Task<(bool OpenTurn, string? NextModel)> ReadChildAsync(string childSessionId, CancellationToken ct)
     {
-        var snapshot = await rpc.CallRawAsync("session/projections",
+        var snapshot = await rpc.CallRawAsync(RemoteEndpoint.Session.Projections,
             new { request = new { sessionId = childSessionId } }, ct).ConfigureAwait(false);
         if (snapshot.ValueKind != JsonValueKind.Object || snapshot.GetProperty("kind").GetString() != "sequenced")
             throw new InvalidDataException("Missing child projection.");
@@ -82,14 +89,14 @@ public sealed class GoalClient(DshRpcClient rpc, string agentId)
         if (delivery is not ("queue" or "steer")) throw new ArgumentOutOfRangeException(nameof(delivery));
         var request = new { childSessionId, requestId = Guid.NewGuid().ToString("N"), delivery,
             content = new[] { new { type = "text", text } } };
-        var result = await rpc.CallRawAsync("subagents/prompt", new { request }, ct).ConfigureAwait(false);
+        var result = await rpc.CallRawAsync(RemoteEndpoint.Subagents.Prompt, new { request }, ct).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(result.GetProperty("messageId").GetString()))
             throw new InvalidDataException("Missing message receipt.");
     }
 
     public async Task InterruptAsync(string childSessionId, CancellationToken ct)
     {
-        var receipt = await rpc.CallRawAsync("subagents/interruptByUser", new { childSessionId }, ct).ConfigureAwait(false);
+        var receipt = await rpc.CallRawAsync(RemoteEndpoint.Subagents.InterruptByUser, new { childSessionId }, ct).ConfigureAwait(false);
         if (!receipt.GetProperty("accepted").GetBoolean()) throw new InvalidDataException("Interrupt not accepted.");
     }
 
@@ -97,7 +104,7 @@ public sealed class GoalClient(DshRpcClient rpc, string agentId)
     {
         object request = reasoningEffort == null ? new { childSessionId, provider, model }
             : new { childSessionId, provider, model, reasoningEffort };
-        var receipt = await rpc.CallRawAsync("subagents/selectModelByUser", new { request }, ct).ConfigureAwait(false);
+        var receipt = await rpc.CallRawAsync(RemoteEndpoint.Subagents.SelectModelByUser, new { request }, ct).ConfigureAwait(false);
         var selected = receipt.GetProperty("selected");
         var effort = selected.TryGetProperty("reasoningEffort", out var level) ? level.GetString() : null;
         if (selected.GetProperty("provider").GetString() != provider || selected.GetProperty("model").GetString() != model

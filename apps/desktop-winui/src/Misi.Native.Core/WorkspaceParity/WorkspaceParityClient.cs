@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.Core.WorkspaceParity;
@@ -35,12 +36,12 @@ public sealed class WorkspaceParityClient
 
     /// <summary>Open the Workspace state stream; each generation starts with a baseline frame.</summary>
     public Task<MuxStreamHandle> OpenWorkspaceFollowAsync(CancellationToken ct = default) =>
-        _mux.OpenStreamAsync("workspace/follow", new { }, ct);
+        _mux.OpenStreamAsync(RemoteEndpoint.Workspace.Follow, new { }, ct);
 
     /// <summary>Adopt an existing directory as a Workspace, or resolve its existing registration.</summary>
     public async Task<WorkspaceParityCreateResult> CreateWorkspaceAsync(string path, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("workspace/create", new { request = new { path } }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Workspace.Create, new { request = new { path } }, ct);
         if (raw.ValueKind != JsonValueKind.Object || !raw.TryGetProperty("workspace", out var value)
             || !WorkspaceParityJson.TryParseWorkspace(value, out var workspace))
         {
@@ -53,14 +54,14 @@ public sealed class WorkspaceParityClient
     public async Task<WorkspaceParityWorkspace> RenameWorkspaceAsync(
         string workspaceId, string title, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("workspace/rename", new { request = new { workspaceId, title } }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Workspace.Rename, new { request = new { workspaceId, title } }, ct);
         return ReadWorkspace(raw, "workspace/rename");
     }
 
     /// <summary>Remove one Workspace registration while retaining files and Sessions.</summary>
     public async Task DeleteWorkspaceAsync(string workspaceId, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("workspace/delete", new { request = new { workspaceId } }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Workspace.Delete, new { request = new { workspaceId } }, ct);
         if (raw.ValueKind != JsonValueKind.Object || !WorkspaceParityJson.ReadBool(raw, "deleted"))
         {
             throw Protocol("workspace/delete", "deleted confirmation");
@@ -73,7 +74,7 @@ public sealed class WorkspaceParityClient
     {
         var request = new Dictionary<string, object?> { ["workspaceId"] = workspaceId };
         if (!string.IsNullOrEmpty(beforeWorkspaceId)) request["beforeWorkspaceId"] = beforeWorkspaceId;
-        var raw = await _rpc.CallRawAsync("workspace/insertBefore", new { request }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Workspace.InsertBefore, new { request }, ct);
         if (raw.ValueKind != JsonValueKind.Object || !raw.TryGetProperty("workspaceIds", out var array)
             || array.ValueKind != JsonValueKind.Array)
         {
@@ -92,7 +93,7 @@ public sealed class WorkspaceParityClient
             ["sessionId"] = sessionId,
         };
         if (!string.IsNullOrEmpty(beforeSessionId)) request["beforeSessionId"] = beforeSessionId;
-        var raw = await _rpc.CallRawAsync("workspace/insertSessionBefore", new { request }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Workspace.InsertSessionBefore, new { request }, ct);
         return ReadWorkspace(raw, "workspace/insertSessionBefore");
     }
 
@@ -103,35 +104,35 @@ public sealed class WorkspaceParityClient
         object request = stopActivity
             ? new { sessionId, stopActivity = true }
             : new { sessionId };
-        var raw = await _rpc.CallRawAsync("workspace/archiveSession", new { request }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Workspace.ArchiveSession, new { request }, ct);
         return ReadStringArray(raw, "archivedSessionIds", "workspace/archiveSession");
     }
 
     /// <summary>Restore one archived Session to Workspace grouping surfaces.</summary>
     public async Task<IReadOnlyList<string>> UnarchiveSessionAsync(string sessionId, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("workspace/unarchiveSession", new { request = new { sessionId } }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Workspace.UnarchiveSession, new { request = new { sessionId } }, ct);
         return ReadStringArray(raw, "archivedSessionIds", "workspace/unarchiveSession");
     }
 
     /// <summary>Pin one Session ahead of unpinned Sessions.</summary>
     public async Task<IReadOnlyList<string>> PinSessionAsync(string sessionId, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("workspace/pinSession", new { request = new { sessionId } }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Workspace.PinSession, new { request = new { sessionId } }, ct);
         return ReadStringArray(raw, "pinnedSessionIds", "workspace/pinSession");
     }
 
     /// <summary>Remove one Session from the pin set.</summary>
     public async Task<IReadOnlyList<string>> UnpinSessionAsync(string sessionId, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("workspace/unpinSession", new { request = new { sessionId } }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Workspace.UnpinSession, new { request = new { sessionId } }, ct);
         return ReadStringArray(raw, "pinnedSessionIds", "workspace/unpinSession");
     }
 
     /// <summary>Read visible Session list rows without activating an Agent.</summary>
     public async Task<IReadOnlyList<WorkspaceParitySession>> ListSessionsAsync(CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("session/list", new { _request = new { } }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Session.List, new { _request = new { } }, ct);
         if (raw.ValueKind != JsonValueKind.Object || !raw.TryGetProperty("items", out var items)
             || items.ValueKind != JsonValueKind.Array)
         {
@@ -143,7 +144,7 @@ public sealed class WorkspaceParityClient
     /// <summary>Search visible Session message content on the Host.</summary>
     public async Task<WorkspaceParitySessionSearch> SearchSessionsAsync(string query, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("session/search", new { request = new { query } }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Session.Search, new { request = new { query } }, ct);
         if (raw.ValueKind != JsonValueKind.Object)
         {
             throw Protocol("session/search", "a search result");
@@ -154,7 +155,7 @@ public sealed class WorkspaceParityClient
     /// <summary>Create one Session in the named Workspace.</summary>
     public async Task<string> CreateSessionAsync(string workspaceId, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("session/create", new { request = new { workspaceId } }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Session.Create, new { request = new { workspaceId } }, ct);
         var sessionId = WorkspaceParityJson.ReadString(raw, "sessionId");
         if (string.IsNullOrEmpty(sessionId)) throw Protocol("session/create", "a sessionId");
         return sessionId;
@@ -163,7 +164,7 @@ public sealed class WorkspaceParityClient
     /// <summary>Rename one Session and return the normalized durable title.</summary>
     public async Task<string> RenameSessionAsync(string sessionId, string title, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("session/rename", new { request = new { sessionId, title } }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Session.Rename, new { request = new { sessionId, title } }, ct);
         var normalized = WorkspaceParityJson.ReadString(raw, "title");
         if (string.IsNullOrEmpty(normalized)) throw Protocol("session/rename", "a title");
         return normalized;
@@ -172,7 +173,7 @@ public sealed class WorkspaceParityClient
     /// <summary>Fork one Session at its latest completed-turn prefix.</summary>
     public async Task<string> ForkSessionAsync(string sessionId, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("session/fork", new { request = new { sessionId } }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Session.Fork, new { request = new { sessionId } }, ct);
         var forkedId = WorkspaceParityJson.ReadString(raw, "sessionId");
         if (string.IsNullOrEmpty(forkedId)) throw Protocol("session/fork", "a forked sessionId");
         return forkedId;
@@ -185,7 +186,7 @@ public sealed class WorkspaceParityClient
         var request = new Dictionary<string, object?> { ["path"] = path };
         if (reveal) request["action"] = "reveal";
         else if (!string.IsNullOrWhiteSpace(application)) request["application"] = application;
-        var raw = await _rpc.CallRawAsync("session/openWorkspacePath", new { request }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.Session.OpenWorkspacePath, new { request }, ct);
         if (raw.ValueKind != JsonValueKind.Object || !WorkspaceParityJson.ReadBool(raw, "opened"))
         {
             throw Protocol("session/openWorkspacePath", "an opened confirmation");
@@ -196,7 +197,7 @@ public sealed class WorkspaceParityClient
     public async Task<WorkspaceParityDirectoryListing> ListFilesAsync(
         string sessionId, string path, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("workspaceFiles/list", new { workspaceFileScopeId = sessionId, path }, ct);
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.WorkspaceFiles.List, new { workspaceFileScopeId = sessionId, path }, ct);
         if (raw.ValueKind != JsonValueKind.Object)
         {
             throw Protocol("workspaceFiles/list", "a directory listing");
@@ -212,7 +213,7 @@ public sealed class WorkspaceParityClient
         if (offset is not null) range["offset"] = offset.Value;
         if (limit is not null) range["limit"] = limit.Value;
         var raw = await _rpc.CallRawAsync(
-            "workspaceFiles/read", new { workspaceFileScopeId = sessionId, path, range }, ct);
+            RemoteEndpoint.WorkspaceFiles.Read, new { workspaceFileScopeId = sessionId, path, range }, ct);
         if (raw.ValueKind != JsonValueKind.Object)
         {
             throw Protocol("workspaceFiles/read", "a file page");
@@ -224,7 +225,7 @@ public sealed class WorkspaceParityClient
     public async Task<WorkspaceParityFileSearch> SearchFilesAsync(
         string sessionId, WorkspaceParityFileSearchRequest request, CancellationToken ct = default)
     {
-        var raw = await _rpc.CallRawAsync("workspaceFiles/search", new
+        var raw = await _rpc.CallRawAsync(RemoteEndpoint.WorkspaceFiles.Search, new
         {
             workspaceFileScopeId = sessionId,
             request = new
@@ -245,7 +246,13 @@ public sealed class WorkspaceParityClient
     /// <summary>Open the workspace file change stream for one Session and target path.</summary>
     public Task<MuxStreamHandle> OpenFileChangesAsync(
         string sessionId, string path, CancellationToken ct = default) =>
-        _mux.OpenStreamAsync("workspaceFiles/changes", new { workspaceFileScopeId = sessionId, path }, ct);
+        _mux.OpenStreamAsync(RemoteEndpoint.WorkspaceFiles.Changes, new { workspaceFileScopeId = sessionId, path }, ct);
+
+    public Task<JsonElement> StatFileAsync(string workspaceFileScopeId, string path, CancellationToken ct) =>
+        _rpc.CallRawAsync(RemoteEndpoint.WorkspaceFiles.Stat, new { workspaceFileScopeId, path }, ct);
+
+    public Task<byte[]> ReadBytesAsync(string workspaceFileScopeId, string path, CancellationToken ct) =>
+        _rpc.ReadWorkspaceBytesAsync(workspaceFileScopeId, path, ct);
 
     private static WorkspaceParityWorkspace ReadWorkspace(JsonElement raw, string endpoint)
     {
