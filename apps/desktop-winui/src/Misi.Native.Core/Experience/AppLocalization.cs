@@ -96,7 +96,6 @@ public static class AppStringKeys
     public const string NavTerminalShare = "nav.terminalShare";
     public const string NavGoals = "nav.goals";
     public const string NavSkills = "nav.skills";
-    public const string NavDevices = "nav.devices";
     public const string NavMore = "nav.more";
     public const string NavSettings = "nav.settings";
     public const string NavAccount = "nav.account";
@@ -112,7 +111,6 @@ public static class AppStringKeys
     public const string MenuRefreshHistory = "menu.refreshHistory";
     public const string MenuModels = "menu.models";
     public const string MenuAccountNotifications = "menu.accountNotifications";
-    public const string MenuOpenWeb = "menu.openWeb";
     public const string MenuSettings = "menu.settings";
     public const string MenuMultimodal = "menu.multimodal";
     public const string MenuPending = "menu.pending";
@@ -211,10 +209,10 @@ public static class AppStringKeys
         HomeHeading, PromptPlaceholder, PromptAccessibleName, AddFiles, PickFiles, PickFolder, WorkspacePlaceholder,
         ModelAndPermissions, SnapButton, VoiceButton, Send, Stop, OpenDocuments, StartupConnecting,
         NavHome, NavScheduled, NavPending, NavExtensions, NavDocuments, NavComputerAssist, NavLibrary, NavNotes,
-        NavModels, NavWorkspace, NavPlugins, NavUsage, NavTerminalShare, NavGoals, NavSkills, NavDevices, NavMore,
+        NavModels, NavWorkspace, NavPlugins, NavUsage, NavTerminalShare, NavGoals, NavSkills, NavMore,
         NavSettings, NavAccount, NavTheme, TitleToggleSidebar, TitleBack, TitleForward, TitleAppMenu,
         MenuNewTask, MenuCommandPalette, MenuTerminal, MenuRefreshHistory, MenuModels, MenuAccountNotifications,
-        MenuOpenWeb, MenuSettings, MenuMultimodal, MenuPending, MenuLanguage, LanguageSystem, LanguageZhCn,
+        MenuSettings, MenuMultimodal, MenuPending, MenuLanguage, LanguageSystem, LanguageZhCn,
         LanguageEnUs, LanguageSaved, LanguageSaveFailed, MenuShowOnboarding,
         TrayShow, TrayHide, TrayNewTask, TrayCloseToTray, TrayExit, TrayCloseToTrayEnabled, TrayCloseToTrayDisabled,
         BackgroundNoticeTitle, BackgroundNoticeBody, MinimizeToTray, QuitDirectly, Cancel, QuitConfirmTitle, QuitAnyway,

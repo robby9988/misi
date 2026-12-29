@@ -18,7 +18,6 @@ public sealed partial class MainWindow
         ["个人资料库"] = AppStringKeys.NavLibrary, ["快捷便签"] = AppStringKeys.NavNotes, ["模型与权限"] = AppStringKeys.NavModels,
         ["工作区与文件"] = AppStringKeys.NavWorkspace, ["插件与 MCP"] = AppStringKeys.NavPlugins, ["用量与记忆"] = AppStringKeys.NavUsage,
         ["终端与分享"] = AppStringKeys.NavTerminalShare, ["任务目标"] = AppStringKeys.NavGoals, ["技能市场"] = AppStringKeys.NavSkills,
-        ["远程设备"] = AppStringKeys.NavDevices,
     };
     private MenuFlyoutSubItem? _languageMenu;
     private readonly Dictionary<string, RadioMenuFlyoutItem> _languageChoices = new();

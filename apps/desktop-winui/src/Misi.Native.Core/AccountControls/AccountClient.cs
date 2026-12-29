@@ -61,6 +61,9 @@ public sealed class AccountClient(DshRpcClient rpc)
         return rpc.CallAsync<bool>(RemoteEndpoint.Account.ReportNotificationEvent, new { id, @event = name, client = Client }, ct);
     }
 
+    public static Task<MuxStreamHandle> WatchAsync(RemoteMuxClient mux, CancellationToken ct) =>
+        mux.OpenStreamAsync(RemoteEndpoint.Account.Watch, new { }, ct);
+
     public static Task<MuxStreamHandle> WatchExpiryAsync(RemoteMuxClient mux, CancellationToken ct) =>
         mux.OpenStreamAsync(RemoteEndpoint.Account.WatchExpiry, new { }, ct);
 }

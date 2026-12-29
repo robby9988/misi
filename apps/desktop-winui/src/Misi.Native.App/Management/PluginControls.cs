@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.PluginControls;
-using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
 using Misi.Native.Core.Security;
 using static Misi.Native.Core.PluginControls.PluginControlClient;
@@ -155,8 +154,7 @@ internal sealed partial class ManagementPage
                 var spec = Required(install, "spec");
                 var target = $"{name}@{version}\n{spec}\n{Copy(install, "registry")}".TrimEnd();
                 if (listing.GetProperty("update").GetBoolean())
-                    actions.Children.Add(ConfirmButton("更新", target, () => ChangePlugin(Api.Rpc.CallRawAsync(
-                        RemoteEndpoint.PluginManager.UpdateBundle, new { name, version, options = new { spec } }, Token))));
+                    actions.Children.Add(ConfirmButton("更新", target, () => ChangePlugin(client.UpdateBundleAsync(name, version, spec, Token))));
                 else if (Required(entry.GetProperty("installation"), "status") == "not-installed")
                     actions.Children.Add(ConfirmButton("安装并启用", target, async () =>
                     {

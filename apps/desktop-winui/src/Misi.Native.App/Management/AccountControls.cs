@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.AccountControls;
-using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
 using Misi.Native.Core.Security;
 using System.Text.Json;
@@ -42,7 +41,7 @@ internal sealed partial class ManagementPage
             panel.Children.Add(Label(message));
             page.Cancel();
         });
-        var watch = await Api.Mux.OpenStreamAsync(RemoteEndpoint.Account.Watch, new { }, ct);
+        var watch = await AccountClient.WatchAsync(Api.Mux, ct);
         JsonElement state;
         try
         {

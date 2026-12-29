@@ -92,6 +92,9 @@ public sealed class SessionControlClient(DshRpcClient rpc, string sessionId)
     public async Task<SessionStatus> StateAsync(CancellationToken ct) =>
         SessionStatus.Parse(await rpc.CallRawAsync(RemoteEndpoint.Session.State, new { request = new { sessionId } }, ct));
 
+    public Task<MuxStreamHandle> ObserveStateAsync(RemoteMuxClient mux, CancellationToken ct) =>
+        mux.OpenStreamAsync(RemoteEndpoint.Session.ObserveState, new { request = new { sessionId } }, ct);
+
     public async Task<string> WaitAsync(long afterSeq, CancellationToken ct)
     {
         var result = await rpc.CallRawAsync(RemoteEndpoint.Session.Wait,

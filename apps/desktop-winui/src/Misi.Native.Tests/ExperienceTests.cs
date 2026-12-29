@@ -68,6 +68,12 @@ public sealed class ExperienceTests : IDisposable
         }
         Assert.Empty(zh.Keys.Except(AppStringKeys.All));
         Assert.Empty(en.Keys.Except(AppStringKeys.All));
+        foreach (var removed in new[] { "nav.devices", "menu.openWeb" })
+        {
+            Assert.DoesNotContain(removed, AppStringKeys.All);
+            Assert.False(zh.ContainsKey(removed), $"unexpected zh-CN: {removed}");
+            Assert.False(en.ContainsKey(removed), $"unexpected en-US: {removed}");
+        }
     }
 
     [Fact]

@@ -57,6 +57,12 @@ public sealed class PluginControlClient(DshRpcClient rpc)
         };
     }
 
+    public static Task<MuxStreamHandle> WatchAccountsAsync(RemoteMuxClient mux, CancellationToken ct) =>
+        mux.OpenStreamAsync(RemoteEndpoint.ConnectorAccounts.Watch, new { }, ct);
+
+    public Task<JsonElement> UpdateBundleAsync(string name, string version, string spec, CancellationToken ct) =>
+        rpc.CallRawAsync(RemoteEndpoint.PluginManager.UpdateBundle, new { name, version, options = new { spec } }, ct);
+
     public static Uri? AuthorizationUri(JsonElement account)
     {
         if (!account.TryGetProperty("operation", out var op) || !op.TryGetProperty("authorizationUrl", out var url))

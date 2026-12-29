@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
 using Misi.Native.Core.SessionControls;
 
@@ -26,7 +25,7 @@ internal sealed partial class ManagementPage
             foreach (var button in choices) button.IsEnabled = current.Active && canSelect;
         }
         Render(state);
-        panel.Loaded += async (_, _) => await ObserveSession(panel, state, Render);
+        panel.Loaded += async (_, _) => await ObserveSession(client, panel, state, Render);
         Body.Children.Add(panel);
         Body.Children.Add(Label("智能体预设", 16, heading: true));
         var presets = await client.PresetsAsync(Token);
@@ -67,15 +66,14 @@ internal sealed partial class ManagementPage
         }
     }
 
-    private async Task ObserveSession(StackPanel panel, SessionStatus previous, Action<SessionStatus> render)
+    private async Task ObserveSession(SessionControlClient client, StackPanel panel, SessionStatus previous, Action<SessionStatus> render)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(Token);
         void Stop(object sender, RoutedEventArgs args) => lifetime.Cancel();
         panel.Unloaded += Stop;
         try
         {
-            await using var stream = await Api.Mux.OpenStreamAsync(RemoteEndpoint.Session.ObserveState,
-                new { request = new { sessionId = _session } }, lifetime.Token);
+            await using var stream = await client.ObserveStateAsync(Api.Mux, lifetime.Token);
             await foreach (var frame in stream.Reader.ReadAllAsync(lifetime.Token))
             {
                 if (lifetime.IsCancellationRequested) return;

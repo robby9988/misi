@@ -2,7 +2,6 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.PluginControls;
-using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
 using static Misi.Native.Core.PluginControls.PluginControlClient;
 
@@ -18,7 +17,7 @@ internal sealed partial class ManagementPage
         panel.Children.Add(Label("正在读取账号状态…"));
         try
         {
-            await using var stream = await Api.Mux.OpenStreamAsync(RemoteEndpoint.ConnectorAccounts.Watch, new { }, lifetime.Token);
+            await using var stream = await PluginControlClient.WatchAccountsAsync(Api.Mux, lifetime.Token);
             await foreach (var frame in stream.Reader.ReadAllAsync(lifetime.Token))
             {
                 lifetime.Token.ThrowIfCancellationRequested();
