@@ -209,6 +209,18 @@ describe('offline surface quality', () => {
 })
 
 describe('describe_ui', () => {
+  it('lists local function signatures only on request', async () => {
+    const ctx = await setup()
+    onTestFinished(() => ctx.fiber.dispose())
+    const result = await executeToolFixture(ctx, {
+      agent: await liveAgent(ctx, 'expressions'), name: 'describe_ui', arguments: { expressions: true },
+      signal: new AbortController().signal, callId: callId('help'),
+    })
+    expect(result.value).toContain('filterEq(records,key,value)')
+    expect(result.value).toContain('if(condition,then,else)')
+    expect(result.value).toContain('range(number,low,high)')
+  })
+
   it('returns one usable example per requested type without writing a surface', async () => {
     const ctx = await setup()
     onTestFinished(() => ctx.fiber.dispose())

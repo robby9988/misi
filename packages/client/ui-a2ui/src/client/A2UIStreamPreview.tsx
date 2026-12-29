@@ -20,11 +20,11 @@ function ignoreEdit(): void { /* Preview content has no backing Session surface.
 export function A2UIStreamPreview({ block, t }: Props) {
   const localId = useId()
   const { args } = block
-  const tree = args.recordPrefix('tree', DEFAULT_MAX_SURFACE_BYTES)
-  const components = args.recordPrefix('components', DEFAULT_MAX_SURFACE_BYTES)
+  const tree = args.recordPrefix('tree', DEFAULT_MAX_SURFACE_BYTES, true)
+  const components = args.recordPrefix('components', DEFAULT_MAX_SURFACE_BYTES, true)
   const root = args.text('root')
   const catalogId = args.text('catalogId')
-  const dataModel = args.recordPrefix('dataModel', DEFAULT_A2UI_LIMITS.maxDataBytes)
+  const dataModel = args.recordPrefix('dataModel', DEFAULT_A2UI_LIMITS.maxDataBytes, true)
   if (args.invalid || args.isSealed || (tree === undefined && components === undefined)) return null
   if (args.has('catalogId') && !args.complete('catalogId')) return null
   const id = 'preview-' + localId.replace(/[^a-zA-Z0-9]/gu, '').slice(0, 48)

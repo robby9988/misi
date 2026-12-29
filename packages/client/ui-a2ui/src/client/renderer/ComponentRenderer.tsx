@@ -365,21 +365,37 @@ function List({ component, ctx }: NodeProps) {
   const declared = propNumber(component, 'maxItems', ctx) ?? 200
   const maxItems = Math.min(200, Math.max(1, Math.trunc(declared)))
   const items = pointer === null ? undefined : readBound(ctx, pointer)
-  const list = Array.isArray(items) ? items.slice(0, maxItems) : []
-  if (list.length === 0) return <p className={css.empty}>{ctx.t('list.empty')}</p>
+  if (pointer === null || !Array.isArray(items)) return <p className={css.empty}>{ctx.t('list.empty')}</p>
+  const newItem = prop(component, 'newItem', ctx)
+  const removable = propBoolean(component, 'removable', ctx) === true
+  const disabled = ctx.disabled || ctx.dispatching === true
+  const list = items.slice(0, maxItems)
   return (
     <div className={css.list}>
+      {list.length === 0 && <p className={css.empty}>{ctx.t('list.empty')}</p>}
       {list.map((_item, index) => (
         <div key={String(index)} className={css.listItem}>
           {(component.children ?? []).map(childId => (
             <A2UIComponentNode
               key={childId}
               id={childId}
-              ctx={{ ...ctx, scopePrefix: `${String(pointer)}/${String(index)}` }}
+              ctx={{ ...ctx, scopePrefix: `${pointer}/${String(index)}` }}
             />
           ))}
+          {removable && (
+            <Button size="sm" variant="ghost" disabled={disabled}
+              onClick={() => { writeBound(ctx, pointer, items.filter((_, row) => row !== index)) }}>
+              {ctx.t('list.remove', { index: index + 1 })}
+            </Button>
+          )}
         </div>
       ))}
+      {newItem !== undefined && (
+        <Button size="sm" variant="outline" disabled={disabled || items.length >= maxItems}
+          onClick={() => { writeBound(ctx, pointer, [...items, newItem]) }}>
+          {ctx.t('list.add')}
+        </Button>
+      )}
     </div>
   )
 }

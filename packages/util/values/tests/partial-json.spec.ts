@@ -3,6 +3,23 @@ import { describe, expect, it, vi } from 'vitest'
 import { type JsonValue, PartialArguments } from '../src/index.ts'
 
 describe('record prefix publication', () => {
+  it('publishes doubling batches and the complete tail without losing individual record reads', () => {
+    const args = new PartialArguments()
+    args.recordPrefix('rows', 256, true)
+    args.append('{"rows":[')
+    const counts = []
+    for (let index = 0; index < 7; index++) {
+      args.append((index ? ',' : '') + JSON.stringify({ index }))
+      if (args.refresh()) counts.push(index + 1)
+    }
+    expect(counts).toEqual([1, 2, 4])
+    expect(args.recordPrefix('rows', 256, true)).toHaveLength(4)
+    expect(args.recordPrefix('rows', 256)).toHaveLength(7)
+    args.append(']}')
+    expect(args.refresh()).toBe(true)
+    expect(args.recordPrefix('rows', 256, true)).toEqual(args.value('rows'))
+  })
+
   it.each(['tree', 'components'])('publishes complete %s records independently of fragment boundaries', (key) => {
     const first = { text: '汉字"}]\\😀' }
     const second = { rows: [{ n: 1 }] }

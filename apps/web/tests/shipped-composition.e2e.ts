@@ -666,6 +666,116 @@ it('assembles the shipped Web transport, catalog, guidance, and defaults', async
   }
 }, 120_000)
 
+it('lists only the current adaptive step before and after loading a deferred tool', async () => {
+  scaffold = await launchWebScaffold({ adaptive: true, deepSeekMissingCredential: true })
+  const { ctx } = scaffold
+  const query = { platform: 'host', provider: 'Tool', method: 'listTools', input: { namesOnly: true } }
+  const overview = { platform: 'host', provider: 'Agent', method: 'overview' }
+  const search = (id: string, task: string) => toolChunks(id, 'cordis_inspect', {
+    query: { platform: 'host', provider: 'Tool', method: 'searchTools', input: { query: task } },
+  })
+  const calls = [
+    toolChunks('load-inspect', 'load_tools', { tools: ['cordis_inspect'] }),
+    toolChunks('before', 'cordis_inspect', { query }),
+    toolChunks('overview-before', 'cordis_inspect', { query: overview }),
+    toolChunks('early', 'get_goal', {}),
+    toolChunks('load-goal', 'load_tools', { tools: ['get_goal', 'subagent'] }),
+    toolChunks('after', 'cordis_inspect', { query }),
+    toolChunks('overview-after', 'cordis_inspect', { query: overview }),
+    toolChunks('ready', 'get_goal', {}),
+    search('code', '搜索项目代码'),
+    search('excel', '读取 Excel'),
+    search('child', '委派独立任务'),
+    toolChunks('load-grep', 'load_tools', { tools: ['grep'] }),
+    search('code-ready', 'search project code'),
+    search('code-again', '搜索项目代码'),
+    toolChunks('release-grep', 'load_tools', { action: 'release', tools: ['grep'] }),
+    search('code-released', '搜索项目代码'),
+    toolChunks('overview-released', 'cordis_inspect', { query: overview }),
+    toolChunks('reload-grep', 'load_tools', { tools: ['grep'] }),
+    search('code-reloaded', '搜索项目代码'),
+  ]
+  const declarations: string[][] = []
+  const adapter = new class extends LlmAdapter {
+    override async listModels(provider: string) { return [{ provider, id: AUTO_MODEL, name: AUTO_MODEL }] }
+    override async resolveModel(provider: string, model: string) { return { provider, id: model, name: model } }
+    override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+      declarations.push(options.tools?.map(tool => tool.name) ?? [])
+      yield* calls[declarations.length - 1] ?? textChunks('Done')
+    }
+  }()
+  ctx.effect(() => ctx.llm.registerAdapter([AUTO_PROVIDER], adapter), 'adaptive inspection fixture')
+  const { sessionId } = await remote<{ sessionId: SessionId }>(scaffold, 'session/create', {
+    request: { cwd: scaffold.workspaceCwd },
+  })
+  await remote(scaffold, 'session/selectModel', { request: { sessionId, provider: AUTO_PROVIDER, model: AUTO_MODEL } })
+  await promptSession(scaffold, sessionId, '查看运行时接口')
+  const agent = ctx.agents.get(sessionId)!
+  const events = agent.session.snapshotEvents()
+  expect(toolOutcomes(events)).toEqual([
+    { name: 'load_tools' }, { name: 'cordis_inspect' }, { name: 'cordis_inspect' }, { name: 'get_goal', code: 'UNKNOWN_TOOL' },
+    { name: 'load_tools' }, { name: 'cordis_inspect' }, { name: 'cordis_inspect' }, { name: 'get_goal' },
+    { name: 'cordis_inspect' }, { name: 'cordis_inspect' }, { name: 'cordis_inspect' },
+    { name: 'load_tools' }, { name: 'cordis_inspect' }, { name: 'cordis_inspect' },
+    { name: 'load_tools' }, { name: 'cordis_inspect' }, { name: 'cordis_inspect' },
+    { name: 'load_tools' }, { name: 'cordis_inspect' },
+  ])
+  function resultData(id: string) {
+    const text = events.flatMap(event => event.type === 'tool/result' && event.data.message.toolCallId === id
+      ? event.data.message.content.flatMap(block => block.type === 'text' ? [block.text] : []) : []).join('')
+    return (JSON.parse(text) as { data: unknown }).data
+  }
+  for (const [id, index] of [['before', 1], ['after', 5]] as const) {
+    const directory = resultData(id) as { basis: string; names: string[] }
+    expect(directory.basis).toBe('step')
+    expect(directory.names.toSorted()).toEqual(declarations[index]?.toSorted())
+    const view = resultData('overview-' + id)
+    expect(view).toMatchObject({
+      preset: 'adaptive', status: 'running',
+      lastRequest: { provider: AUTO_PROVIDER, model: AUTO_MODEL },
+      tools: { basis: 'step', direct: declarations[index + 1]?.length, loadTools: true },
+      subagent: { entry: id === 'before' ? 'loadable' : 'direct', selectModel: true, selectPreset: false },
+    })
+  }
+  const before = resultData('overview-before') as { tools: { pending: number } }
+  expect(resultData('overview-after')).toMatchObject({
+    tools: { pending: before.tools.pending - 2, lastRecordedAdditions: ['get_goal', 'subagent'] },
+    goal: { phase: 'none' },
+    ownedJobs: { running: 0, stopping: 0 },
+  })
+  expect(declarations[1]).not.toContain('get_goal')
+  expect(declarations[5]).toContain('get_goal')
+  const top = (id: string) => (resultData(id) as { results: { name: string; status: string }[] }).results[0]
+  expect(top('code')).toMatchObject({ name: 'grep', status: 'loadable' })
+  expect(top('child')).toMatchObject({ name: 'subagent', status: 'direct' })
+  expect(top('code-ready')).toMatchObject({ name: 'grep', status: 'direct' })
+  expect(top('code-again')).toMatchObject({ name: 'grep', status: 'direct', releasable: true })
+  expect(top('code-released')).toEqual(top('code'))
+  expect(top('code-reloaded')).toEqual(top('code-again'))
+  const release = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'release-grep')
+  if (release?.type !== 'tool/result') throw new Error('Missing release result')
+  expect([release.data.message.content, release.data.meta]).toMatchInlineSnapshot(`
+    [
+      [
+        {
+          "text": "Released: grep.",
+          "type": "text",
+        },
+      ],
+      {
+        "releasedTools": [
+          "grep",
+        ],
+      },
+    ]
+  `)
+  expect(resultData('overview-released')).toMatchObject({
+    tools: { pending: before.tools.pending - 2, activeCatalogTools: ['cordis_inspect', 'get_goal', 'subagent'] },
+  })
+  if (process.platform === 'win32') expect(top('excel')).toMatchObject({ name: 'windows_excel_read', status: 'loadable' })
+  expect(declarations[8]).toEqual(declarations[11])
+}, 120_000)
+
 it('loads Standard tools from the prompt and catalog when the native registry opts in', async () => {
   scaffold = await launchWebScaffold({
     deepSeekMissingCredential: true,

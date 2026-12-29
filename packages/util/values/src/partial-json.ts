@@ -41,10 +41,19 @@ type Entry =
     text: StringRead | undefined
     prefixes: Map<number, StringRead> | undefined
   }
-  | { readonly kind: 'value'; readonly start: number; end: number; parsed: JsonValue | undefined; invalid: boolean; prefixEnd?: number }
+  | {
+    readonly kind: 'value'
+    readonly start: number
+    end: number
+    parsed: JsonValue | undefined
+    invalid: boolean
+    prefixEnd?: number
+    records?: number
+    batchEnd?: number
+  }
 
 type ReadKind = 'closed' | 'keys' | 'has' | 'complete' | 'text' | 'value'
-  | `length:${number}:${number}` | `prefix:${number}` | `exceeds:${number}` | `records:${number}`
+  | `length:${number}:${number}` | `prefix:${number}` | `exceeds:${number}` | `records:${number}` | `batches:${number}`
 
 /** One answered question, kept to detect whether later text changes the answer. */
 interface Read {
@@ -296,13 +305,15 @@ export class PartialArguments {
    * field uses its authoritative value. Invalid prefixes leave other readers intact.
    * @param key - Top-level argument name.
    * @param limit - Maximum UTF-16 source length to materialize.
+   * @param batched - Publish open prefixes at powers of two to bound repeated decoding work.
    * @returns JSON through the last complete record, or undefined without a usable prefix.
    */
-  recordPrefix(key: string, limit: number): JsonValue | undefined {
-    const end = this.remember(`records:${limit}`, key, () => {
+  recordPrefix(key: string, limit: number, batched = false): JsonValue | undefined {
+    const end = this.remember(batched ? `batches:${limit}` : `records:${limit}`, key, () => {
       const entry = this.#entries.get(key)
       if (this.#mode === 'invalid' || entry?.kind !== 'value') return undefined
-      const boundary = entry.end < 0 ? entry.prefixEnd : entry.end
+      const prefix = batched ? entry.batchEnd : entry.prefixEnd
+      const boundary = entry.end < 0 ? prefix : entry.end
       if (boundary === undefined || boundary - entry.start > limit) return undefined
       return boundary
     })
@@ -683,6 +694,9 @@ export class PartialArguments {
         && (this.#nestedEnds.length === 1 && this.#nestedEnds[0] === ']'
           || this.#nestedEnds.length === 2 && this.#nestedEnds[0] === '}' && this.#nestedEnds[1] === ']')) {
         this.#current.prefixEnd = at + 1
+        const count = (this.#current.records ?? 0) + 1
+        this.#current.records = count
+        if ((count & (count - 1)) === 0) this.#current.batchEnd = at + 1
       }
       if (this.#nestedEnds.length === 0) {
         this.closeValue(at + 1)

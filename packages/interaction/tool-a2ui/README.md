@@ -48,6 +48,10 @@ This is a plugin row, not a top-level `--patch` entry. `maxWaitTimeoutSeconds` b
 
 `src/index.ts` registers the tools and prompt. Use `describe_ui` to retrieve signatures and examples for selected components. [describe.ts](src/describe.ts) supplies examples on request. `src/model-input.ts` checks submitted components.
 
+Pass `{"expressions":true}` to `describe_ui` alone or alongside `components` to look up local function signatures, conditional visibility, validation and list editing.
+
+The [format diagnostic](tests/format-comparison.perf.ts) compares 29 equivalent tool arguments using explicit defaults, minimal JSON and OpenUI source inside JSON. In a scratch directory install `@openuidev/lang-core@1.4.2` and `zod@4.1.12` and place the DeepSeek-V4-Flash `tokenizer.json` there. With Python `tokenizers` available and workspace libraries built, run `node packages/interaction/tool-a2ui/tests/format-comparison.perf.ts <directory>`. The diagnostic checks round trips and counts argument tokens only.
+
 <a id="understand-the-implementation/consumer-role"></a>
 ### Consumer role
 
@@ -58,7 +62,7 @@ This package is the Consumer of the `ctx.a2ui` capability seam. It owns the mode
 
 Each tool declares a canonical output schema, one-line Native rendering, and bounded presentation metadata. A waiting `render_ui` call returns the dispatched action, a pending result, or the rendered surface.
 
-The [offline cases](tests/quality-cases.ts) exercise synthetic tool calls, Session projections and expression results. Run `pnpm exec vitest run packages/interaction/tool-a2ui -t "offline surface quality"` to check these cases. Model success rates require separate provider runs.
+The [offline cases](tests/quality-cases.ts) exercise synthetic tool calls, Session projections and expression results. Run `pnpm exec vitest run packages/interaction/tool-a2ui -t "offline surface quality"` to check these cases. A task passes only when the final write succeeds and the replayed surface matches the requested fields. An edit also requires a matching `a2ui/update` event in the follow-up turn.
 
 Run `pnpm exec vitest run packages/interaction/tool-a2ui/tests/generation.spec.ts` to check tool results and Session replay for 30 scripted tasks offline. With `DEEPSEEK_API_KEY` and `DSH_A2UI_EVAL=1`, `pnpm run test:e2e packages/interaction/tool-a2ui/tests/generation.e2e.ts` calls the paid provider. Each task reports elapsed time, calls, failures, first-pass and one-repair outcomes and provider token counts. Scoring checks requested component and data fields. Browser interactions have separate tests.
 

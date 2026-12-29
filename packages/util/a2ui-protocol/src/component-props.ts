@@ -24,7 +24,7 @@ const definitions: Record<A2UIComponentType, Fields> = {
   Divider: { label: 'text' },
   Tabs: { title: 'text', tabs: { items: keyed, required: 'key' } },
   Modal: { title: 'text', open: 'boolean', bind: 'pointer' },
-  List: { itemsPath: 'pointer', maxItems: 'number' },
+  List: { itemsPath: 'pointer', maxItems: 'number', newItem: 'json', removable: 'boolean' },
   Text: { text: 'text', variant: ['body', 'h1', 'h2', 'h3', 'h4', 'caption', 'mono'], tone },
   Markdown: { content: 'text' },
   Badge: { label: 'text', tone },

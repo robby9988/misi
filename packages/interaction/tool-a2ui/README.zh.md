@@ -48,6 +48,10 @@ kind: "package-reference"
 
 `src/index.ts` 注册工具和模型提示。使用 `describe_ui` 查询指定组件的属性签名与示例。示例来自 [describe.ts](src/describe.ts)，只在查询时返回。`src/model-input.ts` 校验模型提交的组件。
 
+向 `describe_ui` 单独传入 `{"expressions":true}` 或搭配 `components` 使用，可查询本地函数签名、条件显示、校验和列表编辑用法。
+
+[格式对照](tests/format-comparison.perf.ts)用 29 组等价工具参数比较显式默认值、精简 JSON 和嵌入 JSON 的 OpenUI 源码。在临时目录安装 `@openuidev/lang-core@1.4.2` 和 `zod@4.1.12`，并放入 DeepSeek-V4-Flash 的 `tokenizer.json`。安装 Python `tokenizers` 并构建工作区库后，运行 `node packages/interaction/tool-a2ui/tests/format-comparison.perf.ts <directory>`。脚本检查往返一致性，仅统计参数 Token 数。
+
 <a id="understand-the-implementation/consumer-role"></a>
 ### 消费方角色
 
@@ -58,7 +62,7 @@ kind: "package-reference"
 
 每个工具都声明规范输出 schema、单行 Native 渲染以及有界的展示元数据。等待型 `render_ui` 调用返回已派发的动作、pending 结果或已渲染的界面。
 
-[离线用例](tests/quality-cases.ts)通过合成工具调用检查 Session 投影和表达式结果。运行 `pnpm exec vitest run packages/interaction/tool-a2ui -t "offline surface quality"` 可检查这些场景。模型成功率需要另行调用模型测量。
+[离线用例](tests/quality-cases.ts)通过合成工具调用检查 Session 投影和表达式结果。运行 `pnpm exec vitest run packages/interaction/tool-a2ui -t "offline surface quality"` 可检查这些场景。只有最后一次写入成功且回放界面符合要求的字段时，任务才算通过。编辑任务还要求后续轮次出现对应的 `a2ui/update` 事件。
 
 运行 `pnpm exec vitest run packages/interaction/tool-a2ui/tests/generation.spec.ts` 可离线复核 30 个脚本任务的工具结果与 Session 回放。设置 `DEEPSEEK_API_KEY` 和 `DSH_A2UI_EVAL=1` 后，运行 `pnpm run test:e2e packages/interaction/tool-a2ui/tests/generation.e2e.ts` 会调用付费模型。每项记录耗时、调用次数、失败次数、首轮及一次修正内的达标情况和模型报告的 Token 数。评分检查指定组件和数据字段，浏览器交互另测。
 

@@ -10,6 +10,7 @@ import type { A2UIChatNodeData } from '../src/client/conversation-node.ts'
 import { en } from '../src/client/locales.ts'
 import { A2UISurfaceView, type A2UISurfaceViewProps } from '../src/client/renderer/A2UISurfaceView.tsx'
 import { liveA2UISurfaceLocal } from '../src/client/surface-store.ts'
+import { mergePatches } from '../src/client/renderer/context.ts'
 import type { A2UITranslate } from '../src/client/renderer/labels.ts'
 
 afterEach(cleanup)
@@ -296,6 +297,31 @@ describe('layout components', () => {
     expect(screen.getByText('two')).toBeTruthy()
     fireEvent.change(screen.getByDisplayValue('two'), { target: { value: 'dos' } })
     expect(view.onPatches).toHaveBeenCalledWith([{ path: '/rows/1/name', value: 'dos' }])
+  })
+
+  it('preserves rows beyond the display limit and locks list edits after close', () => {
+    const data = surface({
+      type: 'List',
+      props: { itemsPath: '/rows', maxItems: 1, newItem: { name: '' }, removable: true },
+      children: [{ type: 'Text', props: { text: { path: './name' } } }],
+    }, { rows: [{ name: 'first' }, { name: 'hidden' }] })
+    const view = props(data)
+    const { rerender } = render(<A2UISurfaceView {...view} />)
+    expect(screen.queryByText('hidden')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Add row' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Remove row 1' }))
+    expect(view.onPatches).toHaveBeenCalledWith([{ path: '/rows', value: [{ name: 'hidden' }] }])
+    rerender(<A2UISurfaceView {...view} data={{ ...data, status: 'closed' }} />)
+    expect(screen.getByRole('button', { name: 'Remove row 1' }).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('drops superseded row edits while preserving siblings and later edits', () => {
+    const other = { path: '/rowsExtra', value: 42 }
+    const initial = { path: '/rows', value: [{ name: 'a' }, { name: 'b' }] }
+    const removed = { path: '/rows', value: [{ name: 'b' }] }
+    const edited = { path: '/rows/0/name', value: 'updated' }
+    const before = [initial, other, { path: '/rows/1/name', value: 'b' }]
+    expect(mergePatches(before, [removed, edited])).toEqual([other, removed, edited])
   })
 
   it('shows the empty state for an unbound or empty list', () => {

@@ -216,8 +216,8 @@ export function bindPointer(pointer: string | undefined, ctx: A2UIRenderContext)
 }
 
 /**
- * Merge new edits into the uncommitted list, replacing an earlier write to the
- * same pointer so a typing or dragging gesture keeps one entry per address.
+ * A replacement supersedes earlier writes to that path and its descendants.
+ * Later child edits must apply after their parent, especially after a row deletion.
  * @param current - uncommitted edits.
  * @param incoming - edits the gesture produced.
  * @returns the next uncommitted list.
@@ -228,9 +228,13 @@ export function mergePatches(
 ): readonly A2UIDataPatch[] {
   const next = [...current]
   for (const patch of incoming) {
-    const index = next.findIndex(entry => entry.path === patch.path)
-    if (index === -1) next.push(patch)
-    else next[index] = patch
+    for (let index = next.length - 1; index >= 0; index--) {
+      const previous = next[index]
+      if (previous && (previous.path === patch.path || previous.path.startsWith(patch.path + '/'))) {
+        next.splice(index, 1)
+      }
+    }
+    next.push(patch)
   }
   return next
 }

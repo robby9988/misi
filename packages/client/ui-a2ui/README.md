@@ -27,6 +27,12 @@ One agent-authored interactive surface renders in three places that share one lo
 
 While a root `render_ui` call streams, the tool row can show completed children in a read-only preview. The preview disappears at dispatch or cancellation. Modal content waits for the committed surface.
 
+The [browser replay](../../../apps/web/tests/a2ui-preview.e2e.ts) checks the transition to one editable card. Changing the quantity recalculates the total and controls field visibility. Resetting it through `setData` preserves other fields. A required field in a newly added row blocks submission until filled.
+
+Bind `List.itemsPath` to an existing array. Set `newItem` to the starting value of each added row and `removable` to true to allow deletion. The add button stops at `maxItems` (at most 200). A list replacement supersedes earlier child edits and retains rows beyond the display limit.
+
+After building libraries, run `node packages/client/ui-a2ui/tests/stream.perf.client.ts` for the 160-metric parsing and compilation diagnostic. Set `DSH_A2UI_TIMING=1` with `pnpm run test:web:built apps/web/tests/a2ui-preview.e2e.ts --silent=false --reporter=verbose` to time the first visible component and committed card from the first argument delta with 128 extra metrics and 12 ms replay pacing.
+
 The Web bundle mounts the plugin and it needs no configuration. It registers the `a2ui` dictionaries, the `a2ui-surface` Conversation Node, the keyed Chat renderer, the Right Workbench tab type with its body and chip title, the `a2ui` Markdown fence layer, and the General settings row.
 
 ### Inline card, Workbench tab, and fence preview

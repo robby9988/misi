@@ -45,7 +45,7 @@ Use `hasPlainPrototype(value)` when a caller checks only the container and reads
 
 `refresh()` reports changes to previously observed answers at publication time; intervening reads do not acknowledge pending changes. It evaluates content before comparing completion, so decoding errors cannot suppress a completion update. String readers provide decoded text, bounded prefixes, and exact UTF-16 length, with optional step and offset for change detection. `settle(finalText)` compares fragments directly against the complete text: equal input seals the same view and retains its caches; missing or conflicting deltas produce a new sealed view. `fromText()` and `fromObject()` also create sealed views that reject appends. `isSealed` reads that append restriction without scanning or observing content; `closed()` also covers a closed outer object or failed indexing. See [the readers](src/partial-json.ts) for return distinctions.
 
-`recordPrefix(key, limit)` reads a provisional array of records or an object containing one. It publishes at complete record boundaries within the UTF-16 source limit. Use `value(key)` for the completed argument.
+`recordPrefix(key, limit)` reads a provisional array of records or an object containing one. It publishes at complete record boundaries within the UTF-16 source limit. Pass `true` as the third argument to publish after 1, 2, 4, 8 and successive powers of two records, then at field completion. Use `value(key)` for the completed argument.
 
 ### Publish, compare, or retain keyed values
 

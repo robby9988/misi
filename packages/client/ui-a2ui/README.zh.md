@@ -27,6 +27,12 @@ kind: "package-reference"
 
 根工具调用 `render_ui` 流式生成时，工具行可只读预览已完成的子组件。调用派发或取消后预览消失。弹窗等到正式界面写入后再显示。
 
+[浏览器回放](../../../apps/web/tests/a2ui-preview.e2e.ts)检查预览切换到单张可编辑卡片的过程。修改数量会在本地重算总价并控制字段显示。通过 `setData` 重置数量会保留其他字段。新增行的必填字段填好前无法提交。
+
+将 `List.itemsPath` 绑定到已有数组。用 `newItem` 设置新增行的初始值，设 `removable` 为 true 可允许删除。达到 `maxItems`（上限 200）时停用新增按钮。整表替换会覆盖先前的子字段编辑，并保留显示上限以外的行。
+
+构建库后，运行 `node packages/client/ui-a2ui/tests/stream.perf.client.ts` 可测量 160 个指标的解析和编译开销。设置 `DSH_A2UI_TIMING=1` 并运行 `pnpm run test:web:built apps/web/tests/a2ui-preview.e2e.ts --silent=false --reporter=verbose`，可在额外加入 128 个指标、回放间隔 12 毫秒时，测量从首个参数分片到首个组件及正式卡片可见的耗时。
+
 Web bundle 会挂载本插件，无需任何配置。它注册 `a2ui` 词典、`a2ui-surface` 会话节点、带键的对话渲染器、右侧工作台标签类型及其正文与标题、`a2ui` Markdown 围栏层，以及通用设置行。
 
 ### 内联卡片、工作台标签页与围栏预览

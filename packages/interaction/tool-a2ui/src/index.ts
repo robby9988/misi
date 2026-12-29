@@ -51,7 +51,7 @@ const A2UI_PROMPT_TEXT = [
   'Bind inputs with bind:"/key" in props. Read dataModel with {"path":"/key"} or calculate locally with {"call":"mul","args":[{"path":"/key"},2]}.',
   'Put action beside props on a Button, e.g. {"kind":"event","name":"submit","includePaths":["/key"]}.',
   'For Table use columns with matching rows or rowsPath. Chart data records use label and numeric value or named series keys.',
-  'Use describe_ui for examples. Built-in props (! marks required record keys):',
+  'Use describe_ui for examples and expressions:true for local functions, conditional fields, checks and list edits. Built-in props (! marks required record keys):',
   ...BUILTIN_A2UI_COMPONENTS.map(builtinComponentSignature),
 ].join('\n')
 
