@@ -13,6 +13,8 @@ public sealed partial class MainWindow
 {
     private readonly PttVoiceStateMachine _voiceState = new();
     private readonly StringBuilder _voiceAccumulatedText = new();
+    private readonly object _voiceTextLock = new();
+    private readonly VoiceSessionCoordinator _voiceSessions = new();
     private MultimodalPreferences _multimodalPrefs = MultimodalPreferences.Default;
     private GlobalHotkeyAndPttService? _hotkeyService;
     private FloatingVoiceCapsuleWindow? _voiceCapsule;
@@ -22,6 +24,7 @@ public sealed partial class MainWindow
     private bool _mainWindowFocused = true;
     private bool _multimodalDisposed;
     private int _voiceSessionToken;
+    private VoiceSessionLease _voiceLease;
 
     private string MultimodalProfileDir => Path.GetDirectoryName(PinPath)
         ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MisiNative");
@@ -87,35 +90,65 @@ public sealed partial class MainWindow
         if (_multimodalDisposed) return;
         if (_snapOverlay is not null)
         {
-            _snapOverlay.Open();
-            return;
+            if (!_snapOverlay.IsClosed)
+            {
+                try
+                {
+                    _snapOverlay.Open();
+                    return;
+                }
+                catch (Exception)
+                {
+                    // Stale window; drop it and create a fresh overlay below.
+                }
+            }
+            _snapOverlay = null;
         }
 
+        SnapOverlayWindow? created = null;
         try
         {
             var (mapper, buffer) = Win32MultimodalInterop.CaptureVirtualDesktop();
             var theme = Content is FrameworkElement fe ? fe.ActualTheme : ElementTheme.Default;
-            _snapOverlay = new SnapOverlayWindow(
+            int startedGeneration = _conversationGeneration;
+            string? startedSessionId = _activeSessionId;
+            created = new SnapOverlayWindow(
                 mapper,
                 buffer,
                 MultimodalProfileDir,
                 theme,
-                pngPath => DispatcherQueue.TryEnqueue(() => AddSnapAttachment(pngPath)),
+                pngPath => DispatcherQueue.TryEnqueue(() => AddSnapAttachment(pngPath, startedGeneration, startedSessionId)),
                 notice => DispatcherQueue.TryEnqueue(() => ShellNotice(notice)),
-                () => _snapOverlay = null);
-            _snapOverlay.Open();
+                () =>
+                {
+                    if (ReferenceEquals(_snapOverlay, created)) _snapOverlay = null;
+                });
+            _snapOverlay = created;
+            created.Open();
         }
         catch (Exception)
         {
-            _snapOverlay = null;
+            if (created is not null)
+            {
+                if (ReferenceEquals(_snapOverlay, created)) _snapOverlay = null;
+                try { created.CloseSafely(); } catch { /* ignore */ }
+            }
             ShellNotice("无法捕获屏幕画面，请重试");
         }
     }
 
-    private void AddSnapAttachment(string pngPath)
+    private void AddSnapAttachment(string pngPath, int startedGeneration, string? startedSessionId)
     {
+        if (!VoiceSessionCoordinator.MatchesConversation(
+                startedGeneration, _conversationGeneration, startedSessionId, _activeSessionId))
+        {
+            TryDeleteSnapTempFile(pngPath);
+            ShellNotice("会话已切换，已取消写入截图");
+            return;
+        }
         if (_sending)
         {
+            TryDeleteSnapTempFile(pngPath);
             ShellNotice("请等待当前任务提交完成后再附加截图");
             return;
         }
@@ -134,6 +167,22 @@ public sealed partial class MainWindow
         _promptInput.Focus(FocusState.Programmatic);
     }
 
+    private void TryDeleteSnapTempFile(string pngPath)
+    {
+        try
+        {
+            if (!Path.IsPathFullyQualified(pngPath) || !SnapFileHelper.IsSafeSnapFileName(Path.GetFileName(pngPath))) return;
+            var expectedDir = Path.GetFullPath(Path.Combine(MultimodalProfileDir, "SnapTemp"));
+            var actualDir = Path.GetDirectoryName(Path.GetFullPath(pngPath));
+            if (!string.Equals(expectedDir, actualDir, StringComparison.OrdinalIgnoreCase)) return;
+            if (File.Exists(pngPath)) File.Delete(pngPath);
+        }
+        catch (Exception)
+        {
+            // best-effort cleanup of an unused capture
+        }
+    }
+
     private void HandleVoiceAction(VoiceStateAction action)
     {
         _capsuleDismissTimer?.Stop();
@@ -142,14 +191,21 @@ public sealed partial class MainWindow
         {
             case VoiceStateAction.StartRecognition:
                 SyncVoiceCapsule(forceShowWhileActive: true);
-                _ = StartContinuousSpeechRecognitionAsync(++_voiceSessionToken);
+                var lease = _voiceSessions.Begin(_conversationGeneration, _activeSessionId);
+                _voiceSessionToken = lease.Token;
+                _voiceLease = lease;
+                _ = StartContinuousSpeechRecognitionAsync(lease);
                 break;
             case VoiceStateAction.StopAndFinalize:
                 SyncVoiceCapsule(forceShowWhileActive: true);
-                _ = StopContinuousSpeechRecognitionAsync(_voiceSessionToken);
+                // Unconditionally invalidate the running session, even if the recognizer is still initializing.
+                var stop = _voiceSessions.RequestStop(cancelled: false);
+                _voiceSessionToken = stop.NewToken;
+                _ = StopContinuousSpeechRecognitionAsync(stop);
                 break;
             case VoiceStateAction.CancelRecognition:
-                _voiceSessionToken++;
+                var cancel = _voiceSessions.RequestStop(cancelled: true);
+                _voiceSessionToken = cancel.NewToken;
                 _ = CancelContinuousSpeechRecognitionAsync();
                 SyncVoiceCapsule(forceShowWhileActive: true);
                 _capsuleDismissTimer?.Start();
@@ -160,25 +216,30 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task StartContinuousSpeechRecognitionAsync(int sessionToken)
+    private async Task StartContinuousSpeechRecognitionAsync(VoiceSessionLease lease)
     {
+        int sessionToken = lease.Token;
+        // A stale start must not dispose a newer session's recognizer.
+        if (_multimodalDisposed || !_voiceSessions.IsCurrent(sessionToken)) return;
         await CancelContinuousSpeechRecognitionAsync();
-        if (_multimodalDisposed || sessionToken != _voiceSessionToken) return;
+        if (_multimodalDisposed || !_voiceSessions.IsCurrent(sessionToken)) return;
 
-        _voiceAccumulatedText.Clear();
+        lock (_voiceTextLock) _voiceAccumulatedText.Clear();
         SpeechRecognizer? recognizer = null;
         try
         {
             recognizer = new SpeechRecognizer();
             var compiled = await recognizer.CompileConstraintsAsync();
-            if (_multimodalDisposed || sessionToken != _voiceSessionToken)
+            if (_multimodalDisposed || !_voiceSessions.IsCurrent(sessionToken) || lease.CancellationToken.IsCancellationRequested)
             {
-                recognizer.Dispose();
+                DisposeRecognizer(recognizer);
                 return;
             }
             if (compiled.Status != SpeechRecognitionResultStatus.Success)
             {
-                recognizer.Dispose();
+                DisposeRecognizer(recognizer);
+                _voiceSessions.RequestStop(cancelled: true);
+                _voiceSessionToken = _voiceSessions.CurrentToken;
                 _voiceState.OnRecognitionError("无法启动语音输入，请检查 Windows 语音设置", Environment.TickCount64);
                 ShellNotice(_voiceState.StatusMessage);
                 SyncVoiceCapsule(forceShowWhileActive: true);
@@ -188,11 +249,11 @@ public sealed partial class MainWindow
 
             recognizer.HypothesisGenerated += (_, args) =>
             {
-                if (sessionToken != _voiceSessionToken) return;
+                if (!_voiceSessions.IsCurrent(sessionToken)) return;
                 var live = BuildVoicePreview(args.Hypothesis.Text);
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (sessionToken != _voiceSessionToken) return;
+                    if (!_voiceSessions.IsCurrent(sessionToken)) return;
                     _voiceState.OnPartialTranscript(live, 0.65);
                     SyncVoiceCapsule(forceShowWhileActive: true);
                 });
@@ -200,16 +261,20 @@ public sealed partial class MainWindow
 
             recognizer.ContinuousRecognitionSession.ResultGenerated += (_, args) =>
             {
-                if (sessionToken != _voiceSessionToken) return;
+                if (!_voiceSessions.IsCurrent(sessionToken)) return;
                 var text = args.Result?.Text?.Trim();
                 if (!string.IsNullOrEmpty(text))
                 {
-                    if (_voiceAccumulatedText.Length > 0) _voiceAccumulatedText.Append(' ');
-                    _voiceAccumulatedText.Append(text);
-                    var combined = _voiceAccumulatedText.ToString();
+                    string combined;
+                    lock (_voiceTextLock)
+                    {
+                        if (_voiceAccumulatedText.Length > 0) _voiceAccumulatedText.Append(' ');
+                        _voiceAccumulatedText.Append(text);
+                        combined = _voiceAccumulatedText.ToString();
+                    }
                     DispatcherQueue.TryEnqueue(() =>
                     {
-                        if (sessionToken != _voiceSessionToken) return;
+                        if (!_voiceSessions.IsCurrent(sessionToken)) return;
                         _voiceState.OnPartialTranscript(combined, 0.35);
                         SyncVoiceCapsule(forceShowWhileActive: true);
                     });
@@ -218,22 +283,40 @@ public sealed partial class MainWindow
 
             recognizer.ContinuousRecognitionSession.Completed += (_, args) =>
             {
-                if (sessionToken != _voiceSessionToken) return;
+                if (!_voiceSessions.IsCurrent(sessionToken)) return;
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (sessionToken != _voiceSessionToken) return;
-                    FinalizeVoiceRecognition(args.Status);
+                    if (!_voiceSessions.IsCurrent(sessionToken)) return;
+                    var ended = _voiceSessions.RequestStop(cancelled: false);
+                    _voiceSessionToken = ended.NewToken;
+                    FinalizeVoiceRecognition(args.Status, lease);
                 });
             };
 
             _activeRecognizer = recognizer;
+            if (!_voiceSessions.TryBeginStart(sessionToken))
+            {
+                if (_activeRecognizer == recognizer) _activeRecognizer = null;
+                DisposeRecognizer(recognizer);
+                return;
+            }
+
             await recognizer.ContinuousRecognitionSession.StartAsync();
+
+            if (_multimodalDisposed || !_voiceSessions.TryConfirmStarted(sessionToken))
+            {
+                // Stopped or cancelled while StartAsync was running: make sure capture is off.
+                if (_activeRecognizer == recognizer) _activeRecognizer = null;
+                await StopAndDisposeRecognizerAsync(recognizer);
+            }
         }
         catch (Exception)
         {
-            recognizer?.Dispose();
             if (_activeRecognizer == recognizer) _activeRecognizer = null;
-            if (sessionToken != _voiceSessionToken) return;
+            if (recognizer is not null) await StopAndDisposeRecognizerAsync(recognizer);
+            if (!_voiceSessions.IsCurrent(sessionToken)) return;
+            _voiceSessions.RequestStop(cancelled: true);
+            _voiceSessionToken = _voiceSessions.CurrentToken;
             _voiceState.OnRecognitionError("无法使用语音输入，请检查 Windows 语音和麦克风权限", Environment.TickCount64);
             ShellNotice(_voiceState.StatusMessage);
             SyncVoiceCapsule(forceShowWhileActive: true);
@@ -241,12 +324,14 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task StopContinuousSpeechRecognitionAsync(int sessionToken)
+    private async Task StopContinuousSpeechRecognitionAsync(VoiceStopResult stop)
     {
         var recognizer = _activeRecognizer;
         if (recognizer is null)
         {
-            FinalizeVoiceRecognition(SpeechRecognitionResultStatus.Success);
+            // Either nothing was captured yet (initialization still running; it will dispose itself
+            // once it observes the invalidated token) or the session already ended.
+            if (stop.WasActive) FinalizeVoiceRecognition(SpeechRecognitionResultStatus.Success, _voiceLease);
             return;
         }
 
@@ -256,11 +341,11 @@ public sealed partial class MainWindow
         }
         catch (Exception)
         {
-            if (sessionToken == _voiceSessionToken)
-            {
-                FinalizeVoiceRecognition(SpeechRecognitionResultStatus.Success);
-            }
+            // Fall through and finalize whatever was recognized.
         }
+
+        if (_voiceSessions.CurrentToken != stop.NewToken) return; // superseded by a newer session or cancel
+        FinalizeVoiceRecognition(SpeechRecognitionResultStatus.Success, _voiceLease);
     }
 
     private async Task CancelContinuousSpeechRecognitionAsync()
@@ -268,31 +353,51 @@ public sealed partial class MainWindow
         var recognizer = _activeRecognizer;
         _activeRecognizer = null;
         if (recognizer is null) return;
+        await StopAndDisposeRecognizerAsync(recognizer, cancel: true);
+    }
 
+    private static async Task StopAndDisposeRecognizerAsync(SpeechRecognizer recognizer, bool cancel = true)
+    {
         try
         {
-            await recognizer.ContinuousRecognitionSession.CancelAsync();
+            if (cancel) await recognizer.ContinuousRecognitionSession.CancelAsync();
+            else await recognizer.ContinuousRecognitionSession.StopAsync();
         }
-        catch (Exception) { /* best-effort cancel */ }
+        catch (Exception) { /* best-effort stop */ }
         finally
         {
-            try { recognizer.Dispose(); } catch { /* ignore */ }
+            DisposeRecognizer(recognizer);
         }
     }
 
-    private void FinalizeVoiceRecognition(SpeechRecognitionResultStatus status)
+    private static void DisposeRecognizer(SpeechRecognizer recognizer)
+    {
+        try { recognizer.Dispose(); } catch { /* ignore */ }
+    }
+
+    private void FinalizeVoiceRecognition(SpeechRecognitionResultStatus status, VoiceSessionLease lease)
     {
         var recognizer = _activeRecognizer;
         _activeRecognizer = null;
-        if (recognizer is not null)
-        {
-            try { recognizer.Dispose(); } catch { /* ignore */ }
-        }
+        if (recognizer is not null) DisposeRecognizer(recognizer);
 
-        var finalText = _voiceAccumulatedText.Length > 0
-            ? _voiceAccumulatedText.ToString().Trim()
-            : _voiceState.PartialText.Trim();
-        _voiceAccumulatedText.Clear();
+        string accumulated;
+        lock (_voiceTextLock)
+        {
+            accumulated = _voiceAccumulatedText.ToString().Trim();
+            _voiceAccumulatedText.Clear();
+        }
+        var finalText = accumulated.Length > 0 ? accumulated : _voiceState.PartialText.Trim();
+
+        if (!VoiceSessionCoordinator.MatchesConversation(
+                lease.ConversationGeneration, _conversationGeneration, lease.SessionId, _activeSessionId))
+        {
+            _voiceState.OnRecognitionCompleted(string.Empty, Environment.TickCount64);
+            ShellNotice("会话已切换，已取消写入语音结果");
+            SyncVoiceCapsule(forceShowWhileActive: true);
+            _capsuleDismissTimer?.Start();
+            return;
+        }
 
         if (!string.IsNullOrEmpty(finalText))
         {
@@ -317,9 +422,12 @@ public sealed partial class MainWindow
     private string BuildVoicePreview(string? hypothesis)
     {
         var h = hypothesis?.Trim() ?? string.Empty;
-        if (_voiceAccumulatedText.Length == 0) return h;
-        if (h.Length == 0) return _voiceAccumulatedText.ToString();
-        return $"{_voiceAccumulatedText} {h}";
+        lock (_voiceTextLock)
+        {
+            if (_voiceAccumulatedText.Length == 0) return h;
+            if (h.Length == 0) return _voiceAccumulatedText.ToString();
+            return $"{_voiceAccumulatedText} {h}";
+        }
     }
 
     private void SyncVoiceCapsule(bool forceShowWhileActive = false)
@@ -455,7 +563,8 @@ public sealed partial class MainWindow
     {
         if (_multimodalDisposed) return;
         _multimodalDisposed = true;
-        _voiceSessionToken++;
+        _voiceSessions.RequestStop(cancelled: true);
+        _voiceSessionToken = _voiceSessions.CurrentToken;
         Activated -= OnMainWindowActivatedForMultimodal;
         _capsuleDismissTimer?.Stop();
         _hotkeyService?.Dispose();

@@ -358,4 +358,141 @@ public sealed class MultimodalTests
             if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Fact]
+    public void VoiceSessionCoordinator_CancelDuringInitializationPreventsStart()
+    {
+        var coordinator = new VoiceSessionCoordinator();
+        var lease = coordinator.Begin(conversationGeneration: 3, sessionId: "s1");
+        Assert.True(coordinator.IsCurrent(lease.Token));
+        Assert.Equal(VoiceLifecyclePhase.Initializing, coordinator.Phase);
+
+        // PTT released / toggle pressed again while constraints are still compiling: no recognizer exists yet.
+        var stop = coordinator.RequestStop(cancelled: true);
+        Assert.True(stop.WasActive);
+        Assert.False(stop.RecognizerMayBeCapturing);
+        Assert.NotEqual(lease.Token, coordinator.CurrentToken);
+        Assert.True(lease.CancellationToken.IsCancellationRequested);
+        Assert.False(coordinator.IsCurrent(lease.Token));
+        Assert.False(coordinator.TryBeginStart(lease.Token));
+        Assert.False(coordinator.TryConfirmStarted(lease.Token));
+    }
+
+    [Fact]
+    public void VoiceSessionCoordinator_StopDuringStartAsyncRequiresTeardown()
+    {
+        var coordinator = new VoiceSessionCoordinator();
+        var lease = coordinator.Begin(conversationGeneration: 1, sessionId: null);
+        Assert.True(coordinator.TryBeginStart(lease.Token));
+        Assert.Equal(VoiceLifecyclePhase.Starting, coordinator.Phase);
+
+        var stop = coordinator.RequestStop(cancelled: false);
+        Assert.True(stop.WasActive);
+        Assert.True(stop.RecognizerMayBeCapturing);
+        Assert.True(lease.CancellationToken.IsCancellationRequested);
+        Assert.False(coordinator.TryConfirmStarted(lease.Token));
+        Assert.Equal(VoiceLifecyclePhase.Idle, coordinator.Phase);
+    }
+
+    [Fact]
+    public void VoiceSessionCoordinator_StopAlwaysAdvancesTokenEvenWhenIdle()
+    {
+        var coordinator = new VoiceSessionCoordinator();
+        int before = coordinator.CurrentToken;
+        var first = coordinator.RequestStop(cancelled: true);
+        Assert.False(first.WasActive);
+        Assert.Equal(before + 1, coordinator.CurrentToken);
+
+        var lease = coordinator.Begin(0, "a");
+        Assert.True(coordinator.TryBeginStart(lease.Token));
+        Assert.True(coordinator.TryConfirmStarted(lease.Token));
+        Assert.True(coordinator.IsCurrent(lease.Token));
+
+        var stop = coordinator.RequestStop(cancelled: false);
+        Assert.Equal(lease.Token, stop.PreviousToken);
+        Assert.True(coordinator.CurrentToken > lease.Token);
+        Assert.False(coordinator.IsCurrent(lease.Token));
+    }
+
+    [Fact]
+    public void VoiceSessionCoordinator_NewSessionInvalidatesPreviousLease()
+    {
+        var coordinator = new VoiceSessionCoordinator();
+        var first = coordinator.Begin(0, "a");
+        var second = coordinator.Begin(1, "b");
+        Assert.True(first.CancellationToken.IsCancellationRequested);
+        Assert.False(coordinator.IsCurrent(first.Token));
+        Assert.True(coordinator.IsCurrent(second.Token));
+        Assert.Equal(1, second.ConversationGeneration);
+        Assert.Equal("b", second.SessionId);
+    }
+
+    [Fact]
+    public void VoiceSessionCoordinator_DiscardsResultsFromAnotherConversation()
+    {
+        var coordinator = new VoiceSessionCoordinator();
+        var lease = coordinator.Begin(conversationGeneration: 7, sessionId: "session-a");
+
+        Assert.True(VoiceSessionCoordinator.MatchesConversation(
+            lease.ConversationGeneration, 7, lease.SessionId, "session-a"));
+        Assert.False(VoiceSessionCoordinator.MatchesConversation(
+            lease.ConversationGeneration, 8, lease.SessionId, "session-a"));
+        Assert.False(VoiceSessionCoordinator.MatchesConversation(
+            lease.ConversationGeneration, 7, lease.SessionId, "session-b"));
+        Assert.False(VoiceSessionCoordinator.MatchesConversation(
+            lease.ConversationGeneration, 7, lease.SessionId, null));
+    }
+
+    [Fact]
+    public void PttHookTracker_EscapeCancelSuppressesAutoRepeatUntilRealKeyUp()
+    {
+        var tracker = new PttHookTracker();
+        Assert.Equal(PttHookSignal.Pressed, tracker.OnPttKeyDown(altGrActive: false));
+        Assert.Equal(PttHookSignal.None, tracker.OnPttKeyDown(altGrActive: false)); // auto-repeat while held
+
+        tracker.OnEscapeWhileActive();
+        Assert.True(tracker.IsSuppressedUntilKeyUp);
+
+        for (int i = 0; i < 20; i++)
+        {
+            Assert.Equal(PttHookSignal.None, tracker.OnPttKeyDown(altGrActive: false));
+        }
+        Assert.True(tracker.IsSuppressedUntilKeyUp);
+
+        Assert.Equal(PttHookSignal.None, tracker.OnPttKeyUp()); // real release only resets
+        Assert.False(tracker.IsSuppressedUntilKeyUp);
+
+        Assert.Equal(PttHookSignal.Pressed, tracker.OnPttKeyDown(altGrActive: false));
+        Assert.Equal(PttHookSignal.Released, tracker.OnPttKeyUp());
+    }
+
+    [Fact]
+    public void PttHookTracker_EscapeWithoutHeldPttDoesNotSuppressNextPress()
+    {
+        var tracker = new PttHookTracker();
+        tracker.OnEscapeWhileActive(); // toggle-mode session cancelled by Esc
+        Assert.False(tracker.IsSuppressedUntilKeyUp);
+        Assert.Equal(PttHookSignal.Pressed, tracker.OnPttKeyDown(altGrActive: false));
+    }
+
+    [Fact]
+    public void PttHookTracker_ComboCancelIgnoresRepeatAndSwallowsRelease()
+    {
+        var tracker = new PttHookTracker();
+        Assert.Equal(PttHookSignal.Pressed, tracker.OnPttKeyDown(altGrActive: false));
+        Assert.Equal(PttHookSignal.Cancelled, tracker.OnOtherKeyDown());
+        Assert.Equal(PttHookSignal.None, tracker.OnOtherKeyDown());
+        Assert.Equal(PttHookSignal.None, tracker.OnPttKeyDown(altGrActive: false));
+        Assert.Equal(PttHookSignal.None, tracker.OnPttKeyUp());
+        Assert.Equal(PttHookSignal.Pressed, tracker.OnPttKeyDown(altGrActive: false));
+    }
+
+    [Fact]
+    public void PttHookTracker_AltGrPressIsCancelledAndRepeatsAreIgnored()
+    {
+        var tracker = new PttHookTracker();
+        Assert.Equal(PttHookSignal.Cancelled, tracker.OnPttKeyDown(altGrActive: true));
+        Assert.Equal(PttHookSignal.None, tracker.OnPttKeyDown(altGrActive: true));
+        Assert.Equal(PttHookSignal.None, tracker.OnPttKeyUp());
+    }
 }

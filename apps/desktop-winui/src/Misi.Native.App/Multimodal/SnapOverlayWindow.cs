@@ -46,7 +46,15 @@ internal sealed class SnapOverlayWindow : Window
     private bool _dragging;
     private SnapPoint _dragStart;
     private readonly List<SnapPoint> _dragPoints = [];
-    private bool _closed;
+    private Button? _copyButton;
+    private Button? _attachButton;
+
+    // "Close requested" and "close completion delivered" are tracked separately so the
+    // owner is notified exactly once no matter how the window is closed.
+    private int _closeRequested;
+    private int _closeNotified;
+
+    private int _exporting;
 
     internal SnapOverlayWindow(
         VirtualDesktopMapper mapper,
@@ -86,20 +94,19 @@ internal sealed class SnapOverlayWindow : Window
         _root.Children.Add(BuildToolbar(theme));
 
         Content = _root;
-        Closed += (_, _) =>
-        {
-            if (_closed) return;
-            _closed = true;
-            _onClosed();
-        };
+        Closed += (_, _) => NotifyClosed();
 
         ConfigureFullscreenTopmost();
         SelectTool(SnapToolKind.Select);
         UpdateHistoryButtons();
     }
 
+    /// <summary>True once the overlay has been asked to close or has finished closing.</summary>
+    internal bool IsClosed => Volatile.Read(ref _closeRequested) != 0 || Volatile.Read(ref _closeNotified) != 0;
+
     internal void Open()
     {
+        if (IsClosed) return;
         Activate();
         var hwnd = WindowNative.GetWindowHandle(this);
         if (hwnd != IntPtr.Zero)
@@ -118,9 +125,21 @@ internal sealed class SnapOverlayWindow : Window
 
     internal void CloseSafely()
     {
-        if (_closed) return;
-        _closed = true;
-        try { Close(); } catch { /* ignore shutdown race */ }
+        if (Interlocked.Exchange(ref _closeRequested, 1) == 0)
+        {
+            try { Close(); } catch { /* ignore shutdown race */ }
+        }
+
+        // Closed normally delivers the notification; if Close failed or did not raise it, deliver it here.
+        // NotifyClosed is idempotent, so the owner is informed exactly once.
+        NotifyClosed();
+    }
+
+    private void NotifyClosed()
+    {
+        if (Interlocked.Exchange(ref _closeNotified, 1) != 0) return;
+        Interlocked.Exchange(ref _closeRequested, 1);
+        try { _onClosed(); } catch { /* owner cleanup must not break window teardown */ }
     }
 
     private void ConfigureFullscreenTopmost()
@@ -169,6 +188,7 @@ internal sealed class SnapOverlayWindow : Window
 
         var copyButton = new Button { Content = "复制", FontSize = 12 };
         copyButton.Click += (_, _) => _ = CopyToClipboardAsync();
+        _copyButton = copyButton;
 
         var attachButton = new Button
         {
@@ -177,7 +197,8 @@ internal sealed class SnapOverlayWindow : Window
             Background = new SolidColorBrush(Color.FromArgb(255, 37, 99, 235)),
             Foreground = new SolidColorBrush(Colors.White),
         };
-        attachButton.Click += (_, _) => CommitAttachToComposer();
+        attachButton.Click += (_, _) => _ = CommitAttachToComposerAsync();
+        _attachButton = attachButton;
 
         var cancelButton = new Button { Content = "取消 (Esc)", FontSize = 12 };
         cancelButton.Click += (_, _) => CloseSafely();
@@ -252,7 +273,7 @@ internal sealed class SnapOverlayWindow : Window
         if (e.Key == VirtualKey.Enter)
         {
             e.Handled = true;
-            CommitAttachToComposer();
+            _ = CommitAttachToComposerAsync();
             return;
         }
 
@@ -333,28 +354,73 @@ internal sealed class SnapOverlayWindow : Window
         RedrawOverlay();
     }
 
-    private void CommitAttachToComposer()
+    private bool TryBeginExport()
     {
+        if (IsClosed) return false;
+        if (Interlocked.CompareExchange(ref _exporting, 1, 0) != 0) return false;
+        SetExportButtonsEnabled(false);
+        return true;
+    }
+
+    private void EndExport()
+    {
+        Interlocked.Exchange(ref _exporting, 0);
+        if (!IsClosed) SetExportButtonsEnabled(true);
+    }
+
+    private void SetExportButtonsEnabled(bool enabled)
+    {
+        if (_attachButton is not null) _attachButton.IsEnabled = enabled;
+        if (_copyButton is not null) _copyButton.IsEnabled = enabled;
+    }
+
+    /// <summary>Snapshots the selection on the UI thread, then crops and encodes PNG on a worker thread.</summary>
+    private Task<byte[]> EncodeSelectionPngAsync()
+    {
+        var selection = _session.Selection;
+        var annotations = _session.Annotations.ToArray();
+        var buffer = _buffer;
+        return Task.Run(() =>
+        {
+            var rendered = buffer.RenderCroppedWithAnnotations(selection, annotations);
+            return rendered.EncodePng();
+        });
+    }
+
+    private async Task CommitAttachToComposerAsync()
+    {
+        if (!TryBeginExport()) return;
         try
         {
-            var rendered = _buffer.RenderCroppedWithAnnotations(_session.Selection, _session.Annotations);
-            var pngBytes = rendered.EncodePng();
-            var path = SnapFileHelper.SaveTempPng(_profileDirectory, pngBytes);
+            var pngBytes = await EncodeSelectionPngAsync();
+            if (IsClosed) return;
+            var path = await Task.Run(() => SnapFileHelper.SaveTempPng(_profileDirectory, pngBytes));
+            if (IsClosed)
+            {
+                TryDeleteTempFile(path);
+                return;
+            }
             CloseSafely();
             _onAttachPng(path);
         }
         catch (Exception)
         {
-            _onStatusNotice("截图标注导出失败，请重试");
+            if (!IsClosed) _onStatusNotice("截图标注导出失败，请重试");
+        }
+        finally
+        {
+            EndExport();
         }
     }
 
     private async Task CopyToClipboardAsync()
     {
+        if (!TryBeginExport()) return;
         try
         {
-            var rendered = _buffer.RenderCroppedWithAnnotations(_session.Selection, _session.Annotations);
-            var pngBytes = rendered.EncodePng();
+            var pngBytes = await EncodeSelectionPngAsync();
+            if (IsClosed) return;
+
             var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(pngBytes.AsBuffer());
             stream.Seek(0);
@@ -368,8 +434,17 @@ internal sealed class SnapOverlayWindow : Window
         }
         catch (Exception)
         {
-            _onStatusNotice("无法复制截图到剪贴板，请尝试直接附加到输入框");
+            if (!IsClosed) _onStatusNotice("无法复制截图到剪贴板，请尝试直接附加到输入框");
         }
+        finally
+        {
+            EndExport();
+        }
+    }
+
+    private static void TryDeleteTempFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { /* best-effort cleanup */ }
     }
 
     private SnapPoint DipToImagePoint(Point dip)

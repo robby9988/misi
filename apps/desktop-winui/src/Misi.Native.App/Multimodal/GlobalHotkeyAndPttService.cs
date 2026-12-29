@@ -28,8 +28,7 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
     private IntPtr _hookHandle;
     private uint _pttVk;
     private bool _pttEnabled;
-    private bool _pttHeld;
-    private bool _pttInvalidatedByCombo;
+    private readonly PttHookTracker _pttTracker = new();
     private bool _disposed;
 
     internal event Action? VoiceToggleTriggered;
@@ -118,8 +117,7 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
 
         _pttEnabled = preferences.Win32PttEnabled;
         _pttVk = MultimodalPreferences.GetVirtualKeyCode(preferences.ResolvedPttKey);
-        _pttHeld = false;
-        _pttInvalidatedByCombo = false;
+        _pttTracker.Reset();
 
         if (_pttEnabled)
         {
@@ -149,8 +147,7 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
         if (_hookHandle == IntPtr.Zero) return;
         Win32MultimodalInterop.UnhookWindowsHookEx(_hookHandle);
         _hookHandle = IntPtr.Zero;
-        _pttHeld = false;
-        _pttInvalidatedByCombo = false;
+        _pttTracker.Reset();
     }
 
     private void UnregisterHotkeys()
@@ -189,30 +186,50 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
 
     private IntPtr LowLevelKeyboardCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        if (nCode >= 0 && !_disposed && lParam != IntPtr.Zero)
+        // A low-level hook must always chain to the next hook; an escaping exception would
+        // otherwise stall or drop keyboard input for the whole desktop.
+        try
         {
-            uint msg = unchecked((uint)wParam.ToInt64());
-            bool isDown = msg is Win32MultimodalInterop.WM_KEYDOWN or Win32MultimodalInterop.WM_SYSKEYDOWN;
-            bool isUp = msg is Win32MultimodalInterop.WM_KEYUP or Win32MultimodalInterop.WM_SYSKEYUP;
-
-            if (isDown || isUp)
-            {
-                var info = Marshal.PtrToStructure<Win32MultimodalInterop.KbdLlHookStruct>(lParam);
-
-                if (isDown && info.VkCode == Win32MultimodalInterop.VK_ESCAPE && _isVoiceActive())
-                {
-                    _pttHeld = false;
-                    _pttInvalidatedByCombo = false;
-                    _dispatcher.TryEnqueue(() => EscapePressedWhileActive?.Invoke());
-                }
-                else if (_pttEnabled)
-                {
-                    HandlePttHookEvent(info, isDown, isUp);
-                }
-            }
+            ProcessLowLevelKeyboardEvent(nCode, wParam, lParam);
+        }
+        catch (Exception)
+        {
+            // Swallow hook-side failures; input must keep flowing.
         }
 
-        return Win32MultimodalInterop.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+        try
+        {
+            return Win32MultimodalInterop.CallNextHookEx(_hookHandle, nCode, wParam, lParam);
+        }
+        catch (Exception)
+        {
+            return IntPtr.Zero;
+        }
+    }
+
+    private void ProcessLowLevelKeyboardEvent(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode < 0 || _disposed || lParam == IntPtr.Zero) return;
+
+        uint msg = unchecked((uint)wParam.ToInt64());
+        bool isDown = msg is Win32MultimodalInterop.WM_KEYDOWN or Win32MultimodalInterop.WM_SYSKEYDOWN;
+        bool isUp = msg is Win32MultimodalInterop.WM_KEYUP or Win32MultimodalInterop.WM_SYSKEYUP;
+        if (!isDown && !isUp) return;
+
+        var info = Marshal.PtrToStructure<Win32MultimodalInterop.KbdLlHookStruct>(lParam);
+
+        if (isDown && info.VkCode == Win32MultimodalInterop.VK_ESCAPE && _isVoiceActive())
+        {
+            // The PTT key may still be physically held; suppress its auto-repeat until the real key-up.
+            _pttTracker.OnEscapeWhileActive();
+            _dispatcher.TryEnqueue(() => EscapePressedWhileActive?.Invoke());
+            return;
+        }
+
+        if (_pttEnabled)
+        {
+            HandlePttHookEvent(info, isDown, isUp);
+        }
     }
 
     private void HandlePttHookEvent(Win32MultimodalInterop.KbdLlHookStruct info, bool isDown, bool isUp)
@@ -221,28 +238,24 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
         {
             if (isDown)
             {
-                if (_pttHeld) return;
-
                 // Detect AltGr (RightAlt paired with synthetic or pressed LCtrl).
-                if (_pttVk == Win32MultimodalInterop.VK_RMENU
-                    && (Win32MultimodalInterop.GetAsyncKeyState((int)Win32MultimodalInterop.VK_LCONTROL) & 0x8000) != 0)
+                bool altGr = !_pttTracker.IsHeld
+                    && !_pttTracker.IsSuppressedUntilKeyUp
+                    && _pttVk == Win32MultimodalInterop.VK_RMENU
+                    && (Win32MultimodalInterop.GetAsyncKeyState((int)Win32MultimodalInterop.VK_LCONTROL) & 0x8000) != 0;
+                var signal = _pttTracker.OnPttKeyDown(altGr);
+                if (signal == PttHookSignal.Pressed)
                 {
-                    _pttInvalidatedByCombo = true;
-                    _dispatcher.TryEnqueue(() => PttCancelled?.Invoke("altgr"));
-                    return;
+                    _dispatcher.TryEnqueue(() => PttKeyDown?.Invoke());
                 }
-
-                _pttHeld = true;
-                _pttInvalidatedByCombo = false;
-                _dispatcher.TryEnqueue(() => PttKeyDown?.Invoke());
+                else if (signal == PttHookSignal.Cancelled)
+                {
+                    _dispatcher.TryEnqueue(() => PttCancelled?.Invoke("altgr"));
+                }
             }
             else if (isUp)
             {
-                bool wasHeld = _pttHeld;
-                bool wasInvalidated = _pttInvalidatedByCombo;
-                _pttHeld = false;
-                _pttInvalidatedByCombo = false;
-                if (wasHeld && !wasInvalidated)
+                if (_pttTracker.OnPttKeyUp() == PttHookSignal.Released)
                 {
                     _dispatcher.TryEnqueue(() => PttKeyUp?.Invoke());
                 }
@@ -251,12 +264,11 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
         }
 
         // Any other non-injected key pressed while PTT key is held cancels PTT to avoid hijacking combos.
-        if (isDown && _pttHeld && !_pttInvalidatedByCombo)
+        if (isDown && _pttTracker.OnOtherKeyDown() == PttHookSignal.Cancelled)
         {
             bool isSyntheticAltGrCtrl = _pttVk == Win32MultimodalInterop.VK_RMENU
                 && info.VkCode == Win32MultimodalInterop.VK_LCONTROL
                 && (info.Flags & Win32MultimodalInterop.LLKHF_INJECTED) != 0;
-            _pttInvalidatedByCombo = true;
             var reason = isSyntheticAltGrCtrl ? "altgr" : "combo";
             _dispatcher.TryEnqueue(() => PttCancelled?.Invoke(reason));
         }
