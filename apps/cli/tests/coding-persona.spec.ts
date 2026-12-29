@@ -17,7 +17,7 @@ function profilePrompt(profile: 'headless' | 'sdk-app'): SystemPromptConfig {
 }
 
 function preset(id: 'standard' | 'cordis' | 'ptc'): PresetDefinition {
-  return composeEntries([patch(`web-app/presets/${id}.patch.yml`)])[0]!.config as PresetDefinition
+  return composeEntries([patch(`desktop-app/presets/${id}.patch.yml`)])[0]!.config as PresetDefinition
 }
 
 it('ships the same six working principles in standard, headless, and SDK personas', () => {
