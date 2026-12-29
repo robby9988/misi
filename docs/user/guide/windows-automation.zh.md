@@ -14,7 +14,7 @@ dsh web --patch "$PWD/apps/cli/config/examples/windows-automation.cordis.yml"
 
 请为会话选择 **Standard**。本示例整体替换发行包中的 Standard preset 声明，保留其其他工具并替换 PowerShell 行；Creator、PTC 和 Minimal 继续使用各自定义。补丁格式不会递归合并 `config.plugins` 列表。若已自定义 Standard，请先将修改的行合入自己的完整声明。MCP 专用覆盖配置与 Windows 自动化覆盖配置各自挂载一个终端服务，请勿叠加使用。
 
-覆盖配置启用 Office 发现、需审批的桌面写入、有界 UI Automation 及 PowerShell 回退、只读的 `desktop:` 和 `mcp:` PowerShell provider、按所有者隔离的文件检查点及可选 NTFS 伴生元数据。它选择既有终端后端的 PowerShell 方言；本地 subprocess provider 在 Shell 启动前，把 ConPTY 中继放入原生 Job。示例要求该原生 Job owner 可用，限制总内存为 4 GiB、进程数为 64、CPU rate 为 8000/10000。请按工作区调整部署预算。
+覆盖配置启用 Office 发现、需审批的桌面写入、有界原生 UI Automation、只读的 `desktop:` 和 `mcp:` PowerShell provider、按所有者隔离的文件检查点及可选 NTFS 伴生元数据。它选择既有终端后端的 PowerShell 方言；本地 subprocess provider 在 Shell 启动前，把 ConPTY 中继放入原生 Job。示例要求该原生 Job owner 可用，限制总内存为 4 GiB、进程数为 64、CPU rate 为 8000/10000。请按工作区调整部署预算。
 
 已有会话的沙箱和审批策略继续生效。如果其他可选覆盖配置已挂载终端或持久化 `pwsh`，请合并为同一组合，避免重复服务。普通管道回退只适用于尚未执行命令、且已明确确认 PTY 分配不可用的情况；保留的 `pwsh-sandbox` provider 为其提供遵守沙箱策略的 `ctx.shell`。回退使用全新 Shell 状态，不提供两个虚拟驱动器。
 
