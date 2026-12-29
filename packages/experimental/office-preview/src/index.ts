@@ -151,8 +151,7 @@ export default class OfficePreview extends TypertRemoteService {
       supported.catch(() => { if (this.nativeRuntime?.supported === supported) this.nativeRuntime = undefined })
     }
     if (!await this.nativeRuntime.supported) return undefined
-    if (this.pageOnly) return kit
-    if (frames === undefined) return undefined
+    if (frames === undefined || this.pageOnly) return kit
     this.nativeFrames ??= frames.capabilities().then((capabilities) => {
       if (!capabilities.supported) this.ctx.logger.warn('Native Office preview is unavailable: %s', capabilities.reason ?? 'frame forwarding is unsupported')
       return capabilities.supported

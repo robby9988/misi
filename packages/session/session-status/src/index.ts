@@ -59,7 +59,11 @@ export class SessionStatusService extends TypertRemoteService {
   @Remote
   async mark(sessionId: SessionId, action: SessionReadAction): Promise<void> {
     this.assertOpen()
-    this.requireAccess('mark', sessionId)
+    if (!this.ctx.remoteAccess.allows({ kind: 'session', id: sessionId })) {
+      throw new RemoteError('remote-access/denied', 'Access denied', {
+        action: 'sessionStatus/mark', reason: 'no-allow',
+      })
+    }
     const sessions = this.ctx.sessions
     if (sessions.get(sessionId) === undefined) {
       let exists: boolean
@@ -141,14 +145,6 @@ export class SessionStatusService extends TypertRemoteService {
 
   private unavailable(cause: unknown): RemoteError {
     return new RemoteError('session-status/unavailable', `Reading state could not be updated: ${String(cause)}. Try the operation again; reload the page if synchronization is unavailable.`, {}, { cause })
-  }
-
-  private requireAccess(method: string, sessionId?: SessionId): void {
-    if (!this.ctx.remoteAccess.allows(sessionId === undefined ? { kind: 'global' } : { kind: 'session', id: sessionId })) {
-      throw new RemoteError('remote-access/denied', 'Access denied', {
-        action: `sessionStatus/${method}`, reason: 'no-allow',
-      })
-    }
   }
 }
 

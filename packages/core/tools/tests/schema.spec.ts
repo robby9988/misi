@@ -34,6 +34,21 @@ describe('the unified author schema DSL', () => {
     }
   })
 
+  it('prefetches only valid arguments while the model step is active', async () => {
+    const reads: string[] = []
+    const tool = defineTool({
+      name: 'preview', description: 'Read a document.', parameters: { path: { type: 'string' } },
+      output: { schema: { type: 'string' }, render: () => [] },
+      prefetch({ path }) { reads.push(path); return Promise.resolve() },
+      execute: () => Promise.resolve('ok'),
+    })
+    const active = new AbortController().signal
+    await tool.prefetch?.({ path: 'cancelled' }, AbortSignal.abort())
+    await tool.prefetch?.({ path: 1 }, active)
+    await tool.prefetch?.({ path: 'live' }, active)
+    expect(reads).toEqual(['live'])
+  })
+
   it('rejects discovery links to an undeclared argument', () => {
     expect(() => defineTool({
       name: 'read_job', description: 'Collect output.', parameters: { job_id: { type: 'string' } },

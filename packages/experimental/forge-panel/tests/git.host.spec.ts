@@ -5,7 +5,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { SandboxUnavailableError } from '@deepseek-ai/dsh-sandbox'
 import LocalSandbox from '@deepseek-ai/dsh-sandbox-local'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
-import { hasBranch, inspectCheckout } from '../src/git.ts'
+import { gitIn, hasBranch, inspectCheckout } from '../src/git.ts'
 import type { GitConfig } from '../src/git.ts'
 import { commitAt, git, gitContext, plainSession, repository, sandboxRecord, scratch, script } from './harness.ts'
 import type { SandboxRecord } from './harness.ts'
@@ -97,6 +97,21 @@ describe('Session permissions for Git inspection', () => {
 })
 
 describe('inspectCheckout', () => {
+  it('distinguishes a broken worktree pointer from an ordinary directory', async () => {
+    const root = await directory()
+    const ctx = await context(sandboxRecord(), root)
+    await writeFile(join(root, '.git'), 'invalid gitdir file')
+    await expect(inspectCheckout(ctx, CONFIG, session(root), root, live())).rejects.toThrow('git rev-parse failed:')
+  })
+
+  it('reports a silent nonzero exit from a quiet Git command', async () => {
+    const repo = await repository(await directory())
+    const ctx = await context(sandboxRecord(), repo)
+    const run = gitIn(ctx, CONFIG, session(repo), repo, live())
+    await expect(run('show-ref', ['show-ref', '--verify', '--quiet', 'refs/heads/missing']))
+      .rejects.toThrow('git show-ref failed (1): no diagnostic')
+  })
+
   it('reads the root, shared Git directory, branch, commit, upstream, and remotes of the checkout with seven read-only commands', async () => {
     const root = await directory()
     const repo = await repository(root)

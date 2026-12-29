@@ -189,10 +189,10 @@ test('document operations are published under the officePreview Remote namespace
   ])
 })
 
-test('WinUI opens and reattaches a local document using page pixels without a surface producer', async () => {
+test.each(['absent', 'unsupported'] as const)('WinUI uses page pixels with %s frame forwarding', async (capabilities) => {
   vi.stubEnv('MISI_WINUI_OFFICE_TRANSPORT', 'pagePreview')
   try {
-    await using f = await fixture({ capabilities: 'absent' })
+    await using f = await fixture({ capabilities })
     await expect(f.service.availability()).resolves.toEqual({ local: true })
     const first = (await f.open()).document!
     expect(first.nativeView).toBeUndefined()
@@ -1108,4 +1108,24 @@ test('checks Session access before opening the file and global access before att
   expect(f.fs.resolve).not.toHaveBeenCalled()
   expect(() => f.service.events(new AbortController().signal)).toThrow('Access denied')
   expect(allows).toHaveBeenCalledWith({ kind: 'global' })
+})
+
+test('a view queued behind a closing document cannot reopen it during teardown', async () => {
+  const f = await fixture()
+  const closing = Promise.withResolvers<undefined>()
+  const started = Promise.withResolvers<undefined>()
+  try {
+    const id = (await f.open()).document!.documentId
+    f.closed.mockImplementationOnce(async () => { started.resolve(undefined); await closing.promise })
+    const release = f.service.release(id)
+    await started.promise
+    const queued = expect(f.open()).rejects.toThrow('Native Office preview is unavailable.')
+    const disposed = f.dispose()
+    closing.resolve(undefined)
+    await Promise.all([queued, release, disposed])
+    expect(f.officeKit.openDocument).toHaveBeenCalledOnce()
+  } finally {
+    closing.resolve(undefined)
+    await f.dispose()
+  }
 })
