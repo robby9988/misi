@@ -104,6 +104,13 @@ describe('inspectCheckout', () => {
     await expect(inspectCheckout(ctx, CONFIG, session(root), root, live())).rejects.toThrow('git rev-parse failed:')
   })
 
+  it('rejects a truncated repository root before probing the rest of the checkout', async () => {
+    const repo = await repository(await directory())
+    const ctx = await context(sandboxRecord(), repo)
+    await expect(inspectCheckout(ctx, { ...CONFIG, maxOutputBytes: 4 }, session(repo), repo, live()))
+      .rejects.toThrow('git rev-parse output exceeds maxOutputBytes')
+  })
+
   it('reports a silent nonzero exit from a quiet Git command', async () => {
     const repo = await repository(await directory())
     const ctx = await context(sandboxRecord(), repo)
