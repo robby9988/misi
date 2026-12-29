@@ -75,7 +75,7 @@ function taskDetails(
  */
 export function searchTools(agent: Agent, direct: readonly ToolDefinition[] | undefined, input: unknown): {
   total: number
-  results: { name: string; summary: string; status: string; releasable?: boolean; task?: ReturnType<typeof taskDetails> }[]
+  results: { name: string; summary: string; status: string; releasable?: boolean; task?: NonNullable<ReturnType<typeof taskDetails>> }[]
   nextOffset: number | null
 } {
   if (!direct) throw new InspectError('Tool search requires a model step', 'INSPECT_TARGET_NOT_FOUND')

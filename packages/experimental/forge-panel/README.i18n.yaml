@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/forge-panel/README.md
+/:
+  en: c12cabda9c95a559
+  zh: ea5bacda010ad2f6
+/deepseek-ai-dsh-forge-panel:
+  en: 6981507ed147e938
+  zh: 1becaba25b1a4056
+/deepseek-ai-dsh-forge-panel/summary:
+  en: d56d29f9a36b3337
+  zh: d0e87422cd09b44e
+/deepseek-ai-dsh-forge-panel/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: f84d50f3f752145c
+/deepseek-ai-dsh-forge-panel/use-this-package:
+  en: 6fc1f2ea98aaefe0
+  zh: 07998eae8badb4c3
+/deepseek-ai-dsh-forge-panel/understand-the-implementation:
+  en: 3de4997df384e470
+  zh: 466cf8696cac8401
+/deepseek-ai-dsh-forge-panel/further-exploration:
+  en: 40d6fcc39544e91b
+  zh: da093500b14e15a5
+/deepseek-ai-dsh-forge-panel/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-forge-panel/model-experience/host-operations:
+  en: 517487216bc32ed7
+  zh: 441992f6ce8f31d1
+/deepseek-ai-dsh-forge-panel/model-experience/host-operations/what-the-model-sees:
+  en: 0ec23f00a485b188
+  zh: 8b8a7271feb74ba9
+/deepseek-ai-dsh-forge-panel/model-experience/host-operations/token-effect:
+  en: 57e907425350cd90
+  zh: d9e897bdea66cff3
+/deepseek-ai-dsh-forge-panel/model-experience/host-operations/kv-cache-effect:
+  en: 1b3252e3867651b2
+  zh: cb658e5fb05b833c
+/deepseek-ai-dsh-forge-panel/known-limitations-and-deferred-work:
+  en: 5f3d12959ac686d5
+  zh: dfb30b8981ade2ca
+/deepseek-ai-dsh-forge-panel/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: e88aeb617ffb74ea

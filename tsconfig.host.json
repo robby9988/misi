@@ -935,6 +935,33 @@
     },
     {
       "path": "./apps/desktop-host"
+    },
+    {
+      "path": "./packages/experimental/forge-panel"
+    },
+    {
+      "path": "./packages/experimental/frame-forwarding"
+    },
+    {
+      "path": "./packages/experimental/office-frame-forwarding-bundle"
+    },
+    {
+      "path": "./packages/experimental/office-preview"
+    },
+    {
+      "path": "./packages/host/directory-picker"
+    },
+    {
+      "path": "./packages/host/directory-picker-browse"
+    },
+    {
+      "path": "./packages/session/session-status"
+    },
+    {
+      "path": "./packages/boot/plugin-registry-probe"
+    },
+    {
+      "path": "./packages/session/session-tool-results"
     }
   ]
 }

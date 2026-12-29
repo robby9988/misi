@@ -118,7 +118,17 @@ flowchart LR
   svc_workspaceFiles["ctx.workspaceFiles<br/>Host workspace file Remote service"]
   svc_workspaceChanges["ctx.workspaceChanges<br/>Host per-turn changed-file summaries"]
   svc_terminalController["ctx.terminalController<br/>Session interactive terminal Remote controller"]
+  pkg_host_directory_picker["host-directory-picker"]
+  svc_directoryPicker["ctx.directoryPicker<br/>Host directory browsing"]
+  pkg_host_directory_picker_browse["host-directory-picker-browse"]
   pkg_api_workspace_controller["api-workspace-controller"]
+  svc_directoryPickerController["ctx.directoryPickerController<br/>Directory picker Remote controller"]
+  pkg_session_status["session-status"]
+  svc_sessionStatus["ctx.sessionStatus<br/>Session reading records"]
+  pkg_forge_panel["forge-panel"]
+  svc_forgePanel["ctx.forgePanel<br/>Forge panel Remote"]
+  pkg_plugin_registry_probe["plugin-registry-probe"]
+  svc_pluginRegistryProbe["ctx.pluginRegistryProbe<br/>Registry response comparison"]
   svc_workspaceController["ctx.workspaceController<br/>Host Workspace Remote controller"]
   pkg_typert_registry["typert-registry"]
   svc_typert["ctx.typert<br/>Runtime type registry"]
@@ -330,6 +340,7 @@ flowchart LR
   pkg_api_settings_controller --> svc_credentialsController
   pkg_api_settings_controller --> svc_settingsController
   pkg_api_terminal_controller --> svc_terminalController
+  pkg_api_workspace_controller --> svc_directoryPickerController
   pkg_api_workspace_controller --> svc_workspaceController
   pkg_api_workspace_files --> svc_workspaceFiles
   pkg_app_boot --> svc_profileContext
@@ -375,6 +386,7 @@ flowchart LR
   pkg_file_reference --> svc_fileReferences
   pkg_file_reference_local --> svc_fileReferences
   pkg_forge_gitlab --> svc_forge
+  pkg_forge_panel --> svc_forgePanel
   pkg_fs --> svc_fs
   pkg_fs_local --> svc_fs
   pkg_fs_sandbox --> svc_fs
@@ -386,6 +398,8 @@ flowchart LR
   pkg_host_authentication_token --> svc_connection_authentication
   pkg_host_connection --> svc_connection
   pkg_host_connection --> svc_connection_authentication
+  pkg_host_directory_picker --> svc_directoryPicker
+  pkg_host_directory_picker_browse --> svc_directoryPicker
   pkg_host_file_upload --> svc_fileUploads
   pkg_host_webserver --> svc_webServer
   pkg_jobs --> svc_jobs
@@ -411,6 +425,7 @@ flowchart LR
   pkg_plan_mode --> svc_planMode
   pkg_plugin_manager --> svc_pluginManager
   pkg_plugin_market --> svc_pluginMarket
+  pkg_plugin_registry_probe --> svc_pluginRegistryProbe
   pkg_ptc_runtime --> svc_ptcRuntime
   pkg_ptc_runtime_node --> svc_ptcRuntime
   pkg_pwsh_local --> svc_shell
@@ -430,6 +445,7 @@ flowchart LR
   pkg_session_query --> svc_sessionQuery
   pkg_session_query_sqlite --> svc_sessionQuery
   pkg_session_reference --> svc_sessionReferenceResolver
+  pkg_session_status --> svc_sessionStatus
   pkg_session_title --> svc_sessionTitle
   pkg_session_title_first_prompt_llm --> svc_sessionTitle
   pkg_settings --> svc_settings
@@ -516,6 +532,7 @@ flowchart LR
   svc_deepseekAuth --> pkg_web_search_deepseek
   svc_deepseekLlmApiExtensions --> pkg_llm_deepseek
   svc_deviceControl --> pkg_tool_device_control
+  svc_directoryPicker --> pkg_api_workspace_controller
   svc_dynamicCordisRunner --> pkg_tool_cordis
   svc_fileReferences --> pkg_api_session_controller
   svc_fileUploads --> pkg_api_session_controller
@@ -690,6 +707,11 @@ flowchart LR
 | `ctx.workspaceFiles` | `core` | [`api-workspace-files`](../packages/api/workspace-files) | - | - | - | Serves stat, paged text, byte windows, directory listings, and the change feed for files inside a Session's workspace root, confined by lstat, containment, and a stat re-check. |
 | `ctx.workspaceChanges` | `core` | [`workspace-changes`](../packages/deliverables/workspace-changes) | - | - | - | Serves the summary each workspace/changes event announced and each listed file's turn-start and turn-end comparison, by Session and event sequence, until that Session is disposed; the log carries only the turn. |
 | `ctx.terminalController` | `core` | [`api-terminal-controller`](../packages/api/terminal-controller) | - | - | - | Owns user terminal processes, default shell resolution and bounded screen recovery through the subprocess provider and typed Remote transport. |
+| `ctx.directoryPicker` | `seam` | [`host-directory-picker`](../packages/host/directory-picker) | [`host-directory-picker-browse`](../packages/host/directory-picker-browse) | [`api-workspace-controller`](../packages/api/workspace-controller) | - | Lists directory entries and creates one child under a qualified parent. |
+| `ctx.directoryPickerController` | `core` | [`api-workspace-controller`](../packages/api/workspace-controller) | - | - | - | Checks global access and selects the requested directory capability. |
+| `ctx.sessionStatus` | `core` | [`session-status`](../packages/session/session-status) | - | - | - | Keeps read acknowledgements and unread reminders in Host memory. |
+| `ctx.forgePanel` | `service` | [`forge-panel`](../packages/experimental/forge-panel) | - | - | - | Projects checkout changes, worktree operations and reviews for WinUI. |
+| `ctx.pluginRegistryProbe` | `core` | [`plugin-registry-probe`](../packages/boot/plugin-registry-probe) | - | - | - | Compares configured HTTPS registry responses with bounded concurrency. |
 | `ctx.workspaceController` | `core` | [`api-workspace-controller`](../packages/api/workspace-controller) | - | - | - | Owns Workspace commands and reconnect-safe Workspace state delivery through the generated Remote namespace. |
 | `ctx.typert` | `core` | [`typert-registry`](../packages/typert/registry) | - | [`typert-loader`](../packages/typert/loader), [`api-gateway`](../packages/api/gateway) | - | Plugins register live zod contributions directly or through dsh-typert-loader; the API gateway consumes invocation descriptors and providers, while other runtime consumers query schemas and reflection metadata at their own edges. |
 | `ctx.typertGateway` | `core` | [`api-gateway`](../packages/api/gateway) | - | - | - | Associates generated Remote descriptors with live Cordis services, resolves registered identities, and exposes unary calls through the shared Connection RPC carrier. |

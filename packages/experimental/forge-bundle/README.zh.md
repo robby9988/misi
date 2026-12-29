@@ -11,6 +11,8 @@ kind: "package-bundle"
 
 查看每个 Session 的变更请求、检查与代码差异，在 Git 工作树中开始新 Session，或在对话中让模型创建工作树。在 Web 或 Desktop 的插件页面启用“变更请求与工作树”；发布的 profile 默认禁用该功能。GitHub 状态来自宿主上已登录的 `gh` 命令行；创建本地工作树无需 GitHub 认证。
 
+此插件包加载 `forge-panel`，供 WinUI 查看本地变更及审查代码。
+
 ## 目录
 
 - [使用本包](#use-this-package)

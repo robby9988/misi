@@ -8,7 +8,9 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-api-workspace-controller` owns the Host `ctx.workspaceController` service and the generated Client `ctx.remote.workspace` namespace. Its Remote methods create, rename, remove, and reorder Workspaces, reorder Sessions within a Workspace, archive and unarchive Sessions from Workspace navigation, and follow the complete Workspace projection. Use it through API Gateway when a Client must change or follow Workspace navigation. The package also owns `ctx.directoryPickerController` and the generated `ctx.remote.directoryPicker` namespace, because the directory-picking seam it carries is abstract and never a Loader entry of its own.
+Use the Workspace controller to manage navigation, follow Workspace changes and browse Host directories through API Gateway.
+
+Desktop Host mounts the browse backend. Global access is required for listing and creating directories. Supply an absolute path and one child name. Removing Electron retired the native Host chooser. `directoryPicker/pick` returns `directory-picker/unavailable` on browse. WinUI uses its local FolderPicker.
 
 ## Table of Contents
 

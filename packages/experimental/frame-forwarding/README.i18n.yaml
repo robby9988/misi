@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/frame-forwarding/README.md
+/:
+  en: ef64cded501c3dc9
+  zh: 52942378be35a72f
+/deepseek-ai-dsh-frame-forwarding:
+  en: 8808a7b78b1c7a54
+  zh: 80ae465c219ccd26
+/deepseek-ai-dsh-frame-forwarding/summary:
+  en: 324ee6127a47ba6b
+  zh: 70c9716e6af3954a
+/deepseek-ai-dsh-frame-forwarding/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: f84d50f3f752145c
+/deepseek-ai-dsh-frame-forwarding/use-this-package:
+  en: 7dd7adb3ad3127fe
+  zh: ccd12656d94c4fbb
+/deepseek-ai-dsh-frame-forwarding/understand-the-implementation:
+  en: 3de4997df384e470
+  zh: 466cf8696cac8401
+/deepseek-ai-dsh-frame-forwarding/further-exploration:
+  en: 40d6fcc39544e91b
+  zh: da093500b14e15a5
+/deepseek-ai-dsh-frame-forwarding/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-frame-forwarding/model-experience/host-operations:
+  en: 517487216bc32ed7
+  zh: 441992f6ce8f31d1
+/deepseek-ai-dsh-frame-forwarding/model-experience/host-operations/what-the-model-sees:
+  en: 8ef375a65810293c
+  zh: abbfbe59095dd6ab
+/deepseek-ai-dsh-frame-forwarding/model-experience/host-operations/token-effect:
+  en: 2235bc5f00254e0d
+  zh: 7ee1c1120ee04f81
+/deepseek-ai-dsh-frame-forwarding/model-experience/host-operations/kv-cache-effect:
+  en: 4523babb9aa6198d
+  zh: b6cee3875a9f208d
+/deepseek-ai-dsh-frame-forwarding/known-limitations-and-deferred-work:
+  en: 256cc4d12d15369a
+  zh: 0fb4a03061e11e94
+/deepseek-ai-dsh-frame-forwarding/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: e88aeb617ffb74ea

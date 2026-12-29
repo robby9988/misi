@@ -127,6 +127,11 @@ export const SERVICE_PAGE: Record<string, string> = {
   environments: 'environment.md',
   forge: 'forge.md',
   forgeSession: 'forge.md',
+  directoryPicker: 'workspace.md',
+  directoryPickerController: 'workspace.md',
+  forgePanel: 'forge.md',
+  pluginRegistryProbe: 'boot.md',
+  sessionStatus: 'session.md',
   sessionController: 'session.md',
   sessionSkillCatalog: 'skills.md',
   sessions: 'session.md',
@@ -186,6 +191,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  * subsystems page nor the model-visible runtime catalog publishes it.
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
+  frameForwarding: 'The Host channel interface is documented in packages/experimental/frame-forwarding/README.md.',
   windowsDocumentsDirectory: 'optional Desktop Host directory accessor — packages/workspace/workspace/README.md owns its lifetime and consumer',
   windowsOfficeCapabilities: 'optional Desktop Host Office COM capability probe — packages/connector/windows-desktop/README.md owns its lifetime and consumer',
   desktopFrameReceiver: 'internal Desktop Host frame receiver accessor — packages/shared-texture/shared-texture/README.md owns its availability and lifecycle',
@@ -623,6 +629,8 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   SessionForkRequest: 'session.md',
   SessionForkValue: 'session.md',
   SessionId: 'core.md',
+  SessionReadAction: 'session.md',
+  SessionReadFrame: 'session.md',
   SessionLogOffset: 'session.md',
   SessionSeq: 'session.md',
   SessionSeqCursor: 'session.md',

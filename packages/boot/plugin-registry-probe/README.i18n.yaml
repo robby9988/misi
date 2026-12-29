@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/boot/plugin-registry-probe/README.md
+/:
+  en: 2565fe07cff71a80
+  zh: fd60d7b43f8dde90
+/deepseek-ai-dsh-plugin-registry-probe:
+  en: 5597897b8d2ab4b1
+  zh: e2acfa9866c57798
+/deepseek-ai-dsh-plugin-registry-probe/summary:
+  en: feb818cc3e15913c
+  zh: 4e3502b6f11637ab
+/deepseek-ai-dsh-plugin-registry-probe/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: f84d50f3f752145c
+/deepseek-ai-dsh-plugin-registry-probe/use-this-package:
+  en: 67e7b81b68e8b77c
+  zh: 32b39b020f229dca
+/deepseek-ai-dsh-plugin-registry-probe/understand-the-implementation:
+  en: 3de4997df384e470
+  zh: 466cf8696cac8401
+/deepseek-ai-dsh-plugin-registry-probe/further-exploration:
+  en: 40d6fcc39544e91b
+  zh: da093500b14e15a5
+/deepseek-ai-dsh-plugin-registry-probe/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-plugin-registry-probe/model-experience/host-operations:
+  en: 517487216bc32ed7
+  zh: 441992f6ce8f31d1
+/deepseek-ai-dsh-plugin-registry-probe/model-experience/host-operations/what-the-model-sees:
+  en: 7bfd8552c0527d11
+  zh: d1bfae9c6007644e
+/deepseek-ai-dsh-plugin-registry-probe/model-experience/host-operations/token-effect:
+  en: 2235bc5f00254e0d
+  zh: 7ee1c1120ee04f81
+/deepseek-ai-dsh-plugin-registry-probe/model-experience/host-operations/kv-cache-effect:
+  en: 4523babb9aa6198d
+  zh: b6cee3875a9f208d
+/deepseek-ai-dsh-plugin-registry-probe/known-limitations-and-deferred-work:
+  en: e8c0f27fa77f0987
+  zh: a6fec0165f2f07db
+/deepseek-ai-dsh-plugin-registry-probe/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: e88aeb617ffb74ea

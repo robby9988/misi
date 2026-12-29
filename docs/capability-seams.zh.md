@@ -120,7 +120,17 @@ flowchart LR
   svc_workspaceFiles["ctx.workspaceFiles<br/>Host workspace file Remote service"]
   svc_workspaceChanges["ctx.workspaceChanges<br/>Host per-turn changed-file summaries"]
   svc_terminalController["ctx.terminalController<br/>Session interactive terminal Remote controller"]
+  pkg_host_directory_picker["host-directory-picker"]
+  svc_directoryPicker["ctx.directoryPicker<br/>Host directory browsing"]
+  pkg_host_directory_picker_browse["host-directory-picker-browse"]
   pkg_api_workspace_controller["api-workspace-controller"]
+  svc_directoryPickerController["ctx.directoryPickerController<br/>Directory picker Remote controller"]
+  pkg_session_status["session-status"]
+  svc_sessionStatus["ctx.sessionStatus<br/>Session reading records"]
+  pkg_forge_panel["forge-panel"]
+  svc_forgePanel["ctx.forgePanel<br/>Forge panel Remote"]
+  pkg_plugin_registry_probe["plugin-registry-probe"]
+  svc_pluginRegistryProbe["ctx.pluginRegistryProbe<br/>Registry response comparison"]
   svc_workspaceController["ctx.workspaceController<br/>Host Workspace Remote controller"]
   pkg_typert_registry["typert-registry"]
   svc_typert["ctx.typert<br/>Runtime type registry"]
@@ -332,6 +342,7 @@ flowchart LR
   pkg_api_settings_controller --> svc_credentialsController
   pkg_api_settings_controller --> svc_settingsController
   pkg_api_terminal_controller --> svc_terminalController
+  pkg_api_workspace_controller --> svc_directoryPickerController
   pkg_api_workspace_controller --> svc_workspaceController
   pkg_api_workspace_files --> svc_workspaceFiles
   pkg_app_boot --> svc_profileContext
@@ -377,6 +388,7 @@ flowchart LR
   pkg_file_reference --> svc_fileReferences
   pkg_file_reference_local --> svc_fileReferences
   pkg_forge_gitlab --> svc_forge
+  pkg_forge_panel --> svc_forgePanel
   pkg_fs --> svc_fs
   pkg_fs_local --> svc_fs
   pkg_fs_sandbox --> svc_fs
@@ -388,6 +400,8 @@ flowchart LR
   pkg_host_authentication_token --> svc_connection_authentication
   pkg_host_connection --> svc_connection
   pkg_host_connection --> svc_connection_authentication
+  pkg_host_directory_picker --> svc_directoryPicker
+  pkg_host_directory_picker_browse --> svc_directoryPicker
   pkg_host_file_upload --> svc_fileUploads
   pkg_host_webserver --> svc_webServer
   pkg_jobs --> svc_jobs
@@ -413,6 +427,7 @@ flowchart LR
   pkg_plan_mode --> svc_planMode
   pkg_plugin_manager --> svc_pluginManager
   pkg_plugin_market --> svc_pluginMarket
+  pkg_plugin_registry_probe --> svc_pluginRegistryProbe
   pkg_ptc_runtime --> svc_ptcRuntime
   pkg_ptc_runtime_node --> svc_ptcRuntime
   pkg_pwsh_local --> svc_shell
@@ -432,6 +447,7 @@ flowchart LR
   pkg_session_query --> svc_sessionQuery
   pkg_session_query_sqlite --> svc_sessionQuery
   pkg_session_reference --> svc_sessionReferenceResolver
+  pkg_session_status --> svc_sessionStatus
   pkg_session_title --> svc_sessionTitle
   pkg_session_title_first_prompt_llm --> svc_sessionTitle
   pkg_settings --> svc_settings
@@ -518,6 +534,7 @@ flowchart LR
   svc_deepseekAuth --> pkg_web_search_deepseek
   svc_deepseekLlmApiExtensions --> pkg_llm_deepseek
   svc_deviceControl --> pkg_tool_device_control
+  svc_directoryPicker --> pkg_api_workspace_controller
   svc_dynamicCordisRunner --> pkg_tool_cordis
   svc_fileReferences --> pkg_api_session_controller
   svc_fileUploads --> pkg_api_session_controller
@@ -692,6 +709,11 @@ flowchart LR
 | `ctx.workspaceFiles` | `core` | [`api-workspace-files`](../packages/api/workspace-files) | - | - | - | 为会话工作区根内的文件提供 stat、分页文本、字节窗口、目录列举与变更流，经 lstat、包含关系与 stat 重检限定。 |
 | `ctx.workspaceChanges` | `core` | [`workspace-changes`](../packages/deliverables/workspace-changes) | - | - | - | Serves the summary each workspace/changes event announced and each listed file's turn-start and turn-end comparison, by Session and event sequence, until that Session is disposed; the log carries only the turn. |
 | `ctx.terminalController` | `core` | [`api-terminal-controller`](../packages/api/terminal-controller) | - | - | - | 通过子进程提供方与类型化 Remote 传输管理用户终端进程、解析默认 shell，并恢复有界终端屏幕。 |
+| `ctx.directoryPicker` | `seam` | [`host-directory-picker`](../packages/host/directory-picker) | [`host-directory-picker-browse`](../packages/host/directory-picker-browse) | [`api-workspace-controller`](../packages/api/workspace-controller) | - | 列出目录内容，并在指定绝对路径下创建单个子目录。 |
+| `ctx.directoryPickerController` | `core` | [`api-workspace-controller`](../packages/api/workspace-controller) | - | - | - | 检查全局访问权限，并选择所需的目录操作。 |
+| `ctx.sessionStatus` | `core` | [`session-status`](../packages/session/session-status) | - | - | - | 在 Host 内存中保留阅读确认与手动未读标记。 |
+| `ctx.forgePanel` | `service` | [`forge-panel`](../packages/experimental/forge-panel) | - | - | - | 向 WinUI 提供本地变更、工作树操作及代码审查信息。 |
+| `ctx.pluginRegistryProbe` | `core` | [`plugin-registry-probe`](../packages/boot/plugin-registry-probe) | - | - | - | 按并发上限比较已配置软件源的 HTTPS 响应。 |
 | `ctx.workspaceController` | `core` | [`api-workspace-controller`](../packages/api/workspace-controller) | - | - | - | 通过生成的 Remote namespace 负责 Workspace 命令和可在重连后收敛的 Workspace 状态投递。 |
 | `ctx.typert` | `core` | [`typert-registry`](../packages/typert/registry) | - | [`typert-loader`](../packages/typert/loader), [`api-gateway`](../packages/api/gateway) | - | 插件直接或通过 dsh-typert-loader 注册实时 zod 贡献；API 网关消费调用描述符和提供方，其他运行时消费方则在各自边界查询 schema 与反射元数据。 |
 | `ctx.typertGateway` | `core` | [`api-gateway`](../packages/api/gateway) | - | - | - | 将生成的 Remote 描述符与实时 Cordis 服务关联，解析已注册的身份，并通过共享的 Connection RPC 载体提供一元调用。 |

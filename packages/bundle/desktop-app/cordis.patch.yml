@@ -117,6 +117,14 @@
     - id: mcp-account
       name: '@deepseek-ai/dsh-mcp-account'
 
+    - id: directory-picker-browse
+      name: '@deepseek-ai/dsh-host-directory-picker-browse'
+    - id: plugin-registry-probe
+      name: '@deepseek-ai/dsh-plugin-registry-probe'
+    - id: tool-results
+      name: '@deepseek-ai/dsh-session-tool-results'
+    - id: session-status
+      name: '@deepseek-ai/dsh-session-status'
     - id: workspace-controller
       name: '@deepseek-ai/dsh-api-workspace-controller'
 
