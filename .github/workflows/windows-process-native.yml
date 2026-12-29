@@ -1,8 +1,7 @@
-# Both npm release paths consume the same verified Windows Node-API artifacts.
 name: Windows native artifacts
 
 on:
-  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -107,10 +107,7 @@ type ResultObserver = (result: GateResult) => void
 /** Worker cap of the documentation and hygiene aggregates, locally and in CI, whose leaves each build a full ts.Program. */
 const PROGRAM_MODE_CAP = 8
 
-/**
- * CI pins this supported-floor release in .github/workflows/ci.yml. Its compatibility leg owns the built CLI smoke and
- * requests it with `DSH_NODE_COMPAT_BUILD=1`; the primary lanes can run this same release and stay source-only.
- */
+/** Node floor for hosted builds and the opt-in built CLI compatibility smoke. */
 export const BUILD_BACKED_NODE_COMPAT_VERSION = '24.22.3'
 
 const root = resolve(import.meta.dirname, '..')

@@ -1,0 +1,50 @@
+name: WinUI x64 unsigned installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: dotnet --info
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - uses: pnpm/action-setup@v5.0.0
+      - name: Install (immutable)
+        run: pnpm install --frozen-lockfile
+      - run: pnpm run build:artifacts
+      - name: Install NSIS
+        run: |
+          choco install nsis -y
+          if ($LASTEXITCODE) { throw 'NSIS installation failed' }
+          "${env:ProgramFiles(x86)}\NSIS" >> $env:GITHUB_PATH
+      - run: makensis /VERSION
+      - run: dotnet restore apps/desktop-winui/src/Misi.Native.App -r win-x64 -p:Platform=x64
+      - run: pnpm --dir apps/desktop-winui run prepare:target
+      - name: Build unsigned installer
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Visual C++ tools missing' }
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory |
+            Sort-Object { [version]$_.Parent.Parent.Name } -Descending | Select-Object -First 1
+          if (!$crt) { throw 'Visual C++ x64 CRT missing' }
+          & apps/desktop-winui/packaging/build.ps1 -OutputDirectory installer -CrtDirectory $crt.FullName -MakeNsis (Get-Command makensis.exe).Source
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: winui-x64-unsigned
+          if-no-files-found: error
+          path: |
+            installer/Misi-Native-x64-Setup.exe
+            installer/sha256.json

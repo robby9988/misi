@@ -167,11 +167,13 @@ Outside CI (`CI` other than `true`), default worker counts follow the [local wor
 
 `run-gates` gives the CLI help generator one child at a time; direct `pnpm run verify-cli-help` uses the standalone worker budget. `DSH_CLI_HELP_CONCURRENCY` overrides that child limit with a positive integer validated before startup. Each invocation retains its private `MISI_HOME` and `DSH_AGENTS_HOME` and 30-second deadline.
 
+<a id="ci-gates"></a>
+
 ### CI gates
 
-The keyless [CI workflow](../.github/workflows/ci.yml) groups independent gates into broad lanes and runs a smaller compatibility signal across supported Node versions. Artifact consumers wait for one build within their lane. Coverage partitions reuse file timings scoped to their platform and runner pool to balance work within the configured worker limit. Native Windows lanes run in the separate [CI Windows workflow](../.github/workflows/ci-windows.yml), which can be re-run independently. Required benchmarks run separately on standard GitHub-hosted Linux; the [benchmark runner reference](../benchmarks/AGENTS.md) owns routing and the job timeout. The separate real-API workflow runs `pnpm run test:e2e` with its configured worker bound. See [scripts/run-gates.ts](../scripts/run-gates.ts) and the workflow files for the current gate and job inventory.
+The [CI workflow](../.github/workflows/ci.yml) checks pull requests, pushes to master and manual runs. Linux builds the Host, checks types and package policies, and builds the documentation site. Windows builds and tests WinUI x64, checks RPC parity and starts the Host for an RPC smoke test.
 
-The credential-free dsh dependency-layout and dsh/vendor pack rehearsals use the existing Linux self-hosted pool only when `DSH_CI_FAILOVER_LINUX=selfhosted` and the event is a trusted master push or same-repository, non-fork, non-Dependabot pull request. All other cases, including manual dispatch, use `ubuntu-24.94`; manual publication stays hosted. See the [release rehearsal runner reference](../.agents/notes/implemented/process/2026-07-26-ci-failover-runbook.md) for persistent-store isolation and fallback limits.
+The manual [WinUI packaging workflow](../.github/workflows/winui-package.yml) prepares the runtime and uploads the unsigned x64 installer with its SHA-256 records. [Signed builds](../apps/desktop-winui/windows-signing/README.md) require a local hardware token.
 
 ### Daily commands
 
