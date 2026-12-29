@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-home-paths` lets package authors resolve the Misi data root and the shared agent configuration root their consumers read. An explicit path wins over `$MISI_HOME`, then `$DSH_HOME`, then the default `~/.misi` under the operating-system home; blank environment values are ignored and `~/.dsh` is never read automatically. Its public helpers can render a root without revealing an absolute machine path, expand only bare or current-user tilde forms, and canonicalize watch targets whose final components do not yet exist. Use it as a direct library dependency, not through `cordis.yml`.
+`@deepseek-ai/dsh-home-paths` lets package authors resolve the Misi data root and the shared agent configuration root their consumers read. An explicit path wins over `$MISI_HOME`, then the default `~/.misi` under the operating-system home; blank environment values are ignored, `DSH_HOME` is not read, and `~/.dsh` is never read automatically. Its public helpers can render a root without revealing an absolute machine path, expand only bare or current-user tilde forms, and canonicalize watch targets whose final components do not yet exist. Use it as a direct library dependency, not through `cordis.yml`.
 
 ## Table of Contents
 
@@ -31,12 +31,12 @@ Use these helpers wherever a package must agree with the rest of the harness abo
 ```ts
 import { resolveDshHome, dshHomePath, dshCachePath } from '@deepseek-ai/dsh-home-paths'
 
-const home = resolveDshHome()                // configured path, else $MISI_HOME, else $DSH_HOME, else ~/.misi
+const home = resolveDshHome()                // configured path, else $MISI_HOME, else ~/.misi
 const settings = dshHomePath('settings')     // join one child onto the resolved home
 const cache = dshCachePath('models')         // $MISI_HOME/cache/models, default ~/.misi/cache/models
 ```
 
-An explicit configured path has the highest precedence, then `$MISI_HOME`, then `$DSH_HOME`, then the default `~/.misi`. Never reads or falls back to `~/.dsh` on disk. An empty or whitespace-only environment override is treated as unset, so a blank override never resolves the home to the current working directory.
+An explicit configured path has the highest precedence, then `$MISI_HOME`, then the default `~/.misi`. Never reads `$DSH_HOME`, and never reads or falls back to `~/.dsh` on disk. An empty or whitespace-only environment override is treated as unset, so a blank override never resolves the home to the current working directory.
 
 `dshCachePath(...segments)` derives paths from the resolved home's `cache` directory. With no segments it returns the cache directory itself. Pass an initial options object, `dshCachePath({ dshHome: home }, ...segments)`, to use an explicit configured home with the same precedence and tilde expansion. It returns an absolute path without creating directories.
 
@@ -63,7 +63,7 @@ const agents = resolveAgentsHome()   // configured path, else $DSH_AGENTS_HOME, 
 agentsHomeDisplay(agents)            // ~/.agents, or $DSH_AGENTS_HOME for any configured root
 ```
 
-`resolveAgentsHome` applies the same precedence, blank-value handling, and tilde expansion as `resolveDshHome`. The root is deliberately outside `$DSH_HOME` because other agent tools share it; `dsh-agent-instructions` reads its user-global `AGENTS.md`, and `dsh-skill-filesystem` scans its `skills/` directory.
+`resolveAgentsHome` applies the same precedence, blank-value handling, and tilde expansion as `resolveDshHome`. The root is deliberately outside `$MISI_HOME` because other agent tools share it; `dsh-agent-instructions` reads its user-global `AGENTS.md`, and `dsh-skill-filesystem` scans its `skills/` directory.
 
 ### Displaying a home
 
@@ -95,7 +95,7 @@ The package is built on one principle: harness user data lives under one root, a
 
 ### Resolution rules
 
-`resolveDshHome` reads the explicit override, then `$MISI_HOME`, then `$DSH_HOME`, then falls back to the operating-system home joined with `.misi`. `resolveAgentsHome` reads the same three levels for `$DSH_AGENTS_HOME` and `~/.agents`. The chosen value is tilde-expanded and normalized to an absolute path; `dshHomePath` and `dshPath` join child segments with Node's platform path rules. `dshHomeDisplay` and `agentsHomeDisplay` compare the resolved path against the default root and return the symbolic label, so a configured root never leaks its absolute path.
+`resolveDshHome` reads the explicit override, then `$MISI_HOME`, then falls back to the operating-system home joined with `.misi`. `resolveAgentsHome` reads the same three levels for `$DSH_AGENTS_HOME` and `~/.agents`. The chosen value is tilde-expanded and normalized to an absolute path; `dshHomePath` and `dshPath` join child segments with Node's platform path rules. `dshHomeDisplay` and `agentsHomeDisplay` compare the resolved path against the default root and return the symbolic label, so a configured root never leaks its absolute path.
 
 ### Canonicalization mechanics
 
@@ -111,7 +111,7 @@ The package is built on one principle: harness user data lives under one root, a
 Read these pages when you need the launcher or the consumers that depend on a single home root.
 
 - [Boot package](../../boot/app-boot/README.md) — the launcher that resolves the home before any plugin mounts.
-- [Shell environment](../../shell/shell-env/README.md) — how `DSH_HOME` reaches model shell calls.
+- [Shell environment](../../shell/shell-env/README.md) — how `MISI_HOME` reaches model shell calls.
 
 -----
 

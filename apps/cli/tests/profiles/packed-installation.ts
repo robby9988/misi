@@ -89,7 +89,7 @@ export async function createPackedInstallation(temporaryPrefix: string, extraPac
     !/KEY|SECRET|TOKEN|PASSWORD/.test(key) && key !== 'NODE_OPTIONS' && key !== 'NODE_PATH'
   )))
   Object.assign(environment, {
-    DSH_HOME: home,
+    MISI_HOME: home,
     DSH_AGENTS_HOME: join(temporary, 'agents'),
 
     CI: 'true',

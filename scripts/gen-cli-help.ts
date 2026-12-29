@@ -203,7 +203,6 @@ async function collectHelp(): Promise<HelpPage[]> {
     const environment = {
       ...process.env,
       MISI_HOME: join(home, 'harness'),
-      DSH_HOME: join(home, 'harness'),
       DSH_AGENTS_HOME: join(home, 'agents'),
 
       NO_COLOR: '1',

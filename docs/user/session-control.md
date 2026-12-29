@@ -25,7 +25,7 @@ English | [中文](session-control.zh.md)
 
 The interactive desktop presets (`preset-adaptive`, `preset-standard`, `preset-ptc`, and `preset-cordis`) mount `tool-session-control` enabled by default. Any Agent in those presets, including a subagent, can address any ordinary Session that the Web Session controller can open, including Sessions outside its current Workspace or cwd.
 
-To also expose `tool-session-control` at the Host plane (or to toggle the Host row in a custom profile patch), append this patch to `$MISI_HOME/profiles/<profile>/cordis.patch.yml` of a Web profile, preserving existing entries. If `MISI_HOME` (or the `DSH_HOME` alias) is unset, use `~/.misi`:
+To also expose `tool-session-control` at the Host plane (or to toggle the Host row in a custom profile patch), append this patch to `$MISI_HOME/profiles/<profile>/cordis.patch.yml` of a Web profile, preserving existing entries. If `MISI_HOME` is unset, use `~/.misi`:
 
 ```yaml
 - id: tool-session-control

@@ -45,7 +45,7 @@ function ensureReference(ref: ImageAttachmentRef): string {
 
 /**
  * Derive the absolute immutable-object path for one normalized attachment.
- * @param root - absolute `DSH_HOME/attachments/v1` root.
+ * @param root - absolute `MISI_HOME/attachments/v1` root.
  * @param ref - durable normalized attachment reference.
  * @returns provider-local path without reading the object.
  */
@@ -170,7 +170,7 @@ async function ensureDurableDirectory(path: string, boundary: string): Promise<v
 }
 
 /**
- * Establish this process's proof that one DSH_HOME entry and every ancestor
+ * Establish this process's proof that one MISI_HOME entry and every ancestor
  * below the filesystem root are durable. Mere existence is insufficient: a
  * concurrent process may have created the directory but not synced its parent.
  */
@@ -185,7 +185,7 @@ async function ensureDurableHome(path: string): Promise<string> {
 
 /**
  * Publish one already verified normalized image below a versioned attachment root.
- * @param root - absolute `DSH_HOME/attachments/v1` root.
+ * @param root - absolute `MISI_HOME/attachments/v1` root.
  * @param prepared - deterministic normalized bytes and reference.
  * @returns durable content-addressed normalized image reference.
  */
@@ -205,7 +205,7 @@ export async function commitPreparedImageFile(
 /**
  * Reuse a verified immutable object or publish it by linking a synced staging file.
  * Both paths establish read-only access and durable directory entries.
- * @param root - absolute `DSH_HOME/attachments/v1` root.
+ * @param root - absolute `MISI_HOME/attachments/v1` root.
  * @param target - absolute final object path below `root`.
  * @param data - exact object bytes whose digest is `sha256`.
  * @param sha256 - hex digest the stored bytes must match on deduplication.
@@ -309,7 +309,7 @@ async function openStagingFile(root: string): Promise<StagingFile> {
 
 /**
  * Compare a possible retry in bounded chunks. On divergence, stage the verified prefix and the remaining input.
- * @param root - absolute `DSH_HOME/attachments/v1` root.
+ * @param root - absolute `MISI_HOME/attachments/v1` root.
  * @param data - exact object bytes in order.
  * @param targetFor - derive the final absolute target from the completed digest and byte count.
  * @param signal - optional cancellation for source reads and storage writes.
@@ -484,7 +484,7 @@ async function removeTemporary(path: string): Promise<void> {
 
 /**
  * Decode and normalize one image once, then publish the prepared object.
- * @param root - absolute `DSH_HOME/attachments/v1` root.
+ * @param root - absolute `MISI_HOME/attachments/v1` root.
  * @param input - submitted encoded bytes and declared media type.
  * @param limits - resolved source admission policy.
  * @param policy - resolved normalization policy.
@@ -501,7 +501,7 @@ export async function saveImageFile(
 
 /**
  * Read and verify one content-addressed image.
- * @param root - absolute `DSH_HOME/attachments/v1` root.
+ * @param root - absolute `MISI_HOME/attachments/v1` root.
  * @param ref - supplied image reference; display fields are returned unchanged.
  * @param signal - optional cancellation for filesystem and verification work.
  * @returns verified bytes and reference.

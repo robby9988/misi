@@ -11,20 +11,11 @@ import { basename, dirname, join, resolve } from 'node:path'
 /** Directory name for the default Misi home under the OS home. */
 export const MISI_HOME_DIR_NAME = '.misi'
 
-/** Compatibility alias for {@link MISI_HOME_DIR_NAME}. */
-export const DSH_HOME_DIR_NAME = MISI_HOME_DIR_NAME
-
 /** Stable user-facing display form for the default Misi home. */
 export const DEFAULT_MISI_HOME_DISPLAY = `~/${MISI_HOME_DIR_NAME}`
 
-/** Compatibility alias for {@link DEFAULT_MISI_HOME_DISPLAY}. */
-export const DEFAULT_DSH_HOME_DISPLAY = DEFAULT_MISI_HOME_DISPLAY
-
 /** Primary environment variable that overrides the default Misi home. */
 export const MISI_HOME_ENV = 'MISI_HOME'
-
-/** Compatibility environment variable that overrides the default Misi home. */
-export const DSH_HOME_ENV = 'DSH_HOME'
 
 /** Directory name for the default shared agent configuration root under the OS home. */
 export const AGENTS_HOME_DIR_NAME = '.agents'
@@ -137,16 +128,16 @@ function rootDisplay(resolvedRoot: string, defaultRoot: string, defaultLabel: st
 /**
  * Resolve the single-root Misi home.
  *
- * Precedence, highest first: an explicit configured path, `$MISI_HOME`, `$DSH_HOME`,
+ * Precedence, highest first: an explicit configured path, `$MISI_HOME`,
  * then `~/.misi`. Never reads or falls back to `~/.dsh` on disk. An empty or
  * whitespace-only override is treated as unset, so a blank override never resolves
  * the home to the current working directory.
  * @param configured - explicit home override, which has highest precedence.
- * @param env - environment mapping used to read `MISI_HOME` and `DSH_HOME`.
+ * @param env - environment mapping used to read `MISI_HOME`.
  * @returns the normalized absolute Misi home path.
  */
 export function resolveDshHome(configured?: string, env: Record<string, string | undefined> = process.env): string {
-  return resolveRoot(configured, env, [MISI_HOME_ENV, DSH_HOME_ENV], defaultDshHome)
+  return resolveRoot(configured, env, [MISI_HOME_ENV], defaultDshHome)
 }
 
 /**
@@ -209,7 +200,7 @@ export type DshHomeCategory = 'config' | 'data' | 'state' | 'cache' | 'backup'
 export interface DshPathLocation {
   /** Category directory to join under. */
   category: DshHomeCategory
-  /** Explicit home override, resolved by {@link resolveDshHome}; omission uses `$MISI_HOME`, `$DSH_HOME`, then `~/.misi`. */
+  /** Explicit home override, resolved by {@link resolveDshHome}; omission uses `$MISI_HOME`, then `~/.misi`. */
   dshHome?: string | undefined
 }
 

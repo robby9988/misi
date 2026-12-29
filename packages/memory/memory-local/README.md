@@ -33,7 +33,7 @@ Mount this plugin after `storageDomain` to persist memories on local disk while 
 
 | Field | Default | Meaning |
 |---|---|---|
-| `root` | `<DSH_HOME>/memory` | Root directory storing `user/` and `projects/<workspaceKey>/` Markdown trees |
+| `root` | `<MISI_HOME>/memory` | Root directory storing `user/` and `projects/<workspaceKey>/` Markdown trees |
 | `maxIndexBytes` | `4096` | Strict UTF-8 byte cap per scope `MEMORY.md` index (integer `>= 256`) |
 | `archiveAfterDays` | `30` | Days before zero-hit unpinned active entries decay to `archived` (integer `>= 1`) |
 | `maxEntriesPerScope` | `200` | Maximum non-archived entries permitted per scope bucket (integer `>= 10`) |

@@ -33,7 +33,7 @@ kind: "package-reference"
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
-| `root` | `<DSH_HOME>/memory` | 存放 `user/` 与 `projects/<workspaceKey>/` Markdown 目录树的根目录 |
+| `root` | `<MISI_HOME>/memory` | 存放 `user/` 与 `projects/<workspaceKey>/` Markdown 目录树的根目录 |
 | `maxIndexBytes` | `4096` | 每个作用域 `MEMORY.md` 索引的严格 UTF-8 字节上限（整数 `>= 256`） |
 | `archiveAfterDays` | `30` | 零命中且未置顶的活跃条目衰减为 `archived` 前的天数（整数 `>= 1`） |
 | `maxEntriesPerScope` | `200` | 每个作用域允许保留的最大非归档条目数（整数 `>= 10`） |

@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-The `misi` command is the sole supported Node application launcher: profiles are ordered stacks of plugin-bundle patch layers under the user's own overrides. SDK is a profile, not a separate public bin; it defaults to `sdk`, and the minimal example selects `sdk-minimal`. `MISI_HOME` overrides the default `~/.misi` home, and `DSH_HOME` remains accepted as a compatibility alias. [`src/args.ts`](src/args.ts) owns the command grammar, and [`src/bin.ts`](src/bin.ts) loads only the selected runner. Invalid commands, options from another mode, and fatal configuration or boot failures exit nonzero.
+The `misi` command is the sole supported Node application launcher: profiles are ordered stacks of plugin-bundle patch layers under the user's own overrides. SDK is a profile, not a separate public bin; it defaults to `sdk`, and the minimal example selects `sdk-minimal`. `MISI_HOME` overrides the default `~/.misi` home. [`src/args.ts`](src/args.ts) owns the command grammar, and [`src/bin.ts`](src/bin.ts) loads only the selected runner. Invalid commands, options from another mode, and fatal configuration or boot failures exit nonzero.
 
 ## Entry modes
 

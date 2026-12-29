@@ -17,7 +17,7 @@ it('persists actual metadata tool results through the shipped headless profile',
     prepare: async (cwd) => { await writeFile(join(cwd, 'report.txt'), 'Revenue: 42\n') },
     inspect: async (cwd) => {
       expect(await readFile(join(cwd, 'report.txt'), 'utf8')).toBe('Revenue: 42\n')
-      const root = join(cwd, '.dsh', 'sessions')
+      const root = join(cwd, '.misi', 'sessions')
       const paths = (await readdir(root, { recursive: true })).filter(path => /session\.v\d+\.jsonl$/.test(path))
       expect(paths).toHaveLength(1)
       session = await readFile(join(root, paths[0]!), 'utf8')

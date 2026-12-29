@@ -39,7 +39,7 @@ kind: "package-reference"
 
 | 配置 | 默认值 | 含义 |
 |---|---|---|
-| `dshHome` | `DSH_HOME` 或 `~/.dsh` | 拥有 user 作用域 skill 与默认侧车状态的主目录。 |
+| `dshHome` | `MISI_HOME` 或 `~/.misi` | 拥有 user 作用域 skill 与默认侧车状态的主目录。 |
 | `stateDir` | `<dshHome>/cache/skill-manager` | 持久 `state.json` 所在目录。 |
 | `maxSkillBytes` | `5242880` | 接受的单个 skill 树的最大字节数。 |
 | `maxFiles` | `200` | 接受的单棵树的最多文件数。 |
@@ -75,7 +75,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-user skill 位于 `<dshHome>/skills/<name>`，workspace skill 位于 `<workspace>/.dsh/skills/<name>`；每个作用域根目录都保存一个 `skills-lock.json` 版本 2 文件。磁盘安装会先取得该 lock 文件的锁，把被替换的树复制到 `<root>/snapshots/<name>/<id>`（按 `maxSnapshotsPerSkill` 裁剪），把提案写入暂存目录并切换到位，然后一并提交 lock 与侧车状态。session 安装不写任何磁盘：它在 `ctx.skills` 上注册一个内存提供方，并把文件保存在一个映射中。
+user skill 位于 `<dshHome>/skills/<name>`，workspace skill 位于 `<workspace>/.misi/skills/<name>`；每个作用域根目录都保存一个 `skills-lock.json` 版本 2 文件。磁盘安装会先取得该 lock 文件的锁，把被替换的树复制到 `<root>/snapshots/<name>/<id>`（按 `maxSnapshotsPerSkill` 裁剪），把提案写入暂存目录并切换到位，然后一并提交 lock 与侧车状态。session 安装不写任何磁盘：它在 `ctx.skills` 上注册一个内存提供方，并把文件保存在一个映射中。
 
 侧车 `state.json` 为受管 skill 按作用域与名称保存记录（含可选 `installedAt`），可选按名称保存未受管本地或内置 skill 的 `externalPolicies`，并可选保存按会话 id 索引的有界 `sessionUsage` 汇总。挂载了 `sessionProjections` 与 `sessions` 时，服务会可选注册仅宿主侧的 `skillUsage` projection 单元（无 wire 视图，句柄保持私有），并在 `turn/end` 与会话销毁时按会话覆盖写入汇总。服务在 `ctx.skills` 上注册一个名为 `skill-manager` 的策略：先按名称与路径（或 session 提供方）匹配受管记录，未命中时再按名称应用 `externalPolicies`。每次策略变更都会让注册表的策略失效并发出 `skill-manager/changed`。
 

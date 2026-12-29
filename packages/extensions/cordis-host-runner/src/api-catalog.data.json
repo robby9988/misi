@@ -13707,7 +13707,7 @@
     },
     {
       "name": "DshEnvironment",
-      "declaration": "export type DshEnvironment = Readonly<Record<DshEnvironmentKey, string>>;"
+      "declaration": "export type DshEnvironment = Readonly<Record<DshEnvironmentKey, string> & {\n    MISI_HOME?: string;\n}>;"
     },
     {
       "name": "DshEnvironmentKey",

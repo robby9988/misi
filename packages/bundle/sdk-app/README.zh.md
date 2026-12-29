@@ -39,7 +39,7 @@ SDK 使用 base 默认提供的 `read`、`write` 和 `edit`。要添加 `str_rep
 
 主运行时向本 profile 提供创作资源和 Office sidecar。`DSH_PRIMARY_RUNTIME` 覆盖创作载荷；空值禁用其查询。Office skills、Office 套件和 [Office 工具](../../document/tool-document/README.zh.md)总是加载。skills 使用包内 assets；有创作载荷时指引模型使用其内置 Python 环境，没有时指引模型使用用户已有的 Python。下载或选择 Office sidecar 之前，工具报告 LibreOffice Kit 不可用。Profile patch 可独立于 `workspace-dependencies` 禁用 `skill-office` 或替换其 `assetRoot`；同名文件系统 skills 优先。运行时配置参见 [tool-workspace-dependencies](../../skill/tool-workspace-dependencies/README.zh.md)。
 
-本 profile 以 `mcp-manager` 行挂载 [`dsh-mcp-manager`](../../mcp/mcp-manager/README.zh.md)，配置与 Desktop 相同。在 SDK profile patch、home patch `$DSH_HOME/cordis.patch.yml` 或 `patches` 文件中配置它的 `servers`；Desktop Settings 写入 Desktop profile patch，SDK 不读取它。已安装的插件（如 Linear 连接器）向同一个管理器注册自己的服务器。OAuth 服务器使用同一 DSH home 中已保存的授权连接，例如在 Desktop 中授权之后。本 profile 不挂载插件页账号行 `mcp-account`，因为 SDK 不服务浏览器。
+本 profile 以 `mcp-manager` 行挂载 [`dsh-mcp-manager`](../../mcp/mcp-manager/README.zh.md)，配置与 Desktop 相同。在 SDK profile patch、home patch `$MISI_HOME/cordis.patch.yml` 或 `patches` 文件中配置它的 `servers`；Desktop Settings 写入 Desktop profile patch，SDK 不读取它。已安装的插件（如 Linear 连接器）向同一个管理器注册自己的服务器。OAuth 服务器使用同一 DSH home 中已保存的授权连接，例如在 Desktop 中授权之后。本 profile 不挂载插件页账号行 `mcp-account`，因为 SDK 不服务浏览器。
 
 -----
 
@@ -70,7 +70,7 @@ profile 继承 base 系统提示词，包括 `You are an AI agent powered by Dee
 - **定时任务依赖运行时生命周期**：投递需要运行中的进程及其持久化 Session 存储。
 - **profile 可能省略 SDK server**：TypeScript client 选择的自定义 profile 必须保留本组合包或另一个 `dsh-sdk-jsonrpc-server` 配置项；没有 peer 响应时，client 初始化会失败。
 - **用户插件可以破坏 stdout 纯净性**：profile 与逐次启动 patch 属于受信任应用组合。随附组合包不会向 stdout 写入非协议内容，但无法约束任意插入插件。
-- **插件变更共享 profile** — 保存的变更影响 `<DSH_HOME>/profiles/sdk`，以及使用同一 home 的其他嵌入方的下次启动；独立组合应使用不同的 `dshHome` 目录。
+- **插件变更共享 profile** — 保存的变更影响 `<MISI_HOME>/profiles/sdk`，以及使用同一 home 的其他嵌入方的下次启动；独立组合应使用不同的 `dshHome` 目录。
 - **配置变化需要重启**：`sdk-app` 组合包在 YAML 中禁用 HMR，因此一个 stdio 连接不会观察到 server 或 agent 依赖被替换。
 - **MCP 服务器可能错过首次 prompt**：本 profile 把 `sdk-jsonrpc-server.startupWaitMs` 设为 5000，因此 `initialize` 最多等待 5 秒，让受管服务器完成首次连接尝试；profile patch 可以修改该值，`0` 表示不等待。超过该时间仍在连接或之后才加入的服务器，连上后才加入工具列表，因此更早的请求到达模型时没有它的工具。
 - **SDK 中无法进行 OAuth 授权**：发起授权需要 Web server；请在使用同一 DSH home 的 Desktop 中授权该服务器，或改用请求头模板。

@@ -423,7 +423,7 @@ export async function bootWebOwner(options: WebOwnerOptions = {}): Promise<WebOw
     tsconfigPath,
     sourceImport: 'tsx/esm',
     env: {
-      DSH_HOME: home,
+      MISI_HOME: home,
       DSH_AGENTS_HOME: join(cwd, '.agents'),
 
       DEEPSEEK_API_KEY: '',
