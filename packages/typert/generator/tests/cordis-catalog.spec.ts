@@ -86,35 +86,43 @@ describe('Typert-backed Cordis catalog', () => {
         )
       }
     }
-    expect(projector.renderRuntimeApi(model)).toBe(
+    const runtimeApi = projector.renderRuntimeApi(model)
+    expect(runtimeApi.module).toBe(
       expected('packages/extensions/cordis-host-runner/src/api-catalog.ts'),
+    )
+    expect(runtimeApi.data).toBe(
+      expected('packages/extensions/cordis-host-runner/src/api-catalog.data.json'),
     )
   })
 
   it('includes referenced framework enums in the runtime declaration closure', () => {
     const { projector, model } = projection()
-    const rendered = projector.renderRuntimeApi(model)
-    expect(rendered).toContain("name: 'FiberState'")
-    expect(rendered).toContain('enum FiberState')
-    expect(rendered).toContain('ACTIVE,')
+    const rendered = JSON.parse(projector.renderRuntimeApi(model).data) as {
+      types: { name: string; declaration: string }[]
+    }
+    const fiberState = rendered.types.find(type => type.name === 'FiberState')
+    expect(fiberState?.declaration).toContain('enum FiberState')
+    expect(fiberState?.declaration).toContain('ACTIVE,')
   })
 
   it('keeps the Slots service declaration and its referenced types within the display budget', { timeout: 480_000 }, () => {
     const { projector, model } = clientProjection()
     const slots = model.services.find(service => service.key === 'slots')
     if (slots === undefined) throw new Error('Client slots service is missing')
-    const rendered = projector.renderRuntimeApi({
+    const rendered = JSON.parse(projector.renderRuntimeApi({
       services: [{
         ...slots,
         methods: slots.methods.filter(method => /\b(?:inject|register|registerFactory)\b/u.test(method.signature)),
       }],
       events: [],
-    })
-    const slotCoreStart = rendered.indexOf("name: 'SlotCore'")
-    const slotCoreEnd = rendered.indexOf('\n  },', slotCoreStart)
-    expect(rendered.slice(slotCoreStart, slotCoreEnd)).not.toContain('truncated')
-    expect(rendered).toContain("name: 'StoredEntry'")
-    expect(rendered).toContain("name: 'SlotLabel'")
+    }).data) as {
+      types: { name: string; declaration: string }[]
+    }
+    const slotCore = rendered.types.find(type => type.name === 'SlotCore')
+    expect(slotCore?.declaration).toBeDefined()
+    expect(slotCore?.declaration).not.toContain('truncated')
+    expect(rendered.types.some(type => type.name === 'StoredEntry')).toBe(true)
+    expect(rendered.types.some(type => type.name === 'SlotLabel')).toBe(true)
   })
 
   it('resolves each key to the declaration a caller meets, and drops keys no plugin provides', { timeout: 480_000 }, () => {

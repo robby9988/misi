@@ -40,6 +40,7 @@ const root = resolve(import.meta.dirname, '..')
 const SUBSYSTEMS_DIR = 'docs/subsystems'
 const OUT_INHERITED = 'docs/cordis-api/inherited.md'
 const OUT_RUNTIME_API = 'packages/extensions/cordis-host-runner/src/api-catalog.ts'
+const OUT_RUNTIME_API_DATA = 'packages/extensions/cordis-host-runner/src/api-catalog.data.json'
 
 export { REGION_BEGIN, REGION_END }
 
@@ -1735,9 +1736,11 @@ export function computeOutputs(): [string, string][] {
   if (problems.length > 0) throw new Error(`gen-cordis-catalog: ${problems.length} partition violation(s):\n${problems.map(p => `  ${p}`).join('\n')}`)
 
   const pages = [...new Set([...Object.values(SERVICE_PAGE), ...Object.values(EVENT_SCOPE_PAGE)])].sort()
+  const runtimeApi = projector.renderRuntimeApi(model)
   const outputs: [string, string][] = [
     [OUT_INHERITED, renderInheritedPage(CORDIS_CATALOG_POLICY)],
-    [OUT_RUNTIME_API, projector.renderRuntimeApi(model)],
+    [OUT_RUNTIME_API, runtimeApi.module],
+    [OUT_RUNTIME_API_DATA, runtimeApi.data],
   ]
   for (const page of pages) {
     const region = renderPageRegion(
