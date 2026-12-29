@@ -78,6 +78,102 @@ public sealed class DesktopBoundarySecurityTests : IDisposable
         Assert.False(result.IsValid);
     }
 
+    [Theory]
+    [InlineData("http://LOCALHOST:43123/")]
+    [InlineData("http://LocalHost:43123/")]
+    [InlineData("http://localhost.:43123/")]
+    [InlineData("http://foo.localhost:43123/")]
+    [InlineData("http://localhost.localdomain:43123/")]
+    [InlineData("http://0.0.0.0:43123/")]
+    [InlineData("http://[::]:43123/")]
+    [InlineData("http://[::ffff:127.0.0.1]:43123/")]
+    [InlineData("http://[::ffff:0:127.0.0.1]:43123/")]
+    [InlineData("https://LOCALHOST:43123/")]
+    [InlineData("http://FOO.LOCALHOST.:43123/")]
+    [InlineData("http://sub.localhost.localdomain:43123/")]
+    [InlineData("http://127.0.0.1.:43123/")]
+    [InlineData("http://127.255.255.255:43123/")]
+    [InlineData("http://[::ffff:0.0.0.0]:43123/")]
+    [InlineData("http://[::ffff:0:0.0.0.0]:43123/")]
+    [InlineData("http://[::127.0.0.1]:43123/")]
+    [InlineData("http://[::1%251]:43123/")]
+    public void WebView_BlocksLocalAliasOfPrivateHost(string raw)
+    {
+        var hostOrigin = new Uri("http://127.0.0.1:43123/");
+
+        var navigation = DesktopBoundarySecurity.ValidateWebViewNavigationUri(raw, allowAboutBlank: false, blockedHostOrigin: hostOrigin);
+        Assert.False(navigation.IsValid);
+        Assert.Equal("Embedded browser cannot navigate to the local Misi Host origin.", navigation.Error);
+
+        var address = DesktopBoundarySecurity.NormalizeWebViewAddressInput(raw, blockedHostOrigin: hostOrigin);
+        Assert.False(address.IsValid);
+        Assert.Equal("Embedded browser cannot navigate to the local Misi Host origin.", address.Error);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:8080/")]
+    [InlineData("http://LOCALHOST:8080/")]
+    [InlineData("http://[::]:8080/")]
+    [InlineData("http://[::ffff:0:127.0.0.1]:8080/")]
+    [InlineData("https://example.com/")]
+    [InlineData("http://example.com:43123/")]
+    [InlineData("http://notlocalhost:43123/")]
+    [InlineData("http://localhost.example.com:43123/")]
+    [InlineData("http://localhost.localdomain.example.com:43123/")]
+    [InlineData("http://192.0.2.10:43123/")]
+    [InlineData("http://[2001:db8::1]:43123/")]
+    [InlineData("http://[::ffff:192.0.2.10]:43123/")]
+    [InlineData("http://[::ffff:0:192.0.2.10]:43123/")]
+    [InlineData("http://[::192.0.2.10]:43123/")]
+    public void WebView_AllowsOtherPortsAndNonLocalHosts(string raw)
+    {
+        var hostOrigin = new Uri("http://127.0.0.1:43123/");
+
+        var navigation = DesktopBoundarySecurity.ValidateWebViewNavigationUri(raw, allowAboutBlank: false, blockedHostOrigin: hostOrigin);
+        Assert.True(navigation.IsValid, navigation.Error);
+
+        var address = DesktopBoundarySecurity.NormalizeWebViewAddressInput(raw, blockedHostOrigin: hostOrigin);
+        Assert.True(address.IsValid, address.Error);
+    }
+
+    [Theory]
+    [InlineData("http://LOCALHOST:43123/")]
+    [InlineData("http://localhost.:43123/")]
+    [InlineData("http://0.0.0.0:43123/")]
+    [InlineData("http://[::]:43123/")]
+    public void WebView_BlocksLocalNavigationWhenHostOriginUsesLocalAlias(string origin)
+    {
+        var hostOrigin = new Uri(origin);
+        Assert.False(DesktopBoundarySecurity.ValidateWebViewNavigationUri("http://127.0.0.1:43123/", blockedHostOrigin: hostOrigin).IsValid);
+        Assert.False(DesktopBoundarySecurity.NormalizeWebViewAddressInput("http://[::1]:43123/", blockedHostOrigin: hostOrigin).IsValid);
+    }
+
+    [Theory]
+    [InlineData("http://localhost:9000/mcp", true)]
+    [InlineData("http://LOCALHOST:9000/mcp", true)]
+    [InlineData("http://LocalHost:9000/mcp", true)]
+    [InlineData("http://localhost.:9000/mcp", true)]
+    [InlineData("http://127.0.0.1:9000/mcp", true)]
+    [InlineData("http://127.255.255.255:9000/mcp", true)]
+    [InlineData("http://[::1]:9000/mcp", true)]
+    [InlineData("http://[::ffff:127.0.0.1]:9000/mcp", true)]
+    [InlineData("http://0.0.0.0:9000/mcp", false)]
+    [InlineData("http://[::]:9000/mcp", false)]
+    [InlineData("http://[::ffff:0.0.0.0]:9000/mcp", false)]
+    [InlineData("http://[::ffff:0:127.0.0.1]:9000/mcp", false)]
+    [InlineData("http://foo.localhost:9000/mcp", false)]
+    [InlineData("http://localhost.localdomain:9000/mcp", false)]
+    [InlineData("http://example.com:9000/mcp", false)]
+    public void TrustedLoopbackChecks_AcceptOnlyStrictLoopbackHosts(string raw, bool expected)
+    {
+        Assert.Equal(expected, DesktopBoundarySecurity.ValidateRemoteServiceUri(raw, allowLoopbackHttp: true).IsValid);
+        Assert.False(DesktopBoundarySecurity.ValidateRemoteServiceUri(raw, allowLoopbackHttp: false).IsValid);
+        Assert.Equal(expected, DesktopBoundarySecurity.ValidateHostClientNavigationUri(raw, new Uri(raw)).IsValid);
+
+        var external = DesktopBoundarySecurity.ValidateExternalOpenUri(raw, requireHttps: true, allowLoopbackHttp: true);
+        Assert.Equal(expected, external.IsValid);
+    }
+
     [Fact]
     public void ValidateWebViewNavigationUri_AllowsDifferentLoopbackPort()
     {

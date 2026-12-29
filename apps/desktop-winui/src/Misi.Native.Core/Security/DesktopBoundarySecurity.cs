@@ -1,4 +1,7 @@
+using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 
 namespace Misi.Native.Core.Security;
@@ -111,7 +114,7 @@ public static partial class DesktopBoundarySecurity
         bool allowAboutBlank = false)
     {
         ArgumentNullException.ThrowIfNull(hostOrigin);
-        if (!hostOrigin.IsAbsoluteUri || hostOrigin.Scheme is not ("http" or "https") || !hostOrigin.IsLoopback)
+        if (!hostOrigin.IsAbsoluteUri || hostOrigin.Scheme is not ("http" or "https") || !IsStrictLoopbackHost(hostOrigin))
         {
             return BoundaryValidationResult<Uri>.Fail("Host origin must be an absolute loopback http/https URI.");
         }
@@ -199,7 +202,7 @@ public static partial class DesktopBoundarySecurity
             {
                 return BoundaryValidationResult<Uri>.Fail("External URL must include a host.");
             }
-            if (requireHttps && !(allowLoopbackHttp && uri.IsLoopback))
+            if (requireHttps && !(allowLoopbackHttp && IsStrictLoopbackHost(uri)))
             {
                 return BoundaryValidationResult<Uri>.Fail("HTTPS is required for non-loopback external URLs.");
             }
@@ -469,13 +472,141 @@ public static partial class DesktopBoundarySecurity
             return false;
         }
 
-        if (candidate.Host.Equals(hostOrigin.Host, StringComparison.OrdinalIgnoreCase))
+        if (candidate.Host.Equals(hostOrigin.Host, StringComparison.OrdinalIgnoreCase)
+            || GetNormalizedHost(candidate).Equals(GetNormalizedHost(hostOrigin), StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
-        return hostOrigin.IsLoopback && candidate.IsLoopback;
+        return IsLoopbackOrLocalAliasHost(hostOrigin) && IsLoopbackOrLocalAliasHost(candidate);
     }
+
+    /// <summary>
+    /// Broad local-host detection used to keep untrusted WebView2 content away from the private Host.
+    /// Includes unspecified addresses and embedded IPv4 forms; do not use this as a trust allowlist.
+    /// </summary>
+    private static bool IsLoopbackOrLocalAliasHost(Uri uri)
+    {
+        var host = GetNormalizedHost(uri);
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("localhost.localdomain", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".localhost.localdomain", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!TryParseHostAddress(host, out var ip, out _))
+        {
+            return false;
+        }
+
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
+        {
+            return true;
+        }
+
+        if (ip.AddressFamily != AddressFamily.InterNetworkV6)
+        {
+            return false;
+        }
+
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            return IsLoopbackOrUnspecifiedIPv4(ip.MapToIPv4());
+        }
+
+        var bytes = ip.GetAddressBytes();
+        var prefix = bytes.AsSpan();
+
+        // IPv4-translated (SIIT): 0:0:0:0:ffff:0:a.b.c.d
+        var translated = prefix[..8].IndexOfAnyExcept((byte)0) < 0
+            && bytes[8] == 0xFF && bytes[9] == 0xFF
+            && bytes[10] == 0 && bytes[11] == 0;
+
+        // Deprecated IPv4-compatible form: ::a.b.c.d (:: and ::1 were handled above).
+        var compatible = prefix[..12].IndexOfAnyExcept((byte)0) < 0;
+
+        return (translated || compatible)
+            && IsLoopbackOrUnspecifiedIPv4(new IPAddress(prefix[12..]));
+    }
+
+    /// <summary>
+    /// Strict loopback allowlist for trusted Host origins and plain-HTTP local services:
+    /// <c>localhost</c>, <c>127.0.0.0/8</c>, <c>::1</c>, and IPv4-mapped loopback.
+    /// </summary>
+    private static bool IsStrictLoopbackHost(Uri uri)
+    {
+        var host = GetNormalizedHost(uri);
+        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!TryParseHostAddress(host, out var ip, out var hasZone) || hasZone)
+        {
+            return false;
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            return ip.GetAddressBytes()[0] == 127;
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (ip.Equals(IPAddress.IPv6Loopback))
+            {
+                return true;
+            }
+
+            if (ip.IsIPv4MappedToIPv6)
+            {
+                return ip.MapToIPv4().GetAddressBytes()[0] == 127;
+            }
+        }
+
+        return false;
+    }
+
+    private static string GetNormalizedHost(Uri uri)
+    {
+        var host = uri.IdnHost;
+        if (string.IsNullOrEmpty(host))
+        {
+            host = uri.Host;
+        }
+
+        return host.TrimEnd('.');
+    }
+
+    private static bool TryParseHostAddress(
+        string host,
+        [NotNullWhen(true)] out IPAddress? address,
+        out bool hasZone)
+    {
+        hasZone = false;
+        var value = host;
+        if (value.Length >= 2 && value[0] == '[' && value[^1] == ']')
+        {
+            value = value[1..^1];
+        }
+
+        if (value.Contains(':', StringComparison.Ordinal))
+        {
+            var zone = value.IndexOf('%');
+            if (zone >= 0)
+            {
+                hasZone = true;
+                value = value[..zone];
+            }
+        }
+
+        return IPAddress.TryParse(value, out address);
+    }
+
+    private static bool IsLoopbackOrUnspecifiedIPv4(IPAddress ip) =>
+        IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any);
 
     private static bool HasExplicitSchemePrefix(string text)
     {
