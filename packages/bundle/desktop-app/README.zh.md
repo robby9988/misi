@@ -11,6 +11,8 @@ description: "为 WinUI 组合本地 Host 服务与智能体预设。"
 
 为 WinUI 组合本地 Host 服务与智能体预设。
 
+桌面配置加载目录浏览、会话阅读标记、实时工具结果和软件源探测。
+
 ## 目录
 
 - [使用](#use-this-package)

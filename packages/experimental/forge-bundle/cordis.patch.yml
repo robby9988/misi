@@ -11,3 +11,5 @@
       name: '@deepseek-ai/dsh-forge-gitlab'
     - id: forge-session
       name: '@deepseek-ai/dsh-experimental-forge-session'
+    - id: forge-panel
+      name: '@deepseek-ai/dsh-forge-panel'

@@ -25,6 +25,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="..\..\lib\native\win32-x64\frame-forwarding.*;..\..\lib\native\win32-x64\shared-texture-hop.*"
+             Link="OfficeNative\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\Brand\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="..\Misi.Native.Core\Misi.Native.Core.csproj" />
   </ItemGroup>

@@ -1,3 +1,4 @@
+using Misi.Native.Core.Interaction;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
@@ -15,6 +16,62 @@ public sealed class SessionHostCollection { }
 [Collection("Session Host")]
 public sealed class SessionControlsTests
 {
+    [Fact]
+    public void OnlyContinuedQuestionsAcceptALateReply()
+    {
+        var values = JsonSerializer.SerializeToElement(new
+        {
+            userQuestions = new
+            {
+                active = new object[]
+                {
+                    new { state = "open", callId = "live" },
+                    new { state = "continued", callId = "late",
+                        questions = new[] { new { id = "q", question = "选一种", options = new[] { new { label = "图表" } } } } },
+                },
+            },
+        });
+        var item = Assert.Single(UserQuestionClient.ReadContinued(values));
+        Assert.Equal("late", item.CallId);
+        Assert.Equal("图表", Assert.Single(Assert.Single(item.Questions).Options!).Label);
+    }
+
+    private sealed class ReplyReceiver : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("/api/$events/result", request.RequestUri!.AbsolutePath);
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            var args = body.RootElement.GetProperty("payload").GetProperty("args");
+            Assert.Equal(3, args.EnumerateObject().Count());
+            Assert.Equal("client", args.GetProperty("clientId").GetString());
+            Assert.Equal("event", args.GetProperty("eventId").GetString());
+            var value = args.GetProperty("outcome").GetProperty("value");
+            if (value.ValueKind == JsonValueKind.String) Assert.Equal("allowed-once", value.GetString());
+            else
+            {
+                var answer = value.GetProperty("answers")[0];
+                Assert.False(answer.TryGetProperty("custom", out _));
+                Assert.Equal("图表", answer.GetProperty("selected")[0].GetString());
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"result\":{\"ok\":true}}") };
+        }
+    }
+
+    [Fact]
+    public async Task ApprovalAndQuestionUseGatewayEventArguments()
+    {
+        var origin = new Uri("http://localhost/");
+        var secret = HostSecret.Generate();
+        using var http = new HttpClient(new ReplyReceiver());
+        using var rpc = new DshRpcClient(origin, secret, http);
+        await using var mux = new RemoteMuxClient(origin, secret);
+        var api = new DshApiClient(rpc, mux);
+        await api.ReplyWaterfallAsync("client", "event", new { kind = "result", value = "allowed-once" });
+        var answers = new[] { new QuestionAnswer("q", ["图表"], null) };
+        await api.ReplyWaterfallAsync("client", "event", new { kind = "result", value = new { answers } });
+    }
+
     [Fact]
     public void UnattachedHistoryHasNoReadableQueue()
     {

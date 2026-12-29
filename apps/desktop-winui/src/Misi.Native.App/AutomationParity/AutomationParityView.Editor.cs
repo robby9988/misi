@@ -1,3 +1,4 @@
+using Misi.Native.Core.Experience;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -9,6 +10,18 @@ namespace Misi.Native.App;
 internal sealed partial class AutomationParityView
 {
     private sealed record EditorForm(FrameworkElement View, Func<ScheduleDraft> Collect, Action<string> ShowError);
+
+    private async Task EditLatestAsync(string id)
+    {
+        ScheduleTask? latest = null;
+        await RunAsync(async () =>
+        {
+            var result = await _client.ViewAsync(id, Token);
+            if (result.Task?.Id == id) latest = result.Task;
+            else Notice(AppStrings.Current[AppStringKeys.NativeTaskUnavailableRefreshTheList], true);
+        });
+        if (latest != null) OpenEditor(latest);
+    }
 
     private void OpenEditor(ScheduleTask? task)
     {

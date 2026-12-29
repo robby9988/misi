@@ -125,6 +125,69 @@ describe('the first-party Host inspect providers', () => {
     await ctx.fiber.dispose()
   })
 
+  it('matches each task field once alongside legacy terms without returning the vocabulary', async () => {
+    const ctx = await host()
+    await ctx.plugin(DynamicCordisRunnerService, {})
+    const agent = { ctx } as Agent
+    const signal = new AbortController().signal
+    for (const name of ['alpha', 'beta']) {
+      ctx.tools.register(defineTool({
+        name, description: 'Document tool.', parameters: {},
+        discovery: name === 'alpha'
+          ? { summary: 'First.', keywords: ['读取'] }
+          : { summary: 'Second.', keywords: ['别名', '读取'], action: ['读取', '查看'], object: ['文件'], outcome: ['正文'] },
+        output: { schema: { type: 'string' }, render: () => [] },
+        execute: () => { throw new Error('search invoked a candidate') },
+      }))
+    }
+    const step = ToolStep.capture(ctx.tools, agent)
+    const search = (query: string) => ctx.cordisInspect.query('host', 'Tool', 'searchTools', { query }, agent, signal, step)
+    for (const query of ['别名', '查看', '文件', '正文']) {
+      expect(await search(query)).toEqual({
+        total: 1, nextOffset: null, results: [{ name: 'beta', summary: 'Second.', status: 'direct' }],
+      })
+    }
+    expect(await search('读取记录')).toHaveProperty('results.0.name', 'alpha')
+    expect(await search('读取文件正文')).toHaveProperty('results.0.name', 'beta')
+    await ctx.fiber.dispose()
+  })
+
+  it('links information sources by the live task facts and drops a replaced source', async () => {
+    const ctx = await host()
+    await ctx.plugin(DynamicCordisRunnerService, {})
+    const agent = { ctx } as Agent
+    const signal = new AbortController().signal
+    const source = (name: string, fact: 'test:id' | 'test:other') => ctx.tools.register(defineTool({
+      name, description: 'List records.', parameters: {},
+      discovery: { summary: 'List records.', task: { result: 'IDs', provides: [fact] } },
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => { throw new Error('discovery invoked a source') },
+    }))
+    const remove = source('renamed', 'test:id')
+    ctx.tools.register(defineTool({
+      name: 'collect', description: 'Read a record.',
+      parameters: { id: { type: 'string', required: true }, limit: { type: 'integer' } },
+      discovery: {
+        summary: 'Read a record.',
+        task: { inputs: { id: 'test:id' }, result: 'Contents', verify: 'test:state' },
+      },
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => { throw new Error('discovery invoked a consumer') },
+    }))
+    const step = ToolStep.capture(ctx.tools, agent)
+    const search = (snapshot: ToolStep) =>
+      ctx.cordisInspect.query('host', 'Tool', 'searchTools', { query: 'collect' }, agent, signal, snapshot)
+    const task = { required: ['id'], result: 'Contents' }
+    expect(await search(step)).toHaveProperty('results.0.task', {
+      ...task, sources: [{ input: 'id', name: 'renamed', status: 'direct' }],
+    })
+    remove()
+    source('renamed', 'test:other')
+    expect(await search(step)).toHaveProperty('results.0.task', task)
+    expect(await search(ToolStep.capture(ctx.tools, agent))).toHaveProperty('results.0.task', task)
+    await ctx.fiber.dispose()
+  })
+
   it('pins declarations across loading and removes replaced or withdrawn entries from the current step', async () => {
     const ctx = await host()
     await ctx.plugin(DynamicCordisRunnerService, {})

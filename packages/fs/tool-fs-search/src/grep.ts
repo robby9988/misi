@@ -313,7 +313,14 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
     name: 'grep',
     discovery: {
       summary: `Search file contents by regex. Show up to ${caps.maxMatches} matches and save larger lists.`,
-      keywords: ['搜索', '查找', '代码', '内容', '正则', 'search', 'source', 'code', 'regex'],
+      action: ['搜索', '查找', '定位', '匹配', 'locate', 'search', 'match'],
+      object: ['代码', '函数', '内容', '字符串', '符号', '正则', 'source', 'code', 'function', 'regex'],
+      outcome: ['匹配行', '出现位置', 'matches', 'references'],
+      task: {
+        requires: 'A ripgrep regular expression.',
+        result: 'Matching paths, line numbers and text. Check the context before inferring symbol identity.',
+        provides: ['workspace:file-path'],
+      },
     },
     guidance: {
       order: 'TOOL_GREP',

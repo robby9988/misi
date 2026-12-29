@@ -25,6 +25,10 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+工具发现按所需结果区分带行号的正文（`read`）、图像内容（`read_image`）和文件摘要或索引标识（`file_metadata`）。
+
+可见的文件搜索工具可以提供 `file_path`。读取前仍需核对文件类型和访问条件。
+
 `pnpm contributions workspace-reading --resolve --operation read --prefer image,metadata` 单独判断文本读取，并列出图像和元数据读取的可用性。参见[贡献项观察](../../../docs/subsystems/core.zh.md#participation)。
 
 相对路径使用 Session 的当前工作目录。切换目录会影响后续读取和修改，但不会改变沙箱权限根目录。成功结果返回 `fs.processPath` 提供的规范化绝对路径，根调用结果元数据保留该操作发生时的路径，用于回放和导航。

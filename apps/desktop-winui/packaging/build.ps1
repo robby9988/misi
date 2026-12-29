@@ -55,6 +55,16 @@ foreach ($asset in Get-ChildItem "$PSScriptRoot\..\src\Misi.Native.App\Assets\Br
     }
 }
 $hashes['host-bridge\launcher.mjs'] = (Get-FileHash "$PSScriptRoot\..\host-bridge\launcher.mjs").Hash
+if (Test-Path -LiteralPath "$app\OfficeNative") {
+    foreach ($addon in 'frame-forwarding','shared-texture-hop') {
+        $binary = "OfficeNative\$addon.node"
+        if (!$hashes.Contains($binary)) { throw "Missing $binary" }
+        $record = Get-Content -Raw -LiteralPath "$app\OfficeNative\$addon.json" | ConvertFrom-Json
+        if ($record.platform -ne 'win32-x64' -or $record.sha256 -ne $hashes["OfficeNative\$addon.node"]) {
+            throw "Missing or incompatible Office transport: $addon"
+        }
+    }
+}
 foreach ($file in 'Misi.Native.App.exe','coreclr.dll','Microsoft.WindowsAppRuntime.dll','Microsoft.ui.xaml.dll','msvcp140.dll','vcruntime140_1.dll') {
     if (!(Test-Path -LiteralPath "$app\$file" -PathType Leaf)) { throw "Missing $file" }
 }

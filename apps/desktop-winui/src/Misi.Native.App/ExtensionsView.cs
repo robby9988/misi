@@ -169,6 +169,8 @@ internal sealed class ExtensionsView : PreferenceSurface
 
     protected override async Task LoadAsync()
     {
+        using var runner = new Misi.Native.Core.DynamicNative.DynamicRunner(Api.Rpc);
+        await runner.Inventory(Token);
         _catalog = await Settings.ExtensionsAsync(Api.Mux, Token);
         Token.ThrowIfCancellationRequested();
         _canInstall = _catalog.CanManage && await ExtensionInstaller.CanInstallAsync(Api.Mux, Token);

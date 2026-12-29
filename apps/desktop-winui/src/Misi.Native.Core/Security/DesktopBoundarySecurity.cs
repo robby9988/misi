@@ -105,48 +105,6 @@ public static partial class DesktopBoundarySecurity
     }
 
     /// <summary>
-    /// Validates a navigation target inside the dedicated Host WebView2 window, confining it
-    /// strictly to the loopback Misi Host origin (scheme, host, port) with no embedded credentials.
-    /// </summary>
-    public static BoundaryValidationResult<Uri> ValidateHostClientNavigationUri(
-        string? raw,
-        Uri hostOrigin,
-        bool allowAboutBlank = false)
-    {
-        ArgumentNullException.ThrowIfNull(hostOrigin);
-        if (!hostOrigin.IsAbsoluteUri || hostOrigin.Scheme is not ("http" or "https") || !IsStrictLoopbackHost(hostOrigin))
-        {
-            return BoundaryValidationResult<Uri>.Fail("Host origin must be an absolute loopback http/https URI.");
-        }
-
-        var baseCheck = ParseStrictUri(raw, MaxUriLength);
-        if (!baseCheck.IsValid || baseCheck.Value is null)
-        {
-            return baseCheck;
-        }
-
-        var uri = baseCheck.Value;
-        if (allowAboutBlank && IsAboutBlank(uri))
-        {
-            return BoundaryValidationResult<Uri>.Ok(uri);
-        }
-
-        if (!string.IsNullOrEmpty(uri.UserInfo))
-        {
-            return BoundaryValidationResult<Uri>.Fail("Embedded credentials in URLs are not permitted.");
-        }
-
-        if (!uri.Scheme.Equals(hostOrigin.Scheme, StringComparison.OrdinalIgnoreCase)
-            || !uri.Host.Equals(hostOrigin.Host, StringComparison.OrdinalIgnoreCase)
-            || uri.Port != hostOrigin.Port)
-        {
-            return BoundaryValidationResult<Uri>.Fail("Host WebView2 navigation is restricted to the local Host origin.");
-        }
-
-        return BoundaryValidationResult<Uri>.Ok(uri);
-    }
-
-    /// <summary>
     /// Default-deny policy for WebView2 <c>PermissionRequested</c>.
     /// </summary>
     public static bool ShouldAllowWebViewPermission(string? permissionKindName) => false;

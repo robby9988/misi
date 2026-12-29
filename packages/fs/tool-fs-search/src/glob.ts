@@ -333,7 +333,14 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     name: 'glob',
     discovery: {
       summary: `Find files by path pattern, including hidden and ignored files. Show up to ${caps.maxResults} paths.`,
-      keywords: ['查找', '搜索', '文件名', '路径', '通配符', 'filename'],
+      action: ['查找', '列出', '搜索', 'find', 'list'],
+      object: ['文件名', '路径', '通配符', '文件', 'files', 'paths', 'filename', 'filenames', 'pattern'],
+      outcome: ['路径列表', '名称', 'names', 'name'],
+      task: {
+        requires: 'A file path glob pattern.',
+        result: 'Matching file paths relative to the working directory.',
+        provides: ['workspace:file-path'],
+      },
     },
     guidance: {
       order: 'TOOL_GLOB',

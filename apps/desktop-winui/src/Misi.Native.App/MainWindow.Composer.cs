@@ -103,6 +103,9 @@ public sealed partial class MainWindow
         pickFolder.Click += (_, _) => _ = PickAttachmentsAsync(true);
         files.Items.Add(pickFiles);
         files.Items.Add(pickFolder);
+        var references = new MenuFlyoutItem { Text = AppStrings.Current[AppStringKeys.NativeFileAndSessionReferences] };
+        references.Click += (_, _) => NavigateRail("文件与语音");
+        files.Items.Add(references);
         _attachButton.Flyout = files;
         left.Children.Add(_attachButton);
         _workspaceCombo.PlaceholderText = T(AppStringKeys.WorkspacePlaceholder);
@@ -139,7 +142,11 @@ public sealed partial class MainWindow
         _voiceButton = voice;
         voice.Click += (_, _) => TriggerVoiceToggle();
         right.Children.Add(voice);
-        ShellButton("\uE71A", T(AppStringKeys.Stop), () => _ = CancelActiveTurnAsync(), target: _stopButton);
+        ShellButton("\uE71A", T(AppStringKeys.Stop), () =>
+        {
+            if (_fileSubmission != null && _fileSubmissionSession == _activeSessionId) _fileSubmission.Cancel();
+            else _ = CancelActiveTurnAsync();
+        }, target: _stopButton);
         _stopButton.Visibility = Visibility.Collapsed;
         ShellButton("\uE74A", T(AppStringKeys.Send), () => _ = SendPromptAsync(), target: _sendButton);
         foreach (var button in new[] { _sendButton, _stopButton })
@@ -262,10 +269,11 @@ public sealed partial class MainWindow
         foreach (var path in _attachments)
         {
             var name = Path.GetFileName(path.TrimEnd('/'));
-            var button = new Button { Content = $"{name}  ×", FontSize = 12, MaxWidth = 210 };
+            var button = new Button { Content = AppStrings.Current.Format(AppStringKeys.NativeAttachmentChip, (path.EndsWith('/') ? AppStrings.Current[AppStringKeys.NativeReference] : AppStrings.Current[AppStringKeys.NativeUpload]), name), FontSize = 12, MaxWidth = 210 };
             LabelShellControl(button, "移除 " + path);
             button.Click += (_, _) =>
             {
+                if (_sending) return;
                 _attachments.Remove(path);
                 RefreshAttachments();
             };
@@ -322,9 +330,11 @@ public sealed partial class MainWindow
         if (!_ready || _api == null) { ShellNotice("请等待本机服务连接后再发送"); return; }
         if (_sending || _creating || _isStreaming) return;
         string text = _promptInput.Text.Trim();
-        if (_attachments.Count > 0)
-            text = string.Join(" ", _attachments.Select(path => $"@\"{path}\"")) + (text.Length > 0 ? "\n" + text : "");
-        if (text.Length == 0) { _promptInput.Focus(FocusState.Programmatic); return; }
+        var files = _attachments.Where(path => !path.EndsWith('/')).ToArray();
+        var folders = _attachments.Where(path => path.EndsWith('/')).ToArray();
+        if (folders.Length > 0)
+            text = string.Join(" ", folders.Select(path => $"@\"{path}\"")) + (text.Length > 0 ? "\n" + text : "");
+        if (text.Length == 0 && files.Length == 0) { _promptInput.Focus(FocusState.Programmatic); return; }
         _sending = true;
         _promptInput.IsReadOnly = true;
         _attachmentRow.IsHitTestVisible = false;
@@ -333,6 +343,7 @@ public sealed partial class MainWindow
         string? id = _activeSessionId;
         try
         {
+            if (files.Length > 0 && !await ConfirmFilePromptAsync(files)) return;
             if (id == null)
             {
                 id = await CreateAndSelectSessionAsync(true);
@@ -341,7 +352,27 @@ public sealed partial class MainWindow
             }
             if (_activeSessionId != id) return;
             SetRunning(true);
-            await _api.SendPromptAsync(id, text, ct: _windowLifetime.Token);
+            if (files.Length == 0) await _api.SendPromptAsync(id, text, ct: _windowLifetime.Token);
+            else
+            {
+                var requestId = FileRequestId(id, text, files);
+                using var submission = CancellationTokenSource.CreateLinkedTokenSource(_windowLifetime.Token);
+                _fileSubmission = submission;
+                _fileSubmissionSession = id;
+                var progress = AppStrings.Current.Format(AppStringKeys.NativeUploadingFilesAndSendingYourMessage, files.Length);
+                try
+                {
+                    ShellNotice(progress);
+                    await _api.Rpc.SendFilePromptAsync(id, requestId, text, files, submission.Token);
+                }
+                finally
+                {
+                    if (_notice.Text == progress) ShellNotice("");
+                    _fileSubmission = null;
+                    _fileSubmissionSession = null;
+                }
+                _pendingFileRequests.Remove(id);
+            }
             if (id == _activeSessionId)
             {
                 _promptInput.Text = "";
@@ -354,7 +385,8 @@ public sealed partial class MainWindow
         catch (Exception) when (!_windowLifetime.IsCancellationRequested)
         {
             if (_activeSessionId == id) SetRunning(false);
-            ShellNotice("发送未确认，草稿已保留。请检查任务记录和账号设置");
+            ShellNotice(files.Length > 0 ? AppStrings.Current[AppStringKeys.NativeUploadOrDeliveryUnconfirmedYourDraftIs]
+                : AppStrings.Current[AppStringKeys.NativeDeliveryUnconfirmedYourDraftIsSavedCheck]);
         }
         catch (OperationCanceledException) when (_windowLifetime.IsCancellationRequested) { }
         finally

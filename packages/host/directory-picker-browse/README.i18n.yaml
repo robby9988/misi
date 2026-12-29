@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/host/directory-picker-browse/README.md
+/:
+  en: c7eb2dbb28d7527e
+  zh: c32985912a680aab
+/deepseek-ai-dsh-host-directory-picker-browse:
+  en: 6fbc8d553ca1d797
+  zh: 6503d8fa5542b0f2
+/deepseek-ai-dsh-host-directory-picker-browse/summary:
+  en: f975af76ebea440a
+  zh: 0a3a53b65c8e9fd2
+/deepseek-ai-dsh-host-directory-picker-browse/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: f84d50f3f752145c
+/deepseek-ai-dsh-host-directory-picker-browse/use-this-package:
+  en: 5df801196ae5b156
+  zh: 1c3da1236b741d35
+/deepseek-ai-dsh-host-directory-picker-browse/understand-the-implementation:
+  en: 3de4997df384e470
+  zh: 466cf8696cac8401
+/deepseek-ai-dsh-host-directory-picker-browse/further-exploration:
+  en: 40d6fcc39544e91b
+  zh: da093500b14e15a5
+/deepseek-ai-dsh-host-directory-picker-browse/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-host-directory-picker-browse/model-experience/host-operations:
+  en: 517487216bc32ed7
+  zh: 441992f6ce8f31d1
+/deepseek-ai-dsh-host-directory-picker-browse/model-experience/host-operations/what-the-model-sees:
+  en: d7c16cf4434c4199
+  zh: 5ee4c9a5cfe8f4c7
+/deepseek-ai-dsh-host-directory-picker-browse/model-experience/host-operations/token-effect:
+  en: 2235bc5f00254e0d
+  zh: 7ee1c1120ee04f81
+/deepseek-ai-dsh-host-directory-picker-browse/model-experience/host-operations/kv-cache-effect:
+  en: 4523babb9aa6198d
+  zh: b6cee3875a9f208d
+/deepseek-ai-dsh-host-directory-picker-browse/known-limitations-and-deferred-work:
+  en: 6f0cc0c127c623fb
+  zh: 91bdaf7500126bd9
+/deepseek-ai-dsh-host-directory-picker-browse/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: e88aeb617ffb74ea

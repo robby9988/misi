@@ -68,6 +68,17 @@ export function parseReadArgs(args: { file_path: string; offset?: number; limit?
 export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
   ctx.tools.register(defineTool({
     name: 'read',
+    discovery: {
+      summary: 'Read a UTF-8 text file by path. Returns numbered lines, optionally limited to a range.',
+      action: ['查看', '打开', '读取文件', '读文件', 'read', 'show', 'open'],
+      object: ['文件', '文本', '源文件', '源码', 'file', 'text', 'source'],
+      outcome: ['正文', '行号', '行范围', '文本内容', 'lines', 'content', 'contents'],
+      task: {
+        requires: 'An accessible UTF-8 text file.',
+        inputs: { file_path: 'workspace:file-path' },
+        result: 'Numbered lines. Use offset and limit to continue a partial read.',
+      },
+    },
     guidance: {
       order: 'TOOL_READ',
       text: 'Use the read tool — not shell commands like cat, sed, head, or tail — to inspect text files. Use offset and limit to read a line range or continue a large file.',

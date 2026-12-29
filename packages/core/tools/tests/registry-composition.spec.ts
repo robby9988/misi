@@ -163,7 +163,10 @@ describe('root registries', () => {
     ctx.tools.register(tool('read'))
     ctx.tools.register(tool('edit'))
     ctx.tools.register({ ...tool('always'), loading: { mode: 'eager' } })
-    ctx.tools.register({ ...tool('optional'), loading: { mode: 'on-demand', summary: 'Optional.' } })
+    ctx.tools.register({
+      ...tool('optional'), loading: { mode: 'on-demand', summary: 'Fallback.' },
+      discovery: { summary: 'Optional.', keywords: ['alias'], outcome: ['private-term'] },
+    })
     expect(names(ctx.tools.getDeclarations(agent))).toEqual(['read', 'always', 'load_tools'])
     expect(ctx.tools.inspectProvisionPaths(agent, ToolStep.capture(ctx.tools, agent))).toContainEqual(
       expect.objectContaining({ definitionId: 'tool-registry-native:tool:load_tools', declared: true }),
@@ -171,6 +174,7 @@ describe('root registries', () => {
     const loader = ctx.tools.get('load_tools', agent)!
     expect(loader.description).toContain('- edit: tool edit')
     expect(loader.description).toContain('- optional: Optional.')
+    expect(loader.description).not.toMatch(/Fallback|private-term|alias/)
     expect(loader.description).not.toContain('- load_tools:')
   })
 

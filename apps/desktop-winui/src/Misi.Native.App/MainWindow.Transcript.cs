@@ -91,7 +91,7 @@ public sealed partial class MainWindow
                 if (!tools.Calls.SequenceEqual(message.ToolCalls))
                 {
                     var first = keep == 0 || _messages[keep - 1].Role != MessageRole.Assistant;
-                    _transcriptPanel.Children[keep] = _messageRenderer.BuildMessageCard(message, _conversationSize, first);
+                    _transcriptPanel.Children[keep] = TranscriptCard(message, first);
                 }
             }
             else if (message.IsStreaming || message.ToolCalls.Count > 0) break;
@@ -118,7 +118,7 @@ public sealed partial class MainWindow
             var first = i == 0 || _messages[i - 1].Role != MessageRole.Assistant;
             var content = message.Surface is { } surface ? A2UiCardContent(surface) : null;
             if (content?.Parent is Panel old) old.Children.Remove(content);
-            _transcriptPanel.Children.Add(_messageRenderer.BuildMessageCard(message, _conversationSize, first, content));
+            _transcriptPanel.Children.Add(TranscriptCard(message, first, content));
             _rendered.Add(message);
         }
     }

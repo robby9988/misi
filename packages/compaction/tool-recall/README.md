@@ -25,6 +25,10 @@ This package registers two read-only, concurrency-safe model tools — `history_
 <a id="use-this-package"></a>
 ## Use this package
 
+Search for matching excerpts with `history_search`. To read the original transcript, pass a compaction checkpoint ID to `history_read`. Both tools cover compacted spans of the current conversation.
+
+A checkpoint footer or a search hit can supply `checkpoint`. Reuse an existing ID when reading the transcript.
+
 Mount this plugin alongside `tools`, `systemPrompt`, and a `sessionQuery` provider (such as `dsh-session-query-sqlite`) so agents can recall original messages behind compacted checkpoint footers.
 
 ### Smallest working composition

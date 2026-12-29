@@ -114,7 +114,7 @@ public sealed partial class MainWindow
         }
     }
 
-    private FrameworkElement QuestionCard(string sessionId, UserQuestion[] questions, Func<QuestionAnswers, Task> submit)
+    internal FrameworkElement QuestionCard(string sessionId, UserQuestion[] questions, Func<QuestionAnswers, Task> submit)
     {
         var panel = new StackPanel { Spacing = 12, Margin = new Thickness(16, 8, 16, 8) };
         var owner = _allSessions.FirstOrDefault(s => s.SessionId == sessionId);

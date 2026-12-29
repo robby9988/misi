@@ -25,6 +25,10 @@ Use `dsh-tool-jobs` to inspect and control background commands and PTY work thro
 <a id="use-this-package"></a>
 ## Use this package
 
+Discovery terms distinguish job status and IDs (`job_list`), output and waiting (`job_output`), and cancellation requests (`job_kill`). Verify the final status after requesting cancellation.
+
+`job_output` and `job_kill` accept an ID from the launcher or `job_list`. Discovery also links cancellation to the status snapshot for verification.
+
 Load this plugin in any composition where the agent should start, observe, and stop background jobs: it registers the three tools, attaches the controller producers need, and delivers completion notices. It requires the `ctx.tools`, `ctx.jobs`, and `ctx.systemPrompt` services from the composed harness; completion notices resolve their destination through `ctx.agents`, which every composition with owned jobs already provides.
 
 ### The three tools

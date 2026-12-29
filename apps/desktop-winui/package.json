@@ -2,6 +2,7 @@
   "name": "@deepseek-ai/dsh-desktop-winui",
   "version": "0.2.3-alpha.3",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "prepare:target": "tsx packaging/scripts/prepare-target.ts"

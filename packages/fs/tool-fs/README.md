@@ -25,6 +25,10 @@ Use `dsh-tool-fs` to let a model read UTF-8 files with line numbers, read suppor
 <a id="use-this-package"></a>
 ## Use this package
 
+Tool discovery distinguishes numbered text lines (`read`), image content (`read_image`) and file summaries or index IDs (`file_metadata`).
+
+A path from a visible search tool can supply `file_path`. Confirm the file type and access before reading it.
+
 `pnpm contributions workspace-reading --resolve --operation read --prefer image,metadata` checks reading separately from image input and metadata lookup. See [effect observations](../../../docs/subsystems/core.md#participation).
 
 Relative paths use the Session's current working directory. A directory change affects subsequent reads and mutations without changing sandbox permission roots. Successful results return the canonical absolute path from `fs.processPath`, and root result metadata retains that operation-time path for replay and navigation.

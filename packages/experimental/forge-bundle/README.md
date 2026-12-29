@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 Review each Session's change requests, checks, and diffs, start a new Session in a Git worktree, or ask the model to create one during a conversation. Enable Change requests & worktrees on the Web or Desktop Plugins page; shipped profiles leave it disabled. GitHub status comes from the Host's signed-in `gh` CLI; local worktree creation does not require GitHub authentication.
 
+The bundle mounts `forge-panel` for WinUI checkout changes and code review.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

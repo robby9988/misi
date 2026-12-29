@@ -17,6 +17,12 @@ public sealed class AutomationParityClient(DshRpcClient rpc)
 {
     private readonly DshRpcClient _rpc = rpc;
 
+    public async Task<ScheduleTask[]> UpcomingAsync(CancellationToken ct)
+    {
+        var page = await _rpc.CallRawAsync(RemoteEndpoint.Schedule.List, new { request = new { active = true, limit = 5 } }, ct);
+        return page.GetProperty("items").EnumerateArray().Select(AutomationJson.ParseTask).ToArray();
+    }
+
     public async Task<ScheduleTask[]> CatalogAsync(CancellationToken ct = default)
     {
         var raw = await _rpc.CallRawAsync(RemoteEndpoint.Schedule.Catalog, new { }, ct).ConfigureAwait(false);

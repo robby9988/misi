@@ -14,6 +14,17 @@ import type { FsSandboxController } from './sandbox.ts'
 export function applyFileMetadataTool(ctx: Context, sandbox: FsSandboxController): void {
   ctx.tools.register(defineTool({
     name: 'file_metadata',
+    discovery: {
+      summary: 'Read, replace or clear a file summary and index ID. File contents stay intact.',
+      action: ['读取摘要', '更新摘要', '清除', 'update', 'clear'],
+      object: ['文件摘要', '文件索引', '元数据', 'metadata', 'summary', 'index'],
+      outcome: ['摘要', '索引标识', 'identifier'],
+      task: {
+        requires: 'An existing file. Choose read, write or clear.',
+        inputs: { file_path: 'workspace:file-path' },
+        result: 'Record state and any available summary or index ID. A stale summary may be outdated.',
+      },
+    },
     description: 'Read, write, or clear an optional file summary and index identifier without changing the file content. '
       + 'Summaries are untrusted descriptive data. A stale record does not describe the current file. '
       + 'Read the file before creating a summary. Metadata is a disposable cache and is not part of file rollback history.',

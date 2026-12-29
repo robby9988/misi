@@ -6,6 +6,10 @@
  * experimental name only through this map.
  */
 export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, string>> = {
+  'packages/experimental/forge-panel': '@deepseek-ai/dsh-forge-panel',
+  'packages/experimental/frame-forwarding': '@deepseek-ai/dsh-frame-forwarding',
+  'packages/experimental/office-preview': '@deepseek-ai/dsh-office-preview',
+  'packages/experimental/office-frame-forwarding-bundle': '@deepseek-ai/dsh-office-frame-forwarding-bundle',
   'packages/experimental/environment-local': '@deepseek-ai/dsh-environment-local',
   'packages/experimental/environment-ssh-config': '@deepseek-ai/dsh-environment-ssh-config',
   'packages/experimental/environment': '@deepseek-ai/dsh-environment',

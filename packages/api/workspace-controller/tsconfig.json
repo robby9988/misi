@@ -11,7 +11,8 @@
     "src/commands.ts",
     "src/default-workspace.ts",
     "src/feed.ts",
-    "src/default-directory.ts"
+    "src/default-directory.ts",
+    "src/directory-picker.ts"
   ],
   "references": [
     {
@@ -43,6 +44,9 @@
     },
     {
       "path": "../../workspace/workspace"
+    },
+    {
+      "path": "../../host/directory-picker"
     }
   ]
 }

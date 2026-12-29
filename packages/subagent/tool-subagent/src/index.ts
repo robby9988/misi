@@ -217,9 +217,24 @@ export function apply(ctx: Context, config: Config): void {
     const providerSource = config.modelDiscovery === true ? ' Use a provider id listed by `list_subagent_models`.' : ''
     const definition = defineTool({
       name: toolName,
-      discovery: subagentProvider.inheritsParentContext
-        ? { summary: 'Delegate to a child that inherits this conversation.', keywords: ['委派', '子智能体', '继承上下文', '继承对话'] }
-        : { summary: 'Delegate a self-contained task to a child with independent context.', keywords: ['委派', '子智能体', '独立上下文', '独立任务'] },
+      discovery: {
+        summary: subagentProvider.inheritsParentContext
+          ? 'Delegate to a child that inherits this conversation.'
+          : 'Delegate a self-contained task to a child with independent context.',
+        action: ['委派', '分派', '交给', 'delegate', 'assign'],
+        object: subagentProvider.inheritsParentContext
+          ? ['任务', '对话', '上下文', '子智能体', '子代理', 'task', 'agent', 'child', 'context', 'conversation']
+          : ['任务', '子智能体', '子代理', 'task', 'agent', 'child'],
+        outcome: subagentProvider.inheritsParentContext
+          ? ['继承', '继承上下文', '继承对话', '沿用', 'inherit', 'inherits', 'inherited', 'fork']
+          : ['独立', '独立上下文', '独立任务', 'independent', 'isolated'],
+        task: {
+          requires: subagentProvider.inheritsParentContext
+            ? 'A free delegation slot and instructions for the child inheriting this conversation.'
+            : 'A free delegation slot and a self-contained prompt with the needed context.',
+          result: 'The started child name. Its work result arrives separately in the parent conversation.',
+        },
+      },
       guidance: {
         section: DELEGATION_SECTION,
         order: 'TOOL_SUBAGENT',

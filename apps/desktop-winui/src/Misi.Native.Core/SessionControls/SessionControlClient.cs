@@ -1,3 +1,4 @@
+using Misi.Native.Core.Interaction;
 using System.Text.Json;
 using Misi.Native.Core.Parity;
 using Misi.Native.Core.Protocol;
@@ -6,7 +7,10 @@ namespace Misi.Native.Core.SessionControls;
 
 public sealed record AgentPreset(string Id, string Name, string? Description, bool IsDefault, string? Broken);
 
-public sealed record SessionComposition(string? Preset, bool Blank, bool CanManage);
+public sealed record SessionComposition(string? Preset, bool Blank, bool CanManage)
+{
+    public PendingQuestion[] Continued { get; init; } = [];
+}
 
 public sealed record QueueEntry(string Id, string Placement, string Text, int Attachments)
 {
@@ -86,7 +90,10 @@ public sealed class SessionControlClient(DshRpcClient rpc, string sessionId)
         var blank = values.TryGetProperty("sessionListMetadata", out var metadata) && metadata.GetProperty("blank").GetBoolean();
         var canManage = !values.TryGetProperty("subagent", out var child) || child.ValueKind == JsonValueKind.Null
             || Optional(child, "mode") == "continuable";
-        return new(Optional(values, "agentPreset"), blank, canManage);
+        return new(Optional(values, "agentPreset"), blank, canManage)
+        {
+            Continued = UserQuestionClient.ReadContinued(values)
+        };
     }
 
     public async Task<SessionStatus> StateAsync(CancellationToken ct) =>

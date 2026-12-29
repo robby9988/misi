@@ -27,6 +27,10 @@ kind: "package-reference"
 
 Host 的 `Tool.searchTools` 需要步骤快照。它查询本步直接工具及 `Agent.overview` 使用的同一份加载目录。完整工具名优先，其余按名称、短说明和插件检索词的匹配程度排序。每页最多五项，工具集合稳定时可用 `nextOffset` 翻页。搜索只读，权限和执行条件在调用时检查。
 
+已描述的候选包含从参数 schema 提取的 `task.required`、预期结果 `result` 及可选条件 `requires`。`sources` 为缺少的参数推荐可见来源，`verifyWith` 推荐核对结果的工具。每项建议标注本步的 `direct` 或 `loadable` 状态。已有输入可直接使用。没有建议表示当前视图中缺少匹配的提供者。
+
+`Tool.searchTools` 将 `discovery` 的 `action`、`object`、`outcome` 和 `keywords` 合并为同一组检索词。相同词经标准化后只计一次。搜索结果展示用途短说明，检索词留在宿主内。
+
 `Agent.overview` 的 `tools.activeCatalogTools` 列出当前声明中属于加载目录的名称。加载器支持释放时，`Tool.searchTools` 给这些直接可用的候选标记 `releasable: true`。向 `load_tools` 传入 `action: "release"` 和选中的名称，下一步可查询其 `loadable` 状态。
 
 需要检查注册表及其 Host 提供方，或需要程序侧动态包生命周期时，在 Host 组合中挂载一次此插件。浏览器生命周期消费者还需要 Client runner 和 UI 包。内置 Creator 流程使用已安装 bundle，不使用此定义注册表。

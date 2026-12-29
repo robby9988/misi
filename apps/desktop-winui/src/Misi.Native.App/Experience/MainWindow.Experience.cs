@@ -13,6 +13,9 @@ public sealed partial class MainWindow
     private readonly List<(object Target, string Key, bool IsText)> _localizedControls = [];
     private readonly Dictionary<string, string> _railNameKeys = new()
     {
+        ["文件与语音"] = AppStringKeys.NativeFilesAndVoice,
+        ["代码与审查"] = AppStringKeys.NativeCodeAndReviews,
+        ["任务记录"] = AppStringKeys.NativeTaskHistory,
         ["首页"] = AppStringKeys.NavHome, ["定时任务"] = AppStringKeys.NavScheduled, ["待我确认"] = AppStringKeys.NavPending,
         ["扩展"] = AppStringKeys.NavExtensions, ["文档工作区"] = AppStringKeys.NavDocuments, ["电脑协助"] = AppStringKeys.NavComputerAssist,
         ["个人资料库"] = AppStringKeys.NavLibrary, ["快捷便签"] = AppStringKeys.NavNotes, ["模型与权限"] = AppStringKeys.NavModels,
@@ -38,6 +41,7 @@ public sealed partial class MainWindow
     {
         _uiPreferences = UiPreferencesStore.Load(UiPreferencesDirectory);
         _strings = AppStrings.For(AppLocalization.ResolveForCurrentSystem(_uiPreferences.Language));
+        AppStrings.Current = _strings;
     }
 
     private TControl RememberLocalized<TControl>(TControl target, string key, bool isText = false) where TControl : class
@@ -101,6 +105,7 @@ public sealed partial class MainWindow
         var normalized = AppLocalization.NormalizePreference(preference);
         _uiPreferences = _uiPreferences with { Language = normalized };
         _strings = AppStrings.For(AppLocalization.ResolveForCurrentSystem(normalized));
+        AppStrings.Current = _strings;
         ApplyShellLanguage();
         var saved = UiPreferencesStore.TrySave(UiPreferencesDirectory, _uiPreferences);
         ShellNotice(T(saved ? AppStringKeys.LanguageSaved : AppStringKeys.LanguageSaveFailed));

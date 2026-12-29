@@ -27,6 +27,10 @@ English | [中文](README.zh.md)
 
 Host `Tool.searchTools` requires a captured step. It ranks direct tools and scoped candidates from the same `load_tools` catalog as `Agent.overview`. Exact names rank first, followed by keyword matches against names, hints and plugin-supplied terms. Use `nextOffset` on the same selection of tools for another page. A page contains at most five results. Search grants no permissions and invokes no tools.
 
+Annotated hits include `task.required` from the argument schema, `result` and optional `requires`. `sources` suggests visible tools for missing arguments. `verifyWith` suggests tools to check the outcome. Each suggestion reports `direct` or `loadable` for this step. Use known inputs directly. A missing suggestion indicates no matching provider in this view.
+
+`Tool.searchTools` combines `action`, `object`, `outcome` and `keywords` from `discovery` into one set. Each normalized term counts once. Results show the short summary and keep the search terms on the host.
+
 `Agent.overview` lists declared catalog names in `tools.activeCatalogTools`. `Tool.searchTools` marks a direct catalog result with `releasable: true` when the loader supports release. Call `load_tools` with `action: "release"` and the selected names, then check the next step for `loadable`.
 
 Mount this plugin once in the Host composition for the inspection registry and its Host providers, or for the programmatic dynamic-package lifecycle. Browser lifecycle consumers also require the Client runner and UI package. The shipped Creator workflow uses installed bundles instead of this definition registry.

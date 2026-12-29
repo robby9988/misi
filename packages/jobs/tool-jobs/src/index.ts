@@ -217,6 +217,17 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'job_output',
+    discovery: {
+      summary: 'Read output or wait for a result by job ID. A timeout leaves the job running.',
+      action: ['查看', '读取输出', '获取', '等待', 'get', 'wait'],
+      object: ['作业', '后台任务', '后台', 'job'],
+      outcome: ['输出', '日志', '结果', 'output', 'logs', 'result'],
+      task: {
+        requires: 'A job owned by this Agent. Set wait=true to wait for completion.',
+        inputs: { job_id: 'jobs:owned-id' },
+        result: 'Stream reads advance the output cursor. Final results are available after completion.',
+      },
+    },
     description: 'Read a background job: output since the previous read for stream jobs, or the result of a finished final-output job.',
     // A timed-out wait returns job state rather than a TOOL_TIMEOUT error, so
     // this tool owns its deadline instead of using ToolDefinition.timeoutMs.
@@ -323,6 +334,16 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'job_list',
+    discovery: {
+      summary: 'List your running and finished background jobs with IDs and status.',
+      action: ['列出', '查询', 'list', 'show'],
+      object: ['后台', '作业', '后台任务', 'jobs', 'background'],
+      outcome: ['列表', '状态', '编号', '运行中', '在跑', 'statuses', 'ids'],
+      task: {
+        result: 'A snapshot of owned jobs and their states. Output cursors stay in place.',
+        provides: ['jobs:owned-id', 'jobs:status'],
+      },
+    },
     description: 'List your background jobs (running and finished) with their ids, kinds, and statuses.',
     parameters: {},
     // Listing reads a status snapshot and consumes no output cursor or completion notice.
@@ -345,6 +366,18 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.tools.register(defineTool({
     name: 'job_kill',
+    discovery: {
+      summary: 'Request cancellation of a running background job by ID. Check status to confirm it stopped.',
+      action: ['取消作业', '取消后台', '停止', '终止', 'cancel', 'kill', 'stop'],
+      object: ['作业', '后台任务', 'job'],
+      outcome: ['取消请求', 'cancellation'],
+      task: {
+        requires: 'An owned job and intent to stop it.',
+        inputs: { job_id: 'jobs:owned-id' },
+        result: 'Cancellation requested or already finished. Confirm terminal status before reporting completion.',
+        verify: 'jobs:status',
+      },
+    },
     description: 'Request cancellation of a running background job.',
     parameters: {
       job_id: { type: 'string', required: true, description: 'Job id returned by the tool that started the background work.' },

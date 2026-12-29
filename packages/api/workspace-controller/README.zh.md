@@ -8,7 +8,9 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-api-workspace-controller` 拥有 Host 的 `ctx.workspaceController` 服务和生成的 Client `ctx.remote.workspace` namespace。它的 Remote 方法负责创建、重命名、移除和重排 Workspace，在 Workspace 内重排 Session，归档与取消归档 Session，以及跟随完整的 Workspace 投影。当 Client 必须修改或跟随 Workspace 导航时，请通过 API 网关使用它。本包同时拥有 `ctx.directoryPickerController` 与生成的 `ctx.remote.directoryPicker` namespace，因为它承载的选目录 seam 是抽象的，自身从不作为 Loader entry。
+通过 API 网关使用工作区控制器管理导航、订阅工作区变更及浏览 Host 目录。
+
+桌面 Host 默认加载浏览后端。列出或创建目录需要全局访问权限。请提供绝对路径和单个子目录名。随 Electron 移除，Host 不再提供原生选择器。浏览后端调用 `directoryPicker/pick` 会返回 `directory-picker/unavailable`。WinUI 使用本机 FolderPicker。
 
 ## 目录
 

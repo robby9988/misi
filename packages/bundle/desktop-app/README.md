@@ -11,6 +11,8 @@ English | [中文](README.zh.md)
 
 Compose local Host services and agent presets for WinUI.
 
+The desktop profile mounts directory browsing, Session reading marks, live tool results and registry probes.
+
 ## Table of Contents
 
 - [Use this package](#use-this-package)

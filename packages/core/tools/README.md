@@ -25,7 +25,11 @@ Use `dsh-tools` to expose typed capabilities to models, validate calls, enforce 
 <a id="use-this-package"></a>
 ## Use this package
 
-Set optional `discovery.summary` and `discovery.keywords` beside the tool implementation. `toolDiscoverySummary` prefers that hint, then the loading policy and then the first description line. Search terms stay out of parameter schemas.
+The optional `discovery` field of `defineTool` accepts `ToolDiscovery`. Supply a `summary` and optionally group search terms by `action` (verbs), `object` (targets) and `outcome` (desired results). Use `keywords` for aliases. `defineTool` supplies an empty array for omitted `keywords`. Include that array when constructing a `ToolDefinition` directly.
+
+Optional `discovery.task` describes an expected `result` and any `requires` conditions beyond required arguments. Use `provides` for domain-qualified facts, `inputs` to map declared argument names to facts, and `verify` for the fact needed to confirm an outcome. `defineTool` rejects unknown input names. For example, a job listing can provide `jobs:owned-id` for `job_id`. Facts describe possible information flow. Actual values, authorization and outcomes come from execution.
+
+`toolDiscoverySummary` prefers the summary, then the loading policy and then the first description line. Only the host matches search terms. Input and output schemas define the arguments and actual return values.
 
 The host can mount `ctx.tools` independently of the loop implementation. Registry tests use `dsh-agent-loop` as a development dependency.
 
@@ -55,6 +59,12 @@ declare const ctx: Context
 ctx.tools.register(defineTool({
   name: 'read_file',
   description: 'Read a file from disk.',
+  discovery: {
+    summary: 'Read UTF-8 text from an absolute path.',
+    action: ['read', '查看'],
+    object: ['file', '文件'],
+    outcome: ['contents', '正文'],
+  },
   parameters: {
     path: { type: 'string', required: true, description: 'Absolute file path' },
     offset: { type: 'number' },

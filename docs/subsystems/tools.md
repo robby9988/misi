@@ -56,6 +56,8 @@ type ToolLoading =
 ```ts type-equiv
 /** A registered tool: its schema plus the execution function. */
 interface ToolDefinition extends ToolSchema {
+  /** Registered definitions always expose a keyword list to existing readers. */
+  readonly discovery?: ToolDiscovery & { readonly keywords: readonly string[] }
   /** Host-only loading policy. Omission declares the tool eagerly. */
   readonly loading?: ToolLoading
   /** Mandatory canonical output declaration. */

@@ -98,6 +98,11 @@ public sealed class UserQuestionClient(DshApiClient api)
             baseline.GetProperty("values").TryGetProperty("userQuestions", out var view) ? ReadActive(view) : []);
     }
 
+    public static PendingQuestion[] ReadContinued(JsonElement values) =>
+        values.TryGetProperty("userQuestions", out var state) && state.ValueKind == JsonValueKind.Object
+            ? ReadActive(state).Where(item => item.State == "continued").ToArray()
+            : [];
+
     private static PendingQuestion[] ReadActive(JsonElement view) =>
         view.GetProperty("active").Deserialize<PendingQuestion[]>(Json) ?? throw new InvalidDataException("提问状态无效。");
 

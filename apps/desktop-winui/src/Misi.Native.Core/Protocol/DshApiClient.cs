@@ -36,7 +36,7 @@ public sealed record ModelCatalogSnapshot(
 /// High-level typed client over DshRpcClient + RemoteMuxClient for workspace, session,
 /// model catalog, terminal, and $events/result interactions.
 /// </summary>
-public sealed class DshApiClient
+public sealed partial class DshApiClient
 {
     private readonly DshRpcClient _rpc;
     private readonly RemoteMuxClient _mux;
