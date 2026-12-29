@@ -53,7 +53,7 @@
   },
   {
     "path": "packages/test-support/session-snapshot/tests/fixtures/suite/blocked-log/session.v2.jsonl",
-    "sha256": "5e8ce36128757f0e1f27235d253adc3483410851d041db67d0b9f01cad668e3b"
+    "sha256": "3115ceec97d4cbedba7636112f2289c20a181a29306fab57abf787b61a91320c"
   },
   {
     "path": "packages/test-support/session-snapshot/tests/fixtures/suite/no-model/session.jsonl",
@@ -325,7 +325,7 @@
   },
   {
     "path": "snapshots/session/cua-posttool-block/session.v4.jsonl",
-    "sha256": "2153d247eecd3a17576bbdc5002bc9e9f105dbce0b5d929c80d286de127ed951"
+    "sha256": "a74cfb38ae7f52f263ab19688bf1dab1a49f779710bd78cb1e134c5086f81968"
   },
   {
     "path": "snapshots/session/cua-ptc-scoped/session.v4.jsonl",

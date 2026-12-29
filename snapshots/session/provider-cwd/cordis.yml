@@ -7,3 +7,8 @@
       name: '../../../packages/bundle/headless/tests/fixtures/provider-cwd.ts'
       config:
         root: !!js process.env.DSH_SNAPSHOT_PROVIDER_CWD
+
+# The fixture provider keeps no checkpoints, so the file-history tool stays off here.
+- id: tool-fs
+  config:
+    checkpoints: false

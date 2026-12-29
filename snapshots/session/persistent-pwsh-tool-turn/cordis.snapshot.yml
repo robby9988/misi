@@ -78,6 +78,10 @@
   name: '@deepseek-ai/dsh-skill'
   disabled: true
 
+# The pathfinder skill pack needs the skills service, so it stays off with it.
+- id: skill-pack-pathfinder
+  disabled: true
+
 - id: skill-filesystem
   name: '@deepseek-ai/dsh-skill-filesystem'
   disabled: true

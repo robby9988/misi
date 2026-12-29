@@ -34,3 +34,9 @@
   config:
     cwd: !!js process.cwd()
     diffBasisMaxBytes: 64
+    readCache: true
+    checkpoints:
+      enabled: true
+      maxTotalBytes: 1073741824
+      maxFiles: 512
+    metadataEnabled: true

@@ -64,6 +64,12 @@
   name: '@deepseek-ai/dsh-fs-sandbox'
   config:
     cwd: !!js process.cwd()
+    readCache: true
+    checkpoints:
+      enabled: true
+      maxTotalBytes: 1073741824
+      maxFiles: 512
+    metadataEnabled: true
 
 - id: session-log-deepseek
   config:
