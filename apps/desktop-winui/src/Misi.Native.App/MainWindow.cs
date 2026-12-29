@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Misi.Native.Core.Experience;
 using Misi.Native.Core.Host;
 using Misi.Native.Core.Protocol;
 using Misi.Native.Core.Rendering;
@@ -97,7 +98,9 @@ public sealed partial class MainWindow : Window
 
         ApplyWindows11Chrome();
         AppWindow.Closing += OnSystemIntegrationWindowClosing;
+        LoadUiPreferences();
         BuildLayout();
+        ApplyShellLanguage();
         RegisterKeyboardShortcuts();
         InitializeSystemIntegration();
         InitializeMultimodal();
@@ -350,6 +353,7 @@ public sealed partial class MainWindow : Window
                 _ = RefreshScheduleSummaryAsync();
                 _ = FlushPendingDeepLinkAsync();
             }
+            _ = MaybeShowOnboardingAsync();
             _themeButton.IsEnabled = true;
             if (_options.SmokeExit)
             {

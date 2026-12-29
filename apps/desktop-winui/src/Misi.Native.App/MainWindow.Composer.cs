@@ -3,6 +3,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Misi.Native.Core.Experience;
 using Misi.Native.Core.Protocol;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
@@ -15,7 +16,7 @@ public sealed partial class MainWindow
 {
     private readonly TextBlock _heading = new()
     {
-        Text = "今天想做什么？", FontWeight = FontWeights.Medium, CharacterSpacing = -15,
+        Text = "", FontWeight = FontWeights.Medium, CharacterSpacing = -15,
         HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap,
     };
     private readonly Button _attachButton = new();
@@ -26,6 +27,13 @@ public sealed partial class MainWindow
     private readonly StackPanel _attachLabel = ComposerLabel("\uE723", "添加文件", false);
     private readonly StackPanel _permissionLabel = ComposerLabel("\uEA18", "模型与权限", true);
     private readonly StackPanel _documentLabel = ComposerLabel("\uE8A5", "打开文档工作区", false);
+    private MenuFlyoutItem _pickFilesItem = new();
+    private MenuFlyoutItem _pickFolderItem = new();
+    private Button? _snapButton;
+    private Button? _voiceButton;
+    private Button? _optionsPendingButton;
+    private Button? _optionsMultimodalButton;
+    private Border? _composerCard;
     private readonly StackPanel _attachmentRow = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
     private readonly List<string> _attachments = [];
     private readonly Dictionary<string, (string Text, string[] Paths)> _drafts = new();
@@ -57,7 +65,7 @@ public sealed partial class MainWindow
         _intro.Children.Add(_heading);
         _composerGroup.Children.Add(_intro);
         var stack = new StackPanel { Spacing = 4 };
-        _promptInput.PlaceholderText = "输入任务，或拖入文件和文件夹";
+        _promptInput.PlaceholderText = T(AppStringKeys.PromptPlaceholder);
         _promptInput.AcceptsReturn = true;
         _promptInput.TextWrapping = TextWrapping.Wrap;
         _promptInput.MinHeight = 70;
@@ -69,8 +77,8 @@ public sealed partial class MainWindow
         _promptInput.Padding = new Thickness(2, 4, 2, 4);
         _promptInput.FontSize = 15;
         _promptInput.PreviewKeyDown += OnPromptKeyDown;
-        _promptInput.AllowDrop = false;
-        LabelShellControl(_promptInput, "任务输入框");
+        ConfigureComposerDropTarget(_promptInput);
+        LabelShellControl(_promptInput, T(AppStringKeys.PromptAccessibleName));
         stack.Children.Add(_promptInput);
         stack.Children.Add(new ScrollViewer
         {
@@ -87,15 +95,17 @@ public sealed partial class MainWindow
         left.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ShellButton("\uE723", "添加文件", target: _attachButton);
         var files = new MenuFlyout();
-        var pickFiles = new MenuFlyoutItem { Text = "选择文件" };
-        var pickFolder = new MenuFlyoutItem { Text = "选择文件夹" };
+        var pickFiles = new MenuFlyoutItem { Text = T(AppStringKeys.PickFiles) };
+        _pickFilesItem = pickFiles;
+        var pickFolder = new MenuFlyoutItem { Text = T(AppStringKeys.PickFolder) };
+        _pickFolderItem = pickFolder;
         pickFiles.Click += (_, _) => _ = PickAttachmentsAsync(false);
         pickFolder.Click += (_, _) => _ = PickAttachmentsAsync(true);
         files.Items.Add(pickFiles);
         files.Items.Add(pickFolder);
         _attachButton.Flyout = files;
         left.Children.Add(_attachButton);
-        _workspaceCombo.PlaceholderText = "工作文件夹";
+        _workspaceCombo.PlaceholderText = T(AppStringKeys.WorkspacePlaceholder);
         _workspaceCombo.FontSize = 12;
         // The toolbar gives this combo a narrow share at small widths, so the selected
         // workspace has to end in an ellipsis instead of being cut mid-name.
@@ -121,15 +131,17 @@ public sealed partial class MainWindow
         left.Children.Add(_permissionButton);
         toolbar.Children.Add(left);
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var snap = ShellButton("\uE722", "截图标注 (Alt+Shift+A)");
+        var snap = ShellButton("\uE722", T(AppStringKeys.SnapButton));
+        _snapButton = snap;
         snap.Click += (_, _) => TriggerSnapOverlay();
         right.Children.Add(snap);
-        var voice = ShellButton("\uE720", "语音输入 (Alt+Space / 按住右 Alt)");
+        var voice = ShellButton("\uE720", T(AppStringKeys.VoiceButton));
+        _voiceButton = voice;
         voice.Click += (_, _) => TriggerVoiceToggle();
         right.Children.Add(voice);
-        ShellButton("\uE71A", "停止 (Esc)", () => _ = CancelActiveTurnAsync(), target: _stopButton);
+        ShellButton("\uE71A", T(AppStringKeys.Stop), () => _ = CancelActiveTurnAsync(), target: _stopButton);
         _stopButton.Visibility = Visibility.Collapsed;
-        ShellButton("\uE74A", "发送 (Ctrl+Enter)", () => _ = SendPromptAsync(), target: _sendButton);
+        ShellButton("\uE74A", T(AppStringKeys.Send), () => _ = SendPromptAsync(), target: _sendButton);
         foreach (var button in new[] { _sendButton, _stopButton })
         {
             button.CornerRadius = new(16);
@@ -146,28 +158,10 @@ public sealed partial class MainWindow
             Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(18),
             Child = stack, MinHeight = 136, AllowDrop = true,
         };
+        _composerCard = card;
         _promptInput.GotFocus += (_, _) => card.BorderBrush = _accentBrush;
         _promptInput.LostFocus += (_, _) => card.BorderBrush = _outlineBrush;
-        card.DragOver += (_, e) =>
-        {
-            if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
-            e.AcceptedOperation = DataPackageOperation.Copy;
-            card.BorderBrush = _accentBrush;
-            e.Handled = true;
-        };
-        void RestoreBorder() => card.BorderBrush = _promptInput.FocusState == FocusState.Unfocused ? _outlineBrush : _accentBrush;
-        card.DragLeave += (_, _) => RestoreBorder();
-        card.Drop += async (_, e) =>
-        {
-            RestoreBorder();
-            if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
-            e.Handled = true;
-            var deferral = e.GetDeferral();
-            int generation = _conversationGeneration;
-            try { AddAttachments(await e.DataView.GetStorageItemsAsync(), generation); }
-            catch (Exception) { ShellNotice("无法读取拖入的项目，请使用“添加文件”重试"); }
-            finally { deferral.Complete(); }
-        };
+        ConfigureComposerDropTarget(card);
         _composerGroup.Children.Add(card);
         _composerGroup.Children.Add(BuildHomeActions());
         _composerViewport.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -191,8 +185,8 @@ public sealed partial class MainWindow
         _effortCombo.SelectionChanged += OnEffortSelectionChanged;
         _modelCombo.HorizontalAlignment = _effortCombo.HorizontalAlignment = HorizontalAlignment.Stretch;
         var flyout = new Flyout();
-        var pending = ShellButton("\uEA18", "待我确认", () => { flyout.Hide(); NavigateRail("待我确认"); }, true);
-        var multimodal = ShellButton("\uE720", "多模态快捷键与语音", () => { flyout.Hide(); _ = OpenMultimodalSettingsDialogAsync(); }, true);
+        var pending = _optionsPendingButton = ShellButton("\uEA18", T(AppStringKeys.MenuPending), () => { flyout.Hide(); NavigateRail("待我确认"); }, true);
+        var multimodal = _optionsMultimodalButton = ShellButton("\uE720", T(AppStringKeys.MenuMultimodal), () => { flyout.Hide(); _ = OpenMultimodalSettingsDialogAsync(); }, true);
         flyout.Content = new StackPanel
         {
             Width = 230, Spacing = 8,
@@ -370,5 +364,63 @@ public sealed partial class MainWindow
             _attachButton.IsEnabled = true;
             _sendButton.IsEnabled = true;
         }
+    }
+
+    private void RestoreComposerBorder()
+    {
+        if (_composerCard is null) return;
+        _composerCard.BorderBrush = _promptInput.FocusState == FocusState.Unfocused ? _outlineBrush : _accentBrush;
+    }
+
+    /// <summary>
+    /// Enables file drag-and-drop on the composer card and the prompt input itself.
+    /// Only drops that carry shell storage items are accepted as attachments.
+    /// </summary>
+    private void ConfigureComposerDropTarget(UIElement target)
+    {
+        target.AllowDrop = true;
+        target.DragOver += (_, e) =>
+        {
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+            e.AcceptedOperation = DataPackageOperation.Copy;
+            if (_composerCard is not null) _composerCard.BorderBrush = _accentBrush;
+            e.Handled = true;
+        };
+        target.DragLeave += (_, _) => RestoreComposerBorder();
+        target.Drop += async (_, e) =>
+        {
+            RestoreComposerBorder();
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+            e.Handled = true;
+            var deferral = e.GetDeferral();
+            int generation = _conversationGeneration;
+            try
+            {
+                var items = await e.DataView.GetStorageItemsAsync();
+                AddDroppedAttachments(items, generation);
+            }
+            catch (Exception) { ShellNotice(T(AppStringKeys.DropReadFailed)); }
+            finally { deferral.Complete(); }
+        };
+    }
+
+    private void AddDroppedAttachments(IReadOnlyList<IStorageItem> items, int generation)
+    {
+        // Keep conversation consistency: a drop that started in another conversation is ignored.
+        if (generation != _conversationGeneration) return;
+        if (_sending || _creating)
+        {
+            ShellNotice(T(AppStringKeys.DropBusy));
+            return;
+        }
+        var candidates = items.Select(item => new DroppedItemCandidate(item.Path, item is StorageFolder)).ToList();
+        var result = DroppedFileValidator.Validate(candidates, _attachments);
+        foreach (var path in result.Accepted)
+        {
+            if (!_attachments.Contains(path, StringComparer.OrdinalIgnoreCase)) _attachments.Add(path);
+            RememberFile(path);
+        }
+        if (result.Accepted.Count > 0) RefreshAttachments();
+        if (result.HasRejections) ShellNotice(DroppedFileValidator.FormatRejectionSummary(result, Strings));
     }
 }

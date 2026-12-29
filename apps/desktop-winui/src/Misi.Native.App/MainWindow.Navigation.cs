@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Misi.Native.Core.Experience;
 using Misi.Native.Core.Protocol;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -40,25 +41,32 @@ public sealed partial class MainWindow
             Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(12, 0, 0, 0),
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
         };
-        row.Children.Add(ShellButton("\uE8A1", "切换侧边栏 (Ctrl+B)", ToggleSidebar));
-        row.Children.Add(ShellButton("\uE72B", "后退", () => BrowseHistory(_previousSessions, _nextSessions), target: _back));
-        row.Children.Add(ShellButton("\uE72A", "前进", () => BrowseHistory(_nextSessions, _previousSessions), target: _forward));
-        var menu = ShellButton("\uE700", "应用菜单");
+        row.Children.Add(RememberLocalized(ShellButton("\uE8A1", T(AppStringKeys.TitleToggleSidebar), ToggleSidebar), AppStringKeys.TitleToggleSidebar));
+        row.Children.Add(RememberLocalized(ShellButton("\uE72B", T(AppStringKeys.TitleBack), () => BrowseHistory(_previousSessions, _nextSessions), target: _back), AppStringKeys.TitleBack));
+        row.Children.Add(RememberLocalized(ShellButton("\uE72A", T(AppStringKeys.TitleForward), () => BrowseHistory(_nextSessions, _previousSessions), target: _forward), AppStringKeys.TitleForward));
+        var menu = RememberLocalized(ShellButton("\uE700", T(AppStringKeys.TitleAppMenu)), AppStringKeys.TitleAppMenu);
         var commands = new MenuFlyout();
-        void Command(string label, Action run)
+        void Command(string key, Action run)
         {
-            var entry = new MenuFlyoutItem { Text = label };
+            var entry = new MenuFlyoutItem { Text = T(key) };
+            RememberLocalized(entry, key);
             entry.Click += (_, _) => run();
             commands.Items.Add(entry);
         }
-        Command("新任务    Ctrl+N", () => _ = CreateAndSelectSessionAsync());
-        Command("命令面板    Ctrl+K", () => _ = ShowCommandPaletteAsync());
-        Command("终端    Ctrl+J", ToggleTerminal);
-        Command("刷新任务历史", () => _ = SafeLoadSessionsAsync());
-        Command("模型与权限", () => NavigateRail("模型与权限"));
-        Command("账户与通知", () => _ = OpenSurfaceAsync("账户与通知"));
-        Command("打开同一服务的网页版", OpenHostClient);
-        Command("设置", () => _ = ShowSettingsAsync());
+        Command(AppStringKeys.MenuNewTask, () => _ = CreateAndSelectSessionAsync());
+        Command(AppStringKeys.MenuCommandPalette, () => _ = ShowCommandPaletteAsync());
+        Command(AppStringKeys.MenuTerminal, ToggleTerminal);
+        Command(AppStringKeys.MenuRefreshHistory, () => _ = SafeLoadSessionsAsync());
+        Command(AppStringKeys.MenuModels, () => NavigateRail("模型与权限"));
+        Command(AppStringKeys.MenuAccountNotifications, () => _ = OpenSurfaceAsync("账户与通知"));
+        Command(AppStringKeys.MenuOpenWeb, OpenHostClient);
+        Command(AppStringKeys.MenuSettings, () => _ = ShowSettingsAsync());
+        commands.Items.Add(new MenuFlyoutSeparator());
+        commands.Items.Add(BuildLanguageMenu());
+        var onboarding = new MenuFlyoutItem { Text = T(AppStringKeys.MenuShowOnboarding) };
+        RememberLocalized(onboarding, AppStringKeys.MenuShowOnboarding);
+        onboarding.Click += (_, _) => _ = ShowOnboardingAsync(manual: true);
+        commands.Items.Add(onboarding);
         menu.Flyout = commands;
         row.Children.Add(menu);
         foreach (Button button in row.Children) button.Width = button.Height = 28;
@@ -121,12 +129,12 @@ public sealed partial class MainWindow
         };
         BuildPinnedRail();
         var bottom = new StackPanel { Spacing = 4 };
-        ShellButton("\uE706", "切换主题", () => _ = ToggleThemeAsync(), target: _themeButton);
+        RememberLocalized(ShellButton("\uE706", T(AppStringKeys.NavTheme), () => _ = ToggleThemeAsync(), target: _themeButton), AppStringKeys.NavTheme);
         _themeIcon.FontSize = 16;
         _themeButton.Content = _themeIcon;
         bottom.Children.Add(_themeButton);
-        bottom.Children.Add(ShellButton("\uE713", "设置", () => _ = ShowSettingsAsync()));
-        var account = ShellButton("\uE77B", "账号与登录", () => _ = ShowSettingsAsync(true));
+        bottom.Children.Add(RememberLocalized(ShellButton("\uE713", T(AppStringKeys.NavSettings), () => _ = ShowSettingsAsync()), AppStringKeys.NavSettings));
+        var account = RememberLocalized(ShellButton("\uE77B", T(AppStringKeys.NavAccount), () => _ = ShowSettingsAsync(true)), AppStringKeys.NavAccount);
         account.Background = _washBrush;
         account.CornerRadius = new CornerRadius(16);
         bottom.Children.Add(account);
@@ -158,7 +166,8 @@ public sealed partial class MainWindow
             item.CornerRadius = new CornerRadius(16);
             _railItems.Children.Add(item);
         }
-        var more = ShellButton("\uE712", "更多");
+        ApplyRailLanguage();
+        var more = RememberLocalized(ShellButton("\uE712", T(AppStringKeys.NavMore)), AppStringKeys.NavMore);
         var content = new StackPanel { Width = 174, Spacing = 2 };
         var flyout = new Flyout
         {

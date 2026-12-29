@@ -150,6 +150,9 @@ public sealed class TrayIconService : IDisposable
     public event Action? ToggleCloseToTrayRequested;
     public event Action? ExitRequested;
 
+    /// <summary>Optional provider of localized context-menu labels, evaluated each time the menu opens.</summary>
+    public Func<TrayMenuLabels>? MenuLabelsProvider { get; set; }
+
     public TrayIconService(
         nint hwnd,
         string? iconPath,
@@ -259,15 +262,18 @@ public sealed class TrayIconService : IDisposable
 
         try
         {
-            var toggleLabel = _isWindowVisible() ? "隐藏主窗口" : "显示主窗口";
+            TrayMenuLabels? labels = null;
+            try { labels = MenuLabelsProvider?.Invoke(); } catch (Exception) { labels = null; }
+            labels ??= TrayMenuLabels.Default;
+            var toggleLabel = _isWindowVisible() ? labels.Hide : labels.Show;
             var closeToTrayFlags = MfString | (_isCloseToTrayEnabled() ? MfChecked : MfUnchecked);
 
             AppendMenuW(menu, MfString, IdmToggleWindow, toggleLabel);
-            AppendMenuW(menu, MfString, IdmNewTask, "新建任务");
+            AppendMenuW(menu, MfString, IdmNewTask, labels.NewTask);
             AppendMenuW(menu, MfSeparator, 0, null);
-            AppendMenuW(menu, closeToTrayFlags, IdmCloseToTray, "关闭窗口时最小化到托盘");
+            AppendMenuW(menu, closeToTrayFlags, IdmCloseToTray, labels.CloseToTray);
             AppendMenuW(menu, MfSeparator, 0, null);
-            AppendMenuW(menu, MfString, IdmExit, "退出 Misi");
+            AppendMenuW(menu, MfString, IdmExit, labels.Exit);
 
             GetCursorPos(out var pt);
             SetForegroundWindow(_hwnd);
@@ -320,4 +326,10 @@ public sealed class TrayIconService : IDisposable
             _ownsIcon = false;
         }
     }
+}
+
+/// <summary>Localized labels for the tray context menu.</summary>
+public sealed record TrayMenuLabels(string Show, string Hide, string NewTask, string CloseToTray, string Exit)
+{
+    public static TrayMenuLabels Default { get; } = new("显示主窗口", "隐藏主窗口", "新建任务", "关闭窗口时最小化到托盘", "退出 Misi");
 }

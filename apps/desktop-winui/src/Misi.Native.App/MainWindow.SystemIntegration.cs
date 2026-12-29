@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Misi.Native.App.SystemIntegration;
 using Misi.Native.Core.AutomationParity;
+using Misi.Native.Core.Experience;
 using Misi.Native.Core.Host;
 using Misi.Native.Core.Protocol;
 using Misi.Native.Core.SystemIntegration;
@@ -54,8 +55,8 @@ public sealed partial class MainWindow
         TextWrapping = TextWrapping.Wrap,
         VerticalAlignment = VerticalAlignment.Center,
     };
-    private readonly Button _recoveryReconnectButton = new() { Content = "重新连接 / 重启 Host", FontSize = 12 };
-    private readonly Button _recoveryLogsButton = new() { Content = "打开崩溃日志目录", FontSize = 12 };
+    private readonly Button _recoveryReconnectButton = new() { FontSize = 12 };
+    private readonly Button _recoveryLogsButton = new() { FontSize = 12 };
 
     private DeepLinkRoute? _pendingDeepLink;
     private CancellationTokenSource? _autoReconnectCts;
@@ -200,9 +201,12 @@ public sealed partial class MainWindow
             {
                 _trayPreferences = _trayPreferences with { CloseToTray = !_trayPreferences.CloseToTray };
                 _trayPreferencesStore?.TrySave(_trayPreferences);
-                ShellNotice(_trayPreferences.CloseToTray ? "已开启：关闭窗口时最小化到系统托盘" : "已关闭：关闭窗口时直接退出应用");
+                ShellNotice(T(_trayPreferences.CloseToTray ? AppStringKeys.TrayCloseToTrayEnabled : AppStringKeys.TrayCloseToTrayDisabled));
             });
             _trayIcon.ExitRequested += () => DispatcherQueue.TryEnqueue(RequestExplicitQuit);
+            _trayIcon.MenuLabelsProvider = () => new TrayMenuLabels(
+                T(AppStringKeys.TrayShow), T(AppStringKeys.TrayHide), T(AppStringKeys.TrayNewTask),
+                T(AppStringKeys.TrayCloseToTray), T(AppStringKeys.TrayExit));
         }
         catch (Exception ex)
         {
@@ -343,11 +347,11 @@ public sealed partial class MainWindow
             {
                 var noticeDialog = new ContentDialog
                 {
-                    Title = TrayAndExitPolicy.BackgroundNoticeTitle,
-                    Content = TrayAndExitPolicy.BackgroundNoticeBody,
-                    PrimaryButtonText = "最小化到托盘",
-                    SecondaryButtonText = "直接退出",
-                    CloseButtonText = "取消",
+                    Title = T(AppStringKeys.BackgroundNoticeTitle),
+                    Content = T(AppStringKeys.BackgroundNoticeBody),
+                    PrimaryButtonText = T(AppStringKeys.MinimizeToTray),
+                    SecondaryButtonText = T(AppStringKeys.QuitDirectly),
+                    CloseButtonText = T(AppStringKeys.Cancel),
                     DefaultButton = ContentDialogButton.Primary,
                 };
                 var noticeResult = await TryShowDialogAsync(noticeDialog);
@@ -390,11 +394,11 @@ public sealed partial class MainWindow
                 var canMinimizeToTray = IsTrayAvailable;
                 var confirmDialog = new ContentDialog
                 {
-                    Title = "确认退出 Misi",
-                    Content = TrayAndExitPolicy.FormatQuitConfirmationMessage(prompt),
-                    PrimaryButtonText = "仍要退出",
-                    SecondaryButtonText = canMinimizeToTray ? "最小化到托盘" : null,
-                    CloseButtonText = "取消",
+                    Title = T(AppStringKeys.QuitConfirmTitle),
+                    Content = LocalizedQuitMessage(prompt),
+                    PrimaryButtonText = T(AppStringKeys.QuitAnyway),
+                    SecondaryButtonText = canMinimizeToTray ? T(AppStringKeys.MinimizeToTray) : null,
+                    CloseButtonText = T(AppStringKeys.Cancel),
                     DefaultButton = canMinimizeToTray ? ContentDialogButton.Secondary : ContentDialogButton.Close,
                 };
                 var confirmResult = await TryShowDialogAsync(confirmDialog);
@@ -523,9 +527,13 @@ public sealed partial class MainWindow
             return;
         }
 
+        _lastRecoverySnapshot = snapshot;
+        var status = LocalizedRecoveryStatus(snapshot);
         _recoveryText.Text = string.IsNullOrWhiteSpace(snapshot.LastErrorSummary)
-            ? snapshot.StatusMessage
-            : $"{snapshot.StatusMessage}（{snapshot.LastErrorSummary}）";
+            ? status
+            : $"{status}（{snapshot.LastErrorSummary}）";
+        _recoveryReconnectButton.Content = T(AppStringKeys.RecoveryReconnect);
+        _recoveryLogsButton.Content = T(AppStringKeys.RecoveryOpenLogs);
         _recoveryReconnectButton.IsEnabled = snapshot.State != HostRecoveryState.Reconnecting;
         _recoveryBanner.Visibility = Visibility.Visible;
     }

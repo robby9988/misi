@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Misi.Native.Core.Experience;
 using Misi.Native.Core.Protocol;
 using Windows.UI;
 
@@ -96,7 +97,7 @@ public sealed partial class MainWindow
         _tintBrush.Color = Tone(0xE9F4FE, 0x2D1A1C);
         _washBrush.Color = Tone(0xEDEEF0, 0x272B34);
         _themeIcon.Glyph = dark ? "\uE708" : "\uE706";
-        LabelShellControl(_themeButton, dark ? "切换浅色主题" : "切换深色主题");
+        LabelShellControl(_themeButton, T(AppStringKeys.NavTheme));
         AppWindow.TitleBar.ButtonForegroundColor = _secondaryBrush.Color;
         AppWindow.TitleBar.ButtonHoverForegroundColor = _inkBrush.Color;
         AppWindow.TitleBar.ButtonHoverBackgroundColor = _washBrush.Color;
@@ -285,11 +286,11 @@ public sealed partial class MainWindow
         header.Children.Add(_startupBanner);
         _sendButton.IsEnabled = false;
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
-        tools.Children.Add(ShellButton("\uE8A5", "打开文档工作区", () =>
+        tools.Children.Add(RememberLocalized(ShellButton("\uE8A5", T(AppStringKeys.OpenDocuments), () =>
         {
             if (_documentVisible) CloseDocument();
             else _ = OpenDocumentAsync();
-        }, target: _openDocument));
+        }, target: _openDocument), AppStringKeys.OpenDocuments));
         Grid.SetColumn(tools, 1);
         header.Children.Add(tools);
         _chatBody.Children.Add(header);
