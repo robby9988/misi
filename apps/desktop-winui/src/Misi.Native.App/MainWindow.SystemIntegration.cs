@@ -11,6 +11,7 @@ using Misi.Native.Core.AutomationParity;
 using Misi.Native.Core.Experience;
 using Misi.Native.Core.Host;
 using Misi.Native.Core.Protocol;
+using Misi.Native.Core.Security;
 using Misi.Native.Core.SystemIntegration;
 using Windows.UI;
 using WinRT.Interop;
@@ -776,13 +777,38 @@ public sealed partial class MainWindow
     {
         try
         {
-            var dir = CrashReportsDirectory;
-            Directory.CreateDirectory(dir);
-            Process.Start(new ProcessStartInfo
+            var allowedRoot = ResolveDataRoot();
+            var preCheck = DesktopBoundarySecurity.ValidateSafeLocalDirectoryOpen(
+                CrashReportsDirectory,
+                allowedRoot,
+                requireExists: false);
+            if (!preCheck.IsValid || preCheck.Value is not { } safeDir)
             {
-                FileName = dir,
-                UseShellExecute = true,
-            });
+                ShellNotice("崩溃日志目录路径无效，已阻止打开");
+                return;
+            }
+
+            Directory.CreateDirectory(safeDir);
+            var verified = DesktopBoundarySecurity.ValidateSafeLocalDirectoryOpen(
+                safeDir,
+                allowedRoot,
+                requireExists: true);
+            if (!verified.IsValid || verified.Value is not { } verifiedDir)
+            {
+                ShellNotice("崩溃日志目录安全校验未通过，已阻止打开");
+                return;
+            }
+
+            var explorer = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                "explorer.exe");
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = explorer,
+                UseShellExecute = false,
+            };
+            startInfo.ArgumentList.Add(verifiedDir);
+            using var _ = Process.Start(startInfo);
         }
         catch (Exception)
         {

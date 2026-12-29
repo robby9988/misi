@@ -1,12 +1,15 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
+using Misi.Native.Core.Security;
 
 namespace Misi.Native.App;
 
 public sealed partial class MainWindow
 {
     private Window? _hostClient;
+
+    internal Uri? CurrentHostBaseUri => _hostManager.Connection?.BaseUri;
 
     private void OpenHostClient()
     {
@@ -60,11 +63,28 @@ public sealed partial class MainWindow
                 await view.EnsureCoreWebView2Async(environment);
                 if (_hostClient != window) return;
                 var core = view.CoreWebView2;
+                core.Settings.IsWebMessageEnabled = false;
+                core.Settings.AreHostObjectsAllowed = false;
+                core.Settings.AreDevToolsEnabled = false;
+                core.Settings.IsStatusBarEnabled = false;
+                core.Settings.IsPasswordAutosaveEnabled = false;
+                core.Settings.IsGeneralAutofillEnabled = false;
                 core.NewWindowRequested += (_, e) => e.Handled = true;
+                core.PermissionRequested += (_, e) =>
+                {
+                    e.State = DesktopBoundarySecurity.ShouldAllowWebViewPermission(e.PermissionKind.ToString())
+                        ? CoreWebView2PermissionState.Allow
+                        : CoreWebView2PermissionState.Deny;
+                    e.Handled = true;
+                };
                 core.NavigationStarting += (_, e) =>
                 {
-                    if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var url) ||
-                        url.GetLeftPart(UriPartial.Authority) != origin.GetLeftPart(UriPartial.Authority))
+                    if (!DesktopBoundarySecurity.ValidateHostClientNavigationUri(e.Uri, origin, allowAboutBlank: false).IsValid)
+                        e.Cancel = true;
+                };
+                core.FrameNavigationStarting += (_, e) =>
+                {
+                    if (!DesktopBoundarySecurity.ValidateHostClientNavigationUri(e.Uri, origin, allowAboutBlank: true).IsValid)
                         e.Cancel = true;
                 };
                 core.NavigationCompleted += (_, e) =>

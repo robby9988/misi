@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.PluginControls;
 using Misi.Native.Core.Protocol;
+using Misi.Native.Core.Security;
 using static Misi.Native.Core.PluginControls.PluginControlClient;
 
 namespace Misi.Native.App;
@@ -75,7 +76,19 @@ internal sealed partial class ManagementPage
         Body.Children.Add(edit);
         Confirm("保存索引", "用上方地址替换当前索引列表？清空后将移除全部索引。", async () =>
         {
-            var updated = edit.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var rawLines = edit.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            var normalized = new List<string>(rawLines.Length);
+            foreach (var line in rawLines)
+            {
+                var validated = DesktopBoundarySecurity.ValidateRemoteServiceUri(line, allowLoopbackHttp: true);
+                if (!validated.IsValid || validated.Value is not { } uri)
+                {
+                    Notice("索引地址仅支持 HTTPS 或本机回环 HTTP，且不能包含内嵌凭据或非法字符", true);
+                    return;
+                }
+                normalized.Add(uri.AbsoluteUri);
+            }
+            var updated = normalized.ToArray();
             if (!await client.SaveIndexesAsync(urls, updated, Token))
             {
                 Notice("索引列表已在其他位置更改，请刷新后重新编辑", true);

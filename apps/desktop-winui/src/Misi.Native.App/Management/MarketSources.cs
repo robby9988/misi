@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.Market;
 using Misi.Native.Core.Protocol;
+using Misi.Native.Core.Security;
 
 namespace Misi.Native.App;
 
@@ -48,6 +49,11 @@ internal sealed partial class ManagementPage
                 edited.DistinctBy(item => item.Id).Count() != edited.Length)
             {
                 error.Text = "请填写唯一标识、类型和地址。";
+                continue;
+            }
+            if (edited.Any(item => !DesktopBoundarySecurity.ValidateRemoteServiceUri(item.Url, allowLoopbackHttp: true).IsValid))
+            {
+                error.Text = "技能源地址仅支持 HTTPS 或本机回环 HTTP，且不能包含内嵌凭据或非法字符。";
                 continue;
             }
             try

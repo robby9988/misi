@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.Protocol;
+using Misi.Native.Core.Security;
 using Windows.System;
 
 namespace Misi.Native.App;
@@ -165,7 +166,11 @@ internal sealed class LoginPage : SettingsPage
 
     private async Task OpenBrowserAsync()
     {
-        if (_account?.Attempt?.AuthorizeUrl is not { IsAbsoluteUri: true, Scheme: "https" } url
+        var validated = DesktopBoundarySecurity.ValidateExternalOpenUri(
+            _account?.Attempt?.AuthorizeUrl?.OriginalString,
+            requireHttps: true,
+            allowLoopbackHttp: false);
+        if (!validated.IsValid || validated.Value is not { } url
             || !await Launcher.LaunchUriAsync(url))
             Notice.Text = "无法打开登录页，请重试";
     }

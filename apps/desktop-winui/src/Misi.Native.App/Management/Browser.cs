@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.Web.WebView2.Core;
+using Misi.Native.Core.Security;
 using Windows.System;
 
 namespace Misi.Native.App;
@@ -57,13 +59,14 @@ internal sealed partial class ManagementPage
 
         async Task Navigate()
         {
-            var text = address.Text.Trim();
-            if (!text.Contains("://")) text = "https://" + text;
-            if (!Uri.TryCreate(text, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") || url.UserInfo.Length > 0)
+            var hostOrigin = _owner.CurrentHostBaseUri;
+            var normalized = DesktopBoundarySecurity.NormalizeWebViewAddressInput(address.Text, hostOrigin);
+            if (!normalized.IsValid || normalized.Value is not { } url)
             {
-                Notice("请输入有效的网页地址");
+                Notice("请输入有效的 HTTP/HTTPS 网页地址（禁止内嵌凭据、危险协议或本机服务端口）");
                 return;
             }
+            var text = url.AbsoluteUri;
             Notice("");
             if (view == null)
             {
@@ -78,10 +81,35 @@ internal sealed partial class ManagementPage
                 if (view != browser) return;
                 await browser.EnsureCoreWebView2Async(environment);
                 if (view != browser) return;
-                browser.CoreWebView2.NewWindowRequested += (_, e) => e.Handled = true;
-                browser.CoreWebView2.NavigationStarting += (_, e) =>
+                var core = browser.CoreWebView2;
+                core.Settings.IsWebMessageEnabled = false;
+                core.Settings.AreHostObjectsAllowed = false;
+                core.Settings.AreDevToolsEnabled = false;
+                core.Settings.IsStatusBarEnabled = false;
+                core.Settings.AreDefaultScriptDialogsEnabled = false;
+                core.Settings.IsPasswordAutosaveEnabled = false;
+                core.Settings.IsGeneralAutofillEnabled = false;
+                core.NewWindowRequested += (_, e) => e.Handled = true;
+                core.PermissionRequested += (_, e) =>
                 {
-                    if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var page) || page.Scheme is not ("http" or "https"))
+                    e.State = DesktopBoundarySecurity.ShouldAllowWebViewPermission(e.PermissionKind.ToString())
+                        ? CoreWebView2PermissionState.Allow
+                        : CoreWebView2PermissionState.Deny;
+                    e.Handled = true;
+                };
+                core.DownloadStarting += (_, e) =>
+                {
+                    e.Cancel = true;
+                    e.Handled = true;
+                };
+                core.NavigationStarting += (_, e) =>
+                {
+                    if (!DesktopBoundarySecurity.ValidateWebViewNavigationUri(e.Uri, allowAboutBlank: false, blockedHostOrigin: _owner.CurrentHostBaseUri).IsValid)
+                        e.Cancel = true;
+                };
+                core.FrameNavigationStarting += (_, e) =>
+                {
+                    if (!DesktopBoundarySecurity.ValidateWebViewNavigationUri(e.Uri, allowAboutBlank: true, blockedHostOrigin: _owner.CurrentHostBaseUri).IsValid)
                         e.Cancel = true;
                 };
                 browser.CoreWebView2.NavigationCompleted += (_, e) =>

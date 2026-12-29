@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Misi.Native.Core.Protocol;
+using Misi.Native.Core.Security;
 
 namespace Misi.Native.Core.PluginControls;
 
@@ -57,9 +58,13 @@ public sealed class PluginControlClient(DshRpcClient rpc)
 
     public static Uri? AuthorizationUri(JsonElement account)
     {
-        if (!account.TryGetProperty("operation", out var op) || !op.TryGetProperty("authorizationUrl", out var url)
-            || !Uri.TryCreate(url.GetString(), UriKind.Absolute, out var uri) || uri.UserInfo.Length != 0) return null;
-        return uri.Scheme == "https" || (uri.Scheme == "http" && uri.IsLoopback) ? uri : null;
+        if (!account.TryGetProperty("operation", out var op) || !op.TryGetProperty("authorizationUrl", out var url))
+            return null;
+        var validated = DesktopBoundarySecurity.ValidateExternalOpenUri(
+            url.GetString(),
+            requireHttps: true,
+            allowLoopbackHttp: true);
+        return validated.IsValid ? validated.Value : null;
     }
 
     public static string Required(JsonElement item, string key) =>
