@@ -4850,6 +4850,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'current scoped paths with registration or inclusion lifetimes and step evidence.',
       },
       {
+        signature: 'inspectDispatch(step: ToolStep, definition: ToolDefinition): ToolProvisionPath[]',
+        description: 'Resolve the actual body object, including program entries and scoped inclusions.',
+        parameters: [{ name: 'step', description: 'Step admitting this dispatch.' }, { name: 'definition', description: 'Exact definition rechecked by the pipeline.' }],
+        returns: 'Visible registration snapshots. Multiple paths remain independent.',
+      },
+      {
         signature: 'get(name: string, scope?: ScopeKey): ToolDefinition | undefined',
         description: 'Resolve one entry of the root a scope selects: a native root resolves the scope\'s registrations, a PTC root only its program entry.',
         parameters: [{ name: 'name', description: 'entry name.' }, { name: 'scope', description: 'the viewing scope (the agent); omitted reads the root the unscoped context selects.' }],
@@ -8898,6 +8904,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface Model {\n    current(): Readonly<ModelSelection> | undefined;\n    select(selection: Readonly<ModelSelection>): void;\n}',
   },
   {
+    name: 'ModelBinding',
+    declaration: 'export interface ModelBinding {\n    readonly definitionId: AdapterRegistrationView[\'definitionId\'];\n    readonly selected: AdapterRegistrationView[\'registration\'];\n    readonly entered: AdapterRegistrationView[\'registration\'] | undefined;\n}',
+  },
+  {
     name: 'ModelCatalog',
     declaration: 'export interface ModelCatalog {\n    readonly default: ModelSelection;\n    readonly routableProviders: readonly string[];\n    readonly groups: readonly ModelProviderGroup[];\n    readonly failures: readonly ModelCatalogFailure[];\n}',
   },
@@ -9323,7 +9333,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PreparedLlmCall',
-    declaration: 'export interface PreparedLlmCall {\n    readonly config: LlmCallConfig;\n    readonly retryPolicy: ResolvedRetryPolicy;\n    readonly context?: LlmModelContext;\n    readonly inputModalities?: readonly ModelModality[];\n    readonly systemPromptUpdate?: SystemPromptUpdate;\n    readonly toolUpdate?: ToolUpdate;\n    readonly adapterDefaults: LlmCallConfigAdapterDefaults;\n    stream(options: GenerateOptions): AsyncIterable<StreamChunk>;\n}',
+    declaration: 'export interface PreparedLlmCall {\n    readonly binding?: ModelBinding;\n    observeRequests?(): () => readonly Pick<ToolCallBlock, \'id\' | \'name\'>[];\n    readonly config: LlmCallConfig;\n    readonly retryPolicy: ResolvedRetryPolicy;\n    readonly context?: LlmModelContext;\n    readonly inputModalities?: readonly ModelModality[];\n    readonly systemPromptUpdate?: SystemPromptUpdate;\n    readonly toolUpdate?: ToolUpdate;\n    readonly adapterDefaults: LlmCallConfigAdapterDefaults;\n    stream(options: GenerateOptions): AsyncIterable<StreamChunk>;\n}',
   },
   {
     name: 'PreparedReferencedMessage',
@@ -11655,7 +11665,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolDefinition',
-    declaration: 'export interface ToolDefinition extends ToolSchema {\n    readonly loading?: ToolLoading;\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    prepareRead?(args: unknown, exec: ToolRunContext): Promise<PreparedToolRead | undefined>;\n    prefetch?(args: unknown, signal: AbortSignal): Promise<void>;\n    projectContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly guidance?: ToolGuidance;\n    readonly accessMode?: \'read\' | \'write\';\n    lockKeys?(args: unknown): readonly string[];\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}',
+    declaration: 'export interface ToolDefinition extends ToolSchema {\n    readonly discovery?: {\n        readonly summary: string;\n        readonly keywords: readonly string[];\n    };\n    readonly loading?: ToolLoading;\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    prepareRead?(args: unknown, exec: ToolRunContext): Promise<PreparedToolRead | undefined>;\n    prefetch?(args: unknown, signal: AbortSignal): Promise<void>;\n    projectContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly guidance?: ToolGuidance;\n    readonly accessMode?: \'read\' | \'write\';\n    lockKeys?(args: unknown): readonly string[];\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}',
   },
   {
     name: 'ToolDispatchExecution',
@@ -11775,11 +11785,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ToolsService',
-    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config: z<Config>;\n    readonly observationKey: object;\n    constructor(ctx: Context, readonly config: Config = {});\n    register(tool: ToolDefinition, definitionId?: ToolRegistrationView[\'definitionId\'], providerName?: string): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>, owner?: string): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): ToolRegistrationView[];\n    inspectContributions(agent: ScopeKey, step?: ToolStep): {\n        toolPaths: ToolProvisionPath[];\n        participation: {\n            observation: ToolProvisionPath[\'observation\'];\n            entries: Participation[];\n        };\n    };\n    inspectProvisionPaths(scope?: ScopeKey, step?: ToolStep): ToolProvisionPath[];\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    getDeclarations(scope?: ScopeKey): readonly ToolDefinition[];\n    setRoot(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
+    declaration: 'export class ToolsService extends Service implements ToolRegistry {\n    static inject;\n    static Config: z<Config>;\n    readonly observationKey: object;\n    constructor(ctx: Context, readonly config: Config = {});\n    register(tool: ToolDefinition, definitionId?: ToolRegistrationView[\'definitionId\'], providerName?: string): () => void;\n    include(registry: Pick<ToolRegistry, \'get\' | \'getAll\'>, owner?: string): () => void;\n    restrict(filter: ToolRestriction): () => void;\n    inspectRegistrations(scope: ScopeKey | undefined = scopeOf(this.ctx)): ToolRegistrationView[];\n    inspectContributions(agent: ScopeKey, step?: ToolStep): {\n        toolPaths: ToolProvisionPath[];\n        participation: {\n            observation: ToolProvisionPath[\'observation\'];\n            entries: Participation[];\n        };\n    };\n    inspectProvisionPaths(scope?: ScopeKey, step?: ToolStep): ToolProvisionPath[];\n    inspectDispatch(step: ToolStep, definition: ToolDefinition): ToolProvisionPath[];\n    get(name: string, scope?: ScopeKey): ToolDefinition | undefined;\n    getAll(scope?: ScopeKey): readonly ToolDefinition[];\n    getDeclarations(scope?: ScopeKey): readonly ToolDefinition[];\n    setRoot(registry: ToolRegistry): () => void;\n    async execute(input: ToolBatchInput): Promise<ToolBatchResult>;\n    guard(guard: ToolGuard): () => void;\n    checkGuards(exec: ToolExecution): ToolGuardDenial | undefined;\n}',
   },
   {
     name: 'ToolStep',
-    declaration: 'export class ToolStep {\n    readonly observation: ObservationContext;\n    static capture(tools: Pick<ToolRegistry, \'getAll\' | \'getDeclarations\' | \'observationKey\'>, agent: Agent): ToolStep;\n    get declarations(): readonly ToolDefinition[];\n    declares(definition: ToolDefinition): boolean;\n}',
+    declaration: 'export class ToolStep {\n    readonly observation: ObservationContext;\n    static capture(tools: Pick<ToolRegistry, \'getAll\' | \'getDeclarations\' | \'observationKey\'>, agent: Agent): ToolStep;\n    get declarations(): readonly ToolDefinition[];\n    remaining(resolve: (name: string) => ToolDefinition | undefined): readonly ToolDefinition[];\n    declares(definition: ToolDefinition): boolean;\n}',
   },
   {
     name: 'ToolUpdate',

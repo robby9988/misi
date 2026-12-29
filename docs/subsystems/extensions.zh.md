@@ -46,13 +46,14 @@ list(): CordisInspectProviderView[]
  * @param input - optional lossless JSON input.
  * @param agent - requesting Agent and scope.
  * @param signal - tool-call cancellation.
+ * @param toolStep - calling step for Host queries. Omitted for standalone inspections.
  * @returns provider JSON data; Client queries fail fast when Gateway has no live Client
  * and retain only the first observed failure diagnostic for timeout reporting.
  * @throws {InspectError} for an unknown provider or method, invalid input or output, a missing
  *   Client, a Client timeout, or a Host provider failure without its own `HarnessError`; cancellation
  *   rethrows the signal's reason.
  */
-async query( platform: CordisInspectPlatform, providerId: string, methodName: string, input: JsonValue | undefined, agent: Agent, signal: AbortSignal, ): Promise<JsonValue>
+async query( platform: CordisInspectPlatform, providerId: string, methodName: string, input: JsonValue | undefined, agent: Agent, signal: AbortSignal, toolStep?: ToolStep, ): Promise<JsonValue>
 
 /**
  * Accept the first valid Client response for a pending query.
@@ -64,7 +65,7 @@ async query( platform: CordisInspectPlatform, providerId: string, methodName: st
 resolveClientQuery( sessionId: SessionId, requestId: CordisInspectRequestId, resolution: CordisInspectQueryResolution, ): CordisInspectResolveAck
 ```
 
-Types: [Agent](core.zh.md) · [SessionId](core.zh.md)
+Types: [Agent](core.zh.md) · [SessionId](core.zh.md) · [ToolStep](tools.zh.md)
 
 Source: [`packages/extensions/cordis-host-runner/src/inspect-registry.ts`](../../packages/extensions/cordis-host-runner/src/inspect-registry.ts)
 
