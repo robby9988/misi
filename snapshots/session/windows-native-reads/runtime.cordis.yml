@@ -7,8 +7,8 @@
         subprocess: true
       config:
         - id: windows-native-reads-process-fixture
-          name: '../../../packages/connector/windows-desktop/tests/fixtures/uia/subprocess.ts'
+          name: '../../../packages/connector/windows-desktop/tests/fixtures/notifications/subprocess.ts'
           config:
-            emitNoticeOnOcr: true
+            emitNoticeOnQuery: true
         - id: windows-native-reads-desktop-composition
           name: '../../../packages/connector/windows-desktop/tests/fixtures/native-reads/snapshot-desktop.ts'
