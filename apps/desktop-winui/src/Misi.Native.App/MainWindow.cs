@@ -302,7 +302,7 @@ public sealed partial class MainWindow : Window
 
             var ready = await _mux.ConnectAsync(_windowLifetime.Token);
             _windowLifetime.Token.ThrowIfCancellationRequested();
-            _startupLabel.Text = "正在加载工作区";
+            SetStartupLabel(AppStringKeys.StartupLoadingWorkspace);
 
             var hostMs = _hostManager.StartupMilliseconds ?? 0;
             var totalMs = Program.ProcessStopwatch.ElapsedMilliseconds;
@@ -310,7 +310,7 @@ public sealed partial class MainWindow : Window
             var wsMiB = proc.WorkingSet64 / (1024.0 * 1024.0);
             var privMiB = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
 
-            SetStatus(connected: true, "已连接", $"UI {_windowReadyMs}ms · Host {hostMs}ms · {wsMiB:F1} MiB");
+            SetLocalizedStatus(connected: true, AppStringKeys.StatusConnected, $"UI {_windowReadyMs}ms · Host {hostMs}ms · {wsMiB:F1} MiB");
 
             // Load initial workspaces, model catalog, and sessions in parallel
             var catalogTask = SafeLoadCatalogAsync();
@@ -328,7 +328,7 @@ public sealed partial class MainWindow : Window
                 }
                 catch (Exception) when (!_windowLifetime.IsCancellationRequested)
                 {
-                    ShellNotice("无法初始化默认工作文件夹");
+                    LocalizedShellNotice(AppStringKeys.StartupDefaultWorkspaceFailed);
                 }
             }
 
@@ -400,12 +400,11 @@ public sealed partial class MainWindow : Window
             if (_reconnectingHost) throw;
             _startupProgress.IsActive = false;
             _startupProgress.Visibility = Visibility.Collapsed;
-            _startupLabel.Text = "连接失败，请尝试重启本机服务";
+            SetStartupLabel(AppStringKeys.StartupConnectionFailed);
             _themeButton.IsEnabled = true;
-            SetStatus(connected: false, "本机服务连接失败", "");
-            ShellNotice(ex is HostAttachException
-                ? ex.Message
-                : "本机服务连接失败，请尝试点击上方“重新连接 / 重启 Host”");
+            SetLocalizedStatus(connected: false, AppStringKeys.StatusConnectionFailed, "");
+            if (ex is HostAttachException) ShellNotice(ex.Message);
+            else LocalizedShellNotice(AppStringKeys.StartupConnectionFailedNotice);
             if (ex is not HostAttachException)
             {
                 HandleHostStartupFailure(ex);
@@ -446,7 +445,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception)
         {
-            ShellNotice("无法读取模型目录，请检查账号设置");
+            LocalizedShellNotice(AppStringKeys.StartupModelCatalogFailed);
         }
         finally { _loadingModels = false; }
     }
@@ -470,7 +469,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception)
         {
-            ShellNotice("无法加载任务历史，请从应用菜单刷新");
+            LocalizedShellNotice(AppStringKeys.StartupHistoryFailed);
         }
     }
 
@@ -540,7 +539,7 @@ public sealed partial class MainWindow : Window
 
     private async Task<string?> CreateAndSelectSessionAsync(bool transferDraft = false)
     {
-        if (!_ready || _api == null) { ShellNotice("本机服务尚未连接，请稍后重试"); return null; }
+        if (!_ready || _api == null) { LocalizedShellNotice(AppStringKeys.ServiceNotConnected); return null; }
         if (_creating) return null;
         int generation = _conversationGeneration;
         _creating = true;
@@ -631,7 +630,7 @@ public sealed partial class MainWindow : Window
                         if (previousTitle != transcript.TitleSequence && !(wasRunning && !transcript.Running))
                             _ = SafeLoadSessionsAsync();
                         RedrawTranscript();
-                        if (failures > 0) SetStatus(true, "已连接", "");
+                        if (failures > 0) SetLocalizedStatus(true, AppStringKeys.StatusConnected, "");
                         failures = 0;
                     }
                 }
@@ -639,7 +638,7 @@ public sealed partial class MainWindow : Window
                     error is InvalidDataException or System.Net.WebSockets.WebSocketException
                         or RemoteError { Code: "gateway/carrier-lost" })
                 {
-                    SetStatus(false, "正在重新连接…", "");
+                    SetLocalizedStatus(false, AppStringKeys.StatusReconnecting, "");
                 }
                 if (++failures > 5) throw new IOException("Session follow unavailable.");
                 await Task.Delay(250 * failures, ct);
@@ -853,7 +852,7 @@ public sealed partial class MainWindow : Window
         if (_rpc is null) return;
         try { ApplyAppearance(await new HostSettings(_rpc).AppearanceAsync(_windowLifetime.Token)); }
         catch (OperationCanceledException) when (_windowLifetime.IsCancellationRequested) { }
-        catch (Exception) { ShellNotice("无法读取外观设置，请打开设置重试"); }
+        catch (Exception) { LocalizedShellNotice(AppStringKeys.StartupAppearanceFailed); }
     }
 
     private void ApplyAppearance(Appearance appearance)
@@ -902,8 +901,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void SetLocalizedStatus(bool connected, string key, string metrics)
+    {
+        SetStatus(connected, T(key), metrics);
+        _statusKey = key;
+        if (!connected) _noticeKey = key;
+    }
+
     private void SetStatus(bool connected, string text, string metrics)
     {
+        _statusKey = null;
         _statusDot.Foreground = connected
             ? new SolidColorBrush(Color.FromArgb(255, 34, 197, 94))
             : new SolidColorBrush(Color.FromArgb(255, 239, 68, 68));

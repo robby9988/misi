@@ -51,7 +51,7 @@ public sealed partial class MainWindow
     private readonly ColumnDefinition _chatColumn = new();
     private readonly TextBlock _sessionHeading = new() { TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly ProgressRing _startupProgress = new() { Width = 16, Height = 16, IsActive = true };
-    private readonly TextBlock _startupLabel = new() { Text = "正在连接本机服务", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _startupLabel = new() { FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
     private readonly Grid _startupBanner = new() { ColumnSpacing = 8 };
     private readonly TextBlock _notice = new()
     {
@@ -204,8 +204,25 @@ public sealed partial class MainWindow
         UpdateConversationLayout();
     }
 
+    private string _startupLabelKey = AppStringKeys.StartupConnecting;
+    private string? _statusKey;
+    private string? _noticeKey;
+
+    private void SetStartupLabel(string key)
+    {
+        _startupLabelKey = key;
+        _startupLabel.Text = T(key);
+    }
+
+    private void LocalizedShellNotice(string key)
+    {
+        ShellNotice(T(key));
+        _noticeKey = key;
+    }
+
     private void ShellNotice(string message)
     {
+        _noticeKey = null;
         _notice.Text = message;
         _notice.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -279,6 +296,7 @@ public sealed partial class MainWindow
         _startupBanner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _startupBanner.ColumnDefinitions.Add(new ColumnDefinition());
         _startupBanner.Children.Add(_startupProgress);
+        _startupLabel.Text = T(_startupLabelKey);
         _startupLabel.Foreground = _inkBrush;
         _startupLabel.TextWrapping = TextWrapping.Wrap;
         Grid.SetColumn(_startupLabel, 1);

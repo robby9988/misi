@@ -185,6 +185,27 @@ public static class AppStringKeys
     public const string OnboardingLater = "onboarding.later";
     public const string OnboardingReopenHint = "onboarding.reopenHint";
 
+    public const string StartupLoadingWorkspace = "shell.startupLoadingWorkspace";
+    public const string StartupConnectionFailed = "shell.startupConnectionFailed";
+    public const string StatusConnected = "status.connected";
+    public const string StatusConnectionFailed = "status.connectionFailed";
+    public const string StatusReconnecting = "status.reconnecting";
+    public const string StatusDisconnected = "status.disconnected";
+    public const string StartupConnectionFailedNotice = "shell.startupConnectionFailedNotice";
+    public const string StartupDefaultWorkspaceFailed = "shell.startupDefaultWorkspaceFailed";
+    public const string StartupModelCatalogFailed = "shell.startupModelCatalogFailed";
+    public const string StartupHistoryFailed = "shell.startupHistoryFailed";
+    public const string StartupAppearanceFailed = "shell.startupAppearanceFailed";
+    public const string ServiceNotConnected = "shell.serviceNotConnected";
+    public const string MoreDragHint = "nav.more.dragHint";
+    public const string MorePinned = "nav.more.pinned";
+    public const string MoreAvailable = "nav.more.available";
+    public const string MorePin = "nav.more.pin";
+    public const string MoreUnpin = "nav.more.unpin";
+    public const string NavigationLoadFailed = "nav.loadFailed";
+    public const string NavigationSaveFailed = "nav.saveFailed";
+    public const string NavigationNoPending = "nav.noPending";
+
     public static IReadOnlyList<string> All { get; } =
     [
         HomeHeading, PromptPlaceholder, PromptAccessibleName, AddFiles, PickFiles, PickFolder, WorkspacePlaceholder,
@@ -207,5 +228,25 @@ public static class AppStringKeys
         OnboardingVoiceTitle, OnboardingVoiceBody, OnboardingSnapTitle, OnboardingSnapBody, OnboardingTrayTitle,
         OnboardingTrayBody, OnboardingTrayToggle, OnboardingDropTitle, OnboardingDropBody, OnboardingDone,
         OnboardingLater, OnboardingReopenHint,
+        StartupLoadingWorkspace,
+        StartupConnectionFailed,
+        StatusConnected,
+        StatusConnectionFailed,
+        StatusReconnecting,
+        StatusDisconnected,
+        StartupConnectionFailedNotice,
+        StartupDefaultWorkspaceFailed,
+        StartupModelCatalogFailed,
+        StartupHistoryFailed,
+        StartupAppearanceFailed,
+        ServiceNotConnected,
+        MoreDragHint,
+        MorePinned,
+        MoreAvailable,
+        MorePin,
+        MoreUnpin,
+        NavigationLoadFailed,
+        NavigationSaveFailed,
+        NavigationNoPending,
     ];
 }

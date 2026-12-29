@@ -30,6 +30,11 @@ public sealed partial class MainWindow
     private List<string> _pins = ["首页", "定时任务", "待我确认", "扩展"];
     private string _pageSelection = "";
     private string? _movingPin;
+    private StackPanel? _moreMenuContent;
+    private Flyout? _moreMenuFlyout;
+
+    private string LocalizedRailName(string name) =>
+        _railNameKeys.TryGetValue(name, out var key) ? T(key) : name;
     private string PinPath => Path.Combine(_options.ProfileDir ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MisiNative", "profile"),
         "native-navigation.json");
@@ -119,7 +124,7 @@ public sealed partial class MainWindow
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
         {
-            ShellNotice("无法读取导航设置，已使用默认顺序");
+            LocalizedShellNotice(AppStringKeys.NavigationLoadFailed);
         }
         Border Capsule(StackPanel items) => new()
         {
@@ -185,6 +190,8 @@ public sealed partial class MainWindow
             },
         };
         flyout.Opening += (_, _) => PopulatePinMenu(content, flyout);
+        _moreMenuContent = content;
+        _moreMenuFlyout = flyout;
         more.Flyout = flyout;
         _railItems.Children.Add(more);
         UpdateRailSelection();
@@ -216,17 +223,17 @@ public sealed partial class MainWindow
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                ShellNotice("无法保存导航顺序，请检查配置目录权限");
+                LocalizedShellNotice(AppStringKeys.NavigationSaveFailed);
                 return;
             }
             _pins = next;
             flyout.Hide();
             BuildPinnedRail();
         }
-        panel.Children.Add(ShellCaption("拖动排序 · 点击固定"));
+        panel.Children.Add(ShellCaption(T(AppStringKeys.MoreDragHint)));
         foreach (bool pinned in new[] { true, false })
         {
-            var heading = ShellCaption(pinned ? "已固定到左侧" : "可添加更多");
+            var heading = ShellCaption(T(pinned ? AppStringKeys.MorePinned : AppStringKeys.MoreAvailable));
             if (pinned) heading.Foreground = _accentBrush;
             panel.Children.Add(heading);
             foreach (var name in pinned ? _pins.AsEnumerable() : _railGlyphs.Keys.Except(_pins))
@@ -260,13 +267,14 @@ public sealed partial class MainWindow
                         Save(next);
                     };
                 }
-                var open = ShellButton(_railGlyphs[name], name, () => { flyout.Hide(); NavigateRail(name); }, true);
+                var displayName = LocalizedRailName(name);
+                var open = ShellButton(_railGlyphs[name], displayName, () => { flyout.Hide(); NavigateRail(name); }, true);
                 open.HorizontalAlignment = HorizontalAlignment.Stretch;
                 open.HorizontalContentAlignment = HorizontalAlignment.Left;
                 open.Height = 28;
                 Grid.SetColumn(open, 1);
                 row.Children.Add(open);
-                var pin = ShellButton(pinned ? "\uE77A" : "\uE718", (pinned ? "取消固定" : "固定") + name,
+                var pin = ShellButton(pinned ? "\uE77A" : "\uE718", _strings.Format(pinned ? AppStringKeys.MoreUnpin : AppStringKeys.MorePin, displayName),
                     () => Save(pinned ? _pins.Except([name]).ToList() : [.. _pins, name]));
                 pin.Height = 28;
                 pin.Foreground = pinned ? _accentBrush : _secondaryBrush;
@@ -286,7 +294,7 @@ public sealed partial class MainWindow
             case "待我确认":
                 CloseWorkspacePage();
                 if (_documentVisible) CloseDocument();
-                if (_pendingApprovalEventId == null) ShellNotice("当前没有待确认的操作");
+                if (_pendingApprovalEventId == null) LocalizedShellNotice(AppStringKeys.NavigationNoPending);
                 else _approvalBar.StartBringIntoView();
                 break;
             case "扩展": _ = OpenExtensionsAsync(); break;

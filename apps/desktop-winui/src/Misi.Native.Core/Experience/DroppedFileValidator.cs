@@ -92,6 +92,11 @@ public static class DroppedFileValidator
                 rejected.Add(new DroppedItemRejection(display, DropRejectReason.NotLocalPath));
                 continue;
             }
+            if (!IsLocalFullyQualified(full))
+            {
+                rejected.Add(new DroppedItemRejection(display, DropRejectReason.NotLocalPath));
+                continue;
+            }
             display = DisplayName(full);
 
             FileAttributes attributes;
@@ -173,23 +178,28 @@ public static class DroppedFileValidator
         _ => AppStringKeys.DropReasonMissing,
     };
 
-    private static bool IsLocalFullyQualified(string path)
+    /// <summary>Checks whether a path is a fully qualified local path on the current operating system.</summary>
+    public static bool IsLocalFullyQualified(string? path) =>
+        IsLocalFullyQualified(path, OperatingSystem.IsWindows());
+
+    /// <summary>
+    /// Accepts drive-letter absolute paths everywhere, and Unix absolute paths only outside Windows.
+    /// UNC/network paths, device and extended paths, and relative paths are rejected.
+    /// </summary>
+    public static bool IsLocalFullyQualified(string? path, bool isWindows)
     {
-        try
+        if (string.IsNullOrWhiteSpace(path)) return false;
+
+        if (path.Length >= 3
+            && char.IsAsciiLetter(path[0])
+            && path[1] == ':'
+            && (path[2] == '\\' || path[2] == '/'))
         {
-            if (!Path.IsPathFullyQualified(path)) return false;
+            return true;
         }
-        catch (Exception)
-        {
-            return false;
-        }
-        // Device and extended paths are not ordinary user files.
-        if (path.StartsWith(@"\.", StringComparison.Ordinal) || path.StartsWith(@"\?", StringComparison.Ordinal)
-            || path.StartsWith("//./", StringComparison.Ordinal) || path.StartsWith("//?/", StringComparison.Ordinal))
-        {
-            return false;
-        }
-        return true;
+
+        if (isWindows) return false;
+        return path[0] == '/' && (path.Length == 1 || path[1] is not ('/' or '\\'));
     }
 
     private static bool IsLink(string path)

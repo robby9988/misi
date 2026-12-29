@@ -500,7 +500,7 @@ public sealed partial class MainWindow
             RememberReconnectSession();
             _ready = false;
             _sendButton.IsEnabled = false;
-            SetStatus(connected: false, "本机服务已断开", "");
+            SetLocalizedStatus(connected: false, AppStringKeys.StatusDisconnected, "");
             UpdateRecoveryBanner(snapshot);
             if (snapshot.CanAutoRetry && snapshot.NextRetryDelay is { } delay)
             {

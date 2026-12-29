@@ -149,10 +149,13 @@ public sealed partial class MainWindow
         SetShellButtonText(_stopButton, T(AppStringKeys.Stop));
         SetShellButtonText(_optionsPendingButton, T(AppStringKeys.MenuPending));
         SetShellButtonText(_optionsMultimodalButton, T(AppStringKeys.MenuMultimodal));
-        if (_startupBanner.Visibility == Visibility.Visible && _startupProgress.IsActive)
-            _startupLabel.Text = T(AppStringKeys.StartupConnecting);
+        _startupLabel.Text = T(_startupLabelKey);
+        if (_statusKey is not null) _statusText.Text = T(_statusKey);
+        if (_noticeKey is not null) _notice.Text = T(_noticeKey);
 
         ApplyRailLanguage();
+        if (_moreMenuContent is { Children.Count: > 0 } moreContent && _moreMenuFlyout is { } moreFlyout)
+            PopulatePinMenu(moreContent, moreFlyout);
 
         _recoveryReconnectButton.Content = T(AppStringKeys.RecoveryReconnect);
         _recoveryLogsButton.Content = T(AppStringKeys.RecoveryOpenLogs);

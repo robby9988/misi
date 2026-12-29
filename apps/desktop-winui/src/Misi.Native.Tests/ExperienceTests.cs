@@ -277,6 +277,74 @@ public sealed class ExperienceTests : IDisposable
         Assert.DoesNotContain('\n', zh);
     }
 
+    [Theory]
+    [InlineData(@"\\server\share\a.txt")]
+    [InlineData("//server/share/a.txt")]
+    [InlineData(@"\\?\C:\a.txt")]
+    [InlineData(@"\\?\UNC\server\share\a.txt")]
+    [InlineData(@"\\.\COM1")]
+    [InlineData("//?/C:/a.txt")]
+    [InlineData("//./COM1")]
+    [InlineData(@"/\server\share\a.txt")]
+    [InlineData(@"/\server/share/a.txt")]
+    [InlineData(@"\/server\share\a.txt")]
+    [InlineData("relative/file.txt")]
+    [InlineData(@"..\file.txt")]
+    [InlineData("a.txt")]
+    [InlineData("C:foo.txt")]
+    [InlineData("C:")]
+    [InlineData(@"\rooted\a.txt")]
+    [InlineData("1:/foo/bar.txt")]
+    [InlineData("Ω:/foo/bar.txt")]
+    [InlineData("file:///C:/foo/bar.txt")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void DroppedFileValidator_RejectsNetworkDeviceAndRelativePathsOnEveryPlatform(string? path)
+    {
+        Assert.False(DroppedFileValidator.IsLocalFullyQualified(path, isWindows: true));
+        Assert.False(DroppedFileValidator.IsLocalFullyQualified(path, isWindows: false));
+        var result = DroppedFileValidator.Validate([new(path, false)]);
+        Assert.Empty(result.Accepted);
+        var rejection = Assert.Single(result.Rejected);
+        Assert.Equal(string.IsNullOrWhiteSpace(path) ? DropRejectReason.EmptyPath : DropRejectReason.NotLocalPath, rejection.Reason);
+    }
+
+    [Theory]
+    [InlineData(@"C:\foo\bar.txt", true, true)]
+    [InlineData("c:/foo/bar.txt", true, true)]
+    [InlineData(@"Z:\", true, true)]
+    [InlineData("/tmp/foo/bar.txt", false, true)]
+    [InlineData("/", false, true)]
+    public void DroppedFileValidator_AcceptsOnlyPlatformLocalAbsolutePaths(string path, bool windows, bool unix)
+    {
+        Assert.Equal(windows, DroppedFileValidator.IsLocalFullyQualified(path, isWindows: true));
+        Assert.Equal(unix, DroppedFileValidator.IsLocalFullyQualified(path, isWindows: false));
+        Assert.Equal(OperatingSystem.IsWindows() ? windows : unix, DroppedFileValidator.IsLocalFullyQualified(path));
+    }
+
+    [Theory]
+    [InlineData(AppStringKeys.StartupLoadingWorkspace, "正在加载工作区", "Loading workspace")]
+    [InlineData(AppStringKeys.StartupConnectionFailedNotice, "本机服务连接失败，请尝试点击上方“重新连接 / 重启 Host”", "Could not connect to the local service. Try clicking “Reconnect / restart Host” above.")]
+    [InlineData(AppStringKeys.MoreDragHint, "拖动排序 · 点击固定", "Drag to reorder · Click to pin")]
+    [InlineData(AppStringKeys.MorePinned, "已固定到左侧", "Pinned to the sidebar")]
+    [InlineData(AppStringKeys.MoreAvailable, "可添加更多", "More to add")]
+    public void AppStrings_StartupAndMoreMenuAreBilingual(string key, string chinese, string english)
+    {
+        Assert.Equal(chinese, AppStrings.For(AppLanguage.ZhCn).Get(key));
+        Assert.Equal(english, AppStrings.For(AppLanguage.EnUs).Get(key));
+    }
+
+    [Fact]
+    public void AppStrings_MoreMenuPinActionsAreBilingual()
+    {
+        var zh = AppStrings.For(AppLanguage.ZhCn);
+        var en = AppStrings.For(AppLanguage.EnUs);
+        Assert.Equal("固定首页", zh.Format(AppStringKeys.MorePin, zh.Get(AppStringKeys.NavHome)));
+        Assert.Equal("取消固定首页", zh.Format(AppStringKeys.MoreUnpin, zh.Get(AppStringKeys.NavHome)));
+        Assert.Equal("Pin Home", en.Format(AppStringKeys.MorePin, en.Get(AppStringKeys.NavHome)));
+        Assert.Equal("Unpin Home", en.Format(AppStringKeys.MoreUnpin, en.Get(AppStringKeys.NavHome)));
+    }
+
     [Fact]
     public void DroppedFileValidator_NullCandidatesYieldEmptyResult()
     {
