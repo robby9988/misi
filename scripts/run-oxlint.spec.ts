@@ -1,5 +1,26 @@
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { createOxlintBatches, resolveOxlintBatching, resolveOxlintInvocation, splitOxlintArguments } from './run-oxlint.ts'
+import {
+  createOxlintBatches, hasDebugOption, resolveOxlintBatching, resolveOxlintInvocation, splitOxlintArguments,
+} from './run-oxlint.ts'
+
+const root = resolve(import.meta.dirname, '..')
+
+/** Run the wrapper with batching forced on, as on a low-memory machine linting the whole repository. */
+function runWrapper(args: readonly string[], env: NodeJS.ProcessEnv = {}): { status: number | null; stdout: string; stderr: string } {
+  const child = spawnSync(process.execPath, ['--import', 'tsx/esm', resolve(root, 'scripts', 'run-oxlint.ts'), ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    timeout: 120_000,
+    env: { ...process.env, CI: '', DSH_OXLINT_BATCHED: '1', DSH_OXLINT_THREADS: '2', ...env },
+  })
+  expect(child.error).toBeUndefined()
+  expect(child.signal).toBeNull()
+  return { status: child.status, stdout: child.stdout, stderr: child.stderr }
+}
 
 describe('Oxlint invocation', () => {
   it('keeps Oxlint\'s own worker default in CI', () => {
@@ -107,4 +128,63 @@ describe('batched Oxlint', () => {
       expect(batch.every(file => client.has(file)) || batch.every(file => !client.has(file))).toBe(true)
     }
   })
+})
+
+describe('batched Oxlint edge cases', () => {
+  it('detects caller debug options without treating paths as options', () => {
+    expect(hasDebugOption(['--debug=files'])).toBe(true)
+    expect(hasDebugOption(['--debug', 'timings'])).toBe(true)
+    expect(hasDebugOption(['--fix', '.'])).toBe(false)
+    expect(hasDebugOption(splitOxlintArguments(['--', '--debug=files']).options)).toBe(false)
+  })
+
+  it('keeps caller debug runs in a single Oxlint process', () => {
+    const gib = 1024 ** 3
+    for (const debug of [['--debug=files'], ['--debug=timings'], ['--debug', 'files'], ['--debug=files,timings']]) {
+      expect(resolveOxlintBatching([...debug, '.'], {}, 16 * gib).batched).toBe(false)
+      expect(resolveOxlintBatching([...debug, '.'], { DSH_OXLINT_BATCHED: '1' }, 64 * gib).batched).toBe(false)
+      expect(resolveOxlintBatching(['--batched', ...debug, '.'], { CI: 'true' }, 64 * gib).batched).toBe(false)
+    }
+    expect(resolveOxlintBatching(['--', '--debug=files'], { DSH_OXLINT_BATCHED: '1' }, 64 * gib).batched).toBe(true)
+  })
+
+  it.each([['--debug=files'], ['--debug=timings'], ['--debug', 'files']])(
+    'runs %j through the wrapper without a duplicate --debug flag',
+    (...debug: string[]) => {
+      const target = 'scripts/run-oxlint.spec.ts'
+      const batched = runWrapper([...debug, target])
+      const single = runWrapper([...debug, target], { DSH_OXLINT_BATCHED: '0' })
+      expect(batched.stderr).not.toContain('cannot be used multiple times')
+      expect(batched.status).toBe(single.status)
+      expect(batched.stdout).toBe(single.stdout)
+      expect(single.status).toBe(0)
+      if (debug.includes('--debug=files') || debug.includes('files')) {
+        expect(batched.stdout.split('\n').map(item => item.trim())).toContain(target)
+      }
+    },
+    120_000,
+  )
+
+  it('accepts an explicit --batched flag together with --debug=files', () => {
+    const result = runWrapper(['--batched', '--debug=files', 'scripts/run-oxlint.spec.ts'], { DSH_OXLINT_BATCHED: '' })
+    expect(result.stderr).not.toContain('batched mode does not support')
+    expect(result.status).toBe(0)
+    expect(result.stdout.split('\n').map(item => item.trim())).toContain('scripts/run-oxlint.spec.ts')
+  }, 120_000)
+
+  it('forwards discovery standard output when batched file discovery fails', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'run-oxlint-'))
+    try {
+      const config = join(dir, 'bad-oxlintrc.json')
+      writeFileSync(config, '{ bad json')
+      const batched = runWrapper(['-c', config, 'scripts/run-oxlint.spec.ts'])
+      const single = runWrapper(['-c', config, 'scripts/run-oxlint.spec.ts'], { DSH_OXLINT_BATCHED: '0' })
+      expect(single.status).not.toBe(0)
+      expect(single.stdout).toContain('Failed to parse oxlint config')
+      expect(batched.status).toBe(single.status)
+      expect(batched.stdout).toContain('Failed to parse oxlint config')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }, 120_000)
 })

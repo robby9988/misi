@@ -206,6 +206,9 @@ export function resolveOxlintBatching(
   const parsed = splitOxlintArguments(stripBatchFlag(args))
   const format = optionValues(parsed.options, ['-f', '--format']).at(-1) ?? 'default'
   const supported = !parsed.unknown && (STREAM_FORMATS.has(format) || format === 'json' || format === 'gitlab')
+  // Batched discovery lists files with its own `--debug=files`, which Oxlint rejects
+  // alongside a caller `--debug`. Debug runs also describe one Oxlint process, so keep them single.
+  if (hasDebugOption(parsed.options)) return { batched: false, automatic: false }
   if (flag || setting === '1') return { batched: supported, automatic: false }
   if (setting === '0' || !supported || env.CI === 'true' || memory > LOW_MEMORY_BYTES) return { batched: false, automatic: false }
   const whole = parsed.paths.length === 0
@@ -214,6 +217,11 @@ export function resolveOxlintBatching(
   const staged = configs.some(config => basename(config) === '.oxlintrc.staged.json')
   const automatic = whole && !staged
   return { batched: automatic, automatic }
+}
+
+/** Whether the caller asked Oxlint for debug output (`--debug` or `--debug=...`). */
+export function hasDebugOption(options: readonly string[]): boolean {
+  return options.some(option => option === '--debug' || option.startsWith('--debug='))
 }
 
 function stripBatchFlag(args: readonly string[]): string[] {
@@ -402,6 +410,8 @@ function runBatched(args: readonly string[], invocation: OxlintInvocation): void
   if (discovery.error !== undefined) throw discovery.error
   if (discovery.stderr) process.stderr.write(discovery.stderr)
   if (discovery.signal !== null || discovery.status !== 0) {
+    // Configuration and argument errors are reported on standard output.
+    if (discovery.stdout) process.stdout.write(discovery.stdout)
     completeFrom(discovery)
     return
   }
@@ -550,7 +560,8 @@ function main(): void {
   const terminator = callerArgs.indexOf('--')
   const beforeTerminator = terminator === -1 ? callerArgs : callerArgs.slice(0, terminator)
   // An inherited environment setting preserves existing invocations that cannot be batched.
-  if (beforeTerminator.includes('--batched') && !decision.batched) {
+  if (beforeTerminator.includes('--batched') && !decision.batched
+    && !hasDebugOption(splitOxlintArguments(args).options)) {
     throw new Error('run-oxlint: batched mode does not support this format or option; '
       + 'use --format default or json.')
   }
