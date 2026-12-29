@@ -150,7 +150,7 @@ lefthook 在 `lefthook.yml` 中配置，作为快速的本地检查点：
 
 - `pre-commit` 对照暂存的配对文档 blob 校验暂存的配对记录，使用不加载项目的 `.oxlintrc.staged.json` 配置验证暂存文件，并通过一次有界重试应用 Oxlint 修复，然后检查暂存 diff 中的空白错误，在 pi-ai 提供方元数据的输入或生成文件已暂存时校验元数据，并运行 vendor manifest（元数据清单）守卫；
 - `pre-merge-commit` 在 Git 创建自动合并提交前执行同样以索引为准的配对检查；
-- `pre-push` 运行 `pnpm run typecheck`；该命令先不打包地生成 Typert 约定，再运行 Client TypeScript 检查，并检查两个 aggregate。
+- `pre-push` 运行 `pnpm run typecheck`；该命令先不打包地生成 Typert 约定，再运行 Client TypeScript 检查，并检查两个 aggregate。仅当每个被推送的 ref 都是删除，或只改动文档（`.md`、`.mdx` 和 `.i18n.yaml`）时，钩子才跳过该类型检查；任何其他路径、标签或无法判定的 ref 仍会运行它。设置 `DSH_PRE_PUSH_TYPECHECK=1` 可强制运行类型检查。在内存不超过 18 GiB 的本地机器上，`pnpm run typecheck` 会串行执行各步骤，除非 `DSH_BUILD_SERIAL=0` 恢复重叠执行；`--serial` 和 `DSH_BUILD_SERIAL=1` 会强制串行。
 
 vendor manifest 守卫检查 `vendor/*/src` 下的改动是否连同对应的 `vendor/README.md` manifest 更新一起暂存，`vendor/im/*/src` 下的改动则对应 `vendor/im/README.md`。请在编辑 vendor 代码前先阅读负责该包的 README。
 

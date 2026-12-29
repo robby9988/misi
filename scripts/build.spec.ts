@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { buildGates, parseBuildArguments } from './build.ts'
+import { LOW_MEMORY_BUILD_BYTES, buildGates, parseBuildArguments, resolveBuildSerial } from './build.ts'
 
 const root = resolve(import.meta.dirname, '..')
 
@@ -61,6 +61,24 @@ describe('repository build CLI', () => {
 })
 
 describe('repository build steps', () => {
+
+  it('serializes local typecheck on machines with at most 18 GiB', () => {
+    expect(resolveBuildSerial('typecheck', false, {}, LOW_MEMORY_BUILD_BYTES)).toEqual({ serial: true, source: 'low-memory typecheck' })
+    expect(resolveBuildSerial('typecheck', false, { CI: 'false' }, LOW_MEMORY_BUILD_BYTES - 1)).toEqual({ serial: true, source: 'low-memory typecheck' })
+  })
+
+  it('keeps typecheck overlap in CI and on larger machines', () => {
+    expect(resolveBuildSerial('typecheck', false, { CI: 'true' }, LOW_MEMORY_BUILD_BYTES)).toEqual({ serial: false, source: undefined })
+    expect(resolveBuildSerial('typecheck', false, {}, LOW_MEMORY_BUILD_BYTES + 1)).toEqual({ serial: false, source: undefined })
+    expect(resolveBuildSerial('complete', false, {}, LOW_MEMORY_BUILD_BYTES)).toEqual({ serial: false, source: undefined })
+  })
+
+  it('lets --serial and DSH_BUILD_SERIAL override the low-memory default', () => {
+    expect(resolveBuildSerial('typecheck', true, { DSH_BUILD_SERIAL: '0' }, LOW_MEMORY_BUILD_BYTES + 1)).toEqual({ serial: true, source: '--serial' })
+    expect(resolveBuildSerial('complete', false, { DSH_BUILD_SERIAL: '1' }, LOW_MEMORY_BUILD_BYTES + 1)).toEqual({ serial: true, source: 'DSH_BUILD_SERIAL=1' })
+    expect(resolveBuildSerial('typecheck', false, { DSH_BUILD_SERIAL: '0' }, LOW_MEMORY_BUILD_BYTES)).toEqual({ serial: false, source: undefined })
+    expect(() => resolveBuildSerial('typecheck', false, { DSH_BUILD_SERIAL: 'yes' }, LOW_MEMORY_BUILD_BYTES)).toThrow('DSH_BUILD_SERIAL must be 0 or 1')
+  })
   it('parses the explicit serial build option', () => {
     expect(parseBuildArguments(['--profile', 'official', '--serial'])).toEqual({ scope: 'complete', profile: 'official', serial: true })
   })

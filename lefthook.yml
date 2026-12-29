@@ -47,4 +47,5 @@ pre-merge-commit:
 pre-push:
   jobs:
     - name: typecheck
-      run: pnpm run typecheck
+      use_stdin: true
+      run: node --import tsx scripts/pre-push-typecheck.ts {1}

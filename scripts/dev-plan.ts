@@ -77,7 +77,13 @@ function addItem(items: DevManualItem[], code: string, message: string, paths: r
   }
 }
 
-function isDocumentation(path: string): boolean {
+/**
+ * Whether a repository path is documentation for local verification planning.
+ * Markdown and translation-pairing records are documentation; every other path is not.
+ * @param path - Repository-relative path.
+ * @returns True for `.md`, `.mdx`, and `.i18n.yaml` paths.
+ */
+export function isDocumentation(path: string): boolean {
   return /\.(?:md|mdx)$/u.test(path) || /\.i18n\.yaml$/u.test(path)
 }
 

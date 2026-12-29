@@ -145,7 +145,7 @@ lefthook is configured in `lefthook.yml` as a fast local checkpoint:
 
 - `pre-commit` verifies staged pairing records against the staged owner blobs, validates staged files with the project-free `.oxlintrc.staged.json` profile and applies Oxlint fixes with one bounded retry, checks the staged diff for whitespace errors, checks pi-ai provider metadata when its inputs or generated file are staged, and runs the vendor manifest guard.
 - `pre-merge-commit` performs the same index-backed pairing check before Git creates an automatic merge commit.
-- `pre-push` runs `pnpm run typecheck`, which generates Typert contracts without bundling before the Client TypeScript check and checks both aggregates.
+- `pre-push` runs `pnpm run typecheck`, which generates Typert contracts without bundling before the Client TypeScript check and checks both aggregates. The hook skips that typecheck only when every pushed ref is a deletion or changes documentation only (`.md`, `.mdx`, and `.i18n.yaml`); any other path, tag, or unclassified ref still runs it. Set `DSH_PRE_PUSH_TYPECHECK=1` to force the typecheck. On a local machine with at most 18 GiB, `pnpm run typecheck` runs its steps serially unless `DSH_BUILD_SERIAL=0` restores overlap; `--serial` and `DSH_BUILD_SERIAL=1` force serial execution.
 
 The vendor manifest guard checks that changes under `vendor/*/src` are staged with the matching `vendor/README.md` manifest update, and changes under `vendor/im/*/src` with `vendor/im/README.md`. Read the owning README before editing vendored code.
 

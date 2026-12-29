@@ -11,6 +11,7 @@
  */
 
 import { rmSync } from 'node:fs'
+import { totalmem } from 'node:os'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
@@ -68,6 +69,54 @@ export function parseBuildArguments(args: readonly string[]): BuildArguments {
     throw new Error(`build: --profile selects artifact values and does not apply to --scope ${scope}`)
   }
   return { scope, profile: values.profile, serial: values.serial }
+}
+
+
+/** Local machines at or below this capacity serialize typecheck steps. */
+export const LOW_MEMORY_BUILD_BYTES = 18 * 1024 ** 3
+
+/** Whether one build invocation runs its steps one at a time, and why. */
+export interface BuildSerialDecision {
+  readonly serial: boolean
+  /** Diagnostic source when serialization was selected; otherwise `undefined`. */
+  readonly source: string | undefined
+}
+
+function memoryLimit(): number {
+  const total = totalmem()
+  const constrained = process.constrainedMemory()
+  return constrained > 0 ? Math.min(total, constrained) : total
+}
+
+/**
+ * Decide whether build steps run serially.
+ *
+ * Explicit `--serial` always serializes. `DSH_BUILD_SERIAL=1` forces serialization and
+ * `DSH_BUILD_SERIAL=0` disables the automatic low-memory choice. Otherwise a local
+ * `--scope typecheck` on a machine with at most 18 GiB runs serially, so the Host aggregate
+ * check does not overlap Client package compilation. CI keeps the dependency graph's overlap.
+ * @param scope - Selected build scope.
+ * @param explicitSerial - Whether the command line passed `--serial`.
+ * @param env - Environment whose `CI` and `DSH_BUILD_SERIAL` values apply.
+ * @param memory - Memory capacity in bytes.
+ * @returns The serial decision and its diagnostic source.
+ */
+export function resolveBuildSerial(
+  scope: BuildScope,
+  explicitSerial: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+  memory: number = memoryLimit(),
+): BuildSerialDecision {
+  if (explicitSerial) return { serial: true, source: '--serial' }
+  const setting = env.DSH_BUILD_SERIAL
+  if (setting !== undefined && setting !== '' && setting !== '0' && setting !== '1') {
+    throw new Error(`build: DSH_BUILD_SERIAL must be 0 or 1, got ${JSON.stringify(setting)}`)
+  }
+  if (setting === '1') return { serial: true, source: 'DSH_BUILD_SERIAL=1' }
+  if (setting === '0' || scope !== 'typecheck' || env.CI === 'true' || memory > LOW_MEMORY_BUILD_BYTES) {
+    return { serial: false, source: undefined }
+  }
+  return { serial: true, source: 'low-memory typecheck' }
 }
 
 /**
@@ -166,13 +215,16 @@ async function main(): Promise<number> {
   if (!process.features.typescript) {
     throw new Error('build: Node.js TypeScript type stripping is unavailable in this Node.js process; remove --no-experimental-strip-types from NODE_OPTIONS or use a Node.js build with TypeScript support')
   }
-  const { scope, profile, serial } = parseBuildArguments(process.argv.slice(2))
+  const parsed = parseBuildArguments(process.argv.slice(2))
+  const { scope, profile } = parsed
+  const serialDecision = resolveBuildSerial(scope, parsed.serial)
+  const serial = serialDecision.serial
   const root = resolve(import.meta.dirname, '..')
   const name = scope === 'complete' ? 'build' : scope === 'typecheck' ? 'typecheck' : `build:${scope}`
   const budget = defaultParallelism()
   const workers = (gates: readonly Gate[]) => ({
     workers: serial ? 1 : Math.min(gates.length, budget),
-    source: serial ? '--serial' : describeDefaultParallelism(),
+    source: serial ? (serialDecision.source ?? '--serial') : describeDefaultParallelism(),
   })
   if (scope === 'check' || scope === 'typecheck') {
     const gates = buildGates(root, scope, {}, serial)
