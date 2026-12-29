@@ -237,6 +237,10 @@ export function createNpmResolutionEnvironment(
   writeFileSync(userConfig, '')
   writeFileSync(globalConfig, '')
   writeFileSync(join(temporary, '.npmrc'), `registry=${REGISTRY}\n@deepseek-ai:registry=${REGISTRY}\ninstall-strategy=hoisted\n`)
+  // npm only reads a project .npmrc from a directory that is a package root, so the
+  // pinned scoped registry would otherwise be ignored (or read from an ancestor project).
+  const manifest = join(temporary, 'package.json')
+  if (!existsSync(manifest)) writeFileSync(manifest, '{ "name": "dsh-dependency-catalog", "version": "0.0.0", "private": true }\n')
   return {
     ...Object.fromEntries(Object.entries(inherited).filter(([name]) => !name.toLowerCase().startsWith('npm_config_'))),
     npm_config_userconfig: userConfig,
