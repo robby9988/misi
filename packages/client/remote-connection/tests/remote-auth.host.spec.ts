@@ -81,6 +81,37 @@ afterEach(() => {
 })
 
 describe('Remote browser credentials', () => {
+  it('remembers a pre-list cookie on admission and persists its revocation without changing the key', async () => {
+    const store = new RecordCredentials(secretRecord())
+    const auth = await RemoteBrowserAuth.create(store, 1)
+    const now = Date.now()
+    const cookie = signedPayload(store, issue(auth).name, {
+      version: 1, authority: 'http://remote.example', issuedAt: now, expiresAt: now + DAY,
+    })
+    const request = { headers: { host: 'remote.example', cookie } }
+    expect(auth.isAuthenticated(request, false)).toBe(true)
+    const row = auth.list(undefined)[0]!
+    expect(await auth.revoke(row.id)).toBe(true)
+    const restarted = await RemoteBrowserAuth.create(store, 1)
+    expect(restarted.isAuthenticated(request, false)).toBe(false)
+    expect(restarted.list(undefined)).toEqual([])
+    expect(await restarted.revoke(row.id)).toBe(false)
+  })
+
+  it('retains committed access on a failed revocation and serializes retries without restoring the login', async () => {
+    const store = new RecordCredentials()
+    const auth = await RemoteBrowserAuth.create(store, 1)
+    const { setCookie, pair } = issue(auth)
+    const request = { headers: { host: 'remote.example', cookie: pair } }
+    expect(await auth.save(request, false, setCookie)).toBe(true)
+    const row = auth.list(undefined)[0]!
+    vi.spyOn(store, 'modifyRecord').mockRejectedValueOnce(new Error('write failed'))
+    await expect(auth.revoke(row.id)).rejects.toMatchObject({ code: 'REMOTE_AUTH_CREDENTIAL_FAILED' })
+    expect(auth.isAuthenticated(request, false)).toBe(true)
+    expect(await Promise.all([auth.revoke(row.id), auth.save(request, false, setCookie)])).toEqual([true, false])
+    expect(auth.isAuthenticated(request, false)).toBe(false)
+  })
+
   it('reuses the durable Remote key across instances without storing a runtime Peer', async () => {
     const store = new RecordCredentials()
     const first = await RemoteBrowserAuth.create(store, 30)
@@ -128,7 +159,7 @@ describe('Remote browser credentials', () => {
     expect(setCookie).toContain(`Expires=${new Date(now + DAY).toUTCString()}`)
     const body = pair.split('.')[1]!
     expect(JSON.parse(Buffer.from(body, 'base64url').toString('utf8'))).toEqual({
-      version: 1, authority: 'http://remote.example', issuedAt: now, expiresAt: now + DAY,
+      version: 1, authority: 'http://remote.example', issuedAt: now, expiresAt: now + DAY, nonce: expect.any(String),
     })
     vi.setSystemTime(now + DAY / 2)
     const restarted = await RemoteBrowserAuth.create(store, 1)
@@ -225,6 +256,7 @@ describe('Remote browser credentials', () => {
   })
 
   it.each<CredentialRecord>([
+    { kind: 'grant', payload: { version: 1, secret: randomBytes(32).toString('base64url'), sessions: [{}] } },
     { kind: 'api-key', key: 'unrelated' },
     { kind: 'grant', payload: null },
     { kind: 'grant', payload: [] },

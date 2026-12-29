@@ -124,8 +124,7 @@ async function mounted(
     send(`/pairing/${operation}`, method, additional, body)
   const post = (operation: 'request' | 'status' | 'cancel', body?: object, additional: Record<string, string> = {}) =>
     exchange(operation, 'POST', JSON.stringify(body ?? (operation === 'request' ? { id: randomUUID(), secret: randomBytes(32).toString('base64url') } : undefined)), additional)
-  const caller = (principal: Principal = { kind: 'owner' }) => {
-    const peer = ctx.connection.createPeer({ principal })
+  const caller = (principal: Principal = { kind: 'owner' }, peer = ctx.connection.createPeer({ principal })) => {
     const invocation: RemoteInvocation = {
       service: 'remoteConnection', request: { namespace: 'remoteConnection', method: 'pairingRequests', args: {} }, signal: peer.signal, peer,
       uplink: <In>(): AsyncIterable<In> => ({
@@ -231,8 +230,58 @@ it('shares Remote authentication with QR behind an advertised HTTPS proxy while 
   const exchanged = await send('/?login=qr', 'POST', { 'content-type': 'text/plain' }, new URL(qr.url).hash.slice(1))
   expect(exchanged.status).toBe(204)
   const qrCookie = exchanged.headers.get('set-cookie')!.split(';', 1)[0]!
-  expect(ctx.connection.admit({ headers: { host: 'pair.test', cookie: qrCookie } })).toEqual({ peer: paired.peer })
+  const qrAdmission = ctx.connection.admit({ headers: { host: 'pair.test', cookie: qrCookie } })
+  if ('rejection' in qrAdmission) throw new Error('QR login was rejected')
+  expect(qrAdmission.peer).not.toBe(paired.peer)
   expect(() => owner.service.loginUrl()).toThrow(expect.objectContaining({ code: 'remote-connection/token-unavailable' }))
+})
+
+it('revokes only the selected login across active connections, pairing retries and Host reload', async () => {
+  const storage = new Map<CredentialKey, CredentialRecord>()
+  const { ctx, fiber, create, caller, post, send } = await mounted('http:', storage, false, 'http://pair.test/')
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const owner = caller()
+  const ticket = await create()
+  owner.service.decidePairing(ticket.id, 'allow', owner.signal)
+  vi.setSystemTime(Date.now() + config.pairing.pollIntervalMs)
+  const body = { id: ticket.id, secret: ticket.secret }
+  const paired = await post('status', body, { 'user-agent': 'Firefox/125' })
+  const first = { headers: { host: 'pair.test', cookie: paired.headers.get('set-cookie')!.split(';', 1)[0]! } }
+  const qr = owner.service.create()
+  const login = await send('/?login=qr', 'POST', { 'content-type': 'text/plain', 'user-agent': 'Chrome/123 Edg/123' }, new URL(qr.url).hash.slice(1))
+  const second = { headers: { host: 'pair.test', cookie: login.headers.get('set-cookie')!.split(';', 1)[0]! } }
+  const a = ctx.connection.admit(first)
+  const b = ctx.connection.admit(second)
+  if ('rejection' in a || 'rejection' in b) throw new Error('Browser admission failed')
+  expect(ctx.connection.admit(first)).toEqual({ peer: a.peer })
+  expect(a.peer).not.toBe(b.peer)
+  const browser = caller(undefined, b.peer).service
+  const rows = browser.browserSessions()
+  expect(rows).toHaveLength(2)
+  const selected = rows.find(row => row.browser === 'Firefox')!
+  expect(selected.current).toBe(false)
+  expect(rows.find(row => row.browser === 'Edge')?.current).toBe(true)
+  expect(owner.service.browserSessions().every(row => !row.current)).toBe(true)
+  const guest = caller({ kind: 'pairing-test-guest' }).service
+  expect(() => guest.browserSessions()).toThrow(expect.objectContaining({ code: 'remote-connection/owner-required' }))
+  await expect(guest.revokeBrowserSession(selected.id)).rejects.toMatchObject({ code: 'remote-connection/owner-required' })
+  const close = vi.fn()
+  a.peer.ctx.effect(() => close)
+  expect(await Promise.all([browser.revokeBrowserSession(selected.id), browser.revokeBrowserSession(selected.id)])).toEqual([true, false])
+  expect(close).toHaveBeenCalledOnce()
+  expect(a.peer.signal.aborted).toBe(true)
+  expect(b.peer.signal.aborted).toBe(false)
+  expect(ctx.connection.admit(first)).toEqual({ rejection: 401 })
+  expect(ctx.connection.admit(second)).toEqual({ peer: b.peer })
+  vi.setSystemTime(Date.now() + config.pairing.pollIntervalMs)
+  const retry = await post('status', body)
+  expect(retry.headers.get('set-cookie')).toBeNull()
+  expect(await retry.json()).toEqual({ status: 'expired' })
+  await fiber.dispose()
+  const restarted = await mounted('http:', storage)
+  expect(restarted.caller().service.browserSessions()).toEqual([expect.objectContaining({ browser: 'Edge', current: false })])
+  expect(restarted.ctx.connection.admit(first)).toEqual({ rejection: 401 })
+  expect(restarted.ctx.connection.admit(second)).toHaveProperty('peer')
 })
 
 it.each(['allow', 'deny'] as const)('delivers the first owner decision %s when opposite decisions precede an in-flight poll body', async (first) => {
@@ -691,6 +740,30 @@ it('refuses a retained HTTP callback after its plugin has unloaded', async () =>
   const response = await post('request')
   expect(response.status).toBe(503)
   expect(await response.json()).toEqual({ status: 'unavailable' })
+})
+
+it('drains a pending login write during unload and ends the poll without delivering a cookie', async () => {
+  const { fiber, create, caller, post } = await mounted()
+  vi.useFakeTimers({ toFake: ['Date'] })
+  const ticket = await create()
+  const owner = caller()
+  owner.service.decidePairing(ticket.id, 'allow', owner.signal)
+  vi.setSystemTime(Date.now() + config.pairing.pollIntervalMs)
+  const started = Promise.withResolvers<undefined>()
+  const saved = Promise.withResolvers<boolean>()
+  vi.spyOn(RemoteBrowserAuth.prototype, 'save').mockImplementationOnce(() => {
+    started.resolve(undefined)
+    return saved.promise
+  })
+  const pending = post('status', { id: ticket.id, secret: ticket.secret })
+  await started.promise
+  const unloading = fiber.dispose()
+  await vi.waitFor(() => expect(() => owner.service.browserSessions()).toThrow())
+  saved.resolve(true)
+  await unloading
+  const response = await pending
+  expect(response.status).toBe(503)
+  expect(response.headers.get('set-cookie')).toBeNull()
 })
 
 it('rejects a lifetime too short to allow its first poll', async () => {

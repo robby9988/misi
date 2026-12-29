@@ -44,6 +44,10 @@ Web bundle 挂载此插件。Host 端依赖 `connection`、`connection.authentic
 
 Remote 拥有持久的 `client-remote-connection/browser-session` 凭据记录。其签名密钥和 v1 cookie 格式独立于 Token；cookie 绑定监听协议与规范化 Host，携带固定签发及到期时间，并使用 `HttpOnly`、`SameSite=Strict` 和 `Path=/`。验证不续期。记录损坏会使插件激活失败，不会替换密钥。保留此记录可让有效登录跨重启继续使用；替换或删除记录会在下次激活时使旧 cookie 失效。
 
+只有 owner 可以调用 `remoteConnection/browserSessions` 和 `remoteConnection/revokeBrowserSession`。列表按签发时间从新到旧显示有效的二维码和配对登录，包含不透明 ID、监听源、浏览器类别、以 Unix 毫秒表示的签发和到期时间，以及标记调用者 Peer 的 `current`。每次新登录都有独立的 cookie。Remote 在交付前保存登录记录，并将撤权记录保留至到期。旧版 v1 cookie 在激活后首次使用时进入列表。
+
+撤销指定 ID 时，Host 在凭据更新成功后关闭该登录的 Peer 和关联流。其他登录和 Token 访问各自独立。未知、已过期或已撤销的 ID 返回 `false`。重试配对无法恢复已撤销的访问权限。二维码登录写入失败时会消耗邀请并返回 HTTP 503，需要重新生成邀请。
+
 Remote 在根地址使用同一份登录文档处理普通登录和二维码兑换。来源可信但尚未登录的普通根地址访问返回 HTTP 401，HEAD 保留 401 且不返回正文。`login=qr` 模式以 HTTP 200 返回同一份普通登录文档，即使浏览器已有登录 cookie；它尝试二维码兑换，保留页面上的登录控件。文档不暴露 Token 值或私有应用注入；Token 发布入口时始终显示 Token 表单。Token 输入框支持令牌或完整登录链接，占位提示使用当前页面的协议、地址、端口和应用路径，使用 `xxx` 作为令牌示例，并采用主题的 caption 颜色，不带入现有查询参数或片段。页面初始化前，HTML 使用通用地址模板。说明引导用户在已登录设备的「设置 → 远程连接」中复制链接，粘贴到此页面。页面沿用应用的默认字体栈和灰阶文字渲染。Token 输入框聚焦时使用主题蓝色细边框，校验错误时保留红色边框。已登录且未指定二维码模式的访问使用实际 Peer 渲染应用，不再次验证凭据。来源拒绝保持 403；认证故障且没有其它成功提供者时保持 503。
 
 <a id="pairing-requests"></a>

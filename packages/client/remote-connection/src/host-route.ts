@@ -6,7 +6,7 @@ interface LoginRoute {
   readonly root: string
   readonly available: boolean
   readonly consume: (token: string) => boolean
-  readonly issueCookie: (request: ConnectionTrustRequest) => string | undefined
+  readonly issueCookie: (request: ConnectionTrustRequest) => Promise<string | undefined>
   readonly signal: AbortSignal
 }
 
@@ -93,7 +93,17 @@ export async function handleLogin(route: LoginRoute, request: IncomingMessage, r
     response.end(JSON.stringify({ code: 'invalid-or-expired' }))
     return
   }
-  const cookie = route.issueCookie(request)
+  let cookie: string | undefined
+  try {
+    cookie = await route.issueCookie(request)
+  } catch (_storageFailure) {
+    // The invitation was consumed. A new login requires a fresh invitation.
+    if (route.signal.aborted || response.destroyed) return
+    response.writeHead(503, HEADERS)
+    response.end()
+    return
+  }
+  if (route.signal.aborted || response.destroyed) return
   if (cookie === undefined) {
     response.writeHead(403, HEADERS)
     response.end()

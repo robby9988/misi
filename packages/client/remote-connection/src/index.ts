@@ -17,7 +17,7 @@ import { renderAuthenticationPage } from './login-page.ts'
 import { PairingRequests } from './pairing-requests.ts'
 import { registerPairingRoutes } from './pairing-routes.ts'
 import { registerAnonymousPairing } from './anonymous-assets.ts'
-import type { RemoteConnectionStatus, RemoteLoginId, RemoteLoginState, RemoteLoginTicket } from './types.ts'
+import type { RemoteBrowserSession, RemoteBrowserSessionId, RemoteConnectionStatus, RemoteLoginId, RemoteLoginState, RemoteLoginTicket } from './types.ts'
 import type { PairingDecision, PairingDecisionResult, PairingRequestId, PairingRequestsValue } from './pairing-types.ts'
 
 export type * from './types.ts'
@@ -75,6 +75,8 @@ export default class RemoteConnection extends TypertRemoteService {
   })
 
   private readonly tickets = new LoginTickets()
+  private auth!: RemoteBrowserAuth
+  private readonly peers = new Map<RemoteBrowserSessionId, PeerScope>()
   private readonly pairing: PairingRequests
   private readonly owner: Context
   private readonly lifetime = new AbortController()
@@ -104,10 +106,34 @@ export default class RemoteConnection extends TypertRemoteService {
     const ctx = this.owner
     const auth = await RemoteBrowserAuth.create(ctx.credentials, this.config.cookieMaxAgeDays)
     if (this.stopped) return
-    const peer = ctx.connection.createPeer({ principal: { kind: 'owner' } })
+    this.auth = auth
     ctx.effect(function* (this: RemoteConnection) {
       yield ctx.connection.authentication.register({
-        authenticate: request => !this.stopped && auth.isAuthenticated(request, ctx.webServer.protocol === 'https:') ? peer : undefined,
+        authenticate: (request) => {
+          if (this.stopped) return undefined
+          const login = auth.authenticate(request, ctx.webServer.protocol === 'https:')
+          if (!login) return undefined
+          const existing = this.peers.get(login.id)
+          if (existing) return existing
+          const peer = ctx.connection.createPeer({ principal: { kind: 'owner' } })
+          this.peers.set(login.id, peer)
+          let timer: ReturnType<typeof setTimeout>
+          const expire = () => {
+            const remaining = login.expiresAt - Date.now()
+            if (remaining > 0) {
+              // Node timers accept at most a signed 32-bit delay.
+              timer = setTimeout(expire, Math.min(remaining, 2_147_483_647))
+              return
+            }
+            void peer.dispose().catch(error => ctx.logger.warn('Failed to close an expired Remote browser connection', error))
+          }
+          peer.signal.addEventListener('abort', () => {
+            clearTimeout(timer)
+            this.peers.delete(login.id)
+          }, { once: true })
+          expire()
+          return peer
+        },
       })
       yield ctx.on('webserver/request', async (request, response, next) => {
         /* v8 ignore next -- node:http always supplies the incoming request URL. */
@@ -135,7 +161,12 @@ export default class RemoteConnection extends TypertRemoteService {
             root: ctx.webApp.getAdvertisedUrl(),
             available: this.deployment().availability === 'available',
             consume: token => !this.stopped && this.tickets.consume(token),
-            issueCookie: facts => auth.createSessionCookie(facts, ctx.webServer.protocol === 'https:'),
+            issueCookie: async (facts) => {
+              const secure = ctx.webServer.protocol === 'https:'
+              const cookie = auth.createSessionCookie(facts, secure)
+              if (cookie === undefined || !await auth.save(facts, secure, cookie)) return undefined
+              return cookie
+            },
             signal,
           }, request, response)
           this.pending.add(task)
@@ -145,7 +176,7 @@ export default class RemoteConnection extends TypertRemoteService {
         }
       })
       registerAnonymousPairing(ctx, this.config.pairing)
-      yield registerPairingRoutes(ctx, this.pairing, this.lifetime, request => auth.createSessionCookie(request, ctx.webServer.protocol === 'https:'))
+      yield registerPairingRoutes(ctx, this.pairing, this.lifetime, auth)
       yield ctx.webServer.register({
         kind: 'exact', path: '/', auth: 'anonymous',
         resource: async (request, admitted) => {
@@ -275,8 +306,38 @@ export default class RemoteConnection extends TypertRemoteService {
     return this.pairing.decide(id, decision)
   }
 
+  /**
+   * @returns Remote browser logins visible to the owner, newest first.
+   */
+  @Remote
+  browserSessions(): RemoteBrowserSession[] {
+    this.requireOwner()
+    const caller = this.ctx.invocation?.peer
+    for (const [id, peer] of this.peers) {
+      if (peer === caller) return this.auth.list(id)
+    }
+    return this.auth.list(undefined)
+  }
+
+  /**
+   * Revoke a browser credential before closing its connections.
+   * @param id - browser login selected by an owner.
+   * @returns false for an unknown, expired or previously revoked login.
+   */
+  @Remote
+  async revokeBrowserSession(id: RemoteBrowserSessionId): Promise<boolean> {
+    this.requireOwner()
+    const task = this.auth.revoke(id).then(async (revoked) => {
+      if (revoked) await this.peers.get(id)?.dispose()
+      return revoked
+    })
+    this.pending.add(task)
+    try { return await task } finally { this.pending.delete(task) }
+  }
+
   private requireOwner(): void {
-    if (this.ctx.invocation?.peer.principal.kind !== 'owner') {
+    const peer = this.ctx.invocation?.peer
+    if (peer?.principal.kind !== 'owner' || peer.signal.aborted) {
       throw new RemoteError('remote-connection/owner-required', 'Only an authenticated owner can authorize browser access.', {})
     }
     if (this.stopped) throw new RemoteError('remote-connection/disposed', 'Remote login is no longer available.', {})

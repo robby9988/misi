@@ -269,6 +269,35 @@ it('allows exactly one of two overlapping exchanges', async () => {
   expect(responses.filter(res => res.state.headers['set-cookie'] !== undefined)).toHaveLength(1)
 })
 
+it('withholds the cookie when the login cannot be stored and consumes the invitation', async () => {
+  const { ctx, route, service } = await mount()
+  const ticket = service.create()
+  vi.spyOn(ctx.credentials, 'modifyRecord').mockRejectedValueOnce(new Error('storage unavailable'))
+  const result = await exchange(route, credential(ticket))
+  expect(result.status).toBe(503)
+  expect(result.headers['set-cookie']).toBeUndefined()
+  expect(service.browserSessions()).toEqual([])
+  expect((await exchange(route, credential(ticket))).status).toBe(410)
+})
+
+it('closes an admitted Peer at the absolute cookie expiry even for a 30-day lifetime', async () => {
+  const { ctx, route, service } = await mount()
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    const result = await exchange(route, credential(service.create()))
+    const cookie = result.headers['set-cookie']!.split(';', 1)[0]!
+    const admitted = ctx.connection.admit({ headers: { host: 'login.example', cookie } })
+    if ('rejection' in admitted) throw new Error('QR admission failed')
+    await vi.advanceTimersByTimeAsync(30 * 86_400_000 - 1)
+    expect(admitted.peer.signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(admitted.peer.signal.aborted).toBe(true)
+    expect(service.browserSessions()).toEqual([])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('does not expose a session when the Remote credential signer refuses issuance', async () => {
   const { route, service } = await mount()
   const ticket = service.create()

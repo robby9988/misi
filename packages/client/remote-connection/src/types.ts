@@ -6,6 +6,21 @@ export type * from './pairing-types.ts'
 /** Identifier used to inspect or cancel an invitation; it cannot authorize login. */
 export type RemoteLoginId = Branded<'remote-login-id'>
 
+/** Non-secret handle for one browser login. */
+export type RemoteBrowserSessionId = Branded<'remote-browser-session-id'>
+
+/** Owner-visible Remote login with absolute Unix timestamps in milliseconds. */
+export interface RemoteBrowserSession {
+  readonly id: RemoteBrowserSessionId
+  readonly authority: string
+  /** Browser family inferred from the applicant's user agent. */
+  readonly browser: string
+  readonly issuedAt: number
+  readonly expiresAt: number
+  /** Whether this login owns the calling Peer. */
+  readonly current: boolean
+}
+
 /** Deployment prerequisite preventing QR login. */
 export type RemoteConnectionUnavailable = 'unreachable-host' | 'untrusted-host'
 

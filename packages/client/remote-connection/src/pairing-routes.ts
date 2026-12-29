@@ -3,7 +3,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
-import type { ConnectionTrustRequest } from '@deepseek-ai/dsh-client-connection'
+import type { RemoteBrowserAuth } from './remote-auth.ts'
 import { normalizeBindAddress } from '@deepseek-ai/dsh-host-webserver'
 import { z } from 'zod'
 import type { PairingRequestId } from './pairing-types.ts'
@@ -20,12 +20,12 @@ type BodyResult = { readonly status: 'body'; readonly text: string } | { readonl
  * @param ctx - plugin scope carrying the HTTP listener.
  * @param requests - this activation's private request pool.
  * @param lifetime - plugin lifetime, aborted before retained requests are cleared.
- * @param issueCookie - Remote-owned credential issuer, available after initialization.
+ * @param auth - Remote credential issuer and login store.
  * @returns disposer that stops and drains requests before withdrawing the routes.
  */
 export function registerPairingRoutes(
   ctx: Context, requests: PairingRequests, lifetime: AbortController,
-  issueCookie: (request: ConnectionTrustRequest) => string | undefined,
+  auth: RemoteBrowserAuth,
 ): () => Promise<void> {
   const pending = new Set<Promise<void>>()
   return ctx.effect(function* () {
@@ -33,7 +33,7 @@ export function registerPairingRoutes(
       yield ctx.webServer.register({
         kind: 'exact', path: `/pairing/${operation}`, auth: 'anonymous',
         async handler(request, response) {
-          const task = handleRequest(ctx, requests, lifetime.signal, issueCookie, operation, request, response)
+          const task = handleRequest(ctx, requests, lifetime.signal, auth, operation, request, response)
           pending.add(task)
           try { await task } finally { pending.delete(task) }
         },
@@ -49,7 +49,7 @@ export function registerPairingRoutes(
 
 async function handleRequest(
   ctx: Context, requests: PairingRequests, lifetime: AbortSignal,
-  issueCookie: (request: ConnectionTrustRequest) => string | undefined,
+  auth: RemoteBrowserAuth,
   operation: Operation, request: IncomingMessage, response: ServerResponse,
 ): Promise<void> {
   if (lifetime.aborted) {
@@ -74,7 +74,6 @@ async function handleRequest(
   try {
     const body = await readBody(request, AbortSignal.any([lifetime, disconnected.signal]))
     if (response.destroyed) return
-    // oxlint-disable-next-line typescript/no-unnecessary-condition -- disposal can abort while the body is awaited
     if (lifetime.aborted || body.status === 'unavailable') {
       send(response, 503, { status: 'unavailable' })
       return
@@ -107,19 +106,31 @@ async function handleRequest(
       else send(response, 200, ticket)
       return
     }
+    const secure = ctx.webServer.protocol === 'https:'
     const result = requests.poll(input.data.id as PairingRequestId, input.data.secret, authority,
       operation === 'cancel', () => {
-        const cookie = issueCookie(request)
+        const cookie = auth.createSessionCookie(request, secure)
         return cookie !== undefined && new URL(ctx.webApp.getAdvertisedUrl()).protocol === 'https:' && !cookie.includes('; Secure')
           ? `${cookie}; Secure` : cookie
       })
     if (result.status === 'completed') {
+      const saved = await auth.save(request, secure, result.cookie)
+      if (disconnected.signal.aborted) return
+      if (lifetime.aborted) {
+        send(response, 503, { status: 'unavailable' })
+        return
+      }
+      if (!saved) {
+        send(response, 200, { status: 'expired' })
+        return
+      }
       send(response, 200, { status: 'completed' }, { 'set-cookie': result.cookie })
       return
     }
     send(response, result.status === 'slow-down' ? 429 : result.status === 'unavailable' ? 503 : 200, result)
   } catch (error) {
     ctx.logger.warn('Pairing login could not complete; the applicant can retry the same request', error)
+    if (response.destroyed) return
     send(response, 503, { status: 'unavailable' })
   } finally {
     response.off('close', onClose)

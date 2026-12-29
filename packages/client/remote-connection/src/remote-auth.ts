@@ -4,6 +4,8 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { credentialKey } from '@deepseek-ai/dsh-credentials'
 import type { CredentialProvider, CredentialRecord } from '@deepseek-ai/dsh-credentials'
 import { HarnessError } from '@deepseek-ai/dsh-error'
+import { z } from 'zod'
+import type { RemoteBrowserSession, RemoteBrowserSessionId } from './types.ts'
 import type { ConnectionTrustRequest } from '@deepseek-ai/dsh-client-connection'
 import { decodeBase64Url as decode, encodeBase64Url as encode } from './base64.ts'
 
@@ -27,6 +29,7 @@ class RemoteAuthenticationError extends HarnessError {
 }
 
 interface CookiePayload {
+  readonly nonce?: string
   readonly version: typeof VERSION
   readonly authority: string
   readonly issuedAt: number
@@ -37,10 +40,35 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function readSecret(value: CredentialRecord | undefined): Buffer | undefined {
+const sessionSchema = z.strictObject({
+  id: z.string().regex(/^[A-Za-z0-9_-]{43}$/u).transform(id => id as RemoteBrowserSessionId),
+  authority: z.string().refine(value => URL.canParse(value) && new URL(value).origin === value),
+  browser: z.enum(['Edge', 'Firefox', 'Chrome', 'Safari', 'Opera', 'Browser']),
+  issuedAt: z.int().nonnegative(),
+  expiresAt: z.int().max(MAX_DATE_MILLISECONDS),
+  revoked: z.boolean(),
+}).refine(row => row.issuedAt < row.expiresAt)
+
+type Login = z.infer<typeof sessionSchema>
+
+function browserFamily(request: ConnectionTrustRequest): Login['browser'] {
+  const agent = header(request.headers, 'user-agent') ?? ''
+  if (/Edg(?:e|A|iOS)?\//u.test(agent)) return 'Edge'
+  if (/(?:Firefox|FxiOS)\//u.test(agent)) return 'Firefox'
+  if (/OPR\//u.test(agent)) return 'Opera'
+  if (/(?:Chrome|CriOS)\//u.test(agent)) return 'Chrome'
+  return agent.includes('Safari/') ? 'Safari' : 'Browser'
+}
+
+interface Grant {
+  readonly secret: Buffer
+  readonly sessions: Login[]
+}
+
+function readGrant(value: CredentialRecord | undefined): Grant | undefined {
   if (value === undefined) return undefined
   if (value.kind !== 'grant' || !record(value.payload)
-    || value.payload.version !== VERSION || Object.keys(value.payload).length !== 2
+    || value.payload.version !== VERSION || Object.keys(value.payload).some(key => !['version', 'secret', 'sessions'].includes(key))
     || typeof value.payload.secret !== 'string') {
     throw new RemoteAuthenticationError(
       'Remote browser-session credentials have an unsupported format; restore the credential record before enabling Remote login.',
@@ -54,16 +82,20 @@ function readSecret(value: CredentialRecord | undefined): Buffer | undefined {
       'REMOTE_AUTH_CREDENTIAL_CORRUPT',
     )
   }
-  return secret
+  const rows = z.array(sessionSchema).default([]).safeParse(value.payload.sessions)
+  if (!rows.success || new Set(rows.data.map(row => row.id)).size !== rows.data.length) {
+    throw new RemoteAuthenticationError('Restore the damaged Remote login list.', 'REMOTE_AUTH_CREDENTIAL_CORRUPT')
+  }
+  return { secret, sessions: rows.data }
 }
 
-async function initializeSecret(credentials: CredentialProvider): Promise<Buffer> {
+async function initializeGrant(credentials: CredentialProvider): Promise<Grant> {
   const payload = { version: VERSION, secret: encode(randomBytes(SECRET_BYTES)) }
   let stored: CredentialRecord | undefined
   try {
     stored = await credentials.modifyRecord(RECORD_KEY, (current) => {
       if (current !== undefined) {
-        readSecret(current)
+        readGrant(current)
         return Promise.resolve(undefined)
       }
       return Promise.resolve({ kind: 'grant', payload })
@@ -76,14 +108,14 @@ async function initializeSecret(credentials: CredentialProvider): Promise<Buffer
       { cause: error },
     )
   }
-  const secret = readSecret(stored)
-  if (secret === undefined) {
+  const grant = readGrant(stored)
+  if (grant === undefined) {
     throw new RemoteAuthenticationError(
       'Remote browser-session credentials were not saved; configure a writable credential provider before enabling Remote login.',
       'REMOTE_AUTH_CREDENTIAL_UNAVAILABLE',
     )
   }
-  return secret
+  return grant
 }
 
 function header(headers: ConnectionTrustRequest['headers'], name: string): string | undefined {
@@ -120,7 +152,9 @@ function cookieValue(value: string, name: string): string | undefined {
 function parsePayload(body: Buffer): CookiePayload | undefined {
   let value: unknown
   try { value = JSON.parse(body.toString('utf8')) } catch (_invalidJson) { return undefined }
-  if (!record(value) || Object.keys(value).length !== 4 || value.version !== VERSION
+  if (!record(value) || value.version !== VERSION
+    || (value.nonce === undefined ? Object.keys(value).length !== 4
+      : Object.keys(value).length !== 5 || typeof value.nonce !== 'string' || !/^[A-Za-z0-9_-]{22}$/u.test(value.nonce))
     || typeof value.authority !== 'string'
     || typeof value.issuedAt !== 'number' || !Number.isSafeInteger(value.issuedAt) || value.issuedAt < 0
     || typeof value.expiresAt !== 'number' || !Number.isSafeInteger(value.expiresAt)
@@ -130,7 +164,14 @@ function parsePayload(body: Buffer): CookiePayload | undefined {
 
 /** A durable signing key and fixed cookie lifetime for the Remote authentication provider. */
 export class RemoteBrowserAuth {
-  private constructor(private readonly secret: Buffer, private readonly lifetimeMs: number) {}
+  private readonly secret: Buffer
+  private readonly sessions = new Map<RemoteBrowserSessionId, Login>()
+  private writes = Promise.resolve()
+
+  private constructor(private readonly credentials: CredentialProvider, grant: Grant, private readonly lifetimeMs: number) {
+    this.secret = grant.secret
+    for (const row of grant.sessions) if (row.expiresAt > Date.now()) this.sessions.set(row.id, row)
+  }
 
   /**
    * Load or atomically create Remote's signing key without changing an existing key.
@@ -148,7 +189,7 @@ export class RemoteBrowserAuth {
         'REMOTE_AUTH_INVALID_LIFETIME',
       )
     }
-    return new RemoteBrowserAuth(await initializeSecret(credentials), lifetimeMs)
+    return new RemoteBrowserAuth(credentials, await initializeGrant(credentials), lifetimeMs)
   }
 
   /**
@@ -162,7 +203,7 @@ export class RemoteBrowserAuth {
     if (authority === undefined) return undefined
     const issuedAt = Date.now()
     const expiresAt = issuedAt + this.lifetimeMs
-    const payload: CookiePayload = { version: VERSION, authority, issuedAt, expiresAt }
+    const payload: CookiePayload = { version: VERSION, authority, issuedAt, expiresAt, nonce: encode(randomBytes(16)) }
     const body = encode(Buffer.from(JSON.stringify(payload)))
     const signed = `v${VERSION}.${body}`
     const signature = encode(createHmac('sha256', this.secret).update(signed).digest())
@@ -177,23 +218,113 @@ export class RemoteBrowserAuth {
    * @returns true only for one unambiguous, authentic, unexpired credential for this listener authority.
    */
   isAuthenticated(request: ConnectionTrustRequest, secure: boolean): boolean {
+    return this.authenticate(request, secure) !== undefined
+  }
+
+  /**
+   * @param request - browser request with listener Host and cookies.
+   * @param secure - whether the listener uses TLS.
+   * @returns an active login, including older cookies first seen on this Host.
+   */
+  authenticate(request: ConnectionTrustRequest, secure: boolean): Login | undefined {
+    const row = this.verify(request, secure)
+    if (row === undefined || this.sessions.get(row.id)?.revoked) return undefined
+    if (!this.sessions.has(row.id)) this.sessions.set(row.id, row)
+    return row
+  }
+
+  private verify(request: ConnectionTrustRequest, secure: boolean): Login | undefined {
     const authority = audience(request, secure)
     const cookies = header(request.headers, 'cookie')
-    if (authority === undefined || cookies === undefined) return false
+    if (authority === undefined || cookies === undefined) return undefined
     const value = cookieValue(cookies, cookieName(authority))
-    if (value === undefined) return false
+    if (value === undefined) return undefined
     const parts = value.split('.')
     const [version, body, signature] = parts
-    if (parts.length !== 3 || version !== `v${VERSION}` || body === undefined || signature === undefined) return false
+    if (parts.length !== 3 || version !== `v${VERSION}` || body === undefined || signature === undefined) return undefined
     const supplied = decode(signature)
     const expected = createHmac('sha256', this.secret).update(`${version}.${body}`).digest()
-    if (supplied?.byteLength !== expected.byteLength || !timingSafeEqual(supplied, expected)) return false
+    if (supplied?.byteLength !== expected.byteLength || !timingSafeEqual(supplied, expected)) return undefined
     const bytes = decode(body)
-    if (bytes === undefined) return false
+    if (bytes === undefined) return undefined
     const payload = parsePayload(bytes)
-    if (payload === undefined || payload.authority !== authority) return false
+    if (payload === undefined || payload.authority !== authority) return undefined
     const now = Date.now()
-    return payload.issuedAt <= now && payload.expiresAt > now && payload.expiresAt > payload.issuedAt
-      && payload.expiresAt - payload.issuedAt <= this.lifetimeMs
+    if (payload.issuedAt > now || payload.expiresAt <= now || payload.expiresAt - payload.issuedAt > this.lifetimeMs) return undefined
+    const id = encode(createHash('sha256').update(value).digest()) as RemoteBrowserSessionId
+    return { id, authority, issuedAt: payload.issuedAt, expiresAt: payload.expiresAt, browser: browserFamily(request), revoked: false }
+  }
+
+  /**
+   * @param request - applicant's original request.
+   * @param secure - whether the listener uses TLS.
+   * @param cookie - signed Set-Cookie ready for delivery or redelivery.
+   * @returns whether the login was saved and remains available.
+   */
+  async save(request: ConnectionTrustRequest, secure: boolean, cookie: string): Promise<boolean> {
+    const headers = { host: header(request.headers, 'host') ?? '', cookie }
+    const row = this.verify({ headers }, secure)
+    if (row === undefined) return false
+    return this.write({ ...row, browser: browserFamily(request) })
+  }
+
+  /**
+   * @param current - calling login, absent for other authentication providers.
+   * @returns active logins, newest first.
+   */
+  list(current: RemoteBrowserSessionId | undefined): RemoteBrowserSession[] {
+    const now = Date.now()
+    const rows: RemoteBrowserSession[] = []
+    for (const [id, row] of this.sessions) {
+      if (row.expiresAt <= now) this.sessions.delete(id)
+      else if (!row.revoked && row.issuedAt <= now && row.expiresAt - row.issuedAt <= this.lifetimeMs) {
+        const { authority, browser, issuedAt, expiresAt } = row
+        rows.push({ id, authority, browser, issuedAt, expiresAt, current: id === current })
+      }
+    }
+    return rows.sort((a, b) => b.issuedAt - a.issuedAt)
+  }
+
+  /**
+   * @param id - login selected by the owner.
+   * @returns true once a new revocation has committed.
+   */
+  async revoke(id: RemoteBrowserSessionId): Promise<boolean> {
+    const row = this.sessions.get(id)
+    if (row === undefined || row.revoked || row.expiresAt <= Date.now()) return false
+    return this.write({ ...row, revoked: true })
+  }
+
+  private write(row: Login): Promise<boolean> {
+    const task = this.writes.then(async () => {
+      if (row.expiresAt <= Date.now()) return false
+      let changed = false
+      const stored = await this.credentials.modifyRecord(RECORD_KEY, async (current) => {
+        const grant = readGrant(current)
+        if (grant === undefined || !grant.secret.equals(this.secret)) {
+          throw new RemoteAuthenticationError('Reload Remote login after restoring its credentials.', 'REMOTE_AUTH_CREDENTIAL_UNAVAILABLE')
+        }
+        const now = Date.now()
+        const sessions = grant.sessions.filter(item => item.expiresAt > now)
+        const previous = sessions.find(item => item.id === row.id)
+        if (row.expiresAt <= now || previous?.revoked || (previous && !row.revoked)) return undefined
+        changed = true
+        const next = sessions.filter(item => item.id !== row.id)
+        next.push(row)
+        return { kind: 'grant', payload: { version: VERSION, secret: encode(this.secret), sessions: next } }
+      })
+      if (!changed && row.expiresAt <= Date.now()) return false
+      const saved = readGrant(stored)?.sessions.find(item => item.id === row.id)
+      if (saved === undefined || (row.revoked && !saved.revoked)) {
+        throw new RemoteAuthenticationError('Check Remote login storage and retry.', 'REMOTE_AUTH_CREDENTIAL_FAILED')
+      }
+      this.sessions.set(row.id, saved)
+      return row.revoked ? changed : !saved.revoked && saved.expiresAt > Date.now()
+    }).catch((error: unknown) => {
+      if (error instanceof RemoteAuthenticationError) throw error
+      throw new RemoteAuthenticationError('Check Remote login storage and retry.', 'REMOTE_AUTH_CREDENTIAL_FAILED', { cause: error })
+    })
+    this.writes = task.then(() => undefined, () => undefined)
+    return task
   }
 }
