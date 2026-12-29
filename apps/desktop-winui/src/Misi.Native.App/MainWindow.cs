@@ -98,6 +98,7 @@ public sealed partial class MainWindow : Window
         ApplyWindows11Chrome();
         BuildLayout();
         RegisterKeyboardShortcuts();
+        InitializeMultimodal();
         _themeButton.IsEnabled = false;
 
         _windowReadyMs = Program.ProcessStopwatch.ElapsedMilliseconds;
@@ -871,6 +872,7 @@ public sealed partial class MainWindow : Window
     private async Task TeardownAsync()
     {
         if (_windowLifetime.IsCancellationRequested) return;
+        DisposeMultimodal();
         _hostClient?.Close();
         ResetInteractiveSurfaces();
         if (_documentVisible) CloseDocument();

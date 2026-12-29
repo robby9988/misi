@@ -1,0 +1,361 @@
+using System.Buffers.Binary;
+using Misi.Native.Core.Multimodal;
+using Xunit;
+
+namespace Misi.Native.Tests;
+
+public sealed class MultimodalTests
+{
+    [Theory]
+    [InlineData("Alt+Space", ShortcutModifiers.Alt, 0x20u, "Alt+Space")]
+    [InlineData("alt + shift + a", ShortcutModifiers.Alt | ShortcutModifiers.Shift, (uint)'A', "Alt+Shift+A")]
+    [InlineData("CommandOrControl+Shift+S", ShortcutModifiers.Control | ShortcutModifiers.Shift, (uint)'S', "Ctrl+Shift+S")]
+    [InlineData("Win+Ctrl+Alt+Shift+9", ShortcutModifiers.Control | ShortcutModifiers.Alt | ShortcutModifiers.Shift | ShortcutModifiers.Win, (uint)'9', "Ctrl+Alt+Shift+Win+9")]
+    [InlineData("F12", ShortcutModifiers.None, 0x7Bu, "F12")]
+    [InlineData("PrintScreen", ShortcutModifiers.None, 0x2Cu, "PrintScreen")]
+    [InlineData("Option+Return", ShortcutModifiers.Alt, 0x0Du, "Alt+Enter")]
+    public void ShortcutParser_ParsesValidAccelerators(string input, ShortcutModifiers expectedMods, uint expectedVk, string expectedCanonical)
+    {
+        var result = ShortcutParser.Parse(input);
+        Assert.True(result.Success, result.Error);
+        Assert.NotNull(result.Shortcut);
+        Assert.Equal(expectedMods, result.Shortcut!.Modifiers);
+        Assert.Equal(expectedVk, result.Shortcut.VirtualKey);
+        Assert.Equal(expectedCanonical, result.Shortcut.Canonical);
+        Assert.Equal((uint)expectedMods | ParsedShortcut.ModNoRepeat, result.Shortcut.Win32Modifiers);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("A")]
+    [InlineData("Space")]
+    [InlineData("Ctrl+")]
+    [InlineData("+Alt+A")]
+    [InlineData("Ctrl+Ctrl+A")]
+    [InlineData("Alt+A+B")]
+    [InlineData("Ctrl+Alt")]
+    [InlineData("Ctrl+UnknownKey")]
+    [InlineData("Ctrl+Alt+\nA")]
+    public void ShortcutParser_RejectsInvalidAccelerators(string? input)
+    {
+        var result = ShortcutParser.Parse(input);
+        Assert.False(result.Success);
+        Assert.Null(result.Shortcut);
+        Assert.False(string.IsNullOrWhiteSpace(result.Error));
+    }
+
+    [Fact]
+    public void ShortcutParser_RejectsOverlongAccelerator()
+    {
+        var overlong = "Ctrl+" + new string('A', ShortcutParser.MaxAcceleratorLength);
+        var result = ShortcutParser.Parse(overlong);
+        Assert.False(result.Success);
+    }
+
+    [Fact]
+    public void ShortcutParser_DetectsConflicts()
+    {
+        var a = ShortcutParser.Parse("Alt+Shift+A").Shortcut!;
+        var b = ShortcutParser.Parse("shift+alt+a").Shortcut!;
+        var c = ShortcutParser.Parse("Alt+Space").Shortcut!;
+
+        var conflicts = ShortcutParser.DetectConflicts(new Dictionary<string, ParsedShortcut?>
+        {
+            ["voice"] = a,
+            ["snap"] = b,
+            ["extra"] = c,
+            ["disabled"] = null,
+        });
+
+        var conflict = Assert.Single(conflicts);
+        Assert.Equal("voice", conflict.FirstName);
+        Assert.Equal("snap", conflict.SecondName);
+        Assert.Equal("Alt+Shift+A", conflict.Canonical);
+    }
+
+    [Fact]
+    public void MultimodalPreferencesStore_RoundTripsAndFallsBackOnCorruptJson()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "misi-mm-prefs-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            // Missing file returns defaults
+            var defaults = MultimodalPreferencesStore.Load(dir);
+            Assert.Equal("Alt+Space", defaults.VoiceToggleAccelerator);
+            Assert.Equal("Alt+Shift+A", defaults.SnapAccelerator);
+            Assert.True(defaults.Win32PttEnabled);
+            Assert.Equal(PttKey.RightAlt, defaults.ResolvedPttKey);
+            Assert.Equal(0xA5u, MultimodalPreferences.GetVirtualKeyCode(PttKey.RightAlt));
+            Assert.Equal(0xA3u, MultimodalPreferences.GetVirtualKeyCode(PttKey.RightCtrl));
+
+            // Save sanitizes and persists atomically
+            var saved = MultimodalPreferencesStore.Save(dir, new MultimodalPreferences
+            {
+                VoiceToggleAccelerator = "ctrl + alt + v",
+                SnapAccelerator = "invalid-key",
+                Win32PttEnabled = false,
+                Win32PttKey = "right_ctrl",
+            });
+            Assert.Equal("Ctrl+Alt+V", saved.VoiceToggleAccelerator);
+            Assert.Equal("Alt+Shift+A", saved.SnapAccelerator);
+            Assert.False(saved.Win32PttEnabled);
+            Assert.Equal(PttKey.RightCtrl, saved.ResolvedPttKey);
+
+            var loaded = MultimodalPreferencesStore.Load(dir);
+            Assert.Equal(saved, loaded);
+
+            // Corrupt JSON falls back gracefully
+            File.WriteAllText(MultimodalPreferencesStore.GetFilePath(dir), "{not-valid-json");
+            var recovered = MultimodalPreferencesStore.Load(dir);
+            Assert.Equal(MultimodalPreferences.Default, recovered);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void PttVoiceStateMachine_HoldToSpeakLifecycleAndDebounce()
+    {
+        var sm = new PttVoiceStateMachine(minHoldDurationMs: 180, debounceMs: 120);
+
+        Assert.Equal(VoiceSessionPhase.Idle, sm.Phase);
+        Assert.Equal(VoiceStateAction.StartRecognition, sm.OnPttKeyDown(1000));
+        Assert.Equal(VoiceSessionPhase.Listening, sm.Phase);
+        Assert.Equal(VoiceTriggerMode.PushToTalk, sm.Mode);
+
+        // Partial transcript clamps audio level
+        sm.OnPartialTranscript("  打开项目  ", 1.8);
+        Assert.Equal("打开项目", sm.PartialText);
+        Assert.Equal(1.0, sm.AudioLevel);
+
+        // Duplicate key down while listening is ignored
+        Assert.Equal(VoiceStateAction.None, sm.OnPttKeyDown(1100));
+
+        // Release after >= 180ms transitions to Transcribing
+        Assert.Equal(VoiceStateAction.StopAndFinalize, sm.OnPttKeyUp(1250));
+        Assert.Equal(VoiceSessionPhase.Transcribing, sm.Phase);
+
+        // Complete with text
+        sm.OnRecognitionCompleted("打开当前项目", 1300);
+        Assert.Equal(VoiceSessionPhase.Completed, sm.Phase);
+        Assert.Equal("打开当前项目", sm.PartialText);
+
+        // Debounce blocks immediate re-trigger within 120ms
+        Assert.Equal(VoiceStateAction.None, sm.OnPttKeyDown(1380));
+
+        // Allowed after debounce window
+        Assert.Equal(VoiceStateAction.StartRecognition, sm.OnPttKeyDown(1450));
+        Assert.Equal(VoiceSessionPhase.Listening, sm.Phase);
+    }
+
+    [Fact]
+    public void PttVoiceStateMachine_ShortTapCancels()
+    {
+        var sm = new PttVoiceStateMachine(minHoldDurationMs: 200, debounceMs: 100);
+        Assert.Equal(VoiceStateAction.StartRecognition, sm.OnPttKeyDown(500));
+        Assert.Equal(VoiceStateAction.CancelRecognition, sm.OnPttKeyUp(620));
+        Assert.Equal(VoiceSessionPhase.Cancelled, sm.Phase);
+        Assert.Contains("过短", sm.StatusMessage);
+
+        sm.DismissFeedback();
+        Assert.Equal(VoiceSessionPhase.Idle, sm.Phase);
+    }
+
+    [Fact]
+    public void PttVoiceStateMachine_AltGrComboAndEscapeCancel()
+    {
+        var sm = new PttVoiceStateMachine();
+
+        Assert.Equal(VoiceStateAction.StartRecognition, sm.OnPttKeyDown(1000));
+        Assert.Equal(VoiceStateAction.CancelRecognition, sm.OnPttComboOrAltGr(1050, "altgr"));
+        Assert.Equal(VoiceSessionPhase.Cancelled, sm.Phase);
+        Assert.Contains("AltGr", sm.StatusMessage);
+
+        Assert.Equal(VoiceStateAction.StartRecognition, sm.OnToggleShortcut(2000));
+        Assert.Equal(VoiceTriggerMode.Toggle, sm.Mode);
+        Assert.Equal(VoiceStateAction.CancelRecognition, sm.OnEscape(2100));
+        Assert.Equal(VoiceSessionPhase.Cancelled, sm.Phase);
+
+        // Empty transcript reports error
+        Assert.Equal(VoiceStateAction.StartRecognition, sm.OnToggleShortcut(3000));
+        Assert.Equal(VoiceStateAction.StopAndFinalize, sm.OnToggleShortcut(3500));
+        sm.OnRecognitionCompleted("   ", 3600);
+        Assert.Equal(VoiceSessionPhase.Error, sm.Phase);
+    }
+
+    [Fact]
+    public void PttVoiceStateMachine_CapsuleVisibilityFollowsFocusAndMinimizedRules()
+    {
+        var sm = new PttVoiceStateMachine();
+
+        // Idle -> always hidden
+        var idleSnap = sm.GetCapsuleSnapshot(mainWindowFocused: false, mainWindowVisible: false, mainWindowMinimized: true);
+        Assert.False(idleSnap.IsVisible);
+
+        sm.OnToggleShortcut(1000);
+        // Focused & visible & not minimized -> hidden unless forceShowWhileActive
+        var focusedSnap = sm.GetCapsuleSnapshot(mainWindowFocused: true, mainWindowVisible: true, mainWindowMinimized: false);
+        Assert.False(focusedSnap.IsVisible);
+        Assert.True(focusedSnap.ShowStopButton);
+        Assert.True(focusedSnap.ShowCancelButton);
+
+        // Unfocused -> visible
+        var unfocusedSnap = sm.GetCapsuleSnapshot(mainWindowFocused: false, mainWindowVisible: true, mainWindowMinimized: false);
+        Assert.True(unfocusedSnap.IsVisible);
+
+        // Minimized -> visible
+        var minimizedSnap = sm.GetCapsuleSnapshot(mainWindowFocused: true, mainWindowVisible: true, mainWindowMinimized: true);
+        Assert.True(minimizedSnap.IsVisible);
+
+        // Hidden -> visible
+        var hiddenSnap = sm.GetCapsuleSnapshot(mainWindowFocused: true, mainWindowVisible: false, mainWindowMinimized: false);
+        Assert.True(hiddenSnap.IsVisible);
+    }
+
+    [Fact]
+    public void VirtualDesktopMapper_HandlesNegativeMultiMonitorCoordinates()
+    {
+        var mapper = new VirtualDesktopMapper(VirtualLeft: -1920, VirtualTop: -200, VirtualWidth: 3840, VirtualHeight: 1280);
+
+        var imgPt = mapper.ScreenToImage(new SnapPoint(-1920, -200));
+        Assert.Equal(new SnapPoint(0, 0), imgPt);
+        Assert.Equal(new SnapPoint(-1920, -200), mapper.ImageToScreen(imgPt));
+
+        var clamped = mapper.ScreenRectToImageRect(new SnapRect(-2000, -300, 400, 400));
+        Assert.Equal(new SnapRect(0, 0, 320, 300), clamped);
+    }
+
+    [Fact]
+    public void SnapAnnotationSession_UndoRedoAndSelection()
+    {
+        var session = new SnapAnnotationSession(800, 600);
+        Assert.Equal(new SnapRect(0, 0, 800, 600), session.Selection);
+
+        // Tiny selection (< 4px) is ignored
+        session.SetSelection(new SnapPoint(10, 10), new SnapPoint(12, 12));
+        Assert.Equal(new SnapRect(0, 0, 800, 600), session.Selection);
+
+        // Reverse drag normalizes properly
+        session.SetSelection(new SnapPoint(300, 250), new SnapPoint(100, 50));
+        Assert.Equal(new SnapRect(100, 50, 200, 200), session.Selection);
+
+        var ann1 = new SnapAnnotation(SnapToolKind.Rectangle, SnapColor.Red, 3, [new SnapPoint(110, 60), new SnapPoint(200, 150)]);
+        var ann2 = new SnapAnnotation(SnapToolKind.Arrow, SnapColor.Red, 3, [new SnapPoint(120, 70), new SnapPoint(220, 170)]);
+        session.AddAnnotation(ann1);
+        session.AddAnnotation(ann2);
+
+        Assert.Equal(2, session.Annotations.Count);
+        Assert.True(session.CanUndo);
+        Assert.False(session.CanRedo);
+
+        Assert.True(session.Undo());
+        Assert.Single(session.Annotations);
+        Assert.True(session.CanRedo);
+
+        Assert.True(session.Redo());
+        Assert.Equal(2, session.Annotations.Count);
+        Assert.False(session.CanRedo);
+
+        // New annotation after undo clears redo stack
+        Assert.True(session.Undo());
+        session.AddAnnotation(new SnapAnnotation(SnapToolKind.Pen, SnapColor.Red, 2, [new SnapPoint(10, 10), new SnapPoint(20, 20)]));
+        Assert.False(session.CanRedo);
+        Assert.Equal(2, session.Annotations.Count);
+    }
+
+    [Fact]
+    public void SnapImageBuffer_CropAnnotationsAndPngEncoding()
+    {
+        const int w = 64, h = 64;
+        var pixels = new byte[w * h * 4];
+        // Fill with checkerboard pattern so mosaic & overlay effects are observable
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int idx = (y * w + x) * 4;
+                bool dark = ((x + y) & 1) == 0;
+                pixels[idx] = dark ? (byte)20 : (byte)220;     // B
+                pixels[idx + 1] = dark ? (byte)20 : (byte)220; // G
+                pixels[idx + 2] = dark ? (byte)20 : (byte)220; // R
+                pixels[idx + 3] = 255;                         // A
+            }
+        }
+
+        var buffer = new SnapImageBuffer(w, h, pixels);
+        var annotations = new List<SnapAnnotation>
+        {
+            new(SnapToolKind.Rectangle, SnapColor.Red, 2, [new SnapPoint(12, 12), new SnapPoint(32, 32)]),
+            new(SnapToolKind.Arrow, SnapColor.Red, 2, [new SnapPoint(15, 45), new SnapPoint(45, 45)]),
+            new(SnapToolKind.Pen, SnapColor.Red, 2, [new SnapPoint(14, 14), new SnapPoint(18, 18), new SnapPoint(22, 14)]),
+            new(SnapToolKind.Highlight, SnapColor.HighlightYellow, 2, [new SnapPoint(36, 12), new SnapPoint(52, 24)]),
+            new(SnapToolKind.Mosaic, SnapColor.Red, 2, [new SnapPoint(36, 28), new SnapPoint(52, 44)]),
+        };
+
+        var cropped = buffer.RenderCroppedWithAnnotations(new SnapRect(10, 10, 48, 48), annotations);
+        Assert.Equal(48, cropped.Width);
+        Assert.Equal(48, cropped.Height);
+
+        // Verify red rectangle top-left pixel (12-10, 12-10) = (2, 2) is red (B=68, G=68, R=239)
+        int rectIdx = (2 * cropped.Width + 2) * 4;
+        Assert.Equal(SnapColor.Red.R, cropped.Pixels[rectIdx + 2]);
+        Assert.Equal(SnapColor.Red.G, cropped.Pixels[rectIdx + 1]);
+        Assert.Equal(SnapColor.Red.B, cropped.Pixels[rectIdx]);
+
+        // Verify mosaic flattened the checkerboard inside (36-10=26, 28-10=18) block
+        int m1 = (18 * cropped.Width + 26) * 4;
+        int m2 = (18 * cropped.Width + 27) * 4;
+        Assert.Equal(cropped.Pixels[m1], cropped.Pixels[m2]);
+        Assert.Equal(cropped.Pixels[m1 + 1], cropped.Pixels[m2 + 1]);
+        Assert.Equal(cropped.Pixels[m1 + 2], cropped.Pixels[m2 + 2]);
+
+        // Verify valid PNG encoding (signature + IHDR dimensions + IEND)
+        var png = cropped.EncodePng();
+        Assert.True(png.Length > 40);
+        Assert.Equal(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, png[0..8]);
+        Assert.Equal("IHDR"u8.ToArray(), png[12..16]);
+        Assert.Equal(48, BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(16, 4)));
+        Assert.Equal(48, BinaryPrimitives.ReadInt32BigEndian(png.AsSpan(20, 4)));
+        Assert.Equal(8, png[24]); // bit depth
+        Assert.Equal(6, png[25]); // RGBA
+        Assert.Equal("IEND"u8.ToArray(), png[^8..^4]);
+    }
+
+    [Fact]
+    public void SnapFileHelper_FormatsValidatesSavesAndPrunes()
+    {
+        var ts = new DateTime(2026, 12, 29, 10, 30, 45);
+        var name = SnapFileHelper.FormatFileName(ts, "a1b2");
+        Assert.Equal("snap-20261229-103045-a1b2.png", name);
+        Assert.True(SnapFileHelper.IsSafeSnapFileName(name));
+        Assert.True(SnapFileHelper.IsSafeSnapFileName("snap-20261229-103045.png"));
+        Assert.False(SnapFileHelper.IsSafeSnapFileName("../snap-20261229-103045.png"));
+        Assert.False(SnapFileHelper.IsSafeSnapFileName("evil.png"));
+
+        var dir = Path.Combine(Path.GetTempPath(), "misi-snap-temp-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var payload = new SnapImageBuffer(2, 2, new byte[16]).EncodePng();
+            var f1 = SnapFileHelper.SaveTempPng(dir, payload, ts.AddSeconds(1));
+            var f2 = SnapFileHelper.SaveTempPng(dir, payload, ts.AddSeconds(2));
+            var f3 = SnapFileHelper.SaveTempPng(dir, payload, ts.AddSeconds(3));
+            File.SetLastWriteTimeUtc(f1, DateTime.UtcNow.AddHours(-48));
+            File.SetLastWriteTimeUtc(f2, DateTime.UtcNow.AddMinutes(-5));
+            File.SetLastWriteTimeUtc(f3, DateTime.UtcNow);
+
+            int pruned = SnapFileHelper.PruneStaleTempFiles(dir, TimeSpan.FromHours(24), maxFilesToKeep: 1);
+            Assert.Equal(2, pruned);
+            Assert.False(File.Exists(f1));
+            Assert.False(File.Exists(f2));
+            Assert.True(File.Exists(f3));
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+}

@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Misi.Native.Core.Protocol;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.Media.SpeechRecognition;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
@@ -122,8 +121,11 @@ public sealed partial class MainWindow
         left.Children.Add(_permissionButton);
         toolbar.Children.Add(left);
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        var voice = ShellButton("\uE720", "语音输入");
-        voice.Click += (_, _) => _ = DictateAsync(voice);
+        var snap = ShellButton("\uE722", "截图标注 (Alt+Shift+A)");
+        snap.Click += (_, _) => TriggerSnapOverlay();
+        right.Children.Add(snap);
+        var voice = ShellButton("\uE720", "语音输入 (Alt+Space / 按住右 Alt)");
+        voice.Click += (_, _) => TriggerVoiceToggle();
         right.Children.Add(voice);
         ShellButton("\uE71A", "停止 (Esc)", () => _ = CancelActiveTurnAsync(), target: _stopButton);
         _stopButton.Visibility = Visibility.Collapsed;
@@ -190,12 +192,13 @@ public sealed partial class MainWindow
         _modelCombo.HorizontalAlignment = _effortCombo.HorizontalAlignment = HorizontalAlignment.Stretch;
         var flyout = new Flyout();
         var pending = ShellButton("\uEA18", "待我确认", () => { flyout.Hide(); NavigateRail("待我确认"); }, true);
+        var multimodal = ShellButton("\uE720", "多模态快捷键与语音", () => { flyout.Hide(); _ = OpenMultimodalSettingsDialogAsync(); }, true);
         flyout.Content = new StackPanel
         {
             Width = 230, Spacing = 8,
             Children =
             {
-                pending, ShellCaption("模型与推理强度"), _modelCombo, _effortCombo,
+                pending, multimodal, ShellCaption("模型与推理强度"), _modelCombo, _effortCombo,
                 _statusText, _metricsText,
             },
         };
@@ -208,28 +211,6 @@ public sealed partial class MainWindow
         _promptInput.Text += (_promptInput.Text.Length > 0 ? "\n" : "") + text;
         _promptInput.SelectionStart = _promptInput.Text.Length;
         _promptInput.Focus(FocusState.Programmatic);
-    }
-
-    private async Task DictateAsync(Button voice)
-    {
-        int generation = _conversationGeneration;
-        voice.IsEnabled = false;
-        try
-        {
-            using var recognizer = new SpeechRecognizer();
-            var compiled = await recognizer.CompileConstraintsAsync();
-            if (compiled.Status != SpeechRecognitionResultStatus.Success)
-            {
-                ShellNotice("无法启动语音输入，请检查 Windows 语音设置");
-                return;
-            }
-            var result = await recognizer.RecognizeAsync();
-            if (generation != _conversationGeneration) return;
-            if (result.Status == SpeechRecognitionResultStatus.Success) InsertSuggestion(result.Text);
-            else ShellNotice("未识别到语音，请重试");
-        }
-        catch (Exception) { ShellNotice("无法使用语音输入，请检查 Windows 语音和麦克风权限"); }
-        finally { voice.IsEnabled = true; }
     }
 
     private async Task PickAttachmentsAsync(bool folder)
