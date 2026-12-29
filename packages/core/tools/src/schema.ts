@@ -4,7 +4,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import type { PreparedToolRead, ToolDefinition, ToolExecution, ToolExecutionResult, ToolGuidance, ToolRunContext, ToolResult } from './contracts.ts'
+import type { PreparedToolRead, ToolDefinition, ToolDiscovery, ToolExecution, ToolExecutionResult, ToolGuidance, ToolRunContext, ToolResult } from './contracts.ts'
 import { assertSupportedJsonSchema, isJsonSchemaRecord, isPlainJsonArray, JsonSchemaError, validateJsonSchemaValue } from './json-schema.ts'
 import type { JsonSchemaNode, JsonSchemaScalar, ObjectJsonSchema } from './json-schema.ts'
 import type { ToolCallView, ToolResultView } from './presentation.ts'
@@ -501,8 +501,8 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
   readonly deferLoading?: true
   /** Host-only declaration policy for native roots that support on-demand tools. */
   readonly loading?: ToolDefinition['loading']
-  /** Short usage conditions and local search terms, independent of the loading policy. */
-  readonly discovery?: ToolDefinition['discovery']
+  /** Task vocabulary for host discovery. Omitted general keywords become an empty list. */
+  readonly discovery?: ToolDiscovery
   /** Optional positive cooperative timeout budget in milliseconds. */
   readonly timeoutMs?: number
   /** Existing prompt guidance; see {@link ToolDefinition.guidance}. */
@@ -613,6 +613,11 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
     throw new Error(`defineTool(${options.name}): timeoutMs must be a positive finite number`)
   }
   const parameters = parameterSchemaSpecToJsonSchema(options.parameters)
+  for (const input of Object.keys(options.discovery?.task?.inputs ?? {})) {
+    if (!Object.hasOwn(options.parameters, input)) {
+      throw new Error(`defineTool(${options.name}): discovery refers to unknown input "${input}"`)
+    }
+  }
   const outputSchema = valueSchemaSpecToJsonSchema(options.output.schema)
   const validate = (args: unknown): string[] => validateJsonSchemaValue(parameters, args, '')
   const tool: ToolDefinition = {
@@ -632,7 +637,9 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
     },
     ...(options.deferLoading === true ? { deferLoading: options.deferLoading } : {}),
     ...(options.loading === undefined ? {} : { loading: options.loading }),
-    ...(options.discovery === undefined ? {} : { discovery: options.discovery }),
+    ...(options.discovery === undefined ? {} : {
+      discovery: { ...options.discovery, keywords: options.discovery.keywords ?? [] },
+    }),
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.guidance !== undefined ? { guidance: options.guidance } : {}),
     ...(options.accessMode !== undefined ? { accessMode: options.accessMode } : {}),

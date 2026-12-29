@@ -87,6 +87,7 @@ describe.skipIf(!existsSync(join(root, 'apps/cli/lib/bin.js')))('Official option
     app.initProfile(directory, ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-desktop-app'])
     await writeFile(join(directory, 'cordis.yml'), '[]\n')
     await writeFile(join(directory, 'cordis.patch.yml'), JSON.stringify([
+      { id: 'hmr', disabled: false },
       { id: 'agent-default-model', config: { provider: 'bundle-test', model: 'scripted' } },
     ]))
     const profile = app.loadProfileDirectory('bundle-test', directory, installAnchor)
@@ -176,6 +177,66 @@ describe.skipIf(!existsSync(join(root, 'apps/cli/lib/bin.js')))('Official option
     expect(await names(minimal.agent)).toEqual([process.platform === 'win32' ? 'pwsh' : 'bash', 'read_image'])
     for (const name of ['str_replace_editor', 'session_search', 'terminal_open', 'user_terminal_list', 'ralph']) expect(await names(standard.agent)).not.toContain(name)
   })
+
+  it('discovers prerequisites and verification tools in the current adaptive step', async () => {
+    const { agent: owner } = await agent('adaptive')
+    await turn(owner, 'Load the search tools', [
+      toolCallResponse('load-search', 'load_tools', { tools: ['grep', 'cordis_inspect'] }),
+      textResponse('READY'),
+    ])
+    const inspectTask = (query: string) => ctx.cordisInspect.query('host', 'Tool', 'searchTools', { query },
+      owner, new AbortController().signal, ToolStep.capture(owner.ctx.tools, owner))
+    const queries = {
+      jobs: '有哪些后台任务还在跑', output: '查看后台任务输出', file: '读取文件',
+      history: '搜索历史对话', fork: '继承当前对话', excel: '读取 Excel',
+    }
+    const top = async (key: keyof typeof queries) => {
+      const result = await inspectTask(queries[key]) as { results: { name: string }[] }
+      return result.results[0]
+    }
+    expect(await top('jobs')).toMatchInlineSnapshot(`
+      {
+        "name": "job_list",
+        "status": "loadable",
+        "summary": "List your running and finished background jobs with IDs and status.",
+        "task": {
+          "required": [],
+          "result": "A snapshot of owned jobs and their states. Output cursors stay in place.",
+        },
+      }
+    `)
+    const sources = [{ input: 'job_id', name: 'job_list', status: 'loadable' }]
+    expect(await top('output')).toMatchObject({ name: 'job_output', task: { required: ['job_id'], sources } })
+    const cancel = await inspectTask('job_kill')
+    expect(cancel).toHaveProperty('results.0.name', 'job_kill')
+    expect(cancel).toHaveProperty('results.0.task.sources', sources)
+    expect(cancel).toHaveProperty('results.0.task.verifyWith', [{ name: 'job_list', status: 'loadable' }])
+    expect(await top('file')).toMatchObject({
+      name: 'read',
+      task: { sources: [
+        { input: 'file_path', name: 'grep', status: 'direct' },
+        { input: 'file_path', name: 'glob', status: 'loadable' },
+      ] },
+    })
+    expect(await inspectTask('history_read')).toHaveProperty('results.0.task.sources', [
+      { input: 'checkpoint', name: 'history_search', status: 'loadable' },
+    ])
+    expect((await top('history'))?.name).toBe('history_search')
+    expect((await top('fork'))?.name).toBe('subagent_fork')
+    if (process.platform === 'win32') expect(await top('excel')).toMatchObject({
+      name: 'windows_excel_read', status: 'loadable',
+      task: { sources: [{ input: 'documentId', name: 'windows_office_list', status: 'loadable' }] },
+    })
+    const restore = owner.ctx.tools.restrict({ deny: ['job_list'] })
+    try {
+      const restricted = await inspectTask('job_kill')
+      expect(restricted).toHaveProperty('results.0.task.required', ['job_id'])
+      expect(restricted).not.toHaveProperty('results.0.task.sources')
+      expect(restricted).not.toHaveProperty('results.0.task.verifyWith')
+    } finally {
+      restore()
+    }
+  }, 120_000)
 
   it('generates and executes the PTC SDK for the selected search bundle', async () => {
     await select(bundles.search, true)

@@ -9,11 +9,43 @@ import {
   type InferArgs,
   type InferValue,
   type ParameterSchemaSpec,
+  type ToolDiscovery,
   type ValueSchemaSpec,
 } from '../src/index.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 describe('the unified author schema DSL', () => {
+  it('keeps task vocabulary on the host and supplies an empty legacy keyword list', () => {
+    const discovery = {
+      summary: 'Read numbered lines.', action: ['读取'], object: ['文件'], outcome: ['正文'],
+      task: { result: 'Numbered lines.', provides: ['document:lines'] },
+    } as const satisfies ToolDiscovery
+    const tool = defineTool({
+      name: 'lines', description: 'Read a document.', parameters: {}, discovery,
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => Promise.resolve('ok'),
+    })
+    expect(tool.discovery).toEqual({ ...discovery, keywords: [] })
+    expect(toolDiscoverySummary(tool)).toBe(discovery.summary)
+    for (const detach of [true, false]) {
+      expect(projectToolSchema(tool, detach)).toEqual({
+        name: 'lines', description: 'Read a document.', parameters: tool.parameters,
+      })
+    }
+  })
+
+  it('rejects discovery links to an undeclared argument', () => {
+    expect(() => defineTool({
+      name: 'read_job', description: 'Collect output.', parameters: { job_id: { type: 'string' } },
+      discovery: {
+        summary: 'Collect a result.',
+        task: { result: 'Job output.', inputs: { id: 'jobs:owned-id' } },
+      },
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute: () => Promise.resolve('ok'),
+    })).toThrow('discovery refers to unknown input "id"')
+  })
+
   it('keeps discovery terms off the wire and bounds summaries without splitting Unicode characters', () => {
     const tool = defineTool({
       name: 'inspect', description: 'Read a document.', parameters: {},

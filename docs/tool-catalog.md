@@ -3453,7 +3453,7 @@ Source: [`packages/connector/windows-desktop/src/tools.ts`](../packages/connecto
 
 ### `windows_excel_read`
 
-Read values from one bounded range in an attached Excel workbook, including unsaved edits. List open workbooks first to obtain a document id.
+Read values from one bounded range in an attached Excel workbook, including unsaved edits. Reuse a current document ID or obtain one by listing open workbooks.
 
 ```json
 {
@@ -3461,7 +3461,7 @@ Read values from one bounded range in an attached Excel workbook, including unsa
   "properties": {
     "documentId": {
       "type": "string",
-      "description": "Document id returned by windows_office_list in this conversation. List again after a worker restart."
+      "description": "Current document ID from this conversation. Obtain a new ID after a worker restart or a new listing of the same application."
     },
     "sheet": {
       "type": "string",
@@ -3492,7 +3492,7 @@ After user approval, replace values in one attached Excel range without saving t
   "properties": {
     "documentId": {
       "type": "string",
-      "description": "Document id returned by windows_office_list in this conversation. List again after a worker restart."
+      "description": "Current document ID from this conversation. Obtain a new ID after a worker restart or a new listing of the same application."
     },
     "sheet": {
       "type": "string",
@@ -3598,7 +3598,7 @@ Read a bounded heading outline from an already-open Word document. List open doc
   "properties": {
     "documentId": {
       "type": "string",
-      "description": "Document id returned by windows_office_list in this conversation. List again after a worker restart."
+      "description": "Current document ID from this conversation. Obtain a new ID after a worker restart or a new listing of the same application."
     }
   },
   "required": [

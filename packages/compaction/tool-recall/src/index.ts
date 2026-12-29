@@ -78,6 +78,17 @@ export function apply(ctx: Context, config: ToolRecallConfig = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'history_read',
+    discovery: {
+      summary: 'Read the original conversation transcript by compaction checkpoint ID.',
+      action: ['查看', '回看', '读取原文', 'read', 'show'],
+      object: ['检查点', '压缩记录', 'checkpoint'],
+      outcome: ['原文', '对话记录', 'transcript'],
+      task: {
+        requires: 'A checkpoint in this conversation. Its footer also gives the ID.',
+        inputs: { checkpoint: 'conversation:checkpoint' },
+        result: 'One page of the original transcript with a continuation offset when more remains.',
+      },
+    },
     description: 'Read the original shadowed conversation transcript for one compacted checkpoint id, paginated by character budget.',
     parameters: {
       checkpoint: { ...checkpointParam, required: true, description: 'Checkpoint id from a checkpoint footer.' },
@@ -115,6 +126,17 @@ export function apply(ctx: Context, config: ToolRecallConfig = {}): void {
 
   ctx.tools.register(defineTool({
     name: 'history_search',
+    discovery: {
+      summary: 'Find literal text in compacted spans of this conversation. Returns matching excerpts.',
+      action: ['搜索', '查找', '检索', 'search', 'find'],
+      object: ['历史对话', '会话', '聊天记录', '历史消息', '压缩', 'conversation', 'history', 'chat'],
+      outcome: ['匹配片段', 'matches'],
+      task: {
+        requires: 'A nonempty literal query. Coverage is limited to compacted spans of this conversation.',
+        result: 'Matching snippets with checkpoint IDs, or no matches.',
+        provides: ['conversation:checkpoint'],
+      },
+    },
     description: 'Search shadowed conversation spans across all committed checkpoints using case-insensitive literal matching.',
     parameters: {
       query: { type: 'string', required: true, description: 'Non-empty literal text to search for (case-insensitive).' },

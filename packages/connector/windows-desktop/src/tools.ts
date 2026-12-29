@@ -9,7 +9,7 @@ import { buildHtmlClipboard } from './clipboard.ts'
 import { WindowsDesktopError } from './error.ts'
 import type { DesktopCapabilities, DesktopConfig, DesktopInvoke, DesktopOperation } from './types.ts'
 
-const DOCUMENT = { type: 'string', required: true, description: 'Document id returned by windows_office_list in this conversation. List again after a worker restart.' } as const
+const DOCUMENT = { type: 'string', required: true, description: 'Current document ID from this conversation. Obtain a new ID after a worker restart or a new listing of the same application.' } as const
 const EXCEL_TARGET = {
   documentId: DOCUMENT,
   sheet: { type: 'string', required: true, description: 'Exact worksheet name.' },
@@ -165,7 +165,14 @@ export function registerDesktopTools(
       name: 'windows_office_list',
       discovery: {
         summary: 'List open Excel or Word documents to obtain IDs. Files must already be open.',
-        keywords: ['列出', '已打开', '工作簿', '文档', 'workbooks'],
+        action: ['列出', '找出', 'list'],
+        object: ['文档', '工作簿', 'office', 'documents', 'workbooks'],
+        outcome: ['已打开', '文档编号', '文档列表', 'open', 'ids'],
+        task: {
+          requires: 'An already running Office application with the target document open.',
+          result: 'Conversation-local document IDs. Listing the same application again replaces its IDs.',
+          provides: capabilities.excel ? ['office:excel-document-id'] : [],
+        },
       },
       description: 'List documents in an already-running Excel or Word instance, including unsaved documents. Does not launch Office or open files. Returned document ids belong to this conversation and are replaced by the next list of that application.',
       parameters: { application: { type: 'string', required: true, enum: applications } },
@@ -179,10 +186,18 @@ export function registerDesktopTools(
     ctx.tools.register(defineTool({
       name: 'windows_excel_read',
       discovery: {
-        summary: 'Read a range in an open Excel workbook. Get its document ID from windows_office_list first.',
-        keywords: ['读取', '查看', '单元格', '表格', '工作簿', 'xlsx', 'spreadsheet'],
+        summary: 'Read a range in an open Excel workbook by its current document ID.',
+        action: ['读取', '查看', 'read', 'view'],
+        object: ['表格', '工作簿', '单元格', 'excel', 'xlsx', 'spreadsheet', 'workbook', 'cells'],
+        outcome: ['数值', 'values'],
+        task: {
+          requires: 'A current Excel ID from this conversation, exact sheet name and bounded A1 range.',
+          inputs: { documentId: 'office:excel-document-id' },
+          result: 'Cell values including unsaved edits.',
+          provides: ['office:excel-range-values'],
+        },
       },
-      description: 'Read values from one bounded range in an attached Excel workbook, including unsaved edits. List open workbooks first to obtain a document id.',
+      description: 'Read values from one bounded range in an attached Excel workbook, including unsaved edits. Reuse a current document ID or obtain one by listing open workbooks.',
       parameters: EXCEL_TARGET,
       output: OUTPUT,
       execute: (args, exec) => {
@@ -196,7 +211,15 @@ export function registerDesktopTools(
         name: 'windows_excel_write',
         discovery: {
           summary: 'Write values to an attached Excel range with approval. No formulas or automatic save.',
-          keywords: ['写入', '修改', '单元格', '表格', '工作簿', 'xlsx', 'spreadsheet'],
+          action: ['写入', '修改', '更新', 'write', 'update'],
+          object: ['表格', '工作簿', '单元格', 'excel', 'xlsx', 'spreadsheet', 'workbook', 'cells'],
+          outcome: ['新值', 'changes'],
+          task: {
+            requires: 'A current Excel ID, exact sheet, bounded A1 range, matching value dimensions and approval.',
+            inputs: { documentId: 'office:excel-document-id' },
+            result: 'Replaces values without saving. After a timeout, check the same range before retrying.',
+            verify: 'office:excel-range-values',
+          },
         },
         description: 'After user approval, replace values in one attached Excel range without saving the workbook. Values must exactly match the range dimensions. Strings starting with =, +, -, or @ after whitespace are rejected; formulas are not supported. A timeout can leave the write outcome unknown: inspect the workbook before retrying.',
         parameters: {

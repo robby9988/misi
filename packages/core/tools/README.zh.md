@@ -25,7 +25,11 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-可在工具实现旁声明 `discovery.summary` 与 `discovery.keywords`。`toolDiscoverySummary` 优先采用该短说明，其次采用加载策略的摘要，最后取描述首行。检索词只在宿主内使用。
+`defineTool` 接受可选的 `discovery`（`ToolDiscovery`）。提供时填写 `summary`，再按需用 `action` 描述动作、`object` 描述操作对象、`outcome` 描述预期结果。`keywords` 可补充别名。`defineTool` 为省略的 `keywords` 补上空数组，直接构造 `ToolDefinition` 时需自行提供这个数组。
+
+可选的 `discovery.task` 用 `result` 说明预期结果，用 `requires` 补充必填参数以外的条件。`provides` 声明操作可以提供的信息类型，`inputs` 把参数名映射到信息类型，`verify` 指明核对结果所需的信息类型。`defineTool` 拒绝未声明的参数名。例如作业清单可以为 `job_id` 提供 `jobs:owned-id`。信息类型只说明可能的来源，实际值、授权和执行结果以运行时为准。
+
+`toolDiscoverySummary` 优先采用该短说明，其次采用加载策略的摘要，最后取描述首行。检索词仅供宿主匹配。参数要求和实际返回值仍由输入、输出 schema 定义。
 
 宿主可以独立装配 `ctx.tools`。注册表测试通过开发依赖 `dsh-agent-loop` 验证实际循环。
 
@@ -56,6 +60,12 @@ declare const ctx: Context
 ctx.tools.register(defineTool({
   name: 'read_file',
   description: 'Read a file from disk.',
+  discovery: {
+    summary: 'Read UTF-8 text from an absolute path.',
+    action: ['read', '查看'],
+    object: ['file', '文件'],
+    outcome: ['contents', '正文'],
+  },
   parameters: {
     path: { type: 'string', required: true, description: 'Absolute file path' },
     offset: { type: 'number' },

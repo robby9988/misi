@@ -80,10 +80,43 @@ export type ToolLoading =
   | { readonly mode: 'on-demand'; readonly summary: string }
   | { readonly mode: 'auto'; readonly summary: string; readonly matches: (text: string) => boolean }
 
+/** A kind of information that operations can exchange, qualified by its domain. */
+export type ToolTaskFact = `${string}:${string}`
+
+/** Descriptive guidance for choosing an operation. Execution enforces its own requirements. */
+export interface ToolTask {
+  /** Conditions beyond the required argument names in the tool schema. */
+  readonly requires?: string
+  /** Expected observable result, including relevant state changes and limits. */
+  readonly result: string
+  /** Argument names mapped to information that another visible tool may supply. */
+  readonly inputs?: Readonly<Record<string, ToolTaskFact>>
+  /** Information a successful result may supply, depending on the actual request and data. */
+  readonly provides?: readonly ToolTaskFact[]
+  /** Information that can confirm the outcome after this operation. */
+  readonly verify?: ToolTaskFact
+}
+
+/** Task vocabulary for discovery. Only the summary is displayed in the tool catalog. */
+export interface ToolDiscovery {
+  /** Short guidance for choosing this tool. */
+  readonly summary: string
+  /** General search terms, including aliases supplied by existing plugins. */
+  readonly keywords?: readonly string[]
+  /** Verbs describing what the caller wants to do. */
+  readonly action?: readonly string[]
+  /** Resources or subjects the caller wants to act on. */
+  readonly object?: readonly string[]
+  /** Terms for the desired result, independent of the tool's output schema. */
+  readonly outcome?: readonly string[]
+  /** Optional conditions, result and data relationships for matched tools. */
+  readonly task?: ToolTask
+}
+
 /** A registered tool: its schema plus the execution function. */
 export interface ToolDefinition extends ToolSchema {
-  /** Optional discovery text for operators choosing a tool. Keywords stay out of model schemas. */
-  readonly discovery?: { readonly summary: string; readonly keywords: readonly string[] }
+  /** Registered definitions always expose a keyword list to existing readers. */
+  readonly discovery?: ToolDiscovery & { readonly keywords: readonly string[] }
   /** Host-only loading policy. Omission declares the tool eagerly. */
   readonly loading?: ToolLoading
   /** Mandatory canonical output declaration. */

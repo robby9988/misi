@@ -288,6 +288,17 @@ function saveFailureDetail(error: AttachmentError, attachments: AttachmentStore,
 export function applyReadImageTool(ctx: Context): void {
   ctx.tools.register(defineTool({
     name: 'read_image',
+    discovery: {
+      summary: 'View a PNG, JPEG, WebP or GIF by path. Requires an image-capable route.',
+      action: ['查看', '读取图片', '读取图像', 'view', 'inspect'],
+      object: ['图片', '图像', '截图', 'image', 'picture', 'screenshot'],
+      outcome: ['像素', 'pixels'],
+      task: {
+        requires: 'A supported image file, attachment storage and an image-capable model route.',
+        inputs: { file_path: 'workspace:file-path' },
+        result: 'Image content, possibly downscaled.',
+      },
+    },
     description: 'Read a PNG/JPEG/WebP/GIF file and return the image itself. '
       + 'Large images are downscaled automatically; do not install image libraries or create thumbnails to inspect an image.',
     parameters: {

@@ -25,6 +25,10 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+工具发现将“搜索历史对话”关联到按字面文本检索片段的 `history_search`，将“读取检查点原文”关联到需要检查点 ID 的 `history_read`。两者都只覆盖当前会话中已压缩的内容。
+
+检查点页脚和检索命中都能提供 `checkpoint`。已知 ID 时可以直接读取原文。
+
 将本插件与 `tools`、`systemPrompt` 及 `sessionQuery` 提供方（例如 `dsh-session-query-sqlite`）一同挂载，使智能体可以召回压缩检查点页脚背后的原始消息。
 
 ### 最小可用组合

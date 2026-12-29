@@ -25,7 +25,9 @@ Use this package to give an agent a named tool that delegates work to a configur
 <a id="use-this-package"></a>
 ## Use this package
 
-Discovery hints follow the provider’s context inheritance setting, including renamed delegation tools.
+Discovery terms for independent tasks and inherited conversations follow the provider’s context inheritance setting even when the delegation tool is renamed.
+
+Discovery describes the required prompt context and distinguishes the immediate child name from the work result delivered later.
 
 The child starts in the caller's workspace directory; the tool takes no directory argument. Existing children retain their own directories when the caller's directory changes.
 

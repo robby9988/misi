@@ -25,7 +25,9 @@ Read open Excel workbooks, including unsaved edits, and extract headings from op
 <a id="use-this-package"></a>
 ## Use this package
 
-Search for Excel by workbook, spreadsheet or range. List open documents before selecting an attached workbook. Writing values requires approval.
+Search for open documents to obtain IDs, cell values to read a range, or changes to write values with approval. Writing does not save the workbook automatically.
+
+Reuse a current document ID. A worker restart or another listing for that application invalidates it. After an uncertain write, read back the target range before retrying.
 
 Mount this optional plugin alongside the existing tools and local Windows subprocess provider. The plugin registers no tools in a POSIX execution environment. It probes Office registration when loaded and omits tools for applications that are not installed; reload after installing Office. File-based Office processing remains available through [Office kit](../../document/office-kit/README.md).
 

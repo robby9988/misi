@@ -25,7 +25,9 @@ Use `dsh-tool-fs-search` to give models `glob` file discovery and `grep` content
 <a id="use-this-package"></a>
 ## Use this package
 
-Tool search distinguishes file content (`grep`) from file names (`glob`). The hints use the configured match and path limits.
+Search by the result you need. Matching lines point to `grep` and file paths to `glob`. The hints use the configured match and path limits.
+
+Both tools advertise `workspace:file-path` for consumers of paths. A match alone does not establish file type or access.
 
 Searches use the Session's current working directory, including a directory entered through a Host operation such as worktree creation.
 

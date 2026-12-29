@@ -38,6 +38,34 @@ const querySchema = z.object({
   offset: z.number().int().nonnegative().default(0),
 })
 
+const requiredNames = z.array(z.string())
+
+function taskDetails(
+  tool: ToolDefinition, candidates: ReadonlyMap<string, ToolDefinition>, direct: ReadonlyMap<string, ToolDefinition>,
+) {
+  const task = tool.discovery?.task
+  if (!task) return undefined
+  const required = requiredNames.safeParse(tool.parameters.required).data ?? []
+  const sources = []
+  const verifyWith = []
+  for (const [name, candidate] of candidates) {
+    const facts = candidate.discovery?.task?.provides
+    if (!facts || tool === candidate) continue
+    const status = direct.has(name) ? 'direct' : 'loadable'
+    for (const [input, fact] of Object.entries(task.inputs ?? {})) {
+      if (facts.includes(fact)) sources.push({ input, name, status })
+    }
+    if (task.verify && facts.includes(task.verify)) verifyWith.push({ name, status })
+  }
+  return {
+    required,
+    ...(task.requires ? { requires: task.requires } : {}),
+    result: task.result,
+    ...(sources.length ? { sources } : {}),
+    ...(verifyWith.length ? { verifyWith } : {}),
+  }
+}
+
 /**
  * Rank available tool names and hints locally without loading or invoking a candidate.
  * @param agent - The same viewer whose declarations supplied the catalog.
@@ -72,7 +100,13 @@ export function searchTools(agent: Agent, direct: readonly ToolDefinition[] | un
       : toolDiscoverySummary(tool)
     const parts = new Set(words(name))
     const hints = new Set(words(summary))
-    const keywords = new Set(tool.discovery?.keywords.map(normalize))
+    const discovery = tool.discovery
+    const keywords = new Set([
+      ...(discovery?.keywords ?? []),
+      ...(discovery?.action ?? []),
+      ...(discovery?.object ?? []),
+      ...(discovery?.outcome ?? []),
+    ].map(normalize).filter(Boolean))
     let score = 0
     for (const token of tokens) {
       if (parts.has(token)) score += 4
@@ -83,12 +117,17 @@ export function searchTools(agent: Agent, direct: readonly ToolDefinition[] | un
       if (/\p{Script=Han}/u.test(keyword) && phrase.includes(keyword) && !tokens.has(keyword)) score += 3
     }
     if (normalize(name) === phrase) score = Number.MAX_SAFE_INTEGER
-    if (score) matches.push({ name, summary, score, status: available.has(name) ? 'direct' : 'loadable' })
+    if (score) matches.push({ name, tool, summary, score, status: available.has(name) ? 'direct' : 'loadable' })
   }
   matches.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name, 'en'))
-  const results = matches.slice(offset, offset + 5).map(({ name, summary, status }) => ({
-    name, summary, status, ...canRelease && status === 'direct' && catalog.has(name) ? { releasable: true } : {},
-  }))
+  const results = matches.slice(offset, offset + 5).map(({ name, tool, summary, status }) => {
+    const task = taskDetails(tool, candidates, available)
+    return {
+      name, summary, status,
+      ...(canRelease && status === 'direct' && catalog.has(name) ? { releasable: true } : {}),
+      ...(task ? { task } : {}),
+    }
+  })
   const end = offset + results.length
   return { total: matches.length, results, nextOffset: end < matches.length ? end : null }
 }

@@ -25,6 +25,10 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+工具发现按用途区分查询状态和编号（`job_list`）、读取输出或等待结果（`job_output`）、请求取消（`job_kill`）。请求取消后应核对最终状态。
+
+`job_output` 和 `job_kill` 可使用启动时返回的 ID，也可从 `job_list` 获取。发现结果还会列出能核对取消结果的状态查询入口。
+
 在 agent 需要启动、观察和停止后台任务的任何组合中加载本插件：它注册三个工具、附加生产方所需的控制器，并投递完成通知。它需要组合中已提供的 `ctx.tools`、`ctx.jobs` 与 `ctx.systemPrompt` 服务；完成通知经 `ctx.agents` 解析投递目标，凡有归属任务的组合都已提供它。
 
 ### 三个工具
