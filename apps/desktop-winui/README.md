@@ -32,6 +32,8 @@ Computer assist shows task permissions, tool history screenshots, background job
 
 Workspace memory and context compaction call the Host command service, saving command inputs and results in the task. Click "List all memories" to search summaries, edit body text, pin, or archive entries; reload an entry on update conflict.
 
-The shell selection takes effect when a task terminal is first created. The SSH target list is stored in the active profile directory, and connections open in an independent Windows OpenSSH terminal. The Sharing and Connectors pages expose entry points to enable optional modules; set a relay URL before creating a share.
+The shell selection takes effect when a task terminal is first created. The SSH target list is stored in the active profile directory, and connections open in an independent Windows OpenSSH terminal. The Sharing and Connectors pages expose entry points to enable optional modules; set a relay URL before creating a share. The optional sharing service lets owners check their identity and publishing permission, review access history, and restrict visitors to selected plugin actions.
 
 Run `dotnet test apps/desktop-winui/src/Misi.Native.Tests -c Release` to verify the native client. Set `MISI_TEST_NATIVE_PTY=1` to enable real terminal tests, and set `MISI_TEST_SETTINGS=1` and `MISI_TEST_EXTENSIONS=1` to enable isolated Host settings and extension tests. See the [interface tool guide](tools/parity/README.md) for catalog generation and scan coverage.
+
+WinUI refreshes `dynamicCordisRunner/inventory` when the extensions page loads and after enabling, disabling, installing or removing a plugin. It also refreshes after dynamic version changes.

@@ -19,6 +19,7 @@ internal sealed partial class ManagementPage
         };
         if (reply.TryGetProperty("restore", out var rollback))
             outcome += Field(rollback, "application") == "applied" ? "，已恢复原版本" : "，请检查原版本恢复结果";
+        await _management.InventoryAsync(Token);
         Notice(outcome);
         await LoadAsync();
     }

@@ -32,6 +32,8 @@
 
 工作区记忆和上下文压缩调用 Host 的命令服务，命令输入和结果保存在任务中。点击“列出全部记忆”后可搜索摘要、编辑正文、置顶或归档。更新冲突时重新读取条目。
 
-Shell 选择在首次创建任务终端时生效。SSH 目标列表保存在当前配置目录，连接时调用 Windows OpenSSH 独立终端。分享和连接器页面提供启用可选模块的入口。创建分享前须先设置中继地址。
+Shell 选择在首次创建任务终端时生效。SSH 目标列表保存在当前配置目录，连接时调用 Windows OpenSSH 独立终端。分享和连接器页面提供启用可选模块的入口。创建分享前须先设置中继地址。启用分享服务后，可检查身份与发布权限、查看访问记录，并限定访客可用的插件操作。
 
 运行 `dotnet test apps/desktop-winui/src/Misi.Native.Tests -c Release` 验证原生客户端。设置 `MISI_TEST_NATIVE_PTY=1` 启用真实终端测试，设置 `MISI_TEST_SETTINGS=1` 和 `MISI_TEST_EXTENSIONS=1` 启用隔离 Host 配置和扩展测试。接口清单生成和扫描范围见[接口工具说明](tools/parity/README.zh.md)。
+
+WinUI 在扩展页加载时及插件启用、停用、安装、卸载完成后刷新 `dynamicCordisRunner/inventory`。切换动态扩展版本后也会刷新。

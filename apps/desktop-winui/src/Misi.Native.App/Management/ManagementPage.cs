@@ -1,3 +1,4 @@
+using Misi.Native.Core.Experience;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.Protocol;
@@ -44,6 +45,24 @@ internal sealed partial class ManagementPage : PreferenceSurface
         Body.Spacing = 12;
         switch (section)
         {
+            case "代码与审查":
+                Tab(AppStrings.Current[AppStringKeys.NativeLocalChanges], "\uE943", ForgeLocal);
+                Tab(AppStrings.Current[AppStringKeys.NativeChangeRequests], "\uE8AB", ForgeChanges);
+                Tab(AppStrings.Current[AppStringKeys.NativeCodeReview], "\uE8A1", ForgeReview);
+                break;
+            case "文件与语音":
+                Tab(AppStrings.Current[AppStringKeys.NativeFilesAndReferences], "\uE8B7", FileNative);
+                Tab(AppStrings.Current[AppStringKeys.NativeOfficePreview], "\uE8A5", OfficeNative);
+                Tab(AppStrings.Current[AppStringKeys.NativeVoiceAndNarration], "\uE720", VoiceNative);
+                Tab(AppStrings.Current[AppStringKeys.NativeImportChats], "\uE8B5", ImportChats);
+                break;
+            case "任务记录":
+                Tab(AppStrings.Current[AppStringKeys.NativeTaskHistory], "\uE81C", SessionHistory);
+                Tab(AppStrings.Current[AppStringKeys.NativeMessageFeedbackText], "\uE939", FeedbackNative);
+                Tab(AppStrings.Current[AppStringKeys.NativeRelatedTaskUsage], "\uE9D2", Fleet);
+                Tab(AppStrings.Current[AppStringKeys.NativeAvailableSkills], "\uE74C", SessionSkills);
+                Tab(AppStrings.Current[AppStringKeys.NativeUpcoming], "\uE787", Upcoming);
+                break;
             case "技能市场":
             case "插件与 MCP":
                 Tab("扩展版本", "\uE8F1", Bundles);
@@ -53,6 +72,8 @@ internal sealed partial class ManagementPage : PreferenceSurface
                 Tab("MCP 服务", "\uE968", Servers);
                 Tab("连接器配置", "\uE71B", Connectors);
                 Tab("动态扩展", "\uE945", DynamicPlugins);
+                Tab(AppStrings.Current[AppStringKeys.NativeExtensionRuntime], "\uE756", DynamicNative);
+                Tab(AppStrings.Current[AppStringKeys.NativeInteractiveComponents], "\uECA5", Catalogs);
                 break;
             case "任务目标":
             case "电脑协助":
@@ -71,6 +92,7 @@ internal sealed partial class ManagementPage : PreferenceSurface
                 Tab("账户与通知", "\uE77B", AccountControls);
                 Tab("上下文与压缩", "\uE8A5", Context);
                 Tab("工作区记忆", "\uE8F1", Memory);
+                Tab(AppStrings.Current[AppStringKeys.NativeSearchAndWebAccess], "\uE774", WebProviders);
                 break;
             case "终端与分享":
                 Tab("任务终端", "\uE756", Terminals);
@@ -137,13 +159,30 @@ internal sealed partial class ManagementPage : PreferenceSurface
         Add(heading, Tool("刷新", "\uE72C", () => _ = RefreshAsync()), 1);
         Body.Children.Add(heading);
         Scroller.ChangeView(null, 0, null);
-        try { await _load(); }
+        try
+        {
+            if (_load == ForgeLocal || _load == ForgeChanges || _load == ForgeReview)
+            {
+                const string forge = "@deepseek-ai/dsh-experimental-forge-bundle";
+                var catalog = await Settings.ExtensionsAsync(Api.Mux, Token);
+                if (catalog.Bundles.Any(item => item.Name == forge && !item.Enabled))
+                {
+                    await OfferBundle(forge, AppStrings.Current[AppStringKeys.NativeCodeAndReviews], AppStrings.Current[AppStringKeys.NativeViewLocalChangesAndManageRequestsAnd], "\uE943", catalog);
+                    return;
+                }
+            }
+            await _load();
+        }
         catch (RemoteError e) when (e.Code is "http/404" or "gateway/invocation-unavailable")
         {
             if (_load == Shares)
                 await OfferBundle("@deepseek-ai/dsh-experimental-liveshare", "分享管理", "开启后可创建和管理任务链接。分享前会再次请求确认。", "\uE72D");
             else if (_load == Connectors)
                 await OfferBundle("@deepseek-ai/dsh-connectors", "连接器", "启用本机 MCP 配置管理，可添加、启停和移除服务。", "\uE71B");
+            else if (_load == ForgeLocal || _load == ForgeReview || _load == ForgeChanges)
+                await OfferBundle("@deepseek-ai/dsh-experimental-forge-bundle", AppStrings.Current[AppStringKeys.NativeCodeAndReviews], AppStrings.Current[AppStringKeys.NativeViewLocalChangesAndManageRequestsAnd], "\uE943");
+            else if (_load == ImportChats)
+                await OfferBundle("@deepseek-ai/dsh-deepseek-chat-import", AppStrings.Current[AppStringKeys.NativeChatImport], AppStrings.Current[AppStringKeys.NativeCreateTasksFromADeepseekZipExport], "\uE8B5");
             else Notice("当前服务未开放此功能", true);
         }
     }

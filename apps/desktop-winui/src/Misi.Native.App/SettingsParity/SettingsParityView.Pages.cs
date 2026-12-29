@@ -1,3 +1,4 @@
+using Misi.Native.Core.Experience;
 using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -49,10 +50,12 @@ internal sealed partial class SettingsParityView
         var input = new TextBox { Header = "字段值（JSON）", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
             MaxHeight = 180, IsEnabled = false };
         var save = new Button { Content = "应用修改", IsEnabled = false };
+        var reset = new Button { Content = AppStrings.Current[AppStringKeys.NativeResetThisGroup], IsEnabled = false };
         NamespaceView? current = null;
         group.SelectionChanged += (_, _) =>
         {
             current = groups.FirstOrDefault(g => g.Ns == group.SelectedItem as string);
+            reset.IsEnabled = writable && current is { HasUser: true, Secrets.Length: 0 };
             input.Text = "";
             save.IsEnabled = input.IsEnabled = false;
             if (current == null || current.Value.ValueKind != JsonValueKind.Object) { field.ItemsSource = null; return; }
@@ -78,7 +81,29 @@ internal sealed partial class SettingsParityView
             if (await dialog.ShowAsync() == ContentDialogResult.Primary)
                 await SaveFieldAsync(target, name, value);
         };
-        return new Expander { Header = "按配置组编辑", Content = SettingsCard(group, field, input, save),
+        reset.Click += async (_, _) =>
+        {
+            if (current is not { HasUser: true, Secrets.Length: 0 } target || !writable) return;
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot, RequestedTheme = ActualTheme,
+                Title = AppStrings.Current[AppStringKeys.NativeResetThisGroup],
+                Content = AppStrings.Current.Format(AppStringKeys.NativeClearAllCustomSettingsIn, target.Ns),
+                PrimaryButtonText = AppStrings.Current[AppStringKeys.NativeResetDefaults], CloseButtonText = AppStrings.Current[AppStringKeys.NativeCancel],
+                DefaultButton = ContentDialogButton.Close
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            await RunAsync(async () =>
+            {
+                await _client.ReplaceAsync(target.Ns, new Dictionary<string, JsonElement>(), target.Revision, Token);
+                _document = await _client.DescribeAsync(Token);
+                var updated = _document.Namespace(target.Ns) ?? throw new InvalidDataException();
+                if (updated.User.ValueKind == JsonValueKind.Object && updated.User.EnumerateObject().Any())
+                    throw new InvalidDataException();
+                await FinishSaveAsync(updated);
+            });
+        };
+        return new Expander { Header = AppStrings.Current[AppStringKeys.NativeEditByGroup], Content = SettingsCard(group, field, input, save, reset),
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch };
     }
 
@@ -231,11 +256,13 @@ internal sealed partial class SettingsParityView
     {
         var revision = document.Namespaces.Length > 0
             ? document.Namespaces.Max(item => item.Revision) : 0;
+        var open = new Button { Content = AppStrings.Current[AppStringKeys.NativeOpenSettingsFileInLocalEditor] };
+        open.Click += (_, _) => _ = RunAsync(() => _client.OpenDocumentAsync(Token));
         return SettingsCard(
             Label("设置状态", 13, heading: true),
             Label(document.HasDocument
                 ? $"共 {document.Namespaces.Length} 组设置，{(document.Writable ? "可编辑" : "只读")}，最新修订 {revision}"
-                : "当前使用默认设置", 12, Secondary));
+                : AppStrings.Current[AppStringKeys.NativeUsingDefaults], 12, Secondary), open);
     }
 
     private Task SaveFieldAsync(NamespaceView view, string field, JsonElement value) => RunAsync(async () =>
@@ -248,12 +275,17 @@ internal sealed partial class SettingsParityView
             _document = new SettingsDocumentView(document.Writable, document.HasDocument,
                 document.Namespaces.Select(item => item.Ns == updated.Ns ? updated : item).ToArray());
         }
+        await FinishSaveAsync(updated);
+    });
+
+    private async Task FinishSaveAsync(NamespaceView view)
+    {
         if (view.Ns == "ui-theme" && _applyAppearance != null)
             _applyAppearance(await Settings.AppearanceAsync(Token));
         if (view.Ns == "permission") _permissions = await _client.PermissionCatalogAsync(Token);
         Notice("设置已保存");
         Render();
-    });
+    }
 
     private void RenderProviders(string query, Func<string, bool> match)
     {

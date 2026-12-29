@@ -1,3 +1,4 @@
+using Misi.Native.Core.Experience;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -407,7 +408,7 @@ internal sealed partial class AutomationParityView : PreferenceSurface
             actions.Children.Add(ActionButton("立即运行", () => _ = RunTaskAsync(task), primary: true));
         }
 
-        actions.Children.Add(ActionButton("编辑", () => OpenEditor(task)));
+        actions.Children.Add(ActionButton(AppStrings.Current[AppStringKeys.NativeEdit], () => _ = EditLatestAsync(task.Id)));
         actions.Children.Add(ActionButton("历史", () => _ = OpenHistoryAsync(task)));
         actions.Children.Add(ActionButton("删除", () => _ = ConfirmDeleteAsync(task), danger: true));
         card.Children.Add(Horizontal(actions));

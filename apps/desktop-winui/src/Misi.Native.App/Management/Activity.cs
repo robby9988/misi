@@ -1,3 +1,4 @@
+using Misi.Native.Core.Experience;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml;
 using Misi.Native.Core.SettingsParity;
@@ -203,6 +204,7 @@ internal sealed partial class ManagementPage
             var jobId = job.GetProperty("id").GetString();
             var title = Field(job, "label");
             Line($"{title} · {Field(job, "status")}");
+            ActionButton(AppStrings.Current[AppStringKeys.NativeViewOutput], () => JobOutput(title, jobId!));
             if (Field(job, "status") == "running")
                 Confirm("停止作业", $"请求停止“{title}”？", async () =>
                 {

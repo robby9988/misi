@@ -160,6 +160,7 @@ internal sealed partial class ManagementPage
                     {
                         if (!await ExtensionInstaller.CanInstallAsync(Api.Mux, Token)) { Notice("当前连接没有安装权限"); return; }
                         var outcome = await client.InstallAsync(name, listing, Token);
+                        await _management.InventoryAsync(Token);
                         results.Children.Clear();
                         Notice(outcome);
                     }));

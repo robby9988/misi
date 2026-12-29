@@ -141,6 +141,16 @@ internal sealed class LoginPage : SettingsPage
     {
         try
         {
+            try
+            {
+                _account = await _settings.AccountAsync(Lifetime.Token);
+                Lifetime.Token.ThrowIfCancellationRequested();
+                UpdateActions();
+            }
+            catch (RemoteError)
+            {
+                // The watch also supplies an initial state when the snapshot is unavailable.
+            }
             await using var watch = await _api.WatchAccountAsync(Lifetime.Token);
             await foreach (var item in watch.Reader.ReadAllAsync(Lifetime.Token))
             {

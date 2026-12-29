@@ -1,7 +1,9 @@
+using Misi.Native.Core.Experience;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.App;
 
@@ -75,9 +77,9 @@ internal sealed partial class ManagementPage
                 await action();
         }, primary);
 
-    private async Task OfferBundle(string name, string title, string description, string glyph)
+    private async Task OfferBundle(string name, string title, string description, string glyph, ExtensionCatalog? known = null)
     {
-        var catalog = await Settings.ExtensionsAsync(Api.Mux, Token);
+        var catalog = known ?? await Settings.ExtensionsAsync(Api.Mux, Token);
         var bundle = catalog.Bundles.FirstOrDefault(item => item.Name == name);
         if (bundle == null || !catalog.CanManage || !bundle.CanToggle || bundle.Enabled)
         {
@@ -88,7 +90,12 @@ internal sealed partial class ManagementPage
         var enable = ConfirmButton("启用" + title, description, async () =>
         {
             var result = await Settings.SetExtensionAsync(Api.Mux, bundle, true, Token);
-            if (result == "applied") await LoadAsync();
+            if (result == "applied")
+            {
+                var latest = await Settings.ExtensionsAsync(Api.Mux, Token);
+                if (latest.Bundles.Any(item => item.Name == name && item.Enabled)) await LoadAsync();
+                else Notice(AppStrings.Current[AppStringKeys.NativeExtensionActivationUnconfirmedRefreshToCheck], true);
+            }
             else Notice(result == "restart-required" ? "重启后生效" : "启用未完成，请检查扩展状态", true);
         }, true);
         Body.Children.Add(Feature(glyph, title, description, enable));

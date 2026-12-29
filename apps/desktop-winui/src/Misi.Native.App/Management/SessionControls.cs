@@ -1,3 +1,4 @@
+using Misi.Native.Core.Experience;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.Protocol;
@@ -13,6 +14,16 @@ internal sealed partial class ManagementPage
         var client = new SessionControlClient(Api.Rpc, _session!);
         var state = await client.StateAsync(Token);
         var composition = await client.CompositionAsync(Token);
+        foreach (var pending in composition.Continued)
+        {
+            Body.Children.Add(_owner.QuestionCard(_session!, pending.Questions, async answer =>
+            {
+                var accepted = await new Misi.Native.Core.Interaction.UserQuestionClient(Api)
+                    .AnswerAsync(_session!, pending.CallId, answer, Token);
+                await LoadAsync();
+                Notice(accepted ? AppStrings.Current[AppStringKeys.NativeAnswerAddedToTask] : AppStrings.Current[AppStringKeys.NativeQuestionClosedCheckRecentMessages]);
+            }));
+        }
         var panel = new StackPanel { Spacing = 12 };
         var choices = new List<Button>();
         var canSelect = composition.Blank && composition.CanManage;
@@ -27,6 +38,13 @@ internal sealed partial class ManagementPage
         Render(state);
         panel.Loaded += async (_, _) => await ObserveSession(client, panel, state, Render);
         Body.Children.Add(panel);
+        Confirm(AppStrings.Current[AppStringKeys.NativeInitializeDefaultModel], AppStrings.Current[AppStringKeys.NativeKeepTheAccountDefaultIfValidOtherwise], async () =>
+        {
+            await Api.SessionInitializeDefaultModelAsync(new { }, Token);
+            await _owner.ReloadModelChoicesAsync();
+            var catalog = await Api.GetModelCatalogAsync(Token);
+            Notice(string.IsNullOrWhiteSpace(catalog.DefaultModel) ? AppStrings.Current[AppStringKeys.NativeNoDefaultModelAvailable] : AppStrings.Current.Format(AppStringKeys.NativeDefaultModelIs, catalog.DefaultModel));
+        });
         Body.Children.Add(Label("智能体预设", 16, heading: true));
         var presets = await client.PresetsAsync(Token);
         if (composition.Preset != null && !presets.Any(p => p.Id == composition.Preset))

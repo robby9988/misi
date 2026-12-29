@@ -79,6 +79,8 @@ public sealed partial class MainWindow : Window
     private readonly ScrollViewer _transcriptScroll = new();
     private readonly StackPanel _transcriptPanel = new();
     private readonly Border _approvalBar = new();
+    private readonly Button _allow = new() { FontSize = 12 };
+    private readonly Button _deny = new() { Content = AppStrings.Current[AppStringKeys.NativeDeny], FontSize = 12 };
     private readonly TextBlock _approvalText = new();
 
     private readonly TextBox _promptInput = new();
@@ -94,6 +96,7 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(AppStartupOptions options)
     {
+        Activated += (_, args) => _sessionWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         _options = options;
         Title = "Misi";
 
@@ -171,9 +174,9 @@ public sealed partial class MainWindow : Window
         _approvalText.IsTextSelectionEnabled = true;
         _approvalText.VerticalAlignment = VerticalAlignment.Center;
         _approvalText.FontSize = 12;
-        var allowBtn = new Button { Content = "允许一次", FontSize = 12 };
+        var allowBtn = _allow;
         allowBtn.Click += (_, _) => _ = RespondApprovalAsync("allowed-once");
-        var denyBtn = new Button { Content = "拒绝", FontSize = 12 };
+        var denyBtn = _deny;
         denyBtn.Click += (_, _) => _ = RespondApprovalAsync("rejected");
         Grid.SetColumn(allowBtn, 1);
         Grid.SetColumn(denyBtn, 2);
@@ -327,6 +330,7 @@ public sealed partial class MainWindow : Window
             // Load initial workspaces, model catalog, and sessions in parallel
             var catalogTask = SafeLoadCatalogAsync();
             var sessionsTask = SafeLoadSessionsAsync();
+            _ = WatchSessionTitlesAsync(_api, _windowLifetime.Token);
             var wsStreamTask = StartWorkspaceFollowAsync();
             await Task.WhenAll(catalogTask, sessionsTask, wsStreamTask, LoadAppearanceAsync());
             _windowLifetime.Token.ThrowIfCancellationRequested();
@@ -597,6 +601,7 @@ public sealed partial class MainWindow : Window
         SwitchConversation(sessionId, transferDraft);
         _followLifetime = CancellationTokenSource.CreateLinkedTokenSource(_windowLifetime.Token);
         _followApi = _api;
+        _ = KeepActiveSessionAsync(_api, sessionId, _followLifetime.Token);
         _followTask = FollowAsync(_api, sessionId, _followLifetime);
         return Task.CompletedTask;
     }
@@ -827,6 +832,8 @@ public sealed partial class MainWindow : Window
         return _api.SelectModelAsync(_activeSessionId, model.ProviderId, model.ModelId, effort, _windowLifetime.Token);
     }
 
+    internal Uri? CurrentHostBaseUri => _hostManager.Connection?.BaseUri;
+
     private void HandleWaterfall(RemoteWaterfallRequest req)
     {
         if (req.IsQuestion)
@@ -835,7 +842,10 @@ public sealed partial class MainWindow : Window
             return;
         }
         if (req.EventName != "approval/request")
+        {
             Trace.TraceWarning("Unknown waterfall request: {0}", req.EventName);
+            return;
+        }
         _approvals[req.EventId] = req;
         RefreshApproval();
     }
@@ -850,7 +860,8 @@ public sealed partial class MainWindow : Window
         if (current == null) return;
         var owner = _allSessions.FirstOrDefault(s => s.SessionId == current.AgentId);
         var title = owner == null ? current.AgentId : SessionLabel(owner);
-        _approvalText.Text = $"{title} · {current.EventName} 请求确认：{current.Request.GetRawText()}";
+        _allow.Content = AppStrings.Current[AppStringKeys.NativeAllowOnce];
+        _approvalText.Text = AppStrings.Current.Format(AppStringKeys.NativeConfirm, title, current.Request.GetRawText());
     }
 
     internal IEnumerable<RemoteWaterfallRequest> PendingOperations => _approvals.Values;
@@ -955,7 +966,6 @@ public sealed partial class MainWindow : Window
         if (_windowLifetime.IsCancellationRequested) return;
         TeardownSystemIntegration();
         DisposeMultimodal();
-        _hostClient?.Close();
         ResetInteractiveSurfaces();
         if (_documentVisible) CloseDocument();
         _windowLifetime.Cancel();

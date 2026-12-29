@@ -1,3 +1,4 @@
+using Misi.Native.Core.Experience;
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.Security;
 
@@ -12,6 +13,11 @@ internal sealed partial class ManagementPage
         var rows = await _management.TerminalsAsync(Token);
         var open = Command("打开任务终端", () => { _openTerminal(null); return Task.CompletedTask; }, true);
         Body.Children.Add(Feature("\uE756", "本机终端", $"当前任务 · {rows.GetArrayLength()} 个终端", open, true));
+        var changes = new TextBlock { TextWrapping = Microsoft.UI.Xaml.TextWrapping.Wrap };
+        Body.Children.Add(changes);
+        ObserveWhileVisible(changes, ct => Api.TerminalWatchAsync(new { sessionId = _session }, ct),
+            current => changes.Text = current.GetRawText() == rows.GetRawText()
+                ? "" : AppStrings.Current.Format(AppStringKeys.NativeTerminalCountChangedToRefreshTheList, current.GetArrayLength()));
         foreach (var row in rows.EnumerateArray())
         {
             var id = row.GetProperty("id").GetString();
@@ -69,6 +75,26 @@ internal sealed partial class ManagementPage
             }));
         panel.Children.Add(actions);
         Body.Children.Add(SurfaceCard(panel));
+        if (saved != null)
+        {
+            ActionButton(AppStrings.Current[AppStringKeys.NativeCheckSharingIdentity], async () =>
+            {
+                var identity = await Api.LiveshareSharesIdentityAsync(new { request = new { relay = saved } }, Token);
+                Notice(Field(identity, "state") switch
+                {
+                    "verified" => AppStrings.Current[AppStringKeys.NativeIdentityVerified] + Field(identity, "displayName"),
+                    "expired" => AppStrings.Current[AppStringKeys.NativeSignInExpired],
+                    "relay-unsupported" => AppStrings.Current[AppStringKeys.NativeThisRelayDoesNotSupportAuthentication],
+                    _ => AppStrings.Current[AppStringKeys.NativeIdentityUnverified]
+                });
+            });
+            if (_session != null)
+                ActionButton(AppStrings.Current[AppStringKeys.NativeCheckTaskSharingPermissions], async () =>
+                {
+                    var result = await Api.LiveshareSharesTestPublishAsync(new { request = new { sessionId = _session } }, Token);
+                    Notice(result.GetProperty("ok").GetBoolean() ? AppStrings.Current[AppStringKeys.NativeSharingAllowed] : AppStrings.Current[AppStringKeys.NativeCheckTheRelayAndAccountPermissions]);
+                });
+        }
         if (_session != null && saved != null)
             Confirm("分享当前任务", "创建一小时有效的只读链接。持有链接的人可查看本任务内容。", async () =>
             {
@@ -93,6 +119,17 @@ internal sealed partial class ManagementPage
                     await _management.AddSessionAsync(shareId, Token);
                     await LoadAsync();
                 });
+            ActionButton(AppStrings.Current[AppStringKeys.NativeAccessHistory], async () =>
+            {
+                var audit = await Api.LiveshareSharesAuditAsync(new { request = new { shareId } }, Token);
+                var rows = new StackPanel { Spacing = 8 };
+                foreach (var entry in audit.GetProperty("events").EnumerateArray())
+                    rows.Children.Add(Label($"{Field(entry, "createdAt")}  {Field(entry, "actor")}  {Field(entry, "action")}"));
+                if (rows.Children.Count == 0) rows.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeNoRecords]));
+                await new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ActualTheme,
+                    Title = title, CloseButtonText = AppStrings.Current[AppStringKeys.NativeClose], Content = new ScrollViewer { Content = rows, MaxHeight = 380 } }.ShowAsync();
+            });
+            ActionButton(AppStrings.Current[AppStringKeys.NativeGuestPluginPermissions], () => EditViewerAccess(share));
             ActionButton("查看链接", async () =>
             {
                 var dialog = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ActualTheme,
