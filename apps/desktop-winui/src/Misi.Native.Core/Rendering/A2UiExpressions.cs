@@ -8,6 +8,8 @@ namespace Misi.Native.Core.Rendering;
 /// <summary>Evaluates the built-in catalog's declarative values without running model-supplied code.</summary>
 public sealed class A2UiExpressions(JsonObject model, string? scope = null)
 {
+    private const int MaxExpressionDepth = 12;
+
     public static string Text(JsonNode? value) => value?.GetValueKind() == JsonValueKind.String
         ? value.GetValue<string>() : value?.ToJsonString() ?? "";
 
@@ -27,24 +29,30 @@ public sealed class A2UiExpressions(JsonObject model, string? scope = null)
     public JsonNode? Read(string? path) => A2UiData.Read(model, Bind(path));
 
     /// <summary>Literal option records and table cells may contain nested dynamic properties.</summary>
-    public JsonNode? ResolveProp(JsonNode? node)
+    public JsonNode? ResolveProp(JsonNode? node) => ResolveProp(node, 0);
+
+    private JsonNode? ResolveProp(JsonNode? node, int depth)
     {
+        if (depth > MaxExpressionDepth) return null;
         if (node is JsonArray array)
-            return new JsonArray(array.Select(item => ResolveProp(item)?.DeepClone()).ToArray());
+            return new JsonArray(array.Select(item => ResolveProp(item, depth + 1)?.DeepClone()).ToArray());
         if (node is not JsonObject obj || obj.Count == 1 && obj.ContainsKey("path")
             || obj.Count == 2 && obj.ContainsKey("call") && obj["args"] is JsonArray)
-            return Evaluate(node);
+            return Evaluate(node, depth);
         var result = new JsonObject();
-        foreach (var member in obj) result[member.Key] = ResolveProp(member.Value)?.DeepClone();
+        foreach (var member in obj) result[member.Key] = ResolveProp(member.Value, depth + 1)?.DeepClone();
         return result;
     }
 
-    public JsonNode? Evaluate(JsonNode? expression)
+    public JsonNode? Evaluate(JsonNode? expression) => Evaluate(expression, 0);
+
+    private JsonNode? Evaluate(JsonNode? expression, int depth)
     {
+        if (depth > MaxExpressionDepth) return null;
         if (expression is not JsonObject obj) return expression;
         if (obj["path"]?.GetValueKind() == JsonValueKind.String) return Read(Text(obj["path"]));
         if (obj["call"] is null || obj["args"] is not JsonArray args) return obj;
-        return Call(Text(obj["call"]), args.Select(Evaluate).ToArray());
+        return Call(Text(obj["call"]), args.Select(arg => Evaluate(arg, depth + 1)).ToArray());
     }
 
     private static JsonNode? Finite(double value) => double.IsFinite(value) ? JsonValue.Create(value) : null;

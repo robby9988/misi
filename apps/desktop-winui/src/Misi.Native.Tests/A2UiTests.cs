@@ -12,6 +12,26 @@ public sealed class A2UiTests
     private static JsonObject Parse(string json) => JsonNode.Parse(json)!.AsObject();
     private static JsonArray ParseArray(string json) => JsonNode.Parse(json)!.AsArray();
 
+    [Fact]
+    public void ExpressionsAndNestedPropertiesShareTheDepthBudget()
+    {
+        var expressions = new A2UiExpressions(new JsonObject());
+        JsonNode call = "ok";
+        for (var i = 0; i < 12; i++)
+            call = new JsonObject { ["call"] = "upper", ["args"] = new JsonArray(call) };
+        Assert.Equal("OK", expressions.Evaluate(call)?.GetValue<string>());
+        Assert.Equal("OK", expressions.ResolveProp(call)?.GetValue<string>());
+        var record = new JsonObject { ["nested"] = call };
+        Assert.Null(expressions.ResolveProp(record)!["nested"]);
+        Assert.Null(expressions.Evaluate(new JsonObject { ["call"] = "upper", ["args"] = new JsonArray(call.DeepClone()) }));
+
+        JsonNode nested = "ok";
+        for (var i = 0; i < 512; i++) nested = new JsonArray(nested);
+        var resolved = expressions.ResolveProp(nested);
+        for (var i = 0; i <= 12; i++) resolved = Assert.IsType<JsonArray>(resolved)[0];
+        Assert.Null(resolved);
+    }
+
     private static readonly object Creation = new
     {
         surfaceId = "form", catalogId = "dsh.a2ui.v1", root = "a", placement = "inline", title = "表单",

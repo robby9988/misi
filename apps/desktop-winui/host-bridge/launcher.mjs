@@ -5,6 +5,7 @@
  */
 import { fork } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
@@ -118,6 +119,20 @@ rl.on('line', (line) => {
       process.exit(1)
     }
 
+    const execArgv = [...process.execArgv]
+    if (!execArgv.some(arg => /^--max[-_]old[-_]space[-_]size(?:=|$)/u.test(arg))) {
+      try {
+        const memory = createRequire(hostEntry)('@deepseek-ai/dsh-memory-profile')
+        const tierOverride = memory.parseMemoryTier(process.env.DSH_MEMORY_TIER)
+        const { hostHeapMb } = memory.resolveMemoryProfile({ ...memory.readHostMemoryInput(), tierOverride })
+        if (!Number.isSafeInteger(hostHeapMb) || hostHeapMb <= 0) throw new Error('Invalid Host heap limit')
+        execArgv.push(`--max-old-space-size=${hostHeapMb}`)
+      } catch (error) {
+        emit({ type: 'fatal', message: `Cannot resolve Desktop Host heap limit: ${String(error)}` })
+        process.exit(1)
+      }
+    }
+
     ensureProfileDir(profileDir)
 
     const env = { ...process.env }
@@ -142,6 +157,7 @@ rl.on('line', (line) => {
     }
     child = fork(hostEntry, args, {
       cwd: profileDir,
+      execArgv,
       env,
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     })
