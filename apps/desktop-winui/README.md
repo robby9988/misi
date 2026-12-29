@@ -34,6 +34,20 @@ Workspace memory and context compaction call the Host command service, saving co
 
 The shell selection takes effect when a task terminal is first created. The SSH target list is stored in the active profile directory, and connections open in an independent Windows OpenSSH terminal. The Sharing and Connectors pages expose entry points to enable optional modules; set a relay URL before creating a share. The optional sharing service lets owners check their identity and publishing permission, review access history, and restrict visitors to selected plugin actions.
 
-Run `dotnet test apps/desktop-winui/src/Misi.Native.Tests -c Release` to verify the native client. Set `MISI_TEST_NATIVE_PTY=1` to enable real terminal tests, and set `MISI_TEST_SETTINGS=1` and `MISI_TEST_EXTENSIONS=1` to enable isolated Host settings and extension tests. See the [interface tool guide](tools/parity/README.md) for catalog generation and scan coverage.
+Open Task history under More to browse messages, mark tasks read or unread, submit feedback and see related task usage. Files and voice supports file and task references, Office previews, transcription, read-aloud and chat archive import. Review uploads before sending files. Enable optional extensions when prompted.
+
+Use Code and reviews to manage worktrees, change requests and reviews. Remote actions require provider access. Under Plugins and MCP, Extension runtime lets you approve a version, load it, stop it or remove it. WinUI interprets a restricted subset of client code for text, containers, buttons and local state. Each call from a control to its Host method needs confirmation. Closing or refreshing the page unloads the controls. The client reports activation, guard failures and rendering failures to the Host. Extensions requiring a browser DOM or arbitrary JavaScript need a compatible client implementation.
+
+Opening a change request keeps its Host subscription active until the review closes, so file differences and discussions remain available even when no task tracks the change. After saving a reading voice, you can preview it with the same selection.
+
+The sign-in page reads the current account before subscribing to changes. Editing a scheduled task loads its latest saved details. Advanced settings can reset one group with user overrides and no secret fields. After confirmation the client submits the saved revision, clears the overrides and reloads the group.
+
+Interactive Office preview uses the local Desktop Host and D3D11 shared textures. WinUI copies each accepted texture to a CPU bitmap before returning the frame credit. The slideshow can pause, resume, resize and reconnect. Without the native receiver or a compatible adapter, the preview uses individual pages. Set `MISI_WINUI_OFFICE_TRANSPORT=pagePreview` before launch to select that mode explicitly.
+
+"Task controls" under "Task goals" manages queued messages and presets for blank tasks. Answer live questions from the notification bar or answer continued questions in task controls. "Account and notifications" reads profile, balance and notifications, and checks active tasks before sign-out. "Plugin market and authorization" manages indexes, compatibility exemptions and connector accounts when available. The skill market supports source changes, local document import, review and removal.
 
 WinUI refreshes `dynamicCordisRunner/inventory` when the extensions page loads and after enabling, disabling, installing or removing a plugin. It also refreshes after dynamic version changes.
+
+Run `dotnet test apps/desktop-winui/src/Misi.Native.Tests -c Release` to verify the native client. Set `MISI_TEST_NATIVE_PTY=1` to enable real terminal tests, and set `MISI_TEST_SETTINGS=1` and `MISI_TEST_EXTENSIONS=1` to enable isolated Host settings and extension tests. See the [interface tool guide](tools/parity/README.md) for catalog generation and scan coverage.
+
+Set `MISI_TEST_NATIVE_D3D=1` for hardware texture and pipe tests. Set `MISI_TEST_MARKET=1` and `MISI_TEST_SESSION_CONTROLS=1` for the isolated market and Session tests.
