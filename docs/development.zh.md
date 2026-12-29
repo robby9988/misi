@@ -14,7 +14,7 @@
 - 启用 Node.js TypeScript 类型剥离。仓库构建脚本用 tsdown 的 native 配置加载器加载 `tsdown.config.ts`，因此当 `NODE_OPTIONS` 含 `--no-experimental-strip-types` 或 Node.js 构建缺少 TypeScript 支持时会失败；`pnpm run build` 会先检查这一条件并指出原因。
 - 启用了 Corepack 的 pnpm。仓库在 `package.json` 中固定使用 `pnpm@11.28.5`；如果 `pnpm --version` 无法通过 Corepack 解析，请先运行 `corepack enable`。
 - Git 2.26 或更高版本；钩子设置会启用 Git 的 worktree 专属配置扩展。
-- 可选：一个 DeepSeek API key，用于 Web 和 headless 演示以及真实 API 的 e2e 测试。
+- 可选：一个 DeepSeek API key，用于桌面客户端、headless 演示以及真实 API 的 e2e 测试。
 
 ### Windows 与 WSL 2
 
@@ -35,8 +35,6 @@ pnpm install
 ```
 
 安装过程还会通过 `scripts/install-lefthook.mjs` 配置 worktree 本地的 Lefthook 钩子。[worktree 本地钩子 Agent Note](../.agents/notes/implemented/process/2026-07-27-worktree-local-lefthook.zh.md) 负责钩子路径的安全约定。
-
-DevTools 前端通过固定版本的 npm 源码包和 Vite 在本地编译。依赖安装完成后，构建不需要网络连接或安装浏览器。workspace 与发布包的安装过程都不运行 DevTools 资源下载 hook；发布的 Inspector 包包含已构建的前端。
 
 如果依赖是从缓存恢复或 `postinstall` 被跳过而导致钩子缺失，请手动安装：
 
@@ -84,7 +82,7 @@ pnpm run typecheck
 
 静态分析和测试通过 base 的 `paths` 映射把工作区 import 解析到 `src`，且必须在干净树上通过；消费构建产物 `lib/` 的门禁显式声明该依赖。生成的 Host-for-Client Remote 声明是有意设置的例外：公共 `typecheck`、`lint` 和 `doc-typecheck` 命令会先生成这些声明，而内部 `*:contracts-ready` 脚本假定调用它的公共命令或调度器门禁已经依赖 Typert 约定生成阶段或完整构建。门禁准备约定见 [Typert Remote Agent Note](../.agents/notes/implemented/architecture/2026-08-02-typert-remote-method-calls.zh.md)。
 
-业务服务在 Host 使用 `@Remote` 或 `@RemoteScope` 声明可调用方法；Host 构建生成 Host-for-Client 类型与运行时贡献，Client 的 `api-remotes` 组合加载这些贡献并挂到 `ctx.remote` 与作用域 `agentCtx.remote` namespace。两侧的生成产物、装配关系、SRC 开发回退和 Web 构建顺序见 [API Gateway](api-gateway.zh.md)。
+业务服务在 Host 使用 `@Remote` 或 `@RemoteScope` 声明可调用方法；Host 构建生成 Host-for-Client 类型与运行时贡献，Client 的 `api-remotes` 组合加载这些贡献并挂到 `ctx.remote` 与作用域 `agentCtx.remote` namespace。两侧的生成产物、装配关系和 SRC 开发回退见 [API Gateway](api-gateway.zh.md)。
 
 如果相关的本地检查需要使用构建后的包产物，请先构建一次：
 
@@ -103,7 +101,7 @@ DEEPSEEK_API_KEY=sk-...
 DEEPSEEK_BASE_URL=https://... # optional
 ```
 
-`DEEPSEEK_BASE_URL` 可选，默认为公开 API。e2e 与 Web 的 Vitest 配置，以及 `DSH_SNAPSHOT=record` 时的快照配置，会自行加载根目录 `.env`；而从仓库根目录启动的 `pnpm misi` 和 `pnpm run demo:ptc` 会把它当作项目 `.env` 读取，项目 `.env` 不能设置 `DEEPSEEK_BASE_URL`，因此这些启动需要导出该变量，或把它写入 `$MISI_HOME/.env`。请勿提交真实凭证。未设置 `DEEPSEEK_API_KEY` 时，真实 API 的 e2e 套件会自动跳过。
+`DEEPSEEK_BASE_URL` 可选，默认为公开 API。e2e 的 Vitest 配置，以及 `DSH_SNAPSHOT=record` 时的快照配置，会自行加载根目录 `.env`；而从仓库根目录启动的 `pnpm misi` 和 `pnpm run demo:ptc` 会把它当作项目 `.env` 读取，项目 `.env` 不能设置 `DEEPSEEK_BASE_URL`，因此这些启动需要导出该变量，或把它写入 `$MISI_HOME/.env`。请勿提交真实凭证。未设置 `DEEPSEEK_API_KEY` 时，真实 API 的 e2e 套件会自动跳过。
 
 ### Git 集成
 
@@ -141,7 +139,7 @@ pi-ai 检查会在内存中重新生成预期元数据。数据过期时，检�
 
 根目录的[贡献者说明](../AGENTS.md#commands)概述常用命令，[`package.json`](../package.json) 与 [scripts/run-gates.ts](../scripts/run-gates.ts) 则负责当前脚本和门禁清单。请选择覆盖变更表面的最小检查集。文档变更使用 `pnpm run doc-sync`；包公开行为变更还需更新所属 README 或 JSDoc，而基于构建产物的检查需要先运行 `pnpm run build`。
 
-`pnpm run test:bench:memory 8g`（或 `4g`）独立于 `test:bench` 运行内存压力基准：在 Linux 上，它会构建 CI 基准产物，并在无 swap 的 cgroup v2 作用域内重跑 session-corpus、session-open 与 long-session 浏览器基准；在 Windows x64 上，它会在受限的 Job 内重跑预构建的 CLI 与基准 Worker 场景。两条路径都会校验所模拟机器的内存上限，并报告实测峰值。
+`pnpm run test:bench:memory 8g`（或 `4g`）独立于 `test:bench` 运行内存压力基准：在 Linux 上，它会构建 CI 基准产物，并在无 swap 的 cgroup v2 作用域内重跑 session-corpus 与 session-open 基准；在 Windows x64 上，它会在受限的 Job 内重跑预构建的 CLI 与基准 Worker 场景。两条路径都会校验所模拟机器的内存上限，并报告实测峰值。
 
 ### 规划并执行本地检查
 
@@ -181,18 +179,18 @@ pnpm run demo:ptc -- "summarize this workspace"
 
 ### 应用命令
 
-Web 与 Desktop 共用同一对命令。`start:*` 启动上一次 `pnpm run build` 或 `build:artifacts` 的产物；`dev:*` 先执行 `build:artifacts` 再启动。Web 还会在源码修改时持续重建 client bundle，因为它的 Host 从源码运行，而浏览器加载的是构建产物：
+在 Windows x64 上，从仓库根目录构建仓库产物和原生 WinUI 3 客户端：
 
 ```sh
-pnpm run start:web       # serve built Web artifacts through the source launcher (the same launch as pnpm misi web)
-pnpm run dev:web         # build, serve, and rebuild Web client bundles on source edits
-pnpm run start:desktop   # launch built Desktop artifacts
-pnpm run dev:desktop     # build, then launch Desktop
+pnpm run build
+dotnet build apps/desktop-winui/Misi.Native.sln -c Release -p:Platform=x64
 ```
 
-Web 命令后面的参数会传给 `misi web`，例如 `pnpm run dev:web --no-open --port 3081`；`dev:web` 还接受 `--skip-build` 复用现有产物树，以及 `--no-serve` 只运行重建 watcher、配合别处启动的服务器。要测试 Client 包隔离，每个 Loader 条目传一次 `--isolate <entry-id>[:mode]`。只写条目 id 时使用 `script`；`--isolate=ui-schedule:style` 仅限制样式作用域，`scriptandstyle` 同时启用脚本和样式隔离。临时 overlay 作为最后一个 `--patch` 传入；找不到条目时会记录 `patch: entry "<id>" not found`，不应用该补丁。Web 与 Desktop 命令都使用正常的 Harness home；[Desktop README](../apps/desktop-winui/README.zh.md) 说明 Desktop 何时继续使用本地开发 home。根目录 `Makefile` 以 `make web`、`make dev-web`、`make desktop`、`make dev-desktop` 和 `make build` 命名同一套命令；`ARGS='--no-open'` 用于转发参数。
+启动生成的 `Misi.Native.App.exe`，并传入 `--repo-root` 和仓库的绝对路径。客户端通过 `apps/desktop-winui/host-bridge/launcher.mjs` 启动已构建的 Desktop Host（`apps/desktop-host/lib/index.js`）；安装版会加载配套的 Host。从仓库启动时默认使用 `.dsh-build/winui-profile` profile，该 profile 组合 `base` 和 `desktop-app` bundle。Desktop Host 禁用了热重载：修改 Host 源码后，请从系统托盘完全退出客户端，重新构建仓库，再启动客户端。修改 WinUI 源码后，请再次运行 `dotnet build`。
 
-`pnpm misi`、`start:web` 和 `dev:web` 以 `--heapsnapshot-near-heap-limit=1` 和 `--report-on-fatalerror` 启动源码启动器。进程耗尽 V8 堆时，会在堆接近上限时写入一个 `Heap.*.heapsnapshot`，并在中止时写入一份 `report.*.json` 诊断报告；两者都位于仓库根目录，并已被 Git 忽略。为数 GB 的堆写入快照会阻塞进程数十秒，需要堆之外的空闲内存，占用的磁盘空间与堆大小相当；可在 Chrome DevTools 的 Memory 面板中打开。两个文件都包含进程内存，其中有 `DEEPSEEK_API_KEY` 等凭据和会话内容，因此只应保存在可信机器上，不要附加到 Issue 或聊天中。
+客户端也可以通过回环地址连接到已有的本地 Desktop Host；连接选项见[原生桌面客户端 README](../apps/desktop-winui/README.zh.md)。运行 `dotnet test apps/desktop-winui/src/Misi.Native.Tests -c Release` 可测试原生客户端。根目录 `Makefile` 提供 `make build` 和 `make clean`。
+
+`pnpm misi` 以 `--heapsnapshot-near-heap-limit=1` 和 `--report-on-fatalerror` 启动源码启动器。进程耗尽 V8 堆时，会在堆接近上限时写入一个 `Heap.*.heapsnapshot`，并在中止时写入一份 `report.*.json` 诊断报告；两者都位于仓库根目录，并已被 Git 忽略。为数 GB 的堆写入快照会阻塞进程数十秒，需要堆之外的空闲内存，占用的磁盘空间与堆大小相当；可在 Chrome DevTools 的 Memory 面板中打开。两个文件都包含进程内存，其中有 `DEEPSEEK_API_KEY` 等凭据和会话内容，因此只应保存在可信机器上，不要附加到 Issue 或聊天中。
 
 ### TODO 标记
 

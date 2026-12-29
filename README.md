@@ -14,11 +14,11 @@ It is built on an **everything-is-a-plugin** architecture powered by [Cordis](ht
 
 ### Everything is a plugin
 
-Misi is composed entirely of [Cordis](https://github.com/cordiverse/cordis) plugins: model access, tools, sessions, and the UI are plugins mounted from configuration. Profiles are assembled from preset bundles (`base`, `web-app`, `headless`, and SDK profiles), and agent presets declare each agent's child plugins in ordinary Cordis YAML so a session can pick the preset it needs. The plugin manager enables, installs, or removes plugins and bundles from the Web sidebar or through the agent, the plugin market reads configured plugin indexes, UI slots let plugins contribute interface components, and hot reload picks up plugin code and profile configuration changes.
+Misi's Desktop Host is composed of [Cordis](https://github.com/cordiverse/cordis) plugins mounted from configuration, including model access, tools, and sessions. Profiles are assembled from preset bundles: desktop uses `base` and `desktop-app`, while the `headless`, `sdk`, and `sdk-minimal` profiles serve command-line and SDK use. Agent presets declare each agent's child plugins in ordinary Cordis YAML so a session can pick the preset it needs. In the WinUI client, **Plugins and MCP** under **More** lets you enable or disable plugins and install, update, or remove extensions; supported agent presets also let the agent manage plugins. The optional plugin market discovers plugins from configured indexes. Desktop Host disables hot reload; restart the desktop app after changing plugin code or profile configuration.
 
 ### Windows-first desktop and dual-theme workbench
 
-The Electron desktop shell runs the full workspace as a native application, with a Windows installer and packaging. The workbench offers light and dark themes, or follows the system appearance; the desktop shell mirrors the selected theme into the native window chrome. On Windows, closing the main window hides it to the system tray while running tasks continue, and the tray icon or a second launch brings the window back.
+The native WinUI 3 client provides the Windows desktop workbench and starts a local Desktop Host; it is also available as a [Windows x64 installer](apps/desktop-winui/packaging/README.md). The sidebar organizes pinned folders and recent tasks, and the workspace panel lets you browse and preview files and attach them to a task. The workbench offers light and dark themes or follows the system appearance. By default, closing the main window hides it to the system tray while running tasks continue; the tray icon or a second launch brings the window back.
 
 ### Multimodal voice and screen snap
 

@@ -14,11 +14,11 @@
 
 ### 一切皆插件
 
-迷思完全由 [Cordis](https://github.com/cordiverse/cordis) 插件组成：模型访问、工具、会话和界面都是通过配置挂载的插件。Profile 由预设 bundle（`base`、`web-app`、`headless` 以及 SDK profile）组装而成；agent preset 用普通的 Cordis YAML 声明每个 agent 的子插件，会话可以按需选择 preset。插件管理器可以在 Web 侧边栏或通过 agent 启用、安装或移除插件与 bundle，插件市场读取已配置的插件索引，UI slot 允许插件贡献界面组件，热重载会跟进插件代码与 profile 配置的变更。
+迷思的 Desktop Host 由通过配置挂载的 [Cordis](https://github.com/cordiverse/cordis) 插件组成，包括模型访问、工具和会话。Profile 由预设 bundle 组装而成：桌面端使用 `base` 和 `desktop-app`，`headless`、`sdk` 和 `sdk-minimal` profile 则供命令行和 SDK 使用。Agent preset 用普通的 Cordis YAML 声明每个 agent 的子插件，会话可以按需选择 preset。在 WinUI 客户端的**更多**菜单中，**插件与 MCP**可以启用或停用插件，以及安装、更新或移除扩展；支持的 agent preset 也允许 agent 管理插件。可选的插件市场从已配置的索引中发现插件。Desktop Host 禁用了热重载；更改插件代码或 profile 配置后，请重启桌面应用。
 
 ### Windows 优先的桌面端与双主题工作台
 
-Electron 桌面外壳把完整的工作区作为原生应用运行，并提供 Windows 安装程序与打包。工作台提供浅色和深色主题，也可以跟随系统外观；桌面外壳会把所选主题同步到原生窗口边框。在 Windows 上，关闭主窗口会将其隐藏到系统托盘，正在运行的任务继续执行，点击托盘图标或再次启动即可恢复窗口。
+原生 WinUI 3 客户端提供 Windows 桌面工作台，并启动本地 Desktop Host；也可以通过 [Windows x64 安装包](apps/desktop-winui/packaging/README.zh.md)安装。侧边栏整理置顶文件夹和最近任务，工作区面板可用于浏览和预览文件，并将文件附加到任务。工作台提供浅色和深色主题，也可以跟随系统外观。默认情况下，关闭主窗口会将其隐藏到系统托盘，正在运行的任务继续执行；点击托盘图标或再次启动即可恢复窗口。
 
 ### 多模态语音与截图标注
 
