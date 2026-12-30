@@ -27,7 +27,7 @@ import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
 import { INVALID_CREDENTIAL_CODE, LlmError } from '@deepseek-ai/dsh-llm'
 import type { LlmDiscoveredModel, LlmModelDiscoveryOperation } from '@deepseek-ai/dsh-llm'
 import { attributionHeaders } from '@deepseek-ai/dsh-llm'
-import { catalogModels } from './catalog.ts'
+import { loadCatalogModels } from './catalog.ts'
 
 /**
  * Protocols whose model listing this module can read. OpenAI protocols use
@@ -327,7 +327,7 @@ export async function discoverModels(
   // A catalog route already has its answer, and a better one: the installed
   // entries carry context windows and output caps no listing endpoint reports.
   if (request.provider !== undefined) {
-    const installed = catalogModels(request.provider)
+    const installed = await loadCatalogModels(request.provider)
     if (installed.size > 0) {
       return [...installed.values()].map(model => ({
         id: model.id,

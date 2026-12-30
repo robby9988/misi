@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using Microsoft.Win32;
+using Misi.Native.Core.SystemIntegration;
 
 namespace Misi.Native.App.SystemIntegration;
 
 /// <summary>
 /// Idempotently registers the <c>misi://</c> URL protocol under HKCU for the current user so
 /// browser OAuth completion links and external <c>misi://</c> deep links launch or activate Misi Native.
+/// Reads existing values first and skips opening write keys when registration is already up to date.
 /// </summary>
 public static class ProtocolRegistrationHelper
 {
@@ -19,15 +21,17 @@ public static class ProtocolRegistrationHelper
                 ? Environment.ProcessPath
                 : executablePath;
 
-            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return false;
-
-            var fileName = Path.GetFileName(exe);
-            if (fileName.Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase))
+            if (!ProtocolRegistrationSync.ShouldRegisterExecutable(exe) || !File.Exists(exe))
             {
                 return false;
             }
 
-            RegisterScheme("misi", "URL:Misi Protocol", exe);
+            ProtocolRegistrationSync.EnsureMatches(
+                "misi",
+                "URL:Misi Protocol",
+                exe!,
+                ReadCurrentUserString,
+                WriteCurrentUserString);
             return true;
         }
         catch (Exception ex)
@@ -37,22 +41,24 @@ public static class ProtocolRegistrationHelper
         }
     }
 
-    private static void RegisterScheme(string scheme, string description, string exePath)
+    private static string? ReadCurrentUserString(string subKey, string valueName)
     {
-        using var root = Registry.CurrentUser.CreateSubKey($@"Software\Classes\{scheme}");
-        if (root is null) return;
-
-        root.SetValue(string.Empty, description, RegistryValueKind.String);
-        root.SetValue("URL Protocol", string.Empty, RegistryValueKind.String);
-
-        using (var iconKey = root.CreateSubKey("DefaultIcon"))
+        using var key = Registry.CurrentUser.OpenSubKey(subKey, writable: false);
+        if (key is null) return null;
+        if (key.GetValue(valueName) is not string value) return null;
+        try
         {
-            iconKey?.SetValue(string.Empty, $"\"{exePath}\",0", RegistryValueKind.String);
+            return key.GetValueKind(valueName) == RegistryValueKind.String ? value : null;
         }
-
-        using (var commandKey = root.CreateSubKey(@"shell\open\command"))
+        catch (IOException)
         {
-            commandKey?.SetValue(string.Empty, $"\"{exePath}\" \"%1\"", RegistryValueKind.String);
+            return null;
         }
+    }
+
+    private static void WriteCurrentUserString(string subKey, string valueName, string value)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(subKey);
+        key?.SetValue(valueName, value, RegistryValueKind.String);
     }
 }

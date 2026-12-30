@@ -14,6 +14,34 @@ export function providerDefaultsOf(provider: Provider): Pick<LlmConfigurableProv
   // A consumer can install a newer pi-ai within the dependency range. An
   // unrecorded provider remains configurable without guessed auth metadata.
   if (data === undefined) return provider.baseUrl && !provider.baseUrl.includes('{') ? { defaultBaseURL: provider.baseUrl } : {}
-  const { env, ...endpoint } = data
-  return { ...endpoint, nativeAuth: { env, oauth: provider.auth.oauth !== undefined } }
+  return {
+    ...data.defaultBaseURL === undefined ? {} : { defaultBaseURL: data.defaultBaseURL },
+    ...data.baseURLEnv === undefined ? {} : { baseURLEnv: data.baseURLEnv },
+    nativeAuth: { env: data.env, oauth: provider.auth.oauth !== undefined },
+  }
+}
+
+/**
+ * Every installed chat-capable catalog provider id from the generated metadata snapshot,
+ * without loading `@earendil-works/pi-ai/providers/all`.
+ * @returns catalog provider ids in catalog order.
+ */
+export function staticCatalogProviderIds(): readonly string[] {
+  return Object.entries(PROVIDER_DATA).flatMap(([id, data]) => data?.servesChat ? [id] : [])
+}
+
+/**
+ * Return generated display defaults for one catalog provider id without loading `@earendil-works/pi-ai/providers/all`.
+ * @param providerId - installed catalog provider id from {@link PROVIDER_DATA}.
+ * @returns known endpoint and authentication metadata.
+ */
+export function staticProviderDefaultsOf(providerId: string): Pick<LlmConfigurableProvider, 'nativeAuth' | 'defaultBaseURL' | 'baseURLEnv'> {
+  const data = PROVIDER_DATA[providerId]
+  /* v8 ignore next -- callers pass keys enumerated from PROVIDER_DATA. */
+  if (data === undefined) return {}
+  return {
+    ...data.defaultBaseURL === undefined ? {} : { defaultBaseURL: data.defaultBaseURL },
+    ...data.baseURLEnv === undefined ? {} : { baseURLEnv: data.baseURLEnv },
+    nativeAuth: { env: data.env, oauth: data.oauthLabel !== undefined },
+  }
 }

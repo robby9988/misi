@@ -1,5 +1,6 @@
 /** Native receiver limits for the Desktop window. */
 import z from '@deepseek-ai/schemastery'
+import { resolveMemoryProfile, resolveRuntimeMemoryBudgets, type MemoryTier } from '@deepseek-ai/dsh-memory-profile'
 
 /** Validated receiver limits. */
 export const Config = z.object({
@@ -15,9 +16,9 @@ export interface Config {
   maxFrames: number
   /**
    * Native surface allocation budget that every channel of the Desktop window shares, including idle pooled surfaces:
-   * `auto` is half of physical memory and at least 256 MiB. The budget never exceeds physical memory; a larger byte
-   * count is reduced to it with a Host warning when the first channel opens. A producer whose allocation does not fit
-   * waits until other channels return surfaces.
+   * `auto` selects the host memory-profile tier ceiling (`256 / 512 / 1024 MiB` for `low / balanced / high`). The
+   * budget never exceeds physical memory; a larger numeric byte count is reduced to it with a Host warning when the
+   * first channel opens. A producer whose allocation does not fit waits until other channels return surfaces.
    */
   maxBytes: 'auto' | number
   /**
@@ -38,12 +39,23 @@ export interface Config {
 
 /**
  * Resolve the window allocation budget for this machine.
- * @param maxBytes - Configured budget.
+ * @param maxBytes - Configured budget (`auto` or explicit byte ceiling).
  * @param physicalMemory - Physical memory in bytes.
- * @returns The budget in bytes: `auto` is half of physical memory and at least 256 MiB, and no budget exceeds physical
- *   memory.
+ * @param tierOverride - Optional memory-profile tier override applied only when `maxBytes` is `auto`.
+ * @returns The budget in bytes: `auto` uses the memory-profile tier ceiling (`256 / 512 / 1024 MiB`), and no budget
+ *   exceeds physical memory.
  */
-export function windowBudget(maxBytes: Config['maxBytes'], physicalMemory: number): number {
-  const requested = maxBytes === 'auto' ? Math.max(256 * 1024 * 1024, Math.floor(physicalMemory / 2)) : maxBytes
+export function windowBudget(
+  maxBytes: Config['maxBytes'],
+  physicalMemory: number,
+  tierOverride?: MemoryTier,
+): number {
+  const requested = maxBytes === 'auto'
+    ? resolveRuntimeMemoryBudgets(resolveMemoryProfile({
+      totalMemoryBytes: physicalMemory,
+      availableParallelism: 1,
+      tierOverride,
+    })).frameForwardingMaxBytes
+    : maxBytes
   return Math.min(requested, physicalMemory)
 }

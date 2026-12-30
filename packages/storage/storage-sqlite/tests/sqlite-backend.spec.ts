@@ -9,6 +9,7 @@ import type { KvUnit, KvUnitDescriptor } from '@deepseek-ai/dsh-storage'
 import { runKvBackendContract } from '../../storage/tests/contract.ts'
 import * as StorageSqlite from '../src/index.ts'
 import { Config, SqliteStorageBackend, STORAGE_SQLITE_SCHEMA_VERSION } from '../src/index.ts'
+import { openDatabase } from '../src/schema.ts'
 
 /** Mirror the loader: resolve schemastery defaults before construction. */
 function backendAt(path: string): SqliteStorageBackend {
@@ -475,6 +476,27 @@ describe('sqlite backend specifics', () => {
     expect(ctx.storage.backend.names()).toEqual([])
     expect(ctx.get(storageBackendServiceKey('sqlite'))).toBeUndefined()
     await expect(backend.kv!.open(DESCRIPTOR)).rejects.toMatchObject({ code: 'closed' })
+  })
+
+  it('sets synchronous = NORMAL when opening WAL and leaves rollback modes at FULL', async () => {
+    const walPath = await freshDbPath()
+    const walDb = await openDatabase(walPath, 'wal')
+    try {
+      expect(walDb.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' })
+      // SQLite PRAGMA synchronous: 1 = NORMAL, 2 = FULL.
+      expect(walDb.prepare('PRAGMA synchronous').get()).toEqual({ synchronous: 1 })
+    } finally {
+      walDb.close()
+    }
+
+    const deletePath = await freshDbPath()
+    const deleteDb = await openDatabase(deletePath, 'delete')
+    try {
+      expect(deleteDb.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'delete' })
+      expect(deleteDb.prepare('PRAGMA synchronous').get()).toEqual({ synchronous: 2 })
+    } finally {
+      deleteDb.close()
+    }
   })
 
   it('rejects an unparsable global slot with malformed-medium', async () => {

@@ -91,6 +91,34 @@ describe('ListenerBuffer', () => {
     expect(() => new ListenerBuffer(ctx, abort.signal)).toThrow('effect failure')
     expect(remove).toHaveBeenCalledWith('abort', expect.any(Function))
   })
+
+  it('bounds queued items, rejects invalid limits, and fails lagging consumers cleanly on append or prepend overflow', async () => {
+    const { ctx, abort } = await fixture()
+    expect(() => new ListenerBuffer(ctx, abort.signal, 0)).toThrow(/listenerBufferMaxItems/)
+    expect(() => new ListenerBuffer(ctx, abort.signal, 1.5)).toThrow(/listenerBufferMaxItems/)
+
+    const cleanupAppend = vi.fn()
+    using appendBuffer = new ListenerBuffer<number>(ctx, abort.signal, 2)
+    appendBuffer.own(cleanupAppend)
+    const appendInput = appendBuffer.createInput<number>(value => [value])
+    appendInput.append(1)
+    appendInput.append(2)
+    appendInput.append(3)
+    expect(cleanupAppend).toHaveBeenCalledOnce()
+    await expect(appendBuffer.items()[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+      code: 'gateway/internal',
+      message: expect.stringContaining('Session listener buffer exceeded maximum capacity (2 items)') as string,
+    })
+
+    using prependBuffer = new ListenerBuffer<number>(ctx, abort.signal, 1)
+    const prependInput = prependBuffer.createInput<number>(value => [value])
+    prependInput.prepend(1)
+    prependInput.prepend(2)
+    await expect(prependBuffer.items()[Symbol.asyncIterator]().next()).rejects.toMatchObject({
+      code: 'gateway/internal',
+      message: expect.stringContaining('Session listener buffer exceeded maximum capacity (1 items)') as string,
+    })
+  })
 })
 
 describe('EventListener', () => {

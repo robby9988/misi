@@ -10,8 +10,8 @@
  */
 
 import { access, lstat, readdir, readFile, realpath, stat } from 'node:fs/promises'
-import { unwatchFile, watchFile, type Stats } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { unwatchFile, watch, watchFile, type FSWatcher, type Stats } from 'node:fs'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import chokidar from 'chokidar'
 import z from '@deepseek-ai/schemastery'
@@ -40,6 +40,7 @@ const USER_DSH_RANK = 400
 const USER_AGENTS_RANK = 500
 const DEFAULT_WATCH_STABILITY_THRESHOLD_MS = 200
 const DEFAULT_WATCH_POLL_INTERVAL_MS = 100
+const DEFAULT_WATCH_MISSING_POLL_INTERVAL_MS = 5_000
 const DEFAULT_WATCH_MAX_PROJECTS = 128
 
 export const name = 'skill-filesystem'
@@ -65,6 +66,8 @@ export interface Config {
   watchStabilityThresholdMs?: number
   /** Milliseconds between Chokidar stability or polling probes. */
   watchPollIntervalMs?: number
+  /** Fallback `fs.watchFile` poll interval in milliseconds for missing roots when `fs.watch` is unavailable or polling is enabled. */
+  watchMissingPollIntervalMs?: number
   /** Maximum distinct project roots whose skill directories remain watched. */
   watchMaxProjects?: number
   /** Whether watched symbolic links follow their target files. */
@@ -83,6 +86,7 @@ export const Config: Schema<Config> = z.object({
   watchUsePolling: z.boolean().default(false),
   watchStabilityThresholdMs: z.number().default(DEFAULT_WATCH_STABILITY_THRESHOLD_MS),
   watchPollIntervalMs: z.number().default(DEFAULT_WATCH_POLL_INTERVAL_MS),
+  watchMissingPollIntervalMs: z.number().default(DEFAULT_WATCH_MISSING_POLL_INTERVAL_MS),
   watchMaxProjects: z.number().default(DEFAULT_WATCH_MAX_PROJECTS),
   watchFollowSymlinks: z.boolean().default(true),
   bundledSkillDir: z.string(),
@@ -126,6 +130,7 @@ interface ResolvedWatchConfig {
   usePolling: boolean
   stabilityThresholdMs: number
   pollIntervalMs: number
+  missingPollIntervalMs: number
   maxProjects: number
   followSymlinks: boolean
 }
@@ -461,17 +466,53 @@ class SkillWatchManager {
   }
 
   private openAncestorWatcher(state: RootWatchState, mode: Extract<RootWatchMode, { kind: 'ancestor' }>): WatchHandle {
-    const listener = (_current: Stats, _previous: Stats): void => {
-      void this.handleAncestorWatchEvent(state, mode)
+    const openPollingFallback = (): { mode: Extract<RootWatchMode, { kind: 'ancestor' }>; close(): void } => {
+      const listener = (_current: Stats, _previous: Stats): void => {
+        void this.handleAncestorWatchEvent(state, mode)
+      }
+      watchFile(mode.nextPath, {
+        persistent: false,
+        interval: this.config.missingPollIntervalMs,
+      }, listener)
+      return {
+        mode,
+        close() {
+          unwatchFile(mode.nextPath, listener)
+        },
+      }
     }
-    watchFile(mode.nextPath, {
-      persistent: false,
-      interval: this.config.pollIntervalMs,
-    }, listener)
+    if (this.config.usePolling) return openPollingFallback()
+    const expectedName = basename(mode.nextPath)
+    const anchorName = basename(mode.anchor)
+    let watcher: FSWatcher
+    try {
+      watcher = watch(mode.anchor, { persistent: false }, (_eventType, filename) => {
+        if (filename !== null
+          && !matchesWatchSegment(filename, expectedName)
+          && !matchesWatchSegment(filename, anchorName)) {
+          return
+        }
+        void this.handleAncestorWatchEvent(state, mode)
+      })
+    } catch (watchError) {
+      // Native directory watch unavailable (for example ENOSPC, EMFILE, or unsupported FS); fall back to slower polling.
+      void watchError
+      return openPollingFallback()
+    }
+    let fallback: { close(): void } | undefined
+    let closed = false
+    watcher.on('error', () => {
+      if (closed) return
+      watcher.close()
+      fallback ??= openPollingFallback()
+      void this.handleAncestorWatchEvent(state, mode)
+    })
     return {
       mode,
       close() {
-        unwatchFile(mode.nextPath, listener)
+        closed = true
+        watcher.close()
+        fallback?.close()
       },
     }
   }
@@ -627,18 +668,25 @@ async function settleWatcherOpening(opening: Promise<void> | undefined): Promise
 function resolveWatchConfig(config: Config): ResolvedWatchConfig {
   const stabilityThresholdMs = config.watchStabilityThresholdMs ?? DEFAULT_WATCH_STABILITY_THRESHOLD_MS
   const pollIntervalMs = config.watchPollIntervalMs ?? DEFAULT_WATCH_POLL_INTERVAL_MS
+  const missingPollIntervalMs = config.watchMissingPollIntervalMs ?? DEFAULT_WATCH_MISSING_POLL_INTERVAL_MS
   const maxProjects = config.watchMaxProjects ?? DEFAULT_WATCH_MAX_PROJECTS
   assertPositiveInteger('watchStabilityThresholdMs', stabilityThresholdMs)
   assertPositiveInteger('watchPollIntervalMs', pollIntervalMs)
+  assertPositiveInteger('watchMissingPollIntervalMs', missingPollIntervalMs)
   assertPositiveInteger('watchMaxProjects', maxProjects)
   return {
     enabled: config.watch ?? true,
     usePolling: config.watchUsePolling ?? false,
     stabilityThresholdMs,
     pollIntervalMs,
+    missingPollIntervalMs,
     maxProjects,
     followSymlinks: config.watchFollowSymlinks ?? true,
   }
+}
+
+function matchesWatchSegment(actual: string, expected: string): boolean {
+  return actual.toLowerCase() === expected.toLowerCase()
 }
 
 async function resolveRootWatchMode(root: string, followSymlinks: boolean): Promise<RootWatchMode> {

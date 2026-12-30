@@ -28,12 +28,13 @@ internal sealed partial class ManagementPage
             "none" => AppStrings.Current[AppStringKeys.NativeCurrentDirectoryIsOutsideAGitRepository],
             _ => AppStrings.Current[AppStringKeys.NativeCheckingRepository]
         };
-        Body.Children.Add(Feature("\uE8B7", summary, directory));
+        var repoCards = new StackPanel { Spacing = 8 };
+        repoCards.Children.Add(Feature("\uE8B7", summary, directory));
         if (panel.GetProperty("repository") is { ValueKind: JsonValueKind.Object } repository)
         {
             var host = Field(repository, "host");
-            var status = Label("");
-            Body.Children.Add(Command(AppStrings.Current[AppStringKeys.NativeCheck] + host + AppStrings.Current[AppStringKeys.NativeSignInStatus], async () =>
+            var status = Label("", 13, Secondary);
+            var check = Command(AppStrings.Current[AppStringKeys.NativeCheck] + host + AppStrings.Current[AppStringKeys.NativeSignInStatus], async () =>
             {
                 var result = await client.ReadinessAsync(Field(repository, "forge"), host);
                 status.Text = Field(result, "state") switch
@@ -45,16 +46,17 @@ internal sealed partial class ManagementPage
                 if (result.GetProperty("signIn") is { ValueKind: JsonValueKind.Object } signIn)
                     status.Text += "\n" + Field(signIn, "command");
                 status.IsTextSelectionEnabled = true;
-            }));
-            Body.Children.Add(status);
+            });
+            repoCards.Children.Add(SurfaceCard(new StackPanel { Spacing = 8, Children = { ActionBar(check), status } }));
         }
+        Body.Children.Add(SectionTray("仓库与分支状态", null, repoCards));
 
         var tree = new StackPanel { Spacing = 8 };
         var lastTree = panel.GetProperty("worktree").GetRawText();
         ForgeTree(tree, panel.GetProperty("worktree"), client, directory);
-        Body.Children.Add(new Expander { Header = AppStrings.Current[AppStringKeys.NativeManageWorktrees], Content = tree,
+        Body.Children.Add(Tray(new Expander { Header = AppStrings.Current[AppStringKeys.NativeManageWorktrees], Content = tree,
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            IsExpanded = !ready || panel.GetProperty("worktree").GetProperty("waiting").ValueKind == JsonValueKind.String });
+            IsExpanded = !ready || panel.GetProperty("worktree").GetProperty("waiting").ValueKind == JsonValueKind.String }));
         var changes = new StackPanel { Spacing = 10 };
         var changeHost = new ContentControl { Content = changes, HorizontalContentAlignment = HorizontalAlignment.Stretch };
         Body.Children.Add(changeHost);

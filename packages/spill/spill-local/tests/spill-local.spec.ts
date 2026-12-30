@@ -16,6 +16,7 @@ import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { MIB } from '@deepseek-ai/dsh-memory-profile'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SaveTextSpill } from '@deepseek-ai/dsh-spill'
@@ -175,6 +176,32 @@ describe('LocalSpillStore service', () => {
       .rejects.toThrow()
     await expect(new Context().plugin(LocalSpillStore, { root, cleanupPeriodDays: 1.5 }))
       .rejects.toThrow()
+    await expect(new Context().plugin(LocalSpillStore, { root, maxTotalBytes: -1 }))
+      .rejects.toThrow()
+    await expect(new Context().plugin(LocalSpillStore, { root, maxTotalBytes: 1.5 }))
+      .rejects.toThrow()
+  })
+
+  it.each([
+    ['low', 256 * MIB],
+    ['balanced', 512 * MIB],
+    ['high', 1024 * MIB],
+  ] as const)('defaults maxTotalBytes from the %s memory profile tier when omitted', async (tier, expectedBytes) => {
+    vi.stubEnv('DSH_MEMORY_TIER', tier)
+    const emptyBase = mkdtempSync(join(tmpdir(), 'dsh-empty-tier-'))
+    class Isolated extends LocalSpillStore {
+      protected override defaultRootsBase(): string { return emptyBase }
+    }
+    try {
+      const ctx = new Context()
+      const fiber = await ctx.plugin(Isolated, { root })
+      const store = ctx.spillStore as LocalSpillStore
+      await fiber.dispose()
+      expect(store.config.maxTotalBytes).toBe(expectedBytes)
+    } finally {
+      vi.unstubAllEnvs()
+      rmSync(emptyBase, { recursive: true, force: true })
+    }
   })
 
   it('defaults cleanupPeriodDays to 30', async () => {
@@ -545,6 +572,58 @@ describe('startup cleanup sweep', () => {
     const warn = vi.fn()
     await sweepSpillRoots({ roots: [active(join(root, 'never-created'))], cutoffMs: Date.now(), warn })
     expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('prunes oldest spill files across roots when cumulative usage exceeds maxTotalBytes and prunes emptied dirs', async () => {
+    const prior = mkdtempSync(join(tmpdir(), 'dsh-spill-'))
+    const priorDir = sessionDir(prior, 'old-sess')
+    const activeDir = sessionDir(root, 'live-sess')
+    mkdirSync(priorDir, { recursive: true })
+    mkdirSync(activeDir, { recursive: true })
+    const oldest = join(priorDir, 'oldest.txt'); writeAged(oldest, 'a'.repeat(60), 3)
+    const middle = join(activeDir, 'middle.txt'); writeAged(middle, 'b'.repeat(60), 2)
+    const newest = join(activeDir, 'newest.txt'); writeAged(newest, 'c'.repeat(60), 1)
+    try {
+      await sweepSpillRoots({
+        roots: [{ path: prior, pruneWhenEmpty: true }, active(root)],
+        cutoffMs: Number.NEGATIVE_INFINITY,
+        maxTotalBytes: 120,
+        warn: () => {},
+      })
+      expect(existsSync(oldest)).toBe(false)
+      expect(existsSync(priorDir)).toBe(false)
+      expect(existsSync(prior)).toBe(false)
+      expect(existsSync(middle)).toBe(true)
+      expect(existsSync(newest)).toBe(true)
+    } finally {
+      rmSync(prior, { recursive: true, force: true })
+    }
+  })
+
+  it('prunes oldest files asynchronously after writes exceed maxTotalBytes and quiesces on disposal', async () => {
+    SweptStore.sweepRoots = [active(root)]
+    SweptStore.barrier = undefined
+    const ctx = new Context()
+    const fiber = await ctx.plugin(SweptStore, { root, cleanupPeriodDays: 0, maxTotalBytes: 100 })
+    const first = await ctx.spillStore.saveText(request({ content: '1'.repeat(60), suggestedName: 'first.txt' }))
+    const oldTime = (Date.now() - 10_000) / 1000
+    utimesSync(first.locator, oldTime, oldTime)
+    const second = await ctx.spillStore.saveText(request({ content: '2'.repeat(60), suggestedName: 'second.txt' }))
+    await fiber.dispose()
+    expect(existsSync(first.locator)).toBe(false)
+    expect(existsSync(second.locator)).toBe(true)
+  })
+
+  it('keeps all fresh files when maxTotalBytes is 0 (quota pruning disabled)', async () => {
+    SweptStore.sweepRoots = [active(root)]
+    SweptStore.barrier = undefined
+    const ctx = new Context()
+    const fiber = await ctx.plugin(SweptStore, { root, cleanupPeriodDays: 0, maxTotalBytes: 0 })
+    const first = await ctx.spillStore.saveText(request({ content: '1'.repeat(60), suggestedName: 'first.txt' }))
+    const second = await ctx.spillStore.saveText(request({ content: '2'.repeat(60), suggestedName: 'second.txt' }))
+    await fiber.dispose()
+    expect(existsSync(first.locator)).toBe(true)
+    expect(existsSync(second.locator)).toBe(true)
   })
 })
 

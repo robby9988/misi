@@ -5,15 +5,16 @@
  *
  * Verified rows carry the page they were read from and the day they were
  * verified; the pi-ai index carries neither, so the engine reports it as
- * `'catalog-fallback'`. The index is built once at module load: the
- * `providers/all` import dominates its cost and a synchronous resolver
- * cannot defer an ESM import.
+ * `'catalog-fallback'`. The pi-ai fallback tier is loaded lazily on first
+ * query or fallback lookup so importing this module does not evaluate
+ * `@earendil-works/pi-ai/providers/all` during host startup.
  *
  * @module @deepseek-ai/dsh-session-insights/pricing-catalog
  */
 
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
-import { getBuiltinModels, getBuiltinProviders } from '@earendil-works/pi-ai/providers/all'
 import type {
   ModelPricingEntry,
   PeakWindowRule,
@@ -216,25 +217,106 @@ export const OFFICIAL_VERIFIED_PRICING: readonly ModelPricingEntry[] = [
   ...geminiRows(),
 ]
 
+type PiAiProvidersAll = typeof import('@earendil-works/pi-ai/providers/all')
+
+const require = createRequire(import.meta.url)
+
+let cachedPiAiCatalog: readonly ModelPricingEntry[] | undefined
+let cachedPiAiCatalogByKey: ReadonlyMap<string, ModelPricingEntry> | undefined
+let loadingPiAiCatalog: Promise<readonly ModelPricingEntry[]> | undefined
+
+function buildPiAiCatalogPricing(mod: PiAiProvidersAll): readonly ModelPricingEntry[] {
+  return mod.getBuiltinProviders().flatMap(provider =>
+    mod.getBuiltinModels(provider).map((model): ModelPricingEntry => {
+      const tiers: readonly PromptTierRates[] | undefined = model.cost.tiers?.map(tier => ({
+        inputTokensAbove: tier.inputTokensAbove,
+        rates: rates(tier.input, tier.output, tier.cacheRead, tier.cacheWrite),
+      }))
+      return {
+        key: `${provider}:${model.id}`,
+        provider,
+        model: model.id,
+        displayName: model.name,
+        sourceKind: 'pi-ai-catalog',
+        rates: rates(model.cost.input, model.cost.output, model.cost.cacheRead, model.cost.cacheWrite),
+        ...(tiers === undefined ? {} : { tiers }),
+        ...(model.id.startsWith('gemini-4') ? { scheduledChanges: [GEMINI_4_CACHE_WRITE_CHANGE] } : {}),
+      }
+    }))
+}
+
+function storePiAiCatalogPricing(rows: readonly ModelPricingEntry[]): readonly ModelPricingEntry[] {
+  cachedPiAiCatalog = rows
+  cachedPiAiCatalogByKey = new Map(rows.map(row => [row.key, row]))
+  return rows
+}
+
 /**
- * The pi-ai built-in chat catalog as unverified fallback rows. Gemini 4 rows
- * carry the dated cache-write rule; every base rate stays the catalog's own,
+ * Whether the pi-ai fallback pricing catalog has already been loaded.
+ * @returns true once `@earendil-works/pi-ai/providers/all` has been loaded into the pricing cache.
+ */
+export function isPiAiCatalogPricingLoaded(): boolean {
+  return cachedPiAiCatalog !== undefined
+}
+
+/**
+ * Lazily load the pi-ai fallback pricing rows behind a singleflight dynamic `import()`.
+ * @returns all pi-ai built-in catalog fallback pricing rows.
+ */
+export async function ensurePiAiCatalogPricing(): Promise<readonly ModelPricingEntry[]> {
+  if (cachedPiAiCatalog !== undefined) return cachedPiAiCatalog
+  if (loadingPiAiCatalog !== undefined) return await loadingPiAiCatalog
+  const pending = import('@earendil-works/pi-ai/providers/all').then(mod => storePiAiCatalogPricing(buildPiAiCatalogPricing(mod)))
+  loadingPiAiCatalog = pending
+  try {
+    return await pending
+  } finally {
+    loadingPiAiCatalog = undefined
+  }
+}
+
+/**
+ * Return the pi-ai fallback pricing rows, loading them synchronously on demand when no async query has warmed the cache yet.
+ * @returns all pi-ai built-in catalog fallback pricing rows.
+ */
+export function getPiAiCatalogPricing(): readonly ModelPricingEntry[] {
+  if (cachedPiAiCatalog === undefined) {
+    const mod = require(
+      fileURLToPath(import.meta.resolve('@earendil-works/pi-ai/providers/all')),
+    ) as PiAiProvidersAll
+    storePiAiCatalogPricing(buildPiAiCatalogPricing(mod))
+  }
+  return cachedPiAiCatalog as readonly ModelPricingEntry[]
+}
+
+/**
+ * Return the pi-ai fallback pricing rows indexed by `${provider}:${model}`, loading lazily on first access.
+ * @returns map of route key to fallback pricing entry.
+ */
+export function getPiAiCatalogPricingByKey(): ReadonlyMap<string, ModelPricingEntry> {
+  getPiAiCatalogPricing()
+  return cachedPiAiCatalogByKey as ReadonlyMap<string, ModelPricingEntry>
+}
+
+const backingPiAiCatalogRows: ModelPricingEntry[] = []
+let backingPiAiCatalogPopulated = false
+
+function ensureBackingPiAiCatalogRows(): ModelPricingEntry[] {
+  if (!backingPiAiCatalogPopulated) {
+    backingPiAiCatalogRows.push(...getPiAiCatalogPricing())
+    backingPiAiCatalogPopulated = true
+  }
+  return backingPiAiCatalogRows
+}
+
+/**
+ * The pi-ai built-in chat catalog as unverified fallback rows, materialized lazily on first read.
+ * Gemini 4 rows carry the dated cache-write rule; every base rate stays the catalog's own,
  * since no primary source for these rows has been verified.
  */
-export const PI_AI_CATALOG_PRICING: readonly ModelPricingEntry[] = getBuiltinProviders().flatMap(provider =>
-  getBuiltinModels(provider).map((model): ModelPricingEntry => {
-    const tiers: readonly PromptTierRates[] | undefined = model.cost.tiers?.map(tier => ({
-      inputTokensAbove: tier.inputTokensAbove,
-      rates: rates(tier.input, tier.output, tier.cacheRead, tier.cacheWrite),
-    }))
-    return {
-      key: `${provider}:${model.id}`,
-      provider,
-      model: model.id,
-      displayName: model.name,
-      sourceKind: 'pi-ai-catalog',
-      rates: rates(model.cost.input, model.cost.output, model.cost.cacheRead, model.cost.cacheWrite),
-      ...(tiers === undefined ? {} : { tiers }),
-      ...(model.id.startsWith('gemini-4') ? { scheduledChanges: [GEMINI_4_CACHE_WRITE_CHANGE] } : {}),
-    }
-  }))
+export const PI_AI_CATALOG_PRICING: readonly ModelPricingEntry[] = new Proxy(backingPiAiCatalogRows, {
+  get(target, property) {
+    ensureBackingPiAiCatalogRows()
+    return target[property as keyof ModelPricingEntry[]]
+  },
+})

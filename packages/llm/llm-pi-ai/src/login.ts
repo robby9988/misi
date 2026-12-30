@@ -7,14 +7,15 @@
  * @module dsh-llm-pi-ai/login
  */
 
-import type { AuthEvent, AuthPrompt, AuthType, Provider } from '@earendil-works/pi-ai'
+import type { AuthEvent, AuthPrompt, AuthType } from '@earendil-works/pi-ai'
 import type { Context } from '@deepseek-ai/cordis'
 import type { AuthorizationMethod, AuthorizationPrompt, AuthorizationSession } from '@deepseek-ai/dsh-authorization'
 import { isCredentialKeySegment } from '@deepseek-ai/dsh-credentials'
-import { catalogProvider, catalogProviderIds } from './catalog.ts'
+import { loadCatalogProvider } from './catalog.ts'
 import { recordKeyFor } from './auth.ts'
 import type { PiAiAuthInjection } from './adapter.ts'
 import { createModels } from './models.ts'
+import { PROVIDER_DATA } from './provider-data.generated.ts'
 
 /**
  * Catalog providers whose OAuth login this adapter does not offer. pi-ai's Sign
@@ -37,12 +38,12 @@ const UNSERVED_OAUTH: ReadonlySet<string> = new Set(['openai'])
  * @param provider - the installed catalog provider, if pi-ai ships one.
  * @returns its methods, most preferred first; empty when it offers no login.
  */
-function loginMethods(provider: Provider | undefined): AuthorizationMethod[] {
+function loginMethods(providerId: string, oauthLabel?: string, apiKeyLabel?: string): AuthorizationMethod[] {
   const methods: AuthorizationMethod[] = []
-  const oauth = provider === undefined || UNSERVED_OAUTH.has(provider.id) ? undefined : provider.auth.oauth
-  if (oauth !== undefined) methods.push({ id: 'oauth', label: oauth.loginLabel ?? oauth.name })
-  const apiKey = provider?.auth.apiKey
-  if (apiKey?.login !== undefined) methods.push({ id: 'api-key', label: apiKey.name })
+  if (oauthLabel !== undefined && !UNSERVED_OAUTH.has(providerId)) {
+    methods.push({ id: 'oauth', label: oauthLabel })
+  }
+  if (apiKeyLabel !== undefined) methods.push({ id: 'api-key', label: apiKeyLabel })
   return methods
 }
 
@@ -129,13 +130,13 @@ function restate(prompt: AuthPrompt): AuthorizationPrompt {
  * @param auth - the injectables every collection here is built with.
  */
 export function registerPiAiFlows(ctx: Context, auth: PiAiAuthInjection): void {
-  for (const providerId of catalogProviderIds()) {
-    const provider = catalogProvider(providerId)
-    const [first, ...rest] = loginMethods(provider)
+  for (const [providerId, data] of Object.entries(PROVIDER_DATA)) {
+    if (data === undefined || !data.servesChat) continue
+    const [first, ...rest] = loginMethods(providerId, data.oauthLabel, data.apiKeyLabel)
     /* v8 ignore next 3 -- every id here names an installed provider and every
        installed provider ships a login, so no entry is skipped; the guard
        is what keeps that from becoming a crash if either stops being true. */
-    if (provider === undefined || first === undefined) continue
+    if (first === undefined) continue
     /* v8 ignore next 7 -- every installed catalog id is a lowercase
        hyphenated identifier; the guard keeps a future upstream id outside the
        record grammar (dotted or uppercase, as vendor ids elsewhere already
@@ -148,9 +149,13 @@ export function registerPiAiFlows(ctx: Context, auth: PiAiAuthInjection): void {
     }
     ctx.authorization.registerFlow({
       key: recordKeyFor(providerId),
-      label: provider.name,
+      label: data.name,
       methods: [first, ...rest],
       async run(session) {
+        // Load the installed provider lazily when a sign-in actually begins.
+        const provider = await loadCatalogProvider(providerId)
+        /* v8 ignore next -- every id in PROVIDER_DATA names an installed catalog provider. */
+        if (provider === undefined) throw new Error(`llm-pi-ai: installed catalog provider "${providerId}" is unavailable`)
         // A collection of its own, holding only the provider being signed
         // into: login is not serving requests, and the credential it produces
         // lands in the shared store either way.

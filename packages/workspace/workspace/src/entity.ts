@@ -57,11 +57,18 @@ export interface WorkspaceEntityHost {
   readSessionHeader(id: SessionId): Promise<SessionHeader>
 
   /**
-   * Read the indexed header of a session that {@link candidateMatches} accepted.
-   * @param id - Session currently returned by `sessionIds`.
-   * @returns the immutable indexed header.
+   * Read the indexed headers of the sessions currently returned by `sessionIds`.
+   * @param ids - Session ids currently accepted by {@link candidateMatches}.
+   * @returns indexed headers in order.
    */
-  sessionHeader(id: SessionId): SessionHeader
+  sessionHeadersFor(ids: readonly SessionId[]): readonly SessionHeader[]
+
+  /**
+   * Ensure stored-session header indexing has settled before a durable
+   * mutation prunes filtered candidates.
+   * @returns resolution once the header index is authoritative.
+   */
+  ensureHeadersReady(): Promise<void>
 
   /**
    * Publish a successfully validated canonical cwd to the projection index.
@@ -113,7 +120,7 @@ export class WorkspaceEntity implements Workspace {
 
   /** Reads the registry's startup and attach-time header index without persistence I/O. */
   getSessionHeaders(): readonly SessionHeader[] {
-    return this.sessionIds.map(id => this.host.sessionHeader(id))
+    return this.host.sessionHeadersFor(this.sessionIds)
   }
 
   async setTitle(title: string): Promise<void> {
@@ -214,6 +221,7 @@ export class WorkspaceEntity implements Workspace {
    * rewrites the medium nor emits a change event.
    */
   private async mutate(fn: (record: WorkspaceRecord) => WorkspaceRecord): Promise<void> {
+    await this.host.ensureHeadersReady()
     let next: WorkspaceRecord
     try {
       next = await this.host.table().update(this.id, (current) => {

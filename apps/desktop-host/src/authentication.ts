@@ -1,7 +1,9 @@
 /** Receive the Desktop startup credential over the private parent IPC channel. */
 
-interface AuthenticationChannel {
-  readonly connected: boolean
+import type { ParentIpcChannel } from './ipc-channel.ts'
+
+/** Minimal parent IPC surface required to receive the startup desktop credential. */
+export type AuthenticationChannel = Pick<ParentIpcChannel, 'connected'> & {
   on(event: 'message', listener: (message: unknown) => void): unknown
   on(event: 'disconnect', listener: () => void): unknown
   off(event: 'message', listener: (message: unknown) => void): unknown

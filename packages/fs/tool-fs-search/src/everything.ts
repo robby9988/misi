@@ -10,6 +10,8 @@ import type { GlobInput, GlobToolCaps } from './glob.ts'
 import { GLOB_VCS_EXCLUDES } from './glob.ts'
 import { SearchError } from './search-core.ts'
 
+const EVERYTHING_VALIDATE_CONCURRENCY = 16
+
 /** Deployment-owned Everything executable and per-query limits. */
 export interface EverythingOptions {
   /** Absolute path to ES 1.1.0.37 or newer; no PATH lookup is performed. */
@@ -149,26 +151,45 @@ export async function tryEverythingGlob(
     const candidates = parseEverythingPaths(stdout.text, options.maxCandidates)
     if (candidates === undefined || candidates.length === 0) return undefined
     const matcher = new RegExp(expression, 'u')
-    const files: { path: string; modified: number }[] = []
+    const matched: { path: string; relative: string }[] = []
     const seen = new Set<string>()
     for (const candidate of candidates) {
-      cancelled()
-      if (expired()) return undefined
       const path = win32.normalize(candidate)
       const relative = win32.relative(workdir, path)
       if (win32.isAbsolute(relative) || relative === '..' || relative.startsWith('..\\') || relative === '') return undefined
       const parts = relative.split('\\')
       if (parts.some(part => GLOB_VCS_EXCLUDES.includes(part.toLowerCase())) || !matcher.test(parts.join('/'))) continue
-      const info = await host.inspect(path)
-      if (!info.file || info.symlink) return undefined
-      if (win32.normalize(await host.realpath(path)).toLowerCase() !== path.toLowerCase()) return undefined
       const key = path.toLowerCase()
       if (seen.has(key)) continue
       seen.add(key)
-      files.push({ path: relative, modified: info.modified })
+      matched.push({ path, relative })
     }
+    if (matched.length === 0) return undefined
+    const files = new Array<{ path: string; modified: number }>(matched.length)
+    const state = { nextIndex: 0, invalid: false }
+    const worker = async (): Promise<void> => {
+      while (!state.invalid && !expired()) {
+        const index = state.nextIndex++
+        const item = matched[index]
+        if (item === undefined) return
+        try {
+          const info = await host.inspect(item.path)
+          if (!info.file || info.symlink) { state.invalid = true; return }
+          if (win32.normalize(await host.realpath(item.path)).toLowerCase() !== item.path.toLowerCase()) {
+            state.invalid = true
+            return
+          }
+          files[index] = { path: item.relative, modified: info.modified }
+        } catch (_candidateValidationFailed) {
+          // Index entries are advisory; live traversal owns I/O diagnostics and absence.
+          state.invalid = true
+          return
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(EVERYTHING_VALIDATE_CONCURRENCY, matched.length) }, worker))
     cancelled()
-    if (expired() || files.length === 0) return undefined
+    if (state.invalid || expired()) return undefined
     files.sort((a, b) => a.modified - b.modified || a.path.localeCompare(b.path))
     return files.map(file => file.path)
   } catch (_indexUnavailable) {

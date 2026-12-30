@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import z from '@deepseek-ai/schemastery'
 import { type SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { resolveHostRuntimeMemoryBudgets } from '@deepseek-ai/dsh-memory-profile'
 import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
 import { gatherSweepRoots, sweepSpillRoots } from './cleanup.ts'
 import type { SweepRoot, WarnFn } from './cleanup.ts'
@@ -38,7 +39,7 @@ export interface Config {
   root?: string
   /**
    * Age in days after which a spill file is eligible for the one-shot startup
-   * cleanup sweep. Defaults to `30`; `0` disables cleanup entirely. Files whose
+   * cleanup sweep. Defaults to `30`; `0` disables age-based cleanup. Files whose
    * `mtime` is strictly older than the cutoff are deleted and emptied
    * directories are pruned; fresh files, symlinks, and unrelated entries are
    * left untouched. On POSIX, cleanup skips roots and session directories that
@@ -47,9 +48,15 @@ export interface Config {
    * ages out.
    */
   cleanupPeriodDays?: number
+  /**
+   * Maximum cumulative bytes across spill directories before oldest spill files
+   * are pruned; `0` disables byte-quota pruning. Omission defaults from the host
+   * memory profile (`256 / 512 / 1024 MiB`).
+   */
+  maxTotalBytes?: number
 }
 
-/** The shape after schemastery applied the defaults. */
+/** The shape after schemastery and memory-profile resolution applied the defaults. */
 type ResolvedConfig = Required<Omit<Config, 'root'>> & Pick<Config, 'root'>
 
 /**
@@ -59,52 +66,66 @@ type ResolvedConfig = Required<Omit<Config, 'root'>> & Pick<Config, 'root'>
  * or redirectable via a planted symlink.
  *
  * After activation it launches ONE best-effort cleanup sweep (see
- * {@link cleanupPeriodDays}) that reclaims expired spill files without delaying
- * service availability; the sweep is owned by the plugin fiber and awaited
- * during disposal, so a fiber unload never returns before it quiesces.
+ * {@link cleanupPeriodDays} and {@link maxTotalBytes}) that reclaims expired or
+ * over-quota spill files without delaying service availability; post-write quota
+ * enforcement runs asynchronously in the background when cumulative writes reach
+ * a fraction of the quota, and disposal awaits every in-flight sweep to quiescence.
  */
 export class LocalSpillStore extends SpillStore {
   static Config: z<Config> = z.object({
     root: z.string(),
     cleanupPeriodDays: z.number().step(1).min(0).default(30),
+    maxTotalBytes: z.number().step(1).min(0),
   })
 
   /** Resolved absolute spill root (config `root`, else the private default), fixed at construction. */
   readonly root: string
 
-  /** Validated config (schemastery applied the `cleanupPeriodDays` default before construction). */
+  /** Validated config with resolved `cleanupPeriodDays` and `maxTotalBytes` defaults. */
   readonly config: ResolvedConfig
 
   /**
    * The in-flight (or settled) startup cleanup sweep. Held so disposal can await
-   * it; `undefined` when cleanup is disabled (`cleanupPeriodDays === 0`).
+   * it; `undefined` when both age cleanup and byte-quota pruning are disabled.
    */
   private cleanup: Promise<void> | undefined
+  /** Background singleflight quota sweep triggered periodically after writes. */
+  private quotaSweep: Promise<void> | undefined
+  private bytesSinceQuotaSweep = 0
+  private quotaRescanNeeded = false
+  private disposed = false
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
-    // schemastery (static Config) has already filled `cleanupPeriodDays`; the
-    // cast records that runtime fact for exactOptionalPropertyTypes.
-    this.config = config as ResolvedConfig
+    const maxTotalBytes = config.maxTotalBytes ?? resolveHostRuntimeMemoryBudgets().spillMaxTotalBytes
+    if (!Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 0) {
+      throw new Error('spill-local: maxTotalBytes must be a non-negative safe integer')
+    }
+    this.config = {
+      ...config,
+      cleanupPeriodDays: config.cleanupPeriodDays ?? 30,
+      maxTotalBytes,
+    }
     this.root = config.root !== undefined ? resolve(config.root) : privateRoot()
 
     // One best-effort startup sweep, owned by the fiber. The generator body runs
     // at activation but does NOT await the sweep — it launches it and yields an
-    // async disposer that awaits the SAME promise, so service availability is
-    // never delayed yet a fiber unload reaches quiescence (no sweep I/O outlives
-    // the fiber). Disabled (`cleanupPeriodDays === 0`) yields a no-op disposer.
+    // async disposer that awaits both startup and post-write sweeps to quiescence.
     ctx.effect(function* (this: LocalSpillStore) {
-      if (this.config.cleanupPeriodDays > 0) {
+      if (this.config.cleanupPeriodDays > 0 || this.config.maxTotalBytes > 0) {
         const warn: WarnFn = (message) => { this.ctx.logger.warn(message) }
         this.cleanup = this.runCleanup(warn)
       }
-      yield async () => { await this.cleanup }
+      yield async () => {
+        this.disposed = true
+        await Promise.all([this.cleanup, this.quotaSweep])
+      }
     }.bind(this), 'spill-local cleanup sweep')
   }
 
   /**
-   * Run the one-shot cleanup: gather the roots to sweep (see {@link gatherRoots})
-   * and sweep all of them at the age cutoff. Best-effort —
+   * Run one cleanup pass: gather the roots to sweep (see {@link gatherRoots})
+   * and apply configured age expiration and cumulative byte quota. Best-effort —
    * {@link sweepSpillRoots} contains every filesystem failure, so this never
    * rejects and cannot fail activation or a concurrent spill write.
    *
@@ -112,9 +133,37 @@ export class LocalSpillStore extends SpillStore {
    * @returns Resolves when the sweep finishes (never rejects).
    */
   private async runCleanup(warn: WarnFn): Promise<void> {
-    const cutoffMs = Date.now() - this.config.cleanupPeriodDays * MS_PER_DAY
+    const cutoffMs = this.config.cleanupPeriodDays > 0
+      ? Date.now() - this.config.cleanupPeriodDays * MS_PER_DAY
+      : Number.NEGATIVE_INFINITY
     const roots = await this.gatherRoots(warn)
-    await sweepSpillRoots({ roots, cutoffMs, warn })
+    await sweepSpillRoots({ roots, cutoffMs, maxTotalBytes: this.config.maxTotalBytes, warn })
+  }
+
+  /** Read mutable rescan/disposal flags through a method so awaits do not narrow them to literals. */
+  private shouldRescanQuota(): boolean {
+    return this.quotaRescanNeeded && !this.disposed
+  }
+
+  /** Trigger a non-blocking singleflight quota sweep after writes cross the sampling threshold. */
+  private scheduleQuotaSweep(): void {
+    if (this.disposed || this.config.maxTotalBytes === 0) return
+    if (this.quotaSweep !== undefined) {
+      this.quotaRescanNeeded = true
+      return
+    }
+    const warn: WarnFn = (message) => { this.ctx.logger.warn(message) }
+    const run = (async () => {
+      await this.cleanup
+      do {
+        this.quotaRescanNeeded = false
+        if (this.disposed) return
+        await this.runCleanup(warn)
+      } while (this.shouldRescanQuota())
+    })().finally(() => {
+      if (this.quotaSweep === run) this.quotaSweep = undefined
+    })
+    this.quotaSweep = run
   }
 
   /**
@@ -154,6 +203,14 @@ export class LocalSpillStore extends SpillStore {
       suggestedName: input.suggestedName,
       content: input.content,
     })
+    if (this.config.maxTotalBytes > 0 && !this.disposed) {
+      this.bytesSinceQuotaSweep += saved.bytes
+      const threshold = Math.max(1, Math.floor(this.config.maxTotalBytes / 4))
+      if (this.bytesSinceQuotaSweep >= threshold) {
+        this.bytesSinceQuotaSweep = 0
+        this.scheduleQuotaSweep()
+      }
+    }
     return {
       locator: brandString<SpillLocator>(saved.path),
       bytes: saved.bytes,

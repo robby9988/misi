@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.Core.SystemIntegration;
 
@@ -88,13 +89,6 @@ public static class TrayAndExitPolicy
 /// </summary>
 public sealed class TrayPreferencesStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true,
-        WriteIndented = true,
-    };
-
     private readonly string _filePath;
 
     public string FilePath => _filePath;
@@ -113,8 +107,8 @@ public sealed class TrayPreferencesStore
         try
         {
             if (!File.Exists(_filePath)) return new TrayPreferences();
-            var raw = File.ReadAllText(_filePath, Encoding.UTF8);
-            return JsonSerializer.Deserialize<TrayPreferences>(raw, JsonOptions) ?? new TrayPreferences();
+            using var stream = File.OpenRead(_filePath);
+            return JsonSerializer.Deserialize(stream, MisiIndentedJsonContext.Default.TrayPreferences) ?? new TrayPreferences();
         }
         catch
         {
@@ -132,7 +126,7 @@ public sealed class TrayPreferencesStore
         try
         {
             Directory.CreateDirectory(dir);
-            var json = JsonSerializer.Serialize(preferences, JsonOptions);
+            var json = JsonSerializer.Serialize(preferences, MisiIndentedJsonContext.Default.TrayPreferences);
             File.WriteAllText(tempPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             File.Move(tempPath, _filePath, overwrite: true);
             return true;

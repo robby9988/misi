@@ -52,6 +52,21 @@ export interface ProcessSnapshot {
    * @returns Whether that exact identity — not merely that PID — was running.
    */
   alive(identity: ProcessIdentity): boolean
+  /**
+   * Resolve the foreground process group for `shellPid` from this observation when available,
+   * avoiding a second process-table scan within one inspection cycle.
+   * @param shellPid - persistent terminal shell process identifier.
+   * @returns Observed foreground process group, or undefined if absent or invalid.
+   */
+  foregroundPgid?(shellPid: number): number | undefined
+  /**
+   * Report whether a group member is blocked reading `shellPid`'s terminal input using the
+   * process-table rows already captured in this snapshot.
+   * @param pgid - foreground process-group identifier.
+   * @param shellPid - persistent terminal shell process identifier.
+   * @returns Whether a group member is blocked reading the shell's terminal input.
+   */
+  isStdinWaiting?(pgid: number, shellPid: number): boolean
 }
 
 /** Injectable OS process operations used by one local PTY session. */
@@ -384,6 +399,8 @@ interface ProcessRow extends ProcessTreeEntry {
   session: number | undefined
   /** Single-letter process state, or undefined where the table omits it. */
   state: string | undefined
+  /** Controlling-terminal foreground process group, or undefined where omitted. */
+  tpgid?: number
 }
 
 // Zombie and dead states answer "present in the table" but never "still
@@ -393,7 +410,7 @@ function quiescent(state: string | undefined): boolean {
 }
 
 class PosixProcessSnapshot implements ProcessSnapshot {
-  private readonly byPid: Map<number, ProcessRow>
+  protected readonly byPid: Map<number, ProcessRow>
 
   constructor(private readonly rows: ProcessRow[], readonly complete: boolean) {
     this.byPid = new Map(rows.map(row => [row.pid, row]))
@@ -411,6 +428,69 @@ class PosixProcessSnapshot implements ProcessSnapshot {
   alive(identity: ProcessIdentity): boolean {
     const row = this.byPid.get(identity.pid)
     return row?.started === identity.started && !quiescent(row.state)
+  }
+}
+
+class PosixTpgidProcessSnapshot extends PosixProcessSnapshot {
+  foregroundPgid(shellPid: number): number | undefined {
+    const tpgid = this.byPid.get(shellPid)?.tpgid
+    return tpgid !== undefined && tpgid > 0 ? tpgid : undefined
+  }
+}
+
+function linuxGroupStdinWaiting(
+  internals: ProcessInspectorInternals,
+  arch: NodeJS.Architecture,
+  shell: ProcStat | undefined,
+  members: Iterable<ProcStat>,
+  shellPid: number,
+): boolean {
+  const tables = linuxSyscallTables(arch)
+  if (tables === undefined || shell === undefined) return false
+  const terminalDevice = readLinuxTerminalDevice(internals, shellPid, shell.ttyDevice)
+  if (terminalDevice === undefined) return false
+  for (const member of members) {
+    for (const tid of numericEntries(internals, `/proc/${member.pid}/task`) ?? []) {
+      const syscall = readSyscall(internals, member.pid, tid)
+      if (syscall !== undefined
+        && syscallWaitsOnStdin(internals, member.pid, tid, syscall, tables)
+        && readLinuxTerminalDevice(internals, member.pid, member.ttyDevice, tid) === terminalDevice) return true
+    }
+  }
+  return false
+}
+
+class LinuxProcessSnapshot extends PosixTpgidProcessSnapshot {
+  private readonly statsByPid: Map<number, ProcStat>
+  private readonly statsByPgrp: Map<number, ProcStat[]>
+
+  constructor(
+    stats: ProcStat[],
+    complete: boolean,
+    private readonly arch: NodeJS.Architecture,
+    private readonly internals: ProcessInspectorInternals,
+  ) {
+    super(stats.map(stat => ({
+      pid: stat.pid,
+      parentPid: stat.parentPid,
+      started: stat.started,
+      session: stat.session,
+      state: stat.state,
+      tpgid: stat.tpgid,
+    })), complete)
+    this.statsByPid = new Map(stats.map(stat => [stat.pid, stat]))
+    this.statsByPgrp = new Map()
+    for (const stat of stats) {
+      const group = this.statsByPgrp.get(stat.pgrp)
+      if (group === undefined) this.statsByPgrp.set(stat.pgrp, [stat])
+      else group.push(stat)
+    }
+  }
+
+  isStdinWaiting(pgid: number, shellPid: number): boolean {
+    const members = this.statsByPgrp.get(pgid)
+    if (members === undefined) return false
+    return linuxGroupStdinWaiting(this.internals, this.arch, this.statsByPid.get(shellPid), members, shellPid)
   }
 }
 
@@ -450,23 +530,14 @@ class LinuxProcessInspector extends PosixProcessInspector {
   }
 
   isStdinWaiting(pgid: number, shellPid: number): boolean {
-    const tables = linuxSyscallTables(this.arch)
-    if (tables === undefined) return false
     const shell = readLinuxStat(this.internals, shellPid)
     if (shell === undefined) return false
-    const terminalDevice = readLinuxTerminalDevice(this.internals, shellPid, shell.ttyDevice)
-    if (terminalDevice === undefined) return false
+    const members: ProcStat[] = []
     for (const pid of numericEntries(this.internals, '/proc') ?? []) {
       const process = readLinuxStat(this.internals, pid)
-      if (process?.pgrp !== pgid) continue
-      for (const tid of numericEntries(this.internals, `/proc/${pid}/task`) ?? []) {
-        const syscall = readSyscall(this.internals, pid, tid)
-        if (syscall !== undefined
-          && syscallWaitsOnStdin(this.internals, pid, tid, syscall, tables)
-          && readLinuxTerminalDevice(this.internals, pid, process.ttyDevice, tid) === terminalDevice) return true
-      }
+      if (process?.pgrp === pgid) members.push(process)
     }
-    return false
+    return linuxGroupStdinWaiting(this.internals, this.arch, shell, members, shellPid)
   }
 
   isAlive(identity: ProcessIdentity): boolean {
@@ -478,41 +549,58 @@ class LinuxProcessInspector extends PosixProcessInspector {
     const pids = numericEntries(this.internals, '/proc')
     if (pids === undefined) throw new Error('Cannot inspect processes: /proc directory is unreadable')
     let complete = true
-    const rows = pids.flatMap((pid) => {
+    const stats: ProcStat[] = []
+    for (const pid of pids) {
       const stat = readLinuxStat(this.internals, pid)
       if (stat === undefined) complete = false
-      return stat === undefined ? [] : [{
-        pid,
-        parentPid: stat.parentPid,
-        started: stat.started,
-        session: stat.session,
-        state: stat.state,
-      }]
-    })
-    return new PosixProcessSnapshot(rows, complete)
+      else stats.push(stat)
+    }
+    return new LinuxProcessSnapshot(stats, complete, this.arch, this.internals)
   }
 
 }
 
 // `ps` exposes neither the session id nor a state column in this format, so a
-// macOS row can answer presence and parentage but never session membership.
-function macProcessTable(internals: ProcessInspectorInternals): { rows: ProcessRow[]; complete: boolean } {
+// macOS row can answer presence, parentage, and foreground group (when present)
+// in one `/bin/ps` fork, but never session membership.
+function macProcessTable(internals: ProcessInspectorInternals): {
+  rows: ProcessRow[]
+  complete: boolean
+  hasTpgid: boolean
+} {
   let complete = true
-  const rows = internals.exec('/bin/ps', ['-axo', 'pid=,ppid=,lstart=']).split('\n').flatMap((line) => {
-    const match = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line)
-    if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) {
-      if (line.trim().length > 0) complete = false
-      return []
+  let hasTpgid = false
+  let sawLegacyRow = false
+  const rows: ProcessRow[] = []
+  for (const line of internals.exec('/bin/ps', ['-axo', 'pid=,ppid=,tpgid=,lstart=']).split('\n')) {
+    const withTpgid = /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s+(\S.+?)\s*$/.exec(line)
+    if (withTpgid?.[1] !== undefined && withTpgid[2] !== undefined && withTpgid[3] !== undefined && withTpgid[4] !== undefined) {
+      hasTpgid = true
+      rows.push({
+        pid: Number(withTpgid[1]),
+        parentPid: Number(withTpgid[2]),
+        tpgid: Number(withTpgid[3]),
+        started: withTpgid[4],
+        session: undefined,
+        state: undefined,
+      })
+      continue
     }
-    return [{
-      pid: Number(match[1]),
-      parentPid: Number(match[2]),
-      started: match[3],
+    const legacy = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/.exec(line)
+    if (legacy?.[1] === undefined || legacy[2] === undefined || legacy[3] === undefined) {
+      if (line.trim().length > 0) complete = false
+      continue
+    }
+    sawLegacyRow = true
+    rows.push({
+      pid: Number(legacy[1]),
+      parentPid: Number(legacy[2]),
+      started: legacy[3],
       session: undefined,
       state: undefined,
-    }]
-  })
-  return { rows, complete }
+    })
+  }
+  return { rows, complete, hasTpgid: hasTpgid && !sawLegacyRow }
 }
 
 class MacProcessInspector extends PosixProcessInspector {
@@ -536,7 +624,9 @@ class MacProcessInspector extends PosixProcessInspector {
 
   snapshot(): ProcessSnapshot {
     const table = macProcessTable(this.internals)
-    return new PosixProcessSnapshot(table.rows, table.complete)
+    return table.hasTpgid
+      ? new PosixTpgidProcessSnapshot(table.rows, table.complete)
+      : new PosixProcessSnapshot(table.rows, table.complete)
   }
 
 }

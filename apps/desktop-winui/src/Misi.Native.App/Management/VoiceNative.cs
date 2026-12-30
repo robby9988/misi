@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Misi.Native.Core.Experience;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -21,7 +22,6 @@ internal sealed partial class ManagementPage
     private async Task VoiceNative()
     {
         var client = new VoiceClient(Api.Rpc, Api.Mux);
-        Body.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeVoiceInput], 16, heading: true));
         try { SpeechControls(client, await client.Catalog(Token)); }
         catch (RemoteError error) when (error.Code is "http/404" or "gateway/invocation-unavailable")
         {
@@ -29,10 +29,10 @@ internal sealed partial class ManagementPage
         }
         catch (Exception) when (!Token.IsCancellationRequested)
         {
-            Line(AppStrings.Current[AppStringKeys.NativeCheckTheVoiceExtensionAndRefresh]);
+            Body.Children.Add(EmptyCard("\uE720", AppStrings.Current[AppStringKeys.NativeCheckTheVoiceExtensionAndRefresh], "未能读取语音输入扩展状态。", "刷新", () => _ = RefreshAsync()));
         }
 
-        Body.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeReadRepliesAloud], 16, heading: true));
+        Body.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeReadRepliesAloud], 15, heading: true));
         try
         {
             var status = VoiceClient.Decode<ReadingStatus>(await FirstFrame(client.FollowReading(Token)));
@@ -44,7 +44,7 @@ internal sealed partial class ManagementPage
         }
         catch (Exception) when (!Token.IsCancellationRequested)
         {
-            Line(AppStrings.Current[AppStringKeys.NativeCouldNotLoadNarrationOrRepliesRefresh]);
+            Body.Children.Add(EmptyCard("\uE767", AppStrings.Current[AppStringKeys.NativeCouldNotLoadNarrationOrRepliesRefresh], "请检查朗读服务与账户状态后重试。", "刷新", () => _ = RefreshAsync()));
         }
     }
 
@@ -65,7 +65,7 @@ internal sealed partial class ManagementPage
             Notice(error.Code switch
             {
                 "readAloud/stale-plan" or "readAloud/message-not-found" => AppStrings.Current[AppStringKeys.NativeReplyOrVoiceChangedRefreshAndSelect],
-                "readAloud/synthesis-failed" => AppStrings.Current[AppStringKeys.NativeSynthesisFailedCheckSignInAndAccount],
+                "readAloud/synthesis-failed" => NarrationFailure(error),
                 "speech/transcription-failed" => AppStrings.Current[AppStringKeys.NativeTranscriptionFailedCheckServiceAndSignIn],
                 "speech/invalid-audio" => AppStrings.Current[AppStringKeys.NativeInvalidRecordingFormatOrDurationRecordAgain],
                 _ => AppStrings.Current[AppStringKeys.NativeUnconfirmedVoiceOperationRefreshToCheck]
@@ -74,10 +74,29 @@ internal sealed partial class ManagementPage
         catch (Exception) { Notice(AppStrings.Current[AppStringKeys.NativeVoiceOperationIncompleteCheckAudioDevicesAnd], true); }
     }
 
+    private static string NarrationFailure(RemoteError error)
+    {
+        using var details = JsonDocument.Parse(error.DetailsJson ?? "{}");
+        var root = details.RootElement;
+        var code = root.ValueKind == JsonValueKind.Object ? Field(root, "code") : null;
+        return AppStrings.Current[code switch
+        {
+            "api-key-invalid" or "sign-in-required" => AppStringKeys.NativeSynthesisFailedCheckSignInAndAccount,
+            "quota-exceeded" => AppStringKeys.NativeNarrationQuota,
+            "text-rejected" => AppStringKeys.NativeNarrationText,
+            _ => AppStringKeys.NativeNarrationRetry
+        }];
+    }
+
     private void SpeechControls(VoiceClient client, SpeechCatalog catalog)
     {
-        if (catalog.Providers.Length == 0) { Line(AppStrings.Current[AppStringKeys.NativeNoTranscriptionServiceAvailable]); return; }
+        if (catalog.Providers.Length == 0)
+        {
+            Body.Children.Add(EmptyCard("\uE720", AppStrings.Current[AppStringKeys.NativeNoTranscriptionServiceAvailable], "请在扩展中心检查语音转写模块状态。"));
+            return;
+        }
         var panel = new StackPanel { Spacing = 10 };
+        Body.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeVoiceInput], 15, heading: true));
         var ids = catalog.Providers.Select(p => p.Id).Prepend("auto").ToArray();
         var provider = VoiceMenu(AppStrings.Current[AppStringKeys.NativeTranscriptionService], catalog.Providers.Select(p => p.Name +
             (p.Location == "cloud" ? AppStrings.Current[AppStringKeys.NativeCloud] : AppStrings.Current[AppStringKeys.NativeLocal])).Prepend(AppStrings.Current[AppStringKeys.NativeAutomatic]).ToArray(), null);
@@ -100,7 +119,7 @@ internal sealed partial class ManagementPage
         var prepare = ConfirmButton(AppStrings.Current[AppStringKeys.NativePrepareTranscription], AppStrings.Current[AppStringKeys.NativeLocalTranscriptionMayDownloadAModelAnd],
             () => VoiceAction(async () => applySnapshot(await client.Prepare(Current()!.Id, source.SelectedItem as string, Token))));
         var cancel = ConfirmButton(AppStrings.Current[AppStringKeys.NativeCancelSetup], AppStrings.Current[AppStringKeys.NativeStopPreparingThisService],
-            () => VoiceAction(async () => applySnapshot(await client.CancelPreparation(Current()!.Id, Token))));
+            () => VoiceAction(async () => applySnapshot(await client.CancelPreparation(Current()!.Id, Token))), destructive: true);
         var record = Command(AppStrings.Current[AppStringKeys.NativeStartRecording], () => VoiceAction(async () =>
         {
             var selected = Current()!;
@@ -156,9 +175,9 @@ internal sealed partial class ManagementPage
         applySnapshot = Update;
         provider.SelectionChanged += (_, _) => Update(catalog);
         Update(catalog);
-        foreach (var child in new FrameworkElement[] { provider, language, save, state, source, prepare, cancel, record, result, append })
+        foreach (var child in new FrameworkElement[] { provider, language, state, source, ActionBar(record, save, prepare, cancel), result, ActionBar(append) })
             panel.Children.Add(child);
-        Body.Children.Add(SurfaceCard(panel));
+        Body.Children.Add(Tray(SurfaceCard(panel)));
         ObserveWhileVisible(state, client.FollowSpeech, frame => Update(VoiceClient.Decode<SpeechCatalog>(frame)));
     }
 }

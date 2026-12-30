@@ -10,7 +10,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { beginRegistration } from '@deepseek-ai/dsh-scope'
 import type { ContributionRegistration } from '@deepseek-ai/dsh-scope'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import { deepFreeze } from '@deepseek-ai/dsh-util-values'
+import { deepFreezeTracked, isDeeplyFrozen } from './freeze.ts'
 import type {
   GenerateOptions,
   RequestMessage,
@@ -31,6 +31,7 @@ import type {
   ToolUpdate,
 } from './types.ts'
 import { freezeMessage } from './message.ts'
+import type { AssistantMessage } from './message.ts'
 import { resolveRetryPolicy } from './retry-policy.ts'
 import type { ResolvedRetryPolicy } from './retry-policy.ts'
 import type { ProviderRequestId } from './brand.ts'
@@ -40,9 +41,11 @@ import { HarnessError } from './error.ts'
 import type { BuiltinLlmFailureCode } from './error.ts'
 import { normalizeLlmFailure } from './adapter-failure.ts'
 import {
-  contentHasFile, contentHasImage, fileHandleText, projectFilesToText, projectImagesForTextModel, projectToolUpdates,
+  fileHandleText, projectFilesToText, projectImagesForTextModel, projectToolUpdates,
 } from './content.ts'
 import type { FileAttachmentRef, ImageAttachmentRef, ImageRequestTarget } from '@deepseek-ai/dsh-attachment'
+
+const strippedReplayCache = new WeakMap<AssistantMessage, AssistantMessage>()
 
 export * from './attribution.ts'
 export * from './brand.ts'
@@ -1005,14 +1008,14 @@ export class LlmRuntime extends TypertRemoteService {
     const modelInfo = this.normalizeModelInfo(registration, model, adapterCall.model)
     const proposed = configure === undefined
       ? config
-      : { ...configure(deepFreeze(structuredClone(controls)), deepFreeze(modelInfo)), provider, model }
+      : { ...configure(deepFreezeTracked(structuredClone(controls)), deepFreezeTracked(modelInfo)), provider, model }
     signal?.throwIfAborted()
     const resolved = this.resolveCallWithInfo(proposed, modelInfo)
-    const resolvedConfig = deepFreeze(structuredClone(resolved.config))
+    const resolvedConfig = deepFreezeTracked(structuredClone(resolved.config))
     const context = resolved.context === undefined
       ? undefined
-      : deepFreeze(structuredClone(resolved.context))
-    const adapterDefaults = deepFreeze<LlmCallConfigAdapterDefaults>({
+      : deepFreezeTracked(structuredClone(resolved.context))
+    const adapterDefaults = deepFreezeTracked<LlmCallConfigAdapterDefaults>({
       ...proposed.reasoningEffort === undefined && resolvedConfig.reasoningEffort !== undefined
         ? { reasoningEffort: true }
         : {},
@@ -1075,19 +1078,38 @@ export class LlmRuntime extends TypertRemoteService {
 
   /** Remove replay state whose historical route is owned by another adapter. */
   private forAdapter(options: GenerateOptions, adapter: LlmAdapter): GenerateOptions {
-    const messages: RequestMessage[] = options.messages.map((message) => {
-      if (message.role !== 'assistant') return message
-      const source = message.source
-      if (source.replayState === undefined) return message
-      if (this.adapters.get(source.provider)?.adapter === adapter) return message
-      return freezeMessage({
-        ...message,
-        source: { kind: 'model', provider: source.provider, model: source.model },
-      })
-    })
-    if (messages.every((message, index) => message === options.messages[index])) return options
+    const sourceMessages = options.messages
+    let messages: RequestMessage[] | undefined
+    let ownedProvider: string | undefined
+    let index = 0
+    for (const message of sourceMessages) {
+      if (message.role === 'assistant' && message.source.replayState !== undefined) {
+        const provider = message.source.provider
+        if (provider !== ownedProvider) {
+          if (this.adapters.get(provider)?.adapter === adapter) {
+            ownedProvider = provider
+          } else {
+            messages ??= sourceMessages.slice(0, index)
+            let stripped = strippedReplayCache.get(message)
+            if (stripped === undefined) {
+              stripped = freezeMessage({
+                ...message,
+                source: { kind: 'model', provider, model: message.source.model },
+              })
+              if (isDeeplyFrozen(message)) strippedReplayCache.set(message, stripped)
+            }
+            messages.push(stripped)
+            index += 1
+            continue
+          }
+        }
+      }
+      messages?.push(message)
+      index += 1
+    }
+    if (messages === undefined) return options
     const filtered = { ...options, messages }
-    return Object.isFrozen(options) ? deepFreeze(filtered) : filtered
+    return Object.isFrozen(options) ? deepFreezeTracked(filtered) : filtered
   }
 
   /**
@@ -1145,16 +1167,11 @@ export class LlmRuntime extends TypertRemoteService {
       const resolvedOptions = callConfigEquals(options, resolvedConfig)
         ? options
         : Object.isFrozen(options)
-          ? deepFreeze({ ...options, ...resolvedConfig })
+          ? deepFreezeTracked({ ...options, ...resolvedConfig })
           : { ...options, ...resolvedConfig }
       // Files are never dispatched natively: every route receives handle text.
-      let projectedMessages: readonly RequestMessage[] = resolvedOptions.messages
-      if (projectedMessages.some(message => contentHasFile(message.content))) {
-        projectedMessages = projectFilesToText(projectedMessages, ref => this.fileReadPath(ref))
-      }
-      if (modelInfo.inputModalities !== undefined
-        && !modelInfo.inputModalities.includes('image')
-        && projectedMessages.some(message => contentHasImage(message.content))) {
+      let projectedMessages: readonly RequestMessage[] = projectFilesToText(resolvedOptions.messages, ref => this.fileReadPath(ref))
+      if (modelInfo.inputModalities !== undefined && !modelInfo.inputModalities.includes('image')) {
         projectedMessages = projectImagesForTextModel(projectedMessages)
       }
       // Tool changes are logged on every route; the route's declared mode selects what it receives.
@@ -1167,7 +1184,7 @@ export class LlmRuntime extends TypertRemoteService {
           messages: projectedMessages as RequestMessage[],
           ...projectedTools.tools === undefined ? {} : { tools: projectedTools.tools as ToolSchema[] },
         }
-        if (Object.isFrozen(resolvedOptions)) deepFreeze(projectedOptions)
+        if (Object.isFrozen(resolvedOptions)) deepFreezeTracked(projectedOptions)
       }
       const stream = dispatch(this.forAdapter(projectedOptions, adapter))
       iterator = stream[Symbol.asyncIterator]()

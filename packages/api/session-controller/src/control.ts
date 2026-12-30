@@ -1,6 +1,7 @@
 /** Live Session projection state with reconnect baselines. */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { Deque } from '@deepseek-ai/dsh-util-values'
 import type {
   Session, SessionId,
@@ -13,12 +14,23 @@ import type {
   SessionProjectionValues,
 } from './types.ts'
 
+/** Default maximum queued live control frames retained for one subscriber before disconnecting it to resync. */
+export const DEFAULT_CONTROL_QUEUE_MAX_ITEMS = 4096
+
 /** Owns the Host-wide Session control stream. */
 export class SessionControlController {
   private readonly streams = new Set<ControlQueue>()
+  private readonly maxQueueItems: number
 
-  /** @param ctx - Host context carrying live Agent and projection services. */
-  constructor(private readonly ctx: Context) {
+  /**
+   * @param ctx - Host context carrying live Agent and projection services.
+   * @param maxQueueItems - Maximum buffered live frames per control subscriber before failing that subscriber cleanly.
+   */
+  constructor(private readonly ctx: Context, maxQueueItems = DEFAULT_CONTROL_QUEUE_MAX_ITEMS) {
+    if (!Number.isSafeInteger(maxQueueItems) || maxQueueItems < 1) {
+      throw new RangeError(`session-controller: controlQueueMaxItems must be a positive safe integer, got ${String(maxQueueItems)}`)
+    }
+    this.maxQueueItems = maxQueueItems
     ctx.sessionProjections.onEventChanged((session, changes, seq) => {
       this.broadcast({
         type: 'projection',
@@ -41,7 +53,7 @@ export class SessionControlController {
    */
   async *control(signal: AbortSignal): AsyncIterable<SessionControlFrame> {
     signal.throwIfAborted()
-    const queue = new ControlQueue()
+    const queue = new ControlQueue(this.maxQueueItems)
     this.streams.add(queue)
     try {
       yield { type: 'baseline', value: this.baseline() }
@@ -75,7 +87,9 @@ export class SessionControlController {
   }
 
   private broadcast(frame: SessionControlFrame): void {
-    for (const stream of this.streams) stream.push(frame)
+    for (const stream of this.streams) {
+      if (!stream.push(frame)) this.streams.delete(stream)
+    }
   }
 }
 
@@ -83,13 +97,27 @@ class ControlQueue {
   private readonly buffer = new Deque<SessionControlFrame>()
   private wake: (() => void) | undefined
   private done = false
+  private failure: RemoteError | undefined
 
-  push(frame: SessionControlFrame): void {
-    if (this.done) return
+  constructor(private readonly maxItems: number) {}
+
+  push(frame: SessionControlFrame): boolean {
+    if (this.done) return false
+    if (this.buffer.size >= this.maxItems) {
+      this.failure = new RemoteError(
+        'gateway/internal',
+        `Session control stream buffer exceeded maximum capacity (${String(this.maxItems)} items); reconnect to resynchronize`,
+        {},
+      )
+      this.buffer.clear()
+      this.end()
+      return false
+    }
     this.buffer.pushBack(frame)
     const wake = this.wake
     this.wake = undefined
     wake?.()
+    return true
   }
 
   end(): void {
@@ -111,6 +139,10 @@ class ControlQueue {
           continue
         }
         await new Promise<void>((resolve) => { this.wake = resolve })
+      }
+      if (this.failure !== undefined) {
+        if (signal.aborted) return
+        throw this.failure
       }
       while (this.buffer.size > 0 && !signal.aborted) yield this.buffer.popFront() as SessionControlFrame
     } finally {

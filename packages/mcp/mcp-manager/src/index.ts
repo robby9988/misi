@@ -51,6 +51,8 @@ export interface Config {
   defaultToolLoading: 'eager' | 'on-demand' | 'search'
   /** Default reconnect metadata cache TTL in milliseconds when an entry omits `toolMetadataCacheTtlMs`. */
   defaultToolMetadataCacheTtlMs?: number
+  /** Default idle disconnect timeout in milliseconds for `on-demand` servers when an entry omits `idleDisconnectMs`; `0` disables. */
+  defaultIdleDisconnectMs: number
 }
 
 interface ConfigInput {
@@ -58,6 +60,7 @@ interface ConfigInput {
   defaultConnectionMode?: 'eager' | 'on-demand'
   defaultToolLoading?: 'eager' | 'on-demand' | 'search'
   defaultToolMetadataCacheTtlMs?: number
+  defaultIdleDisconnectMs?: number
 }
 
 type ResolvedEntry = VolatileSnapshot<McpManagedServerEntry>
@@ -98,6 +101,7 @@ export default class McpServerManager extends TypertRemoteService {
     defaultConnectionMode: z.union(['eager', 'on-demand']).default('eager'),
     defaultToolLoading: z.union(['eager', 'on-demand', 'search']).default('eager'),
     defaultToolMetadataCacheTtlMs: z.natural().max(MAX_TIMER_DELAY_MS),
+    defaultIdleDisconnectMs: z.natural().max(MAX_TIMER_DELAY_MS).default(600_000),
   }) as z<ConfigInput, Config>
 
   static inject = ['tools']
@@ -647,6 +651,8 @@ export default class McpServerManager extends TypertRemoteService {
     const connectionMode = entry.connectionMode ?? this.config.defaultConnectionMode
     const toolLoading = entry.toolLoading ?? this.config.defaultToolLoading
     const toolMetadataCacheTtlMs = entry.toolMetadataCacheTtlMs ?? this.config.defaultToolMetadataCacheTtlMs
+    const idleDisconnectMs = entry.idleDisconnectMs
+      ?? (connectionMode === 'on-demand' ? this.config.defaultIdleDisconnectMs : undefined)
     const shared = {
       serverName: name,
       failOnStartupError: false as const,
@@ -661,6 +667,7 @@ export default class McpServerManager extends TypertRemoteService {
       ...entry.toolSearchMaxBytes === undefined ? {} : { toolSearchMaxBytes: entry.toolSearchMaxBytes },
       ...toolMetadataCacheTtlMs === undefined ? {} : { toolMetadataCacheTtlMs },
       ...entry.toolMetadataCacheMaxBytes === undefined ? {} : { toolMetadataCacheMaxBytes: entry.toolMetadataCacheMaxBytes },
+      ...idleDisconnectMs === undefined ? {} : { idleDisconnectMs },
     }
     const path = ['servers', name]
     if (entry.transport === 'stdio') {

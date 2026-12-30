@@ -26,6 +26,7 @@ public sealed partial class MainWindow
     private readonly List<string> _a2uiSidebarIds = [];
     private readonly Dictionary<string, A2UiFloatWindow> _a2uiFloatWindows = [];
     private string? _a2uiSidebarActiveId;
+    private string? _a2uiSidebarFingerprint;
     private bool _a2uiInitialized;
     private bool _a2uiResetting;
     private ElementTheme _a2uiTheme = ElementTheme.Default;
@@ -63,11 +64,13 @@ public sealed partial class MainWindow
         };
         _a2uiSidebarReturn.Padding = new Thickness(10, 4, 10, 4);
         _a2uiSidebarReturn.CornerRadius = new CornerRadius(8);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_a2uiSidebarReturn, "关闭右侧栏");
+        ToolTipService.SetToolTip(_a2uiSidebarReturn, "将当前交互卡片收回至对话");
         _a2uiSidebarReturn.Click += (_, _) => A2UiReturnActiveFromSidebar();
         Grid.SetColumn(_a2uiSidebarReturn, 1);
         header.Children.Add(_a2uiSidebarReturn);
         _a2uiSidebarHost.Children.Add(header);
-        _a2uiSidebarContent.Padding = new Thickness(10);
+        _a2uiSidebarContent.Padding = new Thickness(10, 10, 10, 20);
         _a2uiSidebarScroll.Content = _a2uiSidebarContent;
         _a2uiSidebarScroll.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         _a2uiSidebarScroll.HorizontalScrollMode = ScrollMode.Disabled;
@@ -245,34 +248,63 @@ public sealed partial class MainWindow
             _a2uiSidebarActiveId = _a2uiSidebarIds[0];
         if (_a2uiSidebarIds.Count == 0)
         {
+            if (_a2uiSidebarFingerprint == "" && _a2uiSidebarHost.Visibility == Visibility.Collapsed) return;
             _a2uiSidebarTabs.Children.Clear();
             _a2uiSidebarContent.Children.Clear();
             _a2uiSidebarHost.Visibility = Visibility.Collapsed;
+            _a2uiSidebarFingerprint = "";
             UpdateConversationColumns();
             return;
         }
-        _a2uiSidebarTabs.Children.Clear();
+
+        var fingerprintBuilder = new System.Text.StringBuilder();
+        fingerprintBuilder.Append(_a2uiSidebarActiveId ?? "");
         foreach (var id in _a2uiSidebarIds)
         {
             if (!_interactiveSurfaces.TryGetValue(id, out var view)) continue;
             var title = view.Surface.Title;
             if (title.Length == 0) title = "交互界面";
-            var tab = new Button
-            {
-                Content = new TextBlock
-                {
-                    Text = title, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = id == _a2uiSidebarActiveId ? _accentBrush : _secondaryBrush,
-                },
-                Padding = new Thickness(8, 3, 8, 3), CornerRadius = new CornerRadius(6),
-                Background = id == _a2uiSidebarActiveId ? _tintBrush : _clearBrush,
-            };
-            var boundId = id;
-            tab.Click += (_, _) => { _a2uiSidebarActiveId = boundId; A2UiRefreshSidebar(); };
-            _a2uiSidebarTabs.Children.Add(tab);
+            fingerprintBuilder.Append('|').Append(id).Append('=').Append(title);
         }
-        _a2uiSidebarHost.Visibility = Visibility.Visible;
-        UpdateConversationColumns();
+        var fingerprint = fingerprintBuilder.ToString();
+
+        var tabsChanged = !string.Equals(fingerprint, _a2uiSidebarFingerprint, StringComparison.Ordinal);
+        var hostWasCollapsed = _a2uiSidebarHost.Visibility != Visibility.Visible;
+        if (tabsChanged)
+        {
+            _a2uiSidebarTabs.Children.Clear();
+            foreach (var id in _a2uiSidebarIds)
+            {
+                if (!_interactiveSurfaces.TryGetValue(id, out var view)) continue;
+                var title = view.Surface.Title;
+                if (title.Length == 0) title = "交互界面";
+                var tab = new Button
+                {
+                    Content = new TextBlock
+                    {
+                        Text = title, FontSize = 12, VerticalAlignment = VerticalAlignment.Center,
+                        Foreground = id == _a2uiSidebarActiveId ? _primaryActionBrush : _secondaryBrush,
+                    },
+                    Padding = new Thickness(8, 3, 8, 3), CornerRadius = new CornerRadius(6),
+                    Background = id == _a2uiSidebarActiveId ? _tintBrush : _clearBrush,
+                };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tab, title);
+                var boundId = id;
+                tab.Click += (_, _) => { _a2uiSidebarActiveId = boundId; A2UiRefreshSidebar(); };
+                _a2uiSidebarTabs.Children.Add(tab);
+            }
+            _a2uiSidebarFingerprint = fingerprint;
+        }
+
+        if (hostWasCollapsed)
+        {
+            CloseTaskDrawer();
+            _a2uiSidebarHost.Visibility = Visibility.Visible;
+        }
+        if (tabsChanged || hostWasCollapsed)
+        {
+            UpdateConversationColumns();
+        }
         if (_a2uiSidebarActiveId is { } currentId && _interactiveSurfaces.TryGetValue(currentId, out var activeView))
         {
             var present = false;
@@ -283,6 +315,7 @@ public sealed partial class MainWindow
                 DetachRoot(activeView);
                 _a2uiSidebarContent.Children.Clear();
                 _a2uiSidebarContent.Children.Add(activeView.Root);
+                NativeMotion.AnimateEnter(activeView.Root, 6f);
             }
         }
     }
@@ -424,6 +457,7 @@ public sealed partial class MainWindow
             _a2uiFloatWindows.Clear();
             _a2uiSidebarIds.Clear();
             _a2uiSidebarActiveId = null;
+            _a2uiSidebarFingerprint = null;
             _a2uiSidebarContent.Children.Clear();
             _a2uiSidebarTabs.Children.Clear();
             _a2uiDocks.Clear();

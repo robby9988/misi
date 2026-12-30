@@ -247,6 +247,22 @@ describe('dsh-tool-skill', () => {
     expect(seenSignal).toBe(controller.signal)
   })
 
+  it('budgets visible descriptions while retaining scoped discovery without skill bodies', async () => {
+    const home = await tempDir('skill-budget')
+    const ctx = await setup(home, { catalogDescriptionBudget: 16, excludedSkills: ['excluded'] })
+    for (const name of ['alpha', 'beta', 'excluded', 'manual']) {
+      ctx.skills.register({
+        name, source: 'runtime', description: 'check   release notes', content: 'private body',
+        invocation: { modelInvocable: name !== 'manual', userInvocable: true },
+      })
+    }
+    const [catalog] = await composePrefix(ctx, home)
+    expect(catalog).toMatchObject({ source: { entries: ['alpha', 'beta'].map(name => ({ name, description: 'check...' })) } })
+    const members = await ctx.tools.get('skill')!.listMembers!(agentForCwd(home), new AbortController().signal)
+    expect(members.entries).toEqual(['alpha', 'beta'].map(name => ({ name, description: 'check release notes' })))
+    await ctx.fiber.dispose()
+  })
+
   it('injects a stable durable name-and-description catalog at the first step', async () => {
     const home = await tempDir('tool-catalog')
     const ctx = await setup(home, { catalogDescriptionMaxLength: 50 })
@@ -901,6 +917,7 @@ describe('dsh-tool-skill', () => {
     await ctx.plugin(SkillFileSystem, { dshHome: join(home, '.dsh'), agentsHome: join(home, '.agents'), watch: false })
 
     await expect(ctx.plugin(toolSkill, { catalogDescriptionMaxLength: 2 })).rejects.toThrow('greater than or equal to 3')
+    await expect(ctx.plugin(toolSkill, { catalogDescriptionBudget: 2 })).rejects.toThrow('greater than or equal to 3')
   })
 
   it('loads a skill for the calling agent cwd', async () => {

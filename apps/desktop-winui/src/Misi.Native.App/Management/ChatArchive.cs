@@ -13,16 +13,26 @@ internal sealed partial class ManagementPage
         var limits = await Api.DeepseekChatImportLimitsAsync(new { }, Token);
         var limit = limits.GetProperty("maxUploadBytes").GetInt64();
         var workspaces = _owner.ImportDestinations();
-        if (workspaces.Length == 0) { Line(AppStrings.Current[AppStringKeys.NativeAddAWorkspaceFirst]); return; }
+        if (workspaces.Length == 0)
+        {
+            Body.Children.Add(EmptyCard(
+                "\uE8B5",
+                AppStrings.Current[AppStringKeys.NativeAddAWorkspaceFirst],
+                "请先返回工作区添加本地目录，再将 DeepSeek 导出的聊天压缩包导入为任务。",
+                "返回工作区",
+                _close));
+            return;
+        }
         var target = new ComboBox
         {
-            Header = AppStrings.Current[AppStringKeys.NativeImportInto], ItemsSource = workspaces.Select(item => item.Title + " · " + item.Path).ToArray(),
-            SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch
+            Header = AppStrings.Current[AppStringKeys.NativeImportInto],
+            ItemsSource = workspaces.Select(item => item.Title + " · " + item.Path).ToArray(),
+            SelectedIndex = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        Body.Children.Add(target);
-        Line(AppStrings.Current.Format(AppStringKeys.NativeSelectADeepseekChatExportUpTo, limit / 1048576.0));
-        var status = Label("");
-        ActionButton(AppStrings.Current[AppStringKeys.NativeSelectZipFile], async () =>
+        var limitNote = Label(AppStrings.Current.Format(AppStringKeys.NativeSelectADeepseekChatExportUpTo, limit / 1048576.0), 13, MutedText);
+        var status = Label("", 13, Secondary);
+        var pick = Command(AppStrings.Current[AppStringKeys.NativeSelectZipFile], async () =>
         {
             var destination = workspaces[target.SelectedIndex];
             var picker = new FileOpenPicker { FileTypeFilter = { ".zip" } };
@@ -31,8 +41,12 @@ internal sealed partial class ManagementPage
             if (file == null || Token.IsCancellationRequested) return;
             var dialog = new ContentDialog
             {
-                Title = AppStrings.Current[AppStringKeys.NativeImportChats], Content = AppStrings.Current.Format(AppStringKeys.NativeSendToTheCurrentServiceAndCreate, file.Name, destination.Title),
-                PrimaryButtonText = AppStrings.Current[AppStringKeys.NativeImport], CloseButtonText = AppStrings.Current[AppStringKeys.NativeCancel], XamlRoot = XamlRoot, RequestedTheme = ActualTheme
+                Title = AppStrings.Current[AppStringKeys.NativeImportChats],
+                Content = AppStrings.Current.Format(AppStringKeys.NativeSendToTheCurrentServiceAndCreate, file.Name, destination.Title),
+                PrimaryButtonText = AppStrings.Current[AppStringKeys.NativeImport],
+                CloseButtonText = AppStrings.Current[AppStringKeys.NativeCancel],
+                XamlRoot = XamlRoot,
+                RequestedTheme = ActualTheme,
             };
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || Token.IsCancellationRequested) return;
             await using var archive = File.OpenRead(file.Path);
@@ -66,7 +80,13 @@ internal sealed partial class ManagementPage
                 finished = true;
                 await _owner.ReloadImportedTasksAsync();
             }
-        });
-        Body.Children.Add(status);
+        }, primary: true);
+
+        var card = new StackPanel { Spacing = 12 };
+        card.Children.Add(target);
+        card.Children.Add(limitNote);
+        card.Children.Add(ActionBar(pick));
+        card.Children.Add(status);
+        Body.Children.Add(SectionTray("DeepSeek 聊天归档导入", "选择目标工作区并上传导出的 .zip 文件", SurfaceCard(card)));
     }
 }

@@ -233,7 +233,10 @@ describe('optional bundles', () => {
       { id: 'optional-session-query-sqlite', name: '@deepseek-ai/dsh-session-query-sqlite', config: { path: ':memory:', openAt: 'first-search' } },
       { id: 'optional-tool-session-query', name: '@deepseek-ai/dsh-tool-session-query' },
     ])
-    expect(composed.find(row => row.id === 'session-query-sqlite')?.config).toEqual({ path: ':memory:', openAt: 'first-search' })
+    expect(composed.find(row => row.id === 'session-query-sqlite')?.config).toEqual({
+      path: { __jsExpr: "dshHomePath('storages', 'session-search.db')" },
+      openAt: 'first-search',
+    })
     expect(composed.find(row => row.id === 'session-title-llm')).toMatchObject({
       name: '@deepseek-ai/dsh-session-title-first-prompt-llm',
     })

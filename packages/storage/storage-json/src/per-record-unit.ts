@@ -46,6 +46,7 @@ const SAFE_KEY_RE = /^[a-zA-Z0-9_-]+$/
  * @param descriptor - Static identity and shape of the unit.
  * @param root - Absolute backend root directory.
  * @param onClose - Backend callback releasing the unit's open-slot.
+ * @param readConcurrency - Maximum concurrent record file reads during `loadAll`.
  * @returns the opened unit.
  */
 // oxlint-disable-next-line typescript/require-await -- async keeps both openers' call sites uniform
@@ -53,8 +54,9 @@ export async function openPerRecordUnit(
   descriptor: KvUnitDescriptor,
   root: string,
   onClose: () => void,
+  readConcurrency = 32,
 ): Promise<KvUnit> {
-  return new PerRecordJsonUnit(descriptor, join(root, descriptor.name), onClose)
+  return new PerRecordJsonUnit(descriptor, join(root, descriptor.name), onClose, readConcurrency)
 }
 
 /**
@@ -65,9 +67,10 @@ export async function openPerRecordUnit(
  * record, per the per-record contract.
  * @param descriptor - Static identity and shape of the unit.
  * @param dir - Absolute unit directory path.
+ * @param readConcurrency - Maximum concurrent record file reads per table.
  * @returns the authoritative state reconstructed from the tree.
  */
-async function loadPerRecordState(descriptor: KvUnitDescriptor, dir: string): Promise<UnitState> {
+async function loadPerRecordState(descriptor: KvUnitDescriptor, dir: string, readConcurrency: number): Promise<UnitState> {
   const versions = acceptedStamps(descriptor)
   const state: UnitState = {
     version: descriptor.version,
@@ -88,7 +91,7 @@ async function loadPerRecordState(descriptor: KvUnitDescriptor, dir: string): Pr
       if (entry.isDirectory()) {
         const records = state.tables.get(entry.name)
         if (records !== undefined) {
-          await loadTableRecords(records, versions, join(dir, entry.name))
+          await loadTableRecords(records, versions, join(dir, entry.name), readConcurrency)
           return true
         }
       }
@@ -159,16 +162,33 @@ async function bootstrapLegacyUnit(descriptor: KvUnitDescriptor, dir: string, st
 }
 
 /**
- * Read one declared table's record documents into `records`.
+ * Read one declared table's record documents into `records` with bounded file-read concurrency.
  */
-async function loadTableRecords(records: Map<string, unknown>, versions: readonly number[], dir: string): Promise<void> {
+async function loadTableRecords(
+  records: Map<string, unknown>,
+  versions: readonly number[],
+  dir: string,
+  readConcurrency: number,
+): Promise<void> {
   const files = await readdir(dir, { withFileTypes: true })
-  const loaded = await Promise.all(files.map(async (file) => {
-    if (!file.name.endsWith('.json')) return
+  const candidates: Array<{ key: string; path: string }> = []
+  for (const file of files) {
+    if (!file.name.endsWith('.json')) continue
     const key = file.name.slice(0, -'.json'.length)
-    if (!SAFE_KEY_RE.test(key)) return
-    const record = await readRecord(join(dir, file.name), versions)
-    if (record !== undefined) return [key, record] as const
+    if (!SAFE_KEY_RE.test(key)) continue
+    candidates.push({ key, path: join(dir, file.name) })
+  }
+  if (candidates.length === 0) return
+  const loaded: Array<readonly [string, unknown] | undefined> = Array.from({ length: candidates.length })
+  let cursor = 0
+  const workers = Math.min(readConcurrency, candidates.length)
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (cursor < candidates.length) {
+      const index = cursor++
+      const candidate = candidates[index] as { key: string; path: string }
+      const record = await readRecord(candidate.path, versions)
+      if (record !== undefined) loaded[index] = [candidate.key, record] as const
+    }
   }))
   for (const record of loaded) {
     if (record !== undefined) records.set(...record)
@@ -201,12 +221,13 @@ export class PerRecordJsonUnit implements KvUnit {
     private readonly descriptor: KvUnitDescriptor,
     private readonly dir: string,
     private readonly onClose: () => void,
+    private readonly readConcurrency = 32,
   ) {}
 
   /** Re-read the tree: the directory is the authoritative state. */
   async loadAll(): Promise<{ tables: Record<string, Record<string, unknown>>; global: unknown }> {
     this.assertOpen()
-    const state = await loadPerRecordState(this.descriptor, this.dir)
+    const state = await loadPerRecordState(this.descriptor, this.dir, this.readConcurrency)
     const tables: Record<string, Record<string, unknown>> = {}
     for (const [table, records] of state.tables) {
       tables[table] = Object.fromEntries(records)

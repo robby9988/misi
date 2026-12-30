@@ -48,6 +48,7 @@ import type {
 } from './types.ts'
 import {
   RemoteStreamMuxServer,
+  type PreEncodedStreamItem,
 } from './stream-server.ts'
 import {
   REMOTE_EVENT_STREAM_ENDPOINT,
@@ -148,6 +149,7 @@ const NEVER_ABORTED_SIGNAL = new AbortController().signal
 const DEFAULT_WEBSOCKET_HEARTBEAT_INTERVAL_MS = 2_000
 const DEFAULT_STREAM_INBOX_BYTES = 262_144
 const DEFAULT_STREAM_OUTBOX_BYTES = 1_048_576
+const DEFAULT_MAX_REMOTE_EVENT_QUEUE_SIZE = 4_096
 const EMPTY_ASYNC_ITERABLE: AsyncIterable<never> = {
   [Symbol.asyncIterator]: () => ({ next: () => Promise.resolve({ value: undefined, done: true }) }),
 }
@@ -167,6 +169,13 @@ export interface Config {
   readonly streamOutboxBytes?: number
   /** Per-message compression for the Remote stream WebSocket; `'none'` disables the extension. @default 'deflate' */
   readonly websocketCompression?: 'none' | 'deflate'
+  /** Whether loopback WebSocket connections negotiate `permessage-deflate` when `websocketCompression` is `'deflate'`. @default false */
+  readonly websocketCompressLoopback?: boolean
+  /**
+   * Maximum queued forwarded Remote event frames per subscriber before that
+   * stream fails with `gateway/event-queue-overflow`. @default 4096
+   */
+  readonly maxRemoteEventQueueSize?: number
 }
 
 interface ResolvedConfig extends Config {
@@ -174,6 +183,8 @@ interface ResolvedConfig extends Config {
   readonly streamInboxBytes: number
   readonly streamOutboxBytes: number
   readonly websocketCompression: 'none' | 'deflate'
+  readonly websocketCompressLoopback: boolean
+  readonly maxRemoteEventQueueSize: number
 }
 
 /**
@@ -225,6 +236,8 @@ export class TypertGatewayService extends Service implements TypertGateway {
     streamInboxBytes: z.number().step(1).min(1).default(DEFAULT_STREAM_INBOX_BYTES),
     streamOutboxBytes: z.number().step(1).min(1).default(DEFAULT_STREAM_OUTBOX_BYTES),
     websocketCompression: z.union([z.const('none'), z.const('deflate')]).default('deflate'),
+    websocketCompressLoopback: z.boolean().default(false),
+    maxRemoteEventQueueSize: z.number().step(1).min(1).default(DEFAULT_MAX_REMOTE_EVENT_QUEUE_SIZE),
   })
 
   /** Carrier adapter shared by the WebSocket mux and local Host transports. */
@@ -234,10 +247,15 @@ export class TypertGatewayService extends Service implements TypertGateway {
     failure: error => rpcError(error),
   }
 
+  /** Maximum queued forwarded Remote event frames tolerated per queue before backpressure triggers. */
+  readonly maxRemoteEventQueueSize: number
+
   private srcClaims: ReadonlySet<string> | undefined
   private remoteEvents: RegisteredRemoteEventSource | undefined
   private readonly remoteEventClients = new Map<RemoteEventClientId, RemoteEventClient>()
   private readonly pendingRemoteEvents = new Map<RemoteEventId, PendingRemoteEvent>()
+  /** Per-instance lazy serialization cache for immutable `$events` frames shared across WS subscribers. */
+  private readonly sharedEventFrames = new WeakMap<object, PreEncodedStreamItem | null>()
 
   /**
    * Register the Gateway against the active Typert registry.
@@ -249,6 +267,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
   constructor(ctx: Context, config: Config) {
     super(ctx, 'typertGateway')
     const resolved = config as ResolvedConfig
+    this.maxRemoteEventQueueSize = resolved.maxRemoteEventQueueSize
     ctx.on('internal/service', () => {
       this.srcClaims = undefined
     })
@@ -270,6 +289,8 @@ export class TypertGatewayService extends Service implements TypertGateway {
             streamInboxBytes: resolved.streamInboxBytes,
             streamOutboxBytes: resolved.streamOutboxBytes,
             compression: resolved.websocketCompression === 'deflate',
+            compressLoopback: resolved.websocketCompressLoopback,
+            encodeSharedItem: value => this.encodeSharedEventFrame(value),
           },
         )
         webCtx.effect(function* () {
@@ -308,6 +329,17 @@ export class TypertGatewayService extends Service implements TypertGateway {
   hasLiveClient(): boolean {
     for (const client of this.remoteEventClients.values()) {
       if (client.answers && !client.signal.aborted) return true
+    }
+    return false
+  }
+
+  /**
+   * Check for an active Client event stream (owner or non-owner) subscribed to forwarded notifications.
+   * @returns whether at least one event stream is open and has not been cancelled.
+   */
+  hasEventSubscribers(): boolean {
+    for (const client of this.remoteEventClients.values()) {
+      if (!client.signal.aborted) return true
     }
     return false
   }
@@ -553,7 +585,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
     const client: RemoteEventClient = {
       peer,
       id: clientId,
-      queue: new RemoteEventQueue(),
+      queue: new RemoteEventQueue(this.maxRemoteEventQueueSize),
       signal: lifetime,
       deliveries: new Map(),
       principal: peer.principal,
@@ -591,11 +623,13 @@ export class TypertGatewayService extends Service implements TypertGateway {
 
   private broadcastRemoteEvent(frame: TypertRemoteEventFrame): void {
     assertRemoteEventFrame(frame)
+    if (this.remoteEventClients.size === 0) return
     const wire: RemoteEventEmitFrame = {
       type: 'emit',
       event: frame.event,
       args: frame.args,
     }
+    this.sharedEventFrames.set(wire, null)
     let resolved = false
     let resources: readonly RemoteAccessResource[] | undefined
     for (const client of this.remoteEventClients.values()) {
@@ -609,7 +643,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
         if (resources === undefined) continue
         if (this.ctx.remoteAccess.decide({ principal: client.principal, action: `event:${frame.event}`, resources }).kind === 'deny') continue
       }
-      client.queue.push(wire)
+      this.enqueueRemoteEvent(client, wire)
     }
   }
 
@@ -663,6 +697,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
           for (const signal of signals) signal.removeEventListener('abort', abort)
         },
       }
+      this.sharedEventFrames.set(pending.frame, null)
       this.pendingRemoteEvents.set(id, pending)
       for (const signal of signals) signal.addEventListener('abort', abort, { once: true })
       if ([...signals].some(signal => signal.aborted)) abort()
@@ -679,7 +714,22 @@ export class TypertGatewayService extends Service implements TypertGateway {
   private deliverRemoteEvent(pending: PendingRemoteEvent, client: RemoteEventClient): void {
     pending.deliveries.add(client)
     client.deliveries.set(pending.id, pending)
-    client.queue.push(pending.frame)
+    this.enqueueRemoteEvent(client, pending.frame)
+  }
+
+  private enqueueRemoteEvent(client: RemoteEventClient, frame: RemoteEventWireFrame): void {
+    if (!client.queue.push(frame)) this.removeRemoteEventClient(client)
+  }
+
+  private encodeSharedEventFrame(value: unknown): PreEncodedStreamItem | undefined {
+    if (!isObject(value)) return undefined
+    const cached = this.sharedEventFrames.get(value)
+    if (cached === undefined) return undefined
+    if (cached !== null) return cached
+    const json = JSON.stringify(value)
+    const encoded: PreEncodedStreamItem = { json, bytes: Buffer.byteLength(json, 'utf8') }
+    this.sharedEventFrames.set(value, encoded)
+    return encoded
   }
 
   private receiveRemoteEventResult(
@@ -735,7 +785,8 @@ export class TypertGatewayService extends Service implements TypertGateway {
       type: 'cancel',
       eventId: pending.id,
     }
-    for (const client of clients) client.queue.push(cancellation)
+    if (clients.size > 0) this.sharedEventFrames.set(cancellation, null)
+    for (const client of clients) this.enqueueRemoteEvent(client, cancellation)
   }
 
   private closeRemoteEvents(reason: unknown): void {
@@ -1109,6 +1160,11 @@ function encodeRpcResult(value: unknown, codec: TypertCodec): ConnectionRpcResul
   return { ok: true, value: encoded, ...(attachments.length === 0 ? {} : { attachments }) }
 }
 
+function setRuntimeField(target: Record<string, unknown>, key: string, value: unknown): void {
+  if (key === '__proto__') Object.defineProperty(target, key, { value, enumerable: true })
+  else target[key] = value
+}
+
 function encodeRuntimeResult(
   input: unknown,
   writeBytes: (bytes: Uint8Array, path: readonly (string | number)[]) => null,
@@ -1117,36 +1173,69 @@ function encodeRuntimeResult(
   const ancestors = new Set<object>()
   const extract = (input: unknown, key: string): unknown => {
     // Capture accessors and toJSON once, before materializing the JSON metadata.
+    // Plain JSON-safe subtrees stay zero-copy until a transformation or accessor is observed.
     let value = input
+    let ranToJSON = false
     if (input !== null && typeof input === 'object' && !(input instanceof Uint8Array)) {
       const toJSON: unknown = Reflect.get(input, 'toJSON')
-      if (typeof toJSON === 'function') value = Reflect.apply(toJSON, input, [key])
+      if (typeof toJSON === 'function') {
+        value = Reflect.apply(toJSON, input, [key])
+        ranToJSON = true
+      }
     }
     if (value instanceof Uint8Array) return writeBytes(value, path)
     if (typeof value !== 'object' || value === null) return value
     if (value instanceof Number || value instanceof String || value instanceof Boolean) return value.valueOf()
     if (ancestors.has(value)) throw new TypeError('gateway: circular RPC result')
     ancestors.add(value)
-    let copy: object
+    let result: object = value
     if (Array.isArray(value)) {
-      const items: unknown[] = []
+      let copy: unknown[] | undefined
       // JSON arrays include every index, even holes and non-enumerable elements.
-      for (let index = 0, length = value.length; index < length; index++) items.push(child(value[index], index))
-      copy = items
-    } else {
-      const fields: Record<string, unknown> = {}
-      for (const key of Object.keys(value)) {
-        const item: unknown = Reflect.get(value, key)
-        // A toJSON method on the projected object must not run a second time.
-        if (key === 'toJSON' && typeof item === 'function') continue
-        const extracted = child(item, key)
-        if (key === '__proto__') Object.defineProperty(fields, key, { value: extracted, enumerable: true })
-        else fields[key] = extracted
+      for (let index = 0, length = value.length; index < length; index++) {
+        const item: unknown = value[index]
+        const extracted = child(item, index)
+        if (copy !== undefined) {
+          copy[index] = extracted
+        } else if (!Object.is(extracted, item)) {
+          copy = new Array<unknown>(length)
+          for (let prior = 0; prior < index; prior++) copy[prior] = value[prior]
+          copy[index] = extracted
+        }
       }
-      copy = fields
+      if (copy !== undefined) result = copy
+    } else {
+      let copy: Record<string, unknown> | undefined = ranToJSON && value === input ? {} : undefined
+      const keys = Object.keys(value)
+      const materialize = (until: number): Record<string, unknown> => {
+        if (copy !== undefined) return copy
+        copy = {}
+        for (const priorKey of keys.slice(0, until)) {
+          setRuntimeField(copy, priorKey, Reflect.get(value, priorKey))
+        }
+        return copy
+      }
+      let index = 0
+      for (const field of keys) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, field)
+        const isAccessor = descriptor !== undefined && !('value' in descriptor)
+        const item: unknown = isAccessor ? Reflect.get(value, field) : descriptor?.value
+        // A toJSON method on the projected object must not run a second time.
+        if (field === 'toJSON' && typeof item === 'function') {
+          materialize(index)
+          index += 1
+          continue
+        }
+        const extracted = child(item, field)
+        if (copy !== undefined || isAccessor || !Object.is(extracted, item)) {
+          setRuntimeField(materialize(index), field, extracted)
+        }
+        index += 1
+      }
+      if (copy !== undefined) result = copy
     }
     ancestors.delete(value)
-    return copy
+    return result
   }
   const child = (value: unknown, key: string | number): unknown => {
     if (typeof value !== 'object' || value === null) return value
@@ -1163,16 +1252,31 @@ type RemoteEventWireFrame =
   | RemoteEventInvocationFrame
   | RemoteEventCancellationFrame
 
-/** Pull-driven queue owned by one connected Client event generation. */
+/** Bounded pull-driven queue owned by one connected Client event generation. */
 class RemoteEventQueue {
   private readonly frames = new Deque<RemoteEventWireFrame>()
   private waiter: (() => void) | undefined
+  private failure: TypertGatewayError | undefined
   private closed = false
 
-  push(frame: RemoteEventWireFrame): void {
-    if (this.closed) return
+  constructor(private readonly maxSize: number) {}
+
+  push(frame: RemoteEventWireFrame): boolean {
+    if (this.closed) return false
+    if (this.frames.size >= this.maxSize) {
+      this.frames.clear()
+      this.closed = true
+      this.failure = new TypertGatewayError(
+        'gateway/event-queue-overflow',
+        REMOTE_EVENT_STREAM_ENDPOINT,
+        `forwarded Remote event queue exceeded ${String(this.maxSize)} buffered frames`,
+      )
+      this.waiter?.()
+      return false
+    }
     this.frames.pushBack(frame)
     this.waiter?.()
+    return true
   }
 
   end(): void {
@@ -1182,7 +1286,7 @@ class RemoteEventQueue {
   }
 
   /**
-   * Yield buffered and later frames until the queue ends or `signal` aborts.
+   * Yield buffered and later frames until the queue ends, overflows, or `signal` aborts.
    * An abort discards the frames still buffered, so a revoked Peer receives none of them.
    * @param signal - Client generation lifetime.
    * @returns the queued wire frames in push order.
@@ -1193,6 +1297,7 @@ class RemoteEventQueue {
     try {
       while (true) {
         while (this.frames.size > 0 && !signal.aborted) yield this.frames.popFront() as RemoteEventWireFrame
+        if (this.failure !== undefined && !signal.aborted) throw this.failure
         if (this.closed || signal.aborted) return
         await new Promise<void>((resolve) => { this.waiter = resolve })
         this.waiter = undefined

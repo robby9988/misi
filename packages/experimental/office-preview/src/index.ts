@@ -6,6 +6,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import type { WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { HarnessError } from '@deepseek-ai/dsh-error'
 import type {
   EditorDocument, EditorInfo, EditorViewport, OfficeEditorRequest, OfficeKit, PresentationControl,
 } from '@deepseek-ai/dsh-office-kit'
@@ -38,6 +39,7 @@ interface DocumentRecord {
   clientId?: OfficeClientId
   lease?: AsyncChannel<OfficeRetentionFrame>
   orphanTimer?: NodeJS.Timeout
+  orphanedAt?: number
   readonly sessionId: SessionId
   readonly target: FsTarget
   readonly version: string
@@ -100,6 +102,10 @@ export default class OfficePreview extends TypertRemoteService {
   private readonly queues = new Map<string, Promise<void>>()
   /** In-flight `officeKit.openDocument` calls, including timed-out opens awaiting late teardown. */
   private readonly pendingOpens = new Set<Promise<void>>()
+  /** Slots currently opening a new document before insertion into `this.documents`. */
+  private reservedOpenSlots = 0
+  /** Unleased orphans currently being evicted to make room for a new open. */
+  private readonly evicting = new Set<OfficeDocumentId>()
   /** Cached runtime probe for the active `officeKit` provider instance; replaced if `officeKit` reloads. */
   private nativeRuntime: { readonly kit: OfficeKit; readonly supported: Promise<boolean> } | undefined
   private nativeFrames: Promise<boolean> | undefined
@@ -223,6 +229,7 @@ export default class OfficePreview extends TypertRemoteService {
       }
       clearTimeout(record.orphanTimer)
       delete record.orphanTimer
+      delete record.orphanedAt
       record.lease?.end()
       record.lease = channel
       record.clientId = clientId
@@ -617,33 +624,80 @@ export default class OfficePreview extends TypertRemoteService {
     if (stat?.type !== 'file') throw new Error('Office file is missing or is not a regular file.')
     const bytes = await this.ctx.fs.readBytes(target, undefined, this.config.maxDocumentBytes)
     if ((await this.ctx.fs.stat(target))?.version !== stat.version) throw new Error('Office file changed while opening.')
-    const renderBackend = this.config.renderBackend
-    const document = await this.openWithinDeadline(kit, {
-      onProgress, bytes, format, renderBackend, options: this.options(),
-    })
-    let openingFailure: Error | undefined
-    const record: DocumentRecord = {
-      id: brandString<OfficeDocumentId>(randomUUID()), viewKey: key, revision, sessionId: scope.sessionId, target,
-      version: stat.version, format, document, attached: false, automaticReconnects: [], presentation: undefined,
-      unsubscribe: document.onEvent((event) => { if (event.kind === 'failure') openingFailure = event.error }),
-    }
-    let initialInfo: OfficeDocumentInfo
+    await this.acquireDocumentSlot()
+    let document: EditorDocument
+    let record: DocumentRecord | undefined
     try {
-      initialInfo = documentInfo(document.initialInfo)
-      if (!this.pageOnly) {
-        await this.connectProducer(record, document)
-        record.attached = true
+      const renderBackend = this.config.renderBackend
+      document = await this.openWithinDeadline(kit, {
+        onProgress, bytes, format, renderBackend, options: this.options(),
+      })
+      let openingFailure: Error | undefined
+      const created: DocumentRecord = {
+        id: brandString<OfficeDocumentId>(randomUUID()), viewKey: key, revision, sessionId: scope.sessionId, target,
+        version: stat.version, format, document, attached: false, automaticReconnects: [], presentation: undefined,
+        unsubscribe: document.onEvent((event) => { if (event.kind === 'failure') openingFailure = event.error }),
       }
-      if (openingFailure !== undefined) throw openingFailure
-    } catch (error) {
-      await this.closeDocument(record)
-      throw error
+      record = created
+      let initialInfo: OfficeDocumentInfo
+      try {
+        initialInfo = documentInfo(document.initialInfo)
+        if (!this.pageOnly) {
+          await this.connectProducer(created, document)
+          created.attached = true
+        }
+        if (openingFailure !== undefined) throw openingFailure
+      } catch (error) {
+        await this.closeDocument(created)
+        throw error
+      }
+      created.unsubscribe()
+      this.documents.set(created.id, created)
+      this.subscribe(created)
+      this.scheduleOrphan(created)
+      return this.opened(created, initialInfo)
+    } finally {
+      this.reservedOpenSlots--
+      void record
     }
-    record.unsubscribe()
-    this.documents.set(record.id, record)
-    this.subscribe(record)
-    this.scheduleOrphan(record)
-    return this.opened(record, initialInfo)
+  }
+
+  /**
+   * Reserve capacity for one new native document up to `config.maxOpenDocuments`, evicting the oldest
+   * unleased orphan first or failing with a coded `HarnessError` when every slot is actively leased.
+   */
+  private async acquireDocumentSlot(): Promise<void> {
+    const attempted = new Set<OfficeDocumentId>()
+    while (this.documents.size + this.reservedOpenSlots >= this.config.maxOpenDocuments) {
+      let victim: DocumentRecord | undefined
+      for (const candidate of this.documents.values()) {
+        if (candidate.lease !== undefined || this.evicting.has(candidate.id) || attempted.has(candidate.id)) continue
+        if (victim === undefined || (candidate.orphanedAt ?? 0) < (victim.orphanedAt ?? 0)) {
+          victim = candidate
+        }
+      }
+      if (victim === undefined) {
+        throw new HarnessError(
+          `Maximum open native Office documents (${this.config.maxOpenDocuments}) reached; close another preview first.`,
+          'OFFICE_PREVIEW_CAPACITY_EXCEEDED',
+        )
+      }
+      const target = victim
+      attempted.add(target.id)
+      this.evicting.add(target.id)
+      try {
+        await this.enqueue(target.viewKey, async () => {
+          if (this.documents.get(target.id) === target && target.lease === undefined) {
+            await this.closeDocument(target)
+          }
+        })
+      } catch (error) {
+        this.ctx.logger.warn(error)
+      } finally {
+        this.evicting.delete(target.id)
+      }
+    }
+    this.reservedOpenSlots++
   }
 
   private async openWithinDeadline(kit: OfficeKit, options: TrackedOpenOptions): Promise<EditorDocument> {
@@ -737,6 +791,7 @@ export default class OfficePreview extends TypertRemoteService {
   private scheduleOrphan(record: DocumentRecord): void {
     if (record.lease !== undefined || this.stopped) return
     clearTimeout(record.orphanTimer)
+    record.orphanedAt ??= Date.now()
     const timer = setTimeout(() => {
       void this.enqueue(record.viewKey, async () => {
         if (record.orphanTimer !== timer) return

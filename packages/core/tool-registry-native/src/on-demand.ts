@@ -10,6 +10,21 @@ interface Catalog {
   readonly loader: ToolDefinition
 }
 
+interface TemporarySelection {
+  readonly expiresAt: number
+  readonly overrides: Map<ToolDefinition, boolean>
+}
+
+const toolNames = { type: 'array', items: { type: 'string' } } as const
+const titles = {
+  load: 'Load tools',
+  release: 'Release tools',
+  preview: 'Preview temporary tools',
+  apply: 'Apply temporary tools',
+  verify: 'Verify temporary tools',
+  rollback: 'Roll back temporary tools',
+}
+
 /**
  * The host can still resolve all entries. A model step gets a stable catalog and
  * only the definitions activated for its Agent. Replacing a definition retires
@@ -17,6 +32,7 @@ interface Catalog {
  */
 export class OnDemandRegistry extends ToolEntries implements ToolRegistry {
   private readonly loaded = new WeakMap<ScopeKey, WeakSet<ToolDefinition>>()
+  private readonly temporary = new WeakMap<ScopeKey, TemporarySelection>()
   private readonly catalogs = new WeakMap<ScopeKey, Catalog>()
   private readonly entry = this.createLoader([])
 
@@ -35,7 +51,7 @@ export class OnDemandRegistry extends ToolEntries implements ToolRegistry {
       const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
       if (!text) return
       const matches = this.resolveAll(agent).filter(tool => tool.loading?.mode === 'auto' && tool.loading.matches(text))
-      if (matches.length) this.activate(agent, matches)
+      if (matches.length) this.update(agent, matches, true)
     })
   }
 
@@ -73,7 +89,8 @@ export class OnDemandRegistry extends ToolEntries implements ToolRegistry {
     if (!tools.includes(this.entry)) return tools
     const catalog = this.catalog(scope, tools)
     const active = this.loaded.get(scope)
-    return tools.filter(tool => tool !== this.entry && (!this.loadable(tool) || active?.has(tool)))
+    const selection = this.current(scope)
+    return tools.filter(tool => tool !== this.entry && (!this.loadable(tool) || (selection?.overrides.get(tool) ?? active?.has(tool))))
       .concat(catalog ? [catalog.loader] : [])
   }
 
@@ -90,55 +107,139 @@ export class OnDemandRegistry extends ToolEntries implements ToolRegistry {
     return catalog
   }
 
-  private activate(scope: ScopeKey, tools: readonly ToolDefinition[]): string[] {
+  /** Check the deadline at every read so delayed timers cannot extend a selection. */
+  private current(scope: ScopeKey): TemporarySelection | undefined {
+    const selection = this.temporary.get(scope)
+    if (selection && Date.now() >= selection.expiresAt) {
+      this.temporary.delete(scope)
+      return undefined
+    }
+    return selection
+  }
+
+  /** Explicit loads, releases and user matches supersede temporary choices for the same definitions. */
+  private update(scope: ScopeKey, tools: readonly ToolDefinition[], load: boolean): string[] {
     const active = this.loaded.get(scope) ?? new WeakSet<ToolDefinition>()
-    const added = tools.filter(tool => !active.has(tool))
-    for (const tool of added) active.add(tool)
+    const selection = this.current(scope)
+    const changed = tools.filter(tool => (selection?.overrides.get(tool) ?? active.has(tool)) !== load)
+    for (const tool of tools) {
+      selection?.overrides.delete(tool)
+      if (load) active.add(tool)
+      else active.delete(tool)
+    }
+    if (selection?.overrides.size === 0) this.temporary.delete(scope)
     this.loaded.set(scope, active)
-    return added.map(tool => tool.name)
+    return changed.map(tool => tool.name)
   }
 
   private createLoader(tools: readonly ToolDefinition[]): ToolDefinition {
     const names = tools.map(tool => tool.name)
+    const list = { type: 'array', items: { type: 'string', ...names.length > 0 ? { enum: names } : {} } } as const
     const summaries = tools.map(tool => `- ${tool.name}: ${toolDiscoverySummary(tool)}`)
-    return defineTool({
+    const loader: ToolDefinition = defineTool({
       name: 'load_tools',
+      loadingCatalog: { entries: tools, release: true },
       description: [
         'Load listed tools by name (default) or set action to "release" to remove their declarations. Changes apply to this Agent next step. Released tools can be loaded again.',
+        'For one temporary change, preview then apply with tools to load, releaseTools to hide, and positive integer ttlSeconds. Use verify or rollback alone to inspect or undo it.',
         ...summaries,
       ].join('\n'),
       parameters: {
-        action: { type: 'string', enum: ['load', 'release'] },
-        tools: { type: 'array', required: true, items: { type: 'string', ...names.length > 0 ? { enum: names } : {} } },
+        action: { type: 'string', enum: ['load', 'release', 'preview', 'apply', 'verify', 'rollback'] },
+        tools: list,
+        releaseTools: list,
+        ttlSeconds: { type: 'integer' },
       },
       output: {
-        schema: { type: 'array', items: { type: 'string' } },
+        schema: { oneOf: [toolNames, {
+          type: 'object', additionalProperties: false,
+          properties: {
+            action: { type: 'string', required: true },
+            scope: { type: 'string', const: 'agent', required: true },
+            active: { type: 'boolean', required: true },
+            expiresAt: { oneOf: [{ type: 'integer' }, { type: 'null' }], required: true },
+            loadedTools: { ...toolNames, required: true },
+            releasedTools: { ...toolNames, required: true },
+            activeTools: { ...toolNames, required: true },
+          },
+        }] },
         render: (args, changed) => {
+          if (!Array.isArray(changed)) return [{ type: 'text', text: JSON.stringify(changed) }]
           const release = args.action === 'release'
           const verb = release ? 'Released' : 'Loaded'
           const unchanged = release ? 'Already inactive.' : 'Already loaded.'
           return [{ type: 'text', text: changed.length ? `${verb}: ${changed.join(', ')}.` : unchanged }]
         },
-        presentationMeta: (args, changed) => args.action === 'release' ? { releasedTools: changed } : { loadedTools: changed },
+        presentationMeta: (args, changed) => {
+          if (Array.isArray(changed)) return args.action === 'release' ? { releasedTools: changed } : { loadedTools: changed }
+          return changed.action === 'preview' || changed.action === 'verify' ? { temporaryTools: changed } : changed
+        },
       },
       presentCall: args => ({
-        card: 'generic', kind: 'other', title: args.action === 'release' ? 'Release tools' : 'Load tools',
-        rawInput: args.tools.join(', '),
+        card: 'generic', kind: 'other', title: titles[args.action ?? 'load'],
+        rawInput: args.ttlSeconds === undefined && !args.releaseTools ? args.tools?.join(', ') ?? '' : JSON.stringify(args),
       }),
       execute: (args, { agent }) => {
         if (!agent) throw new ToolContextUnavailableError('load_tools requires an agent')
-        if (!args.tools.length) throw new ToolArgsError(['Select at least one tool from the list.'])
-        const selected = tools.filter(tool => args.tools.includes(tool.name))
-        if (selected.length !== new Set(args.tools).size || selected.some(tool => this.get(tool.name, agent) !== tool)) {
-          throw new ToolArgsError(['Select available tools from the current list.'])
+        if (this.get('load_tools', agent) !== loader) {
+          throw new ToolArgsError(['The tool list changed. Retry with the current list.'])
         }
-        if (args.action === 'release') {
-          const active = this.loaded.get(agent)
-          const released = selected.filter(tool => active?.delete(tool))
-          return Promise.resolve(released.map(tool => tool.name))
+        const { action = 'load', ttlSeconds } = args
+        const select = (requested: readonly string[] = []) => {
+          const unique = new Set(requested)
+          const selected = tools.filter(tool => unique.has(tool.name))
+          if (selected.length !== unique.size || selected.some(tool => this.get(tool.name, agent) !== tool)) {
+            throw new ToolArgsError(['Select available tools from the current list.'])
+          }
+          return selected
         }
-        return Promise.resolve(this.activate(agent, selected))
+        if (action === 'load' || action === 'release') {
+          if (!args.tools?.length || args.releaseTools || ttlSeconds !== undefined) {
+            throw new ToolArgsError(['Specify only tools with at least one name for load or release.'])
+          }
+          return Promise.resolve(this.update(agent, select(args.tools), action === 'load'))
+        }
+        const base = this.loaded.get(agent)
+        const current = this.current(agent)
+        let selection = current
+        if (action === 'preview' || action === 'apply') {
+          const expiresAt = Date.now() + (ttlSeconds ?? 0) * 1000
+          if (!ttlSeconds || ttlSeconds < 0 || !Number.isSafeInteger(expiresAt)) {
+            throw new ToolArgsError(['Specify a positive integer ttlSeconds with a safe millisecond deadline.'])
+          }
+          if (current) throw new ToolArgsError(['Roll back the active selection before applying another.'])
+          const overrides = new Map<ToolDefinition, boolean>()
+          for (const tool of select(args.tools)) overrides.set(tool, true)
+          for (const tool of select(args.releaseTools)) {
+            if (overrides.has(tool)) throw new ToolArgsError(['Choose each tool for either loading or release.'])
+            overrides.set(tool, false)
+          }
+          if (!overrides.size) throw new ToolArgsError(['Select at least one tool to load or release.'])
+          selection = { expiresAt, overrides }
+          if (action === 'apply') this.temporary.set(agent, selection)
+        } else {
+          if (args.tools || args.releaseTools || ttlSeconds !== undefined) throw new ToolArgsError(['Specify the action alone.'])
+          if (action === 'rollback') {
+            this.temporary.delete(agent)
+            selection = undefined
+          }
+        }
+        const loadedTools: string[] = []
+        const releasedTools: string[] = []
+        const activeTools: string[] = []
+        for (const tool of tools) {
+          const initial = base?.has(tool) ?? false
+          const before = action === 'rollback' ? current?.overrides.get(tool) ?? initial : initial
+          const after = selection?.overrides.get(tool) ?? initial
+          if (after) activeTools.push(tool.name)
+          if (before !== after) (after ? loadedTools : releasedTools).push(tool.name)
+        }
+        return Promise.resolve({
+          action, scope: 'agent' as const, active: action !== 'preview' && selection !== undefined,
+          expiresAt: selection?.expiresAt ?? null, loadedTools, releasedTools, activeTools,
+        })
       },
     })
+    return loader
   }
 }

@@ -298,4 +298,25 @@ describe('request projection pricing', () => {
     expect(measurement.nodes[0]!.tokens)
       .toBe(imageFree + VISUAL_TOKENS + estimateContent([{ type: 'text', text: HANDLE_TEXT }]))
   })
+
+  it('reuses cached frozen measurement with LlmRuntime mounted and invalidates when services change', async () => {
+    const { ctx, meter, session } = await harness(() => fixedPricing)
+    session.append('user/message', imageMessage('cached-photo'), { surfaceOp: 'append' })
+    session.append('request/header', { header: header('vision'), reason: 'initial' })
+
+    const first = meter.measure(session)
+    const second = meter.measure(session)
+    expect(second).toBe(first)
+
+    // Providing a fresh fs/attachments service triggers internal/service invalidation.
+    const stop = ctx.plugin({
+      apply(inner: Context) {
+        inner.emit('internal/service', 'llm', undefined)
+      },
+    })
+    await stop
+    const afterServiceChange = meter.measure(session)
+    expect(afterServiceChange).not.toBe(first)
+    expect(afterServiceChange).toEqual(first)
+  })
 })

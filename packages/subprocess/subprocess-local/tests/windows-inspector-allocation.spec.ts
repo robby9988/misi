@@ -98,15 +98,43 @@ afterEach(() => {
 })
 
 describe('Windows process observation native memory', () => {
-  it('releases native records after each repeated tree and liveness observation', () => {
+  it('reuses preallocated PROCESSENTRY32W and FILETIME buffers across repeated tree and liveness observations', () => {
     withNativeInspection(({ inspector, retained, alloc, free }) => {
+      const entryBuffers = new Set<unknown>()
+      const creationBuffers = new Set<unknown>()
+      kernel32.Process32FirstW.mockImplementation((_snapshot: bigint, entry: unknown) => {
+        entryBuffers.add(entry)
+        koffi.encode(entry, 'PROCESSENTRY32W', {
+          dwSize: koffi.sizeof('PROCESSENTRY32W'),
+          cntUsage: 0,
+          th32ProcessID: identity.pid,
+          th32DefaultHeapID: null,
+          th32ModuleID: 0,
+          cCntThreads: 1,
+          th32ParentProcessID: 0,
+          pcPriClassBase: 0,
+          dwFlags: 0,
+          szExeFile: 'fixture.exe',
+        })
+        return 1
+      })
+      kernel32.GetProcessTimes.mockImplementation((_handle: bigint, creation: unknown, exit: unknown, kernel: unknown, user: unknown) => {
+        creationBuffers.add(creation)
+        for (const pointer of [creation, exit, kernel, user]) {
+          koffi.encode(pointer, 'FILETIME', { dwLowDateTime: 1, dwHighDateTime: 2 })
+        }
+        return 1
+      })
       for (let iteration = 0; iteration < 10; iteration += 1) {
         expect(inspector.snapshot().tree(identity.pid)).toEqual([identity])
         expect(inspector.isAlive(identity)).toBe(true)
         expect([...retained.values()]).toEqual([])
       }
-      expect(alloc).toHaveBeenCalledTimes(90)
-      expect(free).toHaveBeenCalledTimes(90)
+      // Zero per-poll koffi.alloc/koffi.free calls; the same scratch buffers are reused on every poll.
+      expect(alloc).not.toHaveBeenCalled()
+      expect(free).not.toHaveBeenCalled()
+      expect(entryBuffers.size).toBe(1)
+      expect(creationBuffers.size).toBe(1)
       expect(kernel32.CloseHandle).toHaveBeenCalledTimes(30)
       expect(kernel32.CloseHandle.mock.calls).toEqual(Array.from({ length: 10 }, () => [
         [snapshotHandle], [processHandle], [processHandle],
@@ -114,17 +142,17 @@ describe('Windows process observation native memory', () => {
     })
   })
 
-  it('releases the table record and snapshot handle for an empty process table', () => {
+  it('closes the snapshot handle for an empty process table without native allocations', () => {
     withNativeInspection(({ inspector, retained, alloc }) => {
       kernel32.Process32FirstW.mockReturnValueOnce(0)
       expect(inspector.snapshot().tree(identity.pid)).toEqual([])
-      expect(alloc).toHaveBeenCalledOnce()
+      expect(alloc).not.toHaveBeenCalled()
       expect([...retained.values()]).toEqual([])
       expect(kernel32.CloseHandle).toHaveBeenCalledExactlyOnceWith(snapshotHandle)
     })
   })
 
-  it('allocates no table record for an invalid snapshot handle', () => {
+  it('skips enumeration and handle closure for an invalid snapshot handle', () => {
     withNativeInspection(({ inspector, retained, alloc }) => {
       kernel32.CreateToolhelp32Snapshot.mockReturnValueOnce(-1n)
       expect(inspector.snapshot().tree(identity.pid)).toEqual([])
@@ -134,7 +162,7 @@ describe('Windows process observation native memory', () => {
     })
   })
 
-  it('allocates no timestamps for an invalid process handle', () => {
+  it('skips timestamp reads for an invalid process handle', () => {
     withNativeInspection(({ inspector, retained, alloc }) => {
       kernel32.OpenProcess.mockReturnValueOnce(0n)
       expect(inspector.isAlive(identity)).toBe(false)
@@ -144,57 +172,37 @@ describe('Windows process observation native memory', () => {
     })
   })
 
-  it.each(['encode', 'first', 'next', 'decode'] as const)(
-    'releases the table record and snapshot handle when enumeration %s throws',
+  it.each(['first', 'next'] as const)(
+    'closes the snapshot handle when enumeration %s throws',
     (operation) => {
       withNativeInspection(({ inspector, retained, alloc }) => {
         const failure = new Error(`${operation} failed`)
         const fail = (): never => { throw failure }
         const failures = {
-          encode: () => vi.spyOn(koffi, 'encode').mockImplementationOnce(fail),
           first: () => kernel32.Process32FirstW.mockImplementationOnce(fail),
           next: () => kernel32.Process32NextW.mockImplementationOnce(fail),
-          decode: () => vi.spyOn(koffi, 'decode').mockImplementationOnce(fail),
         }
         failures[operation]()
         expect(() => inspector.snapshot().tree(identity.pid)).toThrow(failure)
-        expect(alloc).toHaveBeenCalledOnce()
+        expect(alloc).not.toHaveBeenCalled()
         expect([...retained.values()]).toEqual([])
         expect(kernel32.CloseHandle).toHaveBeenCalledExactlyOnceWith(snapshotHandle)
       })
     },
   )
 
-  it('closes the snapshot handle when its table-record allocation throws', () => {
-    withNativeInspection(({ inspector, retained }) => {
-      expect(() => inspector.snapshot().tree(identity.pid)).toThrow('native allocation failed')
-      expect([...retained.values()]).toEqual([])
-      expect(kernel32.CloseHandle).toHaveBeenCalledExactlyOnceWith(snapshotHandle)
-    }, 1)
-  })
-
-  it.each([1, 2, 3, 4])('releases acquired timestamps when allocation %s throws', (failAllocation) => {
-    withNativeInspection(({ inspector, retained, alloc }) => {
-      expect(() => inspector.isAlive(identity)).toThrow('native allocation failed')
-      expect(alloc).toHaveBeenCalledTimes(failAllocation)
-      expect([...retained.values()]).toEqual([])
-      expect(kernel32.GetProcessTimes).not.toHaveBeenCalled()
-      expect(kernel32.CloseHandle).toHaveBeenCalledExactlyOnceWith(processHandle)
-    }, failAllocation)
-  })
-
-  it('releases timestamps and the process handle when GetProcessTimes fails', () => {
+  it('closes the process handle when GetProcessTimes fails', () => {
     withNativeInspection(({ inspector, retained, alloc }) => {
       kernel32.GetProcessTimes.mockReturnValueOnce(0)
       expect(inspector.isAlive(identity)).toBe(false)
-      expect(alloc).toHaveBeenCalledTimes(4)
+      expect(alloc).not.toHaveBeenCalled()
       expect([...retained.values()]).toEqual([])
       expect(kernel32.WaitForSingleObject).not.toHaveBeenCalled()
       expect(kernel32.CloseHandle).toHaveBeenCalledExactlyOnceWith(processHandle)
     })
   })
 
-  it.each([0, 0xFFFFFFFF])('releases timestamps for a non-running wait result %s', (wait) => {
+  it.each([0, 0xFFFFFFFF])('closes the process handle for a non-running wait result %s', (wait) => {
     withNativeInspection(({ inspector, retained }) => {
       kernel32.WaitForSingleObject.mockReturnValueOnce(wait)
       expect(inspector.isAlive(identity)).toBe(false)
@@ -203,20 +211,19 @@ describe('Windows process observation native memory', () => {
     })
   })
 
-  it.each(['times', 'decode', 'wait'] as const)(
-    'releases timestamps and the process handle when the state %s operation throws',
+  it.each(['times', 'wait'] as const)(
+    'closes the process handle when the state %s operation throws',
     (operation) => {
       withNativeInspection(({ inspector, retained, alloc }) => {
         const failure = new Error(`${operation} failed`)
         const fail = (): never => { throw failure }
         const failures = {
           times: () => kernel32.GetProcessTimes.mockImplementationOnce(fail),
-          decode: () => vi.spyOn(koffi, 'decode').mockImplementationOnce(fail),
           wait: () => kernel32.WaitForSingleObject.mockImplementationOnce(fail),
         }
         failures[operation]()
         expect(() => inspector.isAlive(identity)).toThrow(failure)
-        expect(alloc).toHaveBeenCalledTimes(4)
+        expect(alloc).not.toHaveBeenCalled()
         expect([...retained.values()]).toEqual([])
         expect(kernel32.CloseHandle).toHaveBeenCalledExactlyOnceWith(processHandle)
       })

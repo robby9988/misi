@@ -25,11 +25,11 @@ import { TOOL_TIMEOUT } from '@deepseek-ai/dsh-tool-call-timeout-policy'
 const testToolSignal = new AbortController().signal
 
 /** Mount the registry, a native root (the plugin's, or the given one), and the zero-config timeout-policy enforcer. */
-async function setup(root?: NativeToolRegistry) {
+async function setup(root?: NativeToolRegistry, resourceScheduling = false) {
   const ctx = new Context()
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(ToolRuntime, { resourceScheduling })
   if (root === undefined) await ctx.plugin(NativeRoot)
   else ctx.tools.setRoot(root)
   await ctx.plugin(timeoutPolicy)
@@ -174,6 +174,45 @@ describe('timeout-policy TOOL_TIMEOUT replacement (deadline wins)', () => {
       info: { name: 'AbortError', code: TOOL_ABORTED },
     })
     expect(result.content[0]).toMatchObject({ text: 'Error: tool call aborted' })
+  })
+
+  it('keeps a timed-out write locked until exit while a disjoint write proceeds', async () => {
+    const ctx = await setup(undefined, true)
+    const release = Promise.withResolvers<undefined>()
+    const order: string[] = []
+    ctx.tools.register(defineContentToolFixture({
+      name: 'write', description: 'slow writer', timeoutMs: 100,
+      parameters: { key: { type: 'string', required: true } },
+      accessMode: 'write', lockKeys: args => [args.key],
+      async execute(_args, exec) {
+        order.push(exec.callId)
+        if (exec.callId === 'slow') {
+          exec.signal.addEventListener('abort', () => { order.push('cancel') }, { once: true })
+          await release.promise
+          order.push('exit')
+        }
+        return [{ type: 'text', text: 'done' }]
+      },
+    }))
+    const pending = ctx.tools.execute({
+      signal: testToolSignal,
+      maxParallelToolCalls: 3,
+      calls: ['slow', 'conflict', 'other'].map(id => ({
+        type: 'tool-call', id: brandString<ToolCallId>(id), name: 'write',
+        arguments: JSON.stringify({ key: id === 'other' ? 'b' : 'a' }),
+      })),
+    })
+    await vi.advanceTimersByTimeAsync(500)
+    const beforeExit = [...order]
+    release.resolve(undefined)
+    try {
+      const batch = await pending
+      expect(beforeExit).toEqual(['slow', 'other', 'cancel'])
+      expect(order).toEqual(['slow', 'other', 'cancel', 'exit', 'conflict'])
+      expect(batch.results.map(item => item.result.error?.info?.code)).toEqual([TOOL_TIMEOUT, undefined, undefined])
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('preserves TOOL_TIMEOUT when the deadline wins before a later caller abort', async () => {

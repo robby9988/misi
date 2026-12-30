@@ -5,7 +5,7 @@
  */
 
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
@@ -821,5 +821,106 @@ describe('removeLinkProjections', () => {
     removeLinkProjections(profile)
     removeLinkProjections(join(home, 'profiles', 'absent'))
     expect(existsSync(join(profile, 'node_modules', 'my-plugin', 'package.json'))).toBe(true)
+  })
+})
+
+describe('installation-scope resolution cache', () => {
+  it('persists and reuses the fingerprinted cache on warm boots and invalidates on manifest or lockfile changes', async () => {
+    const anchor = stageInstallation({
+      'bundle-a': { patch: '[]\n', deps: { 'dep-of-a': '1.0.0' } },
+    })
+    const appDir = dirname(anchor)
+    const modulesDir = join(appDir, 'node_modules')
+    mkdirSync(join(modulesDir, 'dep-of-a'), { recursive: true })
+    writeFileSync(join(modulesDir, 'dep-of-a', 'package.json'), JSON.stringify({ name: 'dep-of-a', version: '1.0.0' }))
+    const lockfilePath = join(appDir, 'pnpm-lock.yaml')
+    writeFileSync(lockfilePath, 'lockfileVersion: 9.0\n')
+    const modulesYamlPath = join(modulesDir, '.modules.yaml')
+    writeFileSync(modulesYamlPath, 'hoistedDependencies: {}\n')
+
+    const home = tmp()
+    const first = await createRuntimeResolution({ installAnchor: anchor, home })
+    expect(first.entries.map(entry => entry.name)).toEqual(['dsh-app', 'bundle-a', 'dep-of-a'])
+
+    const cacheDir = join(home, '.cache')
+    const cacheFiles = readdirSync(cacheDir).filter(name => name.startsWith('install-scope-') && name.endsWith('.json'))
+    expect(cacheFiles).toHaveLength(1)
+    const cacheFile = join(cacheDir, cacheFiles[0] as string)
+
+    // Mutate only a cached entry's version while preserving the fingerprint to verify a warm cache hit skips BFS.
+    const cachedPayload = JSON.parse(readFileSync(cacheFile, 'utf8')) as {
+      fingerprint: Record<string, unknown>
+      entries: Array<{ name: string; packageDir: string; declarer: string; version: string | null }>
+    }
+    const mutatedEntries = cachedPayload.entries.map(entry =>
+      entry.name === 'dep-of-a' ? { ...entry, version: '9.9.9-cached' } : entry)
+    writeFileSync(cacheFile, JSON.stringify({ fingerprint: cachedPayload.fingerprint, entries: mutatedEntries }))
+
+    const warm = await createRuntimeResolution({ installAnchor: anchor, home })
+    expect(warm.entries.find(entry => entry.name === 'dep-of-a')?.version).toBe('9.9.9-cached')
+
+    // Changing pnpm-lock.yaml invalidates the cache and triggers a fresh live BFS.
+    writeFileSync(lockfilePath, 'lockfileVersion: 9.0\n# updated lockfile\n')
+    const afterLockfile = await createRuntimeResolution({ installAnchor: anchor, home })
+    expect(afterLockfile.entries.find(entry => entry.name === 'dep-of-a')?.version).toBe('1.0.0')
+
+    // Changing node_modules/.modules.yaml also invalidates the cache.
+    const afterLockPayload = JSON.parse(readFileSync(cacheFile, 'utf8')) as typeof cachedPayload
+    writeFileSync(cacheFile, JSON.stringify({
+      fingerprint: afterLockPayload.fingerprint,
+      entries: afterLockPayload.entries.map(entry =>
+        entry.name === 'dep-of-a' ? { ...entry, version: '8.8.8-cached' } : entry),
+    }))
+    writeFileSync(modulesYamlPath, 'hoistedDependencies: { changed: true }\n')
+    const afterModulesYaml = await createRuntimeResolution({ installAnchor: anchor, home })
+    expect(afterModulesYaml.entries.find(entry => entry.name === 'dep-of-a')?.version).toBe('1.0.0')
+
+    // Changing the anchor package.json invalidates the cache and picks up added dependencies.
+    mkdirSync(join(modulesDir, 'added-lib'), { recursive: true })
+    writeFileSync(join(modulesDir, 'added-lib', 'package.json'), JSON.stringify({ name: 'added-lib', version: '2.0.0' }))
+    const manifest = JSON.parse(readFileSync(anchor, 'utf8')) as { dependencies: Record<string, string> }
+    manifest.dependencies['added-lib'] = '2.0.0'
+    writeFileSync(anchor, JSON.stringify(manifest))
+    const afterManifest = await createRuntimeResolution({ installAnchor: anchor, home })
+    expect(afterManifest.entries.find(entry => entry.name === 'added-lib')).toMatchObject({
+      packageDir: join(modulesDir, 'added-lib'),
+      version: '2.0.0',
+    })
+  })
+
+  it('invalidates bare node_modules caches without lockfiles and falls back safely on corrupt or unwritable caches', async () => {
+    const anchor = stageInstallation({ 'bundle-a': { patch: '[]\n' } })
+    const appDir = dirname(anchor)
+    const manifest = JSON.parse(readFileSync(anchor, 'utf8')) as { dependencies: Record<string, string> }
+    manifest.dependencies['later-pkg'] = '1.0.0'
+    writeFileSync(anchor, JSON.stringify(manifest))
+
+    const home = tmp()
+    const beforeInstall = await createRuntimeResolution({ installAnchor: anchor, home })
+    expect(beforeInstall.entries.some(entry => entry.name === 'later-pkg')).toBe(false)
+
+    // Adding a package under node_modules without a lockfile invalidates the bare-tree cache.
+    const laterDir = join(appDir, 'node_modules', 'later-pkg')
+    mkdirSync(laterDir, { recursive: true })
+    writeFileSync(join(laterDir, 'package.json'), JSON.stringify({ name: 'later-pkg', version: '1.0.0' }))
+    const afterInstall = await createRuntimeResolution({ installAnchor: anchor, home })
+    expect(afterInstall.entries.find(entry => entry.name === 'later-pkg')).toMatchObject({
+      packageDir: laterDir,
+      version: '1.0.0',
+    })
+
+    // Corrupt cache files fall back transparently and get rewritten.
+    const cacheDir = join(home, '.cache')
+    const cacheFile = join(cacheDir, readdirSync(cacheDir).find(name => name.startsWith('install-scope-')) as string)
+    writeFileSync(cacheFile, '{not-valid-json')
+    const afterCorrupt = await createRuntimeResolution({ installAnchor: anchor, home })
+    expect(afterCorrupt.entries.map(entry => entry.name)).toEqual(afterInstall.entries.map(entry => entry.name))
+    expect(() => { JSON.parse(readFileSync(cacheFile, 'utf8')) }).not.toThrow()
+
+    // Unwritable cache directory (blocked by a regular file at $DSH_HOME/.cache) never fails resolution.
+    const blockedHome = tmp()
+    writeFileSync(join(blockedHome, '.cache'), 'not-a-directory')
+    const fallback = await createRuntimeResolution({ installAnchor: anchor, home: blockedHome })
+    expect(fallback.entries.map(entry => entry.name)).toEqual(afterInstall.entries.map(entry => entry.name))
   })
 })

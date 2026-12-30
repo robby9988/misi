@@ -8,7 +8,12 @@ import type { ImageAttachmentLimits } from '@deepseek-ai/dsh-attachment'
 import type { Session, SessionHeader, SessionId, SessionOrigin } from '@deepseek-ai/dsh-session'
 import type { ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
-import { SessionQueryError, type SessionRecord, type SessionSearchCursor } from '@deepseek-ai/dsh-session-query'
+import {
+  SessionQueryError,
+  type SessionQueryEngine,
+  type SessionRecord,
+  type SessionSearchCursor,
+} from '@deepseek-ai/dsh-session-query'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
 import {
@@ -50,19 +55,42 @@ export function truncateUnicodeCodePoints(value: string, maximum: number): strin
   return value
 }
 
+/** Short-lived persisted visibility snapshot shared between `list()` and `search()`. */
+interface VisibilityCacheEntry {
+  readonly hasPersistence: boolean
+  readonly expiresAt: number
+  readonly persistedVisibleIds: ReadonlySet<SessionId>
+}
+
 /** Owns list projection registration, bounded cold summaries, and authorized search. */
 export class ApiSessionList {
+  private visibilityCache: VisibilityCacheEntry | undefined
+
   /**
    * @param ctx - Host context carrying Session, query, persistence, and projection services.
    * @param workSliceMs - Resolved positive integral list-work budget in milliseconds.
+   * @param searchVisibilityCacheTtlMs - Milliseconds to reuse persisted visibility IDs
+   *   across `list()` and `search()`. Zero disables caching.
    */
-  constructor(private readonly ctx: Context, private readonly workSliceMs: number) {}
+  constructor(
+    private readonly ctx: Context,
+    private readonly workSliceMs: number,
+    private readonly searchVisibilityCacheTtlMs = 0,
+  ) {}
 
   /**
    * Acquire projection readers before exposing dependent operations.
    * @returns when all required registrations are ready.
    */
   async initialize(): Promise<void> {
+    this.ctx.on('session/disposed', () => {
+      this.visibilityCache = undefined
+    })
+    this.ctx.on('internal/service', (name) => {
+      if (name === 'sessionQuery' || name === 'sessionPersistence') {
+        this.visibilityCache = undefined
+      }
+    })
     await this.ctx.sessionProjections.register<'imageLimits', null>({
       key: 'imageLimits',
       stateSchema: z.null(),
@@ -112,6 +140,7 @@ export class ApiSessionList {
     signal?.throwIfAborted()
     const records = await this.ctx.sessionQuery.listSessions(signal)
     signal?.throwIfAborted()
+    this.recordVisibility(records)
     const items: SessionSummary[] = []
     const cold: SessionRecord[] = []
     let yieldDeadline = performance.now() + this.workSliceMs
@@ -177,12 +206,8 @@ export class ApiSessionList {
       )
     }
     try {
-      const visible = await provider.listSessions(signal)
+      const visibleIds = await this.resolveSearchVisibility(provider, signal)
       signal.throwIfAborted()
-      // Subagent children and side conversations are not sidebar rows, so they take no result slot.
-      const visibleIds = new Set(visible
-        .filter(record => record.header.cwd !== undefined && record.header.origin === undefined)
-        .map(record => record.header.id))
       if (visibleIds.size === 0) return { items: [], hasMore: false }
       const authorized: SessionSearchItem[] = []
       const acceptedIds = new Set<SessionId>()
@@ -268,6 +293,46 @@ export class ApiSessionList {
     }
   }
 
+  private recordVisibility(records: readonly SessionRecord[]): void {
+    if (this.searchVisibilityCacheTtlMs === 0) return
+    const persistedVisibleIds = new Set<SessionId>()
+    for (const record of records) {
+      if (record.persisted && isSearchVisibleHeader(record.header)) {
+        persistedVisibleIds.add(record.header.id)
+      }
+    }
+    this.visibilityCache = {
+      hasPersistence: this.ctx.get('sessionPersistence') !== undefined,
+      expiresAt: Date.now() + this.searchVisibilityCacheTtlMs,
+      persistedVisibleIds,
+    }
+  }
+
+  private async resolveSearchVisibility(
+    provider: SessionQueryEngine,
+    signal: AbortSignal,
+  ): Promise<Set<SessionId>> {
+    const cached = this.visibilityCache
+    if (this.searchVisibilityCacheTtlMs > 0
+      && cached !== undefined
+      && cached.hasPersistence === (this.ctx.get('sessionPersistence') !== undefined)
+      && Date.now() < cached.expiresAt) {
+      const visibleIds = new Set<SessionId>(cached.persistedVisibleIds)
+      for (const session of this.ctx.sessions.list()) {
+        if (isSearchVisibleHeader(session.header)) visibleIds.add(session.id)
+        else visibleIds.delete(session.id)
+      }
+      return visibleIds
+    }
+    const visible = await provider.listSessions(signal)
+    signal.throwIfAborted()
+    this.recordVisibility(visible)
+    // Subagent children and side conversations are not sidebar rows, so they take no result slot.
+    return new Set(visible
+      .filter(record => isSearchVisibleHeader(record.header))
+      .map(record => record.header.id))
+  }
+
   private projectionsFor(
     header: SessionHeader,
     session: Session | undefined,
@@ -330,6 +395,10 @@ function normalizeSearchQuery(query: string): string {
     throw new RemoteError('gateway/bad-request', 'session search query must not contain NUL', {})
   }
   return normalized
+}
+
+function isSearchVisibleHeader(header: SessionHeader): boolean {
+  return header.cwd !== undefined && header.origin === undefined
 }
 
 function updatedAt(header: SessionHeader, metadata: SessionListMetadata | undefined): number {

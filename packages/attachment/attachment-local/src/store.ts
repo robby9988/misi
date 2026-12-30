@@ -22,6 +22,16 @@ import type { DetectedImage } from './image.ts'
 
 const ID_PATTERN = /^sha256:([a-f0-9]{64})$/
 const durableHomes = new Set<string>()
+const probedImageMetadata = new WeakMap<Uint8Array, DetectedImage>()
+
+/**
+ * Return header metadata already probed for an immutable image buffer read by {@link readImageFile}.
+ * @param data - image byte buffer returned from {@link readImageFile}.
+ * @returns cached header metadata, or undefined when the buffer was not verified here.
+ */
+export function probedImageMetadataOf(data: Uint8Array): DetectedImage | undefined {
+  return probedImageMetadata.get(data)
+}
 
 function digest(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex')
@@ -533,5 +543,6 @@ export async function readImageFile(
     || metadata.width !== ref.width || metadata.height !== ref.height) {
     throw new AttachmentError('Stored attachment metadata does not match its reference.', 'ATTACHMENT_CORRUPT')
   }
+  probedImageMetadata.set(data, metadata)
   return { ref, data }
 }

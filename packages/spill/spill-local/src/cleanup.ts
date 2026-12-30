@@ -169,7 +169,7 @@ export interface SweepRoot {
   pruneWhenEmpty: boolean
 }
 
-/** Options for {@link sweepSpillRoots} — the roots to scan, the age cutoff, and a failure sink. */
+/** Options for {@link sweepSpillRoots} — the roots to scan, the age cutoff, optional byte quota, and a failure sink. */
 export interface SweepOptions {
   /** Roots to sweep (configured/active root and/or discovered prior-default roots). */
   roots: SweepRoot[]
@@ -177,8 +177,15 @@ export interface SweepOptions {
    * Epoch-millis cutoff: a regular file is deleted when its `mtime` is strictly
    * older than this. The caller derives it from `now - cleanupPeriodDays`, so a
    * file written exactly at the boundary is kept (only strictly-older expires).
+   * Pass `-Infinity` to disable age-based expiration while still applying `maxTotalBytes`.
    */
   cutoffMs: number
+  /**
+   * Optional cumulative byte ceiling across all swept regular spill files.
+   * When positive, oldest surviving files by `mtime` are deleted until total
+   * bytes fit within this quota; `0` or omission disables quota pruning.
+   */
+  maxTotalBytes?: number
   /** Where a contained filesystem failure is reported; the sweep itself never throws. */
   warn: WarnFn
 }
@@ -207,10 +214,30 @@ async function unlinkIdempotent(path: string, warn: WarnFn): Promise<void> {
   }
 }
 
+interface RootSweepState {
+  readonly path: string
+  readonly pruneWhenEmpty: boolean
+  hasUnreclaimedEntry: boolean
+  remainingDirs: number
+}
+
+interface SessionSweepState {
+  readonly dir: string
+  readonly root: RootSweepState
+  remainingEntries: number
+}
+
+interface SurvivingSpillFile {
+  readonly path: string
+  readonly mtimeMs: number
+  readonly size: number
+  readonly session: SessionSweepState
+}
+
 /**
  * Sweep one spill session directory: delete expired regular files, skip
- * everything else, and report the directory empty afterward so the caller can
- * prune it. The `dir` entry MUST be a real directory — the caller `lstat`s it
+ * everything else, and record surviving regular files for optional byte-quota
+ * pruning. The `dir` entry MUST be a real directory — the caller `lstat`s it
  * first and skips a symlink, so this never follows a `session-*` symlink into a
  * foreign tree. Inside, a symlink or any non-regular entry (socket, fifo, nested
  * dir) is left untouched — `lstat` never follows a link, so a planted symlink
@@ -218,11 +245,19 @@ async function unlinkIdempotent(path: string, warn: WarnFn): Promise<void> {
  * contained: one unreadable file does not abort the directory.
  *
  * @param dir The absolute session directory to scan (already confirmed a real dir).
+ * @param root Owning root sweep state.
  * @param cutoffMs Files with `mtime` strictly older than this are deleted.
+ * @param survivors Output list collecting surviving regular files for quota pruning.
  * @param warn Sink for contained filesystem failures.
- * @returns `true` when the directory holds no entries after the sweep (a prune candidate).
+ * @returns The session state, or `undefined` when the directory could not be read.
  */
-async function sweepSessionDir(dir: string, cutoffMs: number, warn: WarnFn): Promise<boolean> {
+async function sweepSessionDir(
+  dir: string,
+  root: RootSweepState,
+  cutoffMs: number,
+  survivors: SurvivingSpillFile[],
+  warn: WarnFn,
+): Promise<SessionSweepState | undefined> {
   let names: string[]
   try {
     names = await readdir(dir)
@@ -230,12 +265,12 @@ async function sweepSessionDir(dir: string, cutoffMs: number, warn: WarnFn): Pro
     /* v8 ignore start -- the caller lstat'd this entry and confirmed a real
        directory just before the call, so readdir fails only when the dir races
        away (ENOENT) or a permission/IO fault strikes in that window; not
-       deterministically reproducible. False keeps it out of the prune step. */
+       deterministically reproducible. */
     warnSafely(warn, `spill-local: failed to read ${dir}: ${String(error)}`)
-    return false
+    return undefined
     /* v8 ignore stop */
   }
-  let remaining = names.length
+  const session: SessionSweepState = { dir, root, remainingEntries: names.length }
   for (const name of names) {
     const path = join(dir, name)
     let stats
@@ -245,7 +280,7 @@ async function sweepSessionDir(dir: string, cutoffMs: number, warn: WarnFn): Pro
       /* v8 ignore start -- an entry that readdir just returned then fails to
          lstat only by racing away (ENOENT) or a permission/IO fault; keep it out
          of the deterministic test surface. */
-      if (isErrno(error, 'ENOENT')) { remaining--; continue }
+      if (isErrno(error, 'ENOENT')) { session.remainingEntries--; continue }
       warnSafely(warn, `spill-local: failed to stat ${path}: ${String(error)}`)
       continue
       /* v8 ignore stop */
@@ -253,26 +288,30 @@ async function sweepSessionDir(dir: string, cutoffMs: number, warn: WarnFn): Pro
     // Only regular files expire. Symlinks and other special entries are skipped
     // (never followed) so the sweep cannot be redirected or delete a link.
     if (!stats.isFile()) continue
-    if (stats.mtimeMs >= cutoffMs) continue
-    await unlinkIdempotent(path, warn)
-    remaining--
+    if (stats.mtimeMs < cutoffMs) {
+      await unlinkIdempotent(path, warn)
+      session.remainingEntries--
+      continue
+    }
+    survivors.push({ path, mtimeMs: stats.mtimeMs, size: stats.size, session })
   }
-  return remaining === 0
+  return session
 }
 
 /**
- * Best-effort one-shot cleanup: across each root, delete expired regular files
- * under its `session-*` directories and prune every empty session directory.
- * Only a discovered prior-default root is itself removed. Writes recreate a
- * session directory when pruning races a local write. Every filesystem and
- * warning-sink failure is contained, so a caller can await this during
- * activation/disposal without it ever rejecting.
+ * Best-effort cleanup: across each root, delete expired regular files under its
+ * `session-*` directories, prune oldest surviving regular files when total bytes
+ * exceed `maxTotalBytes`, and prune every empty session directory. Only a
+ * discovered prior-default root is itself removed. Writes recreate a session
+ * directory when pruning races a local write. Every filesystem and warning-sink
+ * failure is contained, so a caller can await this during activation/disposal
+ * without it ever rejecting.
  *
- * @param options The roots to sweep, the age cutoff, and the failure sink.
+ * @param options The roots to sweep, the age cutoff, optional byte quota, and the failure sink.
  * @returns Resolves when the sweep finishes (never rejects).
  */
 export async function sweepSpillRoots(options: SweepOptions): Promise<void> {
-  const { cutoffMs, warn } = options
+  const { cutoffMs, maxTotalBytes, warn } = options
   const roots = new Map<string, SweepRoot>()
   for (const candidate of options.roots) {
     const resolved = await resolveRoot(candidate.path, false, warn)
@@ -283,6 +322,9 @@ export async function sweepSpillRoots(options: SweepOptions): Promise<void> {
       pruneWhenEmpty: (existing?.pruneWhenEmpty ?? true) && candidate.pruneWhenEmpty,
     })
   }
+  const rootStates: RootSweepState[] = []
+  const sessionStates: SessionSweepState[] = []
+  const survivors: SurvivingSpillFile[] = []
   for (const root of roots.values()) {
     let entries: string[]
     try {
@@ -296,14 +338,18 @@ export async function sweepSpillRoots(options: SweepOptions): Promise<void> {
       continue
       /* v8 ignore stop */
     }
-    // Track whether the root holds ANY entry the sweep did not fully reclaim, so
-    // a discovered prior-default root can be pruned only when nothing remains.
-    let rootEmptiable = true
+    const rootState: RootSweepState = {
+      path: root.path,
+      pruneWhenEmpty: root.pruneWhenEmpty,
+      hasUnreclaimedEntry: false,
+      remainingDirs: 0,
+    }
+    rootStates.push(rootState)
     for (const name of entries) {
       // Only the backend's own `session-<12 hex>` directories are swept; an
       // unrelated sibling (`session-backup`, a stray file) is left untouched and
       // blocks pruning the root.
-      if (!SESSION_DIR_RE.test(name)) { rootEmptiable = false; continue }
+      if (!SESSION_DIR_RE.test(name)) { rootState.hasUnreclaimedEntry = true; continue }
       const dir = join(root.path, name)
       let stats
       try {
@@ -321,42 +367,70 @@ export async function sweepSpillRoots(options: SweepOptions): Promise<void> {
       }
       if (!isTrustedDirectory(stats)) {
         warnSafely(warn, `spill-local: skipped unsafe session directory ${dir}`)
-        rootEmptiable = false
+        rootState.hasUnreclaimedEntry = true
         continue
       }
-      const empty = await sweepSessionDir(dir, cutoffMs, warn)
-      if (!empty) { rootEmptiable = false; continue }
-      try {
-        await rmdir(dir)
-      } catch (error: unknown) {
-        /* v8 ignore start -- prune runs only on a dir observed empty; a failure
-           here means a concurrent writer added a file (ENOTEMPTY) or a
-           permission/IO fault struck — both are races outside deterministic
-           in-process testing. */
-        rootEmptiable = false
-        if (!isErrno(error, 'ENOENT') && !isErrno(error, 'ENOTEMPTY')) {
-          warnSafely(warn, `spill-local: failed to prune ${dir}: ${String(error)}`)
-        }
-        /* v8 ignore stop */
+      rootState.remainingDirs++
+      const session = await sweepSessionDir(dir, rootState, cutoffMs, survivors, warn)
+      if (session === undefined) { rootState.hasUnreclaimedEntry = true; continue }
+      sessionStates.push(session)
+    }
+  }
+
+  // Enforce cumulative byte quota across all trusted spill roots, pruning oldest files first.
+  if (maxTotalBytes !== undefined && maxTotalBytes > 0) {
+    let totalBytes = 0
+    for (const file of survivors) totalBytes += file.size
+    if (totalBytes > maxTotalBytes) {
+      survivors.sort((a, b) => a.mtimeMs - b.mtimeMs || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+      for (const file of survivors) {
+        if (totalBytes <= maxTotalBytes) break
+        await unlinkIdempotent(file.path, warn)
+        totalBytes -= file.size
+        file.session.remainingEntries--
       }
     }
+  }
+
+  for (const session of sessionStates) {
+    if (session.remainingEntries > 0) continue
+    try {
+      await rmdir(session.dir)
+      session.root.remainingDirs--
+    } catch (error: unknown) {
+      /* v8 ignore start -- prune runs only on a dir observed empty; a failure
+         here means a concurrent writer added a file (ENOTEMPTY) or a
+         permission/IO fault struck — both are races outside deterministic
+         in-process testing. */
+      if (isErrno(error, 'ENOENT')) {
+        session.root.remainingDirs--
+      } else {
+        session.root.hasUnreclaimedEntry = true
+        if (!isErrno(error, 'ENOTEMPTY')) {
+          warnSafely(warn, `spill-local: failed to prune ${session.dir}: ${String(error)}`)
+        }
+      }
+      /* v8 ignore stop */
+    }
+  }
+
+  for (const root of rootStates) {
     // A discovered prior-default root (one per past process) is removed once its
     // last session dir is gone — otherwise empty roots accumulate forever and
     // every future startup rescans them. The active root itself is never pruned.
-    if (root.pruneWhenEmpty && rootEmptiable) {
-      try {
-        await rmdir(root.path)
-      } catch (error: unknown) {
-        /* v8 ignore start -- prune runs only on a root whose every child was
-           reclaimed; a failure here means a concurrent writer added a fresh
-           spill after our scan (ENOTEMPTY) or removed the root already (ENOENT)
-           or a permission/IO fault struck — all races outside deterministic
-           in-process testing. */
-        if (!isErrno(error, 'ENOENT') && !isErrno(error, 'ENOTEMPTY')) {
-          warnSafely(warn, `spill-local: failed to prune root ${root.path}: ${String(error)}`)
-        }
-        /* v8 ignore stop */
+    if (!root.pruneWhenEmpty || root.hasUnreclaimedEntry || root.remainingDirs > 0) continue
+    try {
+      await rmdir(root.path)
+    } catch (error: unknown) {
+      /* v8 ignore start -- prune runs only on a root whose every child was
+         reclaimed; a failure here means a concurrent writer added a fresh
+         spill after our scan (ENOTEMPTY) or removed the root already (ENOENT)
+         or a permission/IO fault struck — all races outside deterministic
+         in-process testing. */
+      if (!isErrno(error, 'ENOENT') && !isErrno(error, 'ENOTEMPTY')) {
+        warnSafely(warn, `spill-local: failed to prune root ${root.path}: ${String(error)}`)
       }
+      /* v8 ignore stop */
     }
   }
 }

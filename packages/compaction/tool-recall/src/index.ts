@@ -1,6 +1,5 @@
 /**
- * Model-facing `history_read` and `history_search` tools for lossless
- * in-session recall of compacted checkpoint spans.
+ * Checkpoint recall and optional management of recorded context.
  *
  * @module @deepseek-ai/dsh-tool-recall
  */
@@ -12,9 +11,10 @@ import type {} from '@deepseek-ai/dsh-compaction'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { resolveToolRecallConfig } from './config.ts'
-import type { ResolvedToolRecallConfig, ToolRecallConfig } from './config.ts'
+import { resolveToolRecallConfig, type ResolvedToolRecallConfig, type ToolRecallConfig } from './config.ts'
 import { RecallError } from './errors.ts'
+import { registerContextTools } from './output/controls.ts'
+import { registerReferences } from './input/references.ts'
 import type { RecallErrorCode } from './errors.ts'
 import { executeHistoryRead, executeHistorySearch } from './recall.ts'
 import type { HistoryReadValue, HistorySearchHit, HistorySearchValue } from './recall.ts'
@@ -33,10 +33,13 @@ export type {
 export const name = 'tool-recall'
 
 /** Required services for tool registration, prompt placement, and asynchronous session reads. */
-export const inject = ['tools', 'systemPrompt', 'sessionQuery']
+export const inject = ['tools', 'systemPrompt', 'sessionQuery', 'sessions']
 
 /** Schemastery schema for recall tool budgets. */
 export const Config: z<ToolRecallConfig> = z.object({
+  manageContext: z.boolean().default(false),
+  referenceThreshold: z.number().step(1).min(0),
+  previewReadThreshold: z.number().step(1).min(0),
   maxReadChars: z.number().step(1).min(256),
   defaultSearchLimit: z.number().step(1).min(1),
   maxSearchLimit: z.number().step(1).min(1),
@@ -60,13 +63,16 @@ const checkpointParam = {
 } as const
 
 /**
- * Register the static `tool:recall` prompt section and the read-only
- * `history_read` and `history_search` tools.
+ * Register checkpoint recall and opt-in controls for recorded inputs and tool results.
  * @param ctx - Cordis context providing `tools`, `systemPrompt`, and `sessionQuery`.
  * @param config - optional read pagination and search snippet budgets.
  */
 export function apply(ctx: Context, config: ToolRecallConfig = {}): void {
   const resolved = resolveToolRecallConfig(config)
+  if (config.manageContext) {
+    const { reader, search } = registerContextTools(ctx, resolved)
+    registerReferences(ctx, resolved, config.referenceThreshold ?? 0, config.previewReadThreshold ?? 0, reader, search)
+  }
 
   ctx.systemPrompt.section({
     name: 'tool:recall',

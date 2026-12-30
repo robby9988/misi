@@ -1,29 +1,7 @@
 /** Search the calling step's direct entries and its native loader catalog. @module */
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import { toolDiscoverySummary, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { toolDiscoverySummary, type StepTools, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { InspectError } from './inspect-registry.ts'
-
-const loaderSchema = z.object({
-  properties: z.object({
-    tools: z.object({ items: z.object({ enum: z.array(z.string()) }) }),
-    action: z.object({ enum: z.array(z.string()) }).optional(),
-  }),
-})
-
-function loaderProperties(direct: readonly ToolDefinition[] | undefined) {
-  const loader = direct?.find(tool => tool.name === 'load_tools')
-  return loader && loaderSchema.safeParse(loader.parameters).data?.properties
-}
-
-/**
- * Read only the candidates advertised by a still-live loader in the supplied step.
- * @param direct - Direct declarations after identity checks.
- * @returns Catalog names or undefined when no catalog is available.
- */
-export function loaderNames(direct: readonly ToolDefinition[] | undefined): string[] | undefined {
-  return loaderProperties(direct)?.tools.items.enum
-}
 
 function normalize(text: string) {
   return text.normalize('NFKC').toLowerCase().trim()
@@ -68,33 +46,27 @@ function taskDetails(
 
 /**
  * Rank available tool names and hints locally without loading or invoking a candidate.
- * @param agent - The same viewer whose declarations supplied the catalog.
- * @param direct - Live direct entries for a single captured step.
+ * @param tools - Live entries for the calling step.
  * @param input - Validated inspect method input.
  * @returns Up to five candidates and the next offset for this step.
  */
-export function searchTools(agent: Agent, direct: readonly ToolDefinition[] | undefined, input: unknown): {
+export function searchTools(tools: StepTools | undefined, input: unknown): {
   total: number
   results: { name: string; summary: string; status: string; releasable?: boolean; task?: NonNullable<ReturnType<typeof taskDetails>> }[]
   nextOffset: number | null
 } {
-  if (!direct) throw new InspectError('Tool search requires a model step', 'INSPECT_TARGET_NOT_FOUND')
+  if (!tools) throw new InspectError('Tool search requires a model step', 'INSPECT_TARGET_NOT_FOUND')
   const parsed = querySchema.safeParse(input)
   if (!parsed.success) throw new InspectError('Provide 1–256 characters and a nonnegative integer offset', 'INSPECT_INVALID_INPUT')
   const { query, offset } = parsed.data
   const phrase = normalize(query)
   const tokens = new Set(words(phrase).filter(word => word === phrase || !['a', 'an', 'the', 'to', 'for', 'in', 'of'].includes(word)))
   if (!tokens.size) throw new InspectError('Include a tool name or task keywords', 'INSPECT_INVALID_INPUT')
-  const available = new Map(direct.map(tool => [tool.name, tool]))
+  const available = new Map(tools.direct.map(tool => [tool.name, tool]))
   const candidates = new Map(available)
-  const properties = loaderProperties(direct)
-  const catalog = new Set(properties?.tools.items.enum)
-  const canRelease = properties?.action?.enum.includes('release')
-  for (const name of catalog) {
-    if (available.has(name)) continue
-    const tool = agent.ctx.tools.get(name, agent)
-    if (tool) candidates.set(name, tool)
-  }
+  const catalog = new Map(tools.catalog?.entries.map(tool => [tool.name, tool]))
+  const canRelease = tools.catalog?.release
+  for (const [name, tool] of catalog) candidates.set(name, tool)
 
   const matches = []
   for (const [name, tool] of candidates) {

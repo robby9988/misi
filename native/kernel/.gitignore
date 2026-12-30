@@ -1,0 +1,7 @@
+/target/
+!/lib/
+/lib/*
+!/lib/win32-x64/
+/lib/win32-x64/*
+!/lib/win32-x64/dsh_kernel_napi.node
+!/lib/win32-x64/dsh_kernel_napi.json

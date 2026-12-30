@@ -49,7 +49,7 @@ internal sealed class A2UiFloatWindow : Window
         _returnToChat = returnToChat;
         Title = surface.Title.Length > 0 ? surface.Title : "交互界面";
         _root.Background = colors.Surface;
-        _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(44) });
+        _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(52) });
         _root.RowDefinitions.Add(new RowDefinition());
         _header.Background = colors.Card;
         _header.BorderBrush = colors.Line;
@@ -58,7 +58,7 @@ internal sealed class A2UiFloatWindow : Window
         _header.ColumnDefinitions.Add(new ColumnDefinition());
         _header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _heading.Text = surface.Title;
-        _heading.FontSize = 13;
+        _heading.FontSize = 16;
         _heading.FontWeight = FontWeights.Medium;
         _heading.Foreground = colors.Ink;
         _heading.VerticalAlignment = VerticalAlignment.Center;
@@ -70,11 +70,13 @@ internal sealed class A2UiFloatWindow : Window
         };
         _returnButton.Padding = new Thickness(10, 4, 10, 4);
         _returnButton.CornerRadius = new CornerRadius(8);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_returnButton, "返回对话");
+        ToolTipService.SetToolTip(_returnButton, "收回至主窗口对话");
         _returnButton.Click += (_, _) => _returnToChat();
         Grid.SetColumn(_returnButton, 1);
         _header.Children.Add(_returnButton);
         _root.Children.Add(_header);
-        _body.Padding = new Thickness(12);
+        _body.Padding = new Thickness(18);
         if (view.Root.Parent is Panel oldParent) oldParent.Children.Remove(view.Root);
         _body.Children.Add(view.Root);
         _scroll.Content = _body;

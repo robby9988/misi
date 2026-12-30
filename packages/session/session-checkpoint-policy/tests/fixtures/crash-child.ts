@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises'
+import { appendFile, writeFile } from 'node:fs/promises'
 import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -7,14 +7,15 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import * as checkpointPolicy from '../../src/index.ts'
+import { registerWriteTools } from './write-tools.ts'
 
 function waitForCrash(): Promise<never> {
   return new Promise(() => { setInterval(() => {}, 60_000) })
 }
 
 const [mode, root, marker] = process.argv.slice(2)
-if ((mode !== 'request' && mode !== 'tool') || root === undefined || marker === undefined) {
-  throw new Error('usage: crash-child.ts <request|tool> <persistence-root> <marker>')
+if ((mode !== 'request' && mode !== 'tool' && mode !== 'nested') || root === undefined || marker === undefined) {
+  throw new Error('usage: crash-child.ts <request|tool|nested> <persistence-root> <marker>')
 }
 const persistenceRoot = root
 const failpoint = marker
@@ -30,7 +31,10 @@ class CrashAdapter extends LlmAdapter {
     yield {
       type: 'block-end',
       index: 0,
-      block: { type: 'tool-call', id: brandString<ToolCallId>('crash-call'), name: 'crash_tool', arguments: '{}' },
+      block: {
+        type: 'tool-call', id: brandString<ToolCallId>('crash-call'),
+        name: mode === 'nested' ? 'composite' : 'crash_tool', arguments: '{}',
+      },
     }
     yield { type: 'finish', reason: { kind: 'tool-calls' } }
   }
@@ -42,15 +46,9 @@ await ctx.plugin(AgentLoop, { agents: [] })
 await ctx.plugin(JsonlSessionPersistence, { root: persistenceRoot, compression: 'none' })
 await ctx.plugin(checkpointPolicy)
 ctx.llm.registerAdapter(['crash'], new CrashAdapter())
-ctx.tools.register({
-  name: 'crash_tool',
-  description: 'records an external effect and never returns',
-  parameters: {},
-  output: { schema: { type: 'null' }, render: () => [] },
-  async execute() {
-    await writeFile(failpoint, 'tool-side-effect')
-    return waitForCrash()
-  },
+registerWriteTools(ctx, async (nested) => {
+  await appendFile(failpoint, nested ? 'nested' : 'tool')
+  return waitForCrash()
 })
 
 const handle = await ctx.agents.create({

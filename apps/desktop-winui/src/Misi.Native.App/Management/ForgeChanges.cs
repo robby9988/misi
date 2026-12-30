@@ -27,7 +27,6 @@ internal sealed partial class ManagementPage
 
         Task Refresh() => Api.ForgePanelRefreshAsync(new { sessionId }, ct);
 
-        Body.Children.Add(link);
         var track = ConfirmButton(AppStrings.Current[AppStringKeys.NativeTrackChangeRequest], AppStrings.Current[AppStringKeys.NativeLinkTheUrlToThisTask], async () =>
         {
             var url = link.Text.Trim();
@@ -39,21 +38,24 @@ internal sealed partial class ManagementPage
             await Api.ForgePanelTrackAsync(new { sessionId, url }, ct);
             link.Text = "";
             await Refresh();
-        });
+        }, primary: true);
         var refresh = Command(AppStrings.Current[AppStringKeys.NativeRefreshProviderStatus], Refresh);
-        track.IsEnabled = refresh.IsEnabled = false;
-        Body.Children.Add(track);
-        Body.Children.Add(refresh);
-        Body.Children.Add(requests);
-        Body.Children.Add(details);
-        ActionButton(AppStrings.Current[AppStringKeys.NativeViewChangeSummariesForAccessibleTasks], async () =>
+        var viewSummaries = Command(AppStrings.Current[AppStringKeys.NativeViewChangeSummariesForAccessibleTasks], async () =>
         {
             var frame = await FirstFrame(Api.ForgePanelChangeRequestStatesAsync(new { }, Token));
             states.Children.Clear();
             foreach (var item in frame.GetProperty("states").EnumerateArray())
-                states.Children.Add(Label($"#{Field(item, "number")} {Field(item, "title")} · {Field(item, "state")} · {Field(item, "checksRollup")}\n{Field(item, "url")}"));
-            if (states.Children.Count == 0) states.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeNoChanges]));
+                states.Children.Add(Feature("\uE8AB", $"#{Field(item, "number")} {Field(item, "title")}", $"{Field(item, "state")} · {Field(item, "checksRollup")}\n{Field(item, "url")}"));
+            if (states.Children.Count == 0) states.Children.Add(EmptyCard("\uE8AB", AppStrings.Current[AppStringKeys.NativeNoChanges], "当前可访问任务暂无关联的变更请求。"));
         });
+        track.IsEnabled = refresh.IsEnabled = false;
+        Body.Children.Add(SectionTray("关联变更请求", "粘贴 PR / MR 链接以跟踪评审与 CI 状态", SurfaceCard(new StackPanel
+        {
+            Spacing = 10,
+            Children = { link, ActionBar(track, refresh, viewSummaries) },
+        })));
+        Body.Children.Add(requests);
+        Body.Children.Add(details);
         Body.Children.Add(states);
 
         void Render(JsonElement frame)
@@ -87,14 +89,15 @@ internal sealed partial class ManagementPage
                     }));
                 }
                 else row.Children.Add(Label(entry.GetProperty("ref").ValueKind == JsonValueKind.Null ? AppStrings.Current[AppStringKeys.NativeNoMatchingProvider] : AppStrings.Current[AppStringKeys.NativeLoadingChangeStatus]));
-                row.Children.Add(ConfirmButton(AppStrings.Current[AppStringKeys.NativeStopTracking], url, async () =>
+                row.Children.Add(ActionBar(ConfirmButton(AppStrings.Current[AppStringKeys.NativeStopTracking], url, async () =>
                 {
                     await Api.ForgePanelDismissAsync(new { sessionId, url }, ct);
                     await Refresh();
-                }));
+                }, destructive: true)));
                 requests.Children.Add(SurfaceCard(row));
             }
-            if (requests.Children.Count == 0) requests.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeNoChangeRequestsTrackedForThisTask]));
+            if (requests.Children.Count == 0)
+                requests.Children.Add(EmptyCard("\uE8AB", AppStrings.Current[AppStringKeys.NativeNoChangeRequestsTrackedForThisTask], "在上方输入框粘贴变更请求链接即可开始实时同步状态。"));
             if (selected != null && !valid)
             {
                 selected = null;

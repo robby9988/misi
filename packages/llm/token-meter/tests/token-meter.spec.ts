@@ -289,6 +289,34 @@ describe('TokenMeter pricing', () => {
     expect(overridden.nodes).toEqual(logged.nodes)
     expectSurfaceTotal(overridden)
   })
+
+  it('reuses the cached frozen measurement while session seq and contentGeneration are unchanged', () => {
+    const service = meter()
+    const session = Session.create(brandString<SessionId>('cached-measure'))
+    const systemSeq = appendSystem(session, 'system prompt')
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'question' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+
+    const first = service.measure(session)
+    const second = service.measure(session)
+    expect(second).toBe(first)
+    expect(Object.isFrozen(first)).toBe(true)
+
+    const overrideHeader = header('override-model', { tools: [READ_TOOL] })
+    const firstOverride = service.measure(session, overrideHeader)
+    const secondOverride = service.measure(session, { ...overrideHeader })
+    expect(secondOverride).toBe(firstOverride)
+    expect(firstOverride).not.toBe(first)
+    expect(service.measure(session)).toBe(first)
+
+    // Surface replacement advances seq and contentGeneration -> fresh snapshot.
+    replaceSystem(session, systemSeq, 'updated system prompt')
+    const afterReplace = service.measure(session)
+    expect(afterReplace).not.toBe(first)
+    expect(service.measure(session)).toBe(afterReplace)
+  })
 })
 
 describe('replay anchors and surface folds', () => {

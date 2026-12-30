@@ -170,7 +170,7 @@ public sealed partial class MainWindow
 
         if (!_options.SmokeExit)
         {
-            ProtocolRegistrationHelper.EnsureCurrentUserRegistered();
+            _ = Task.Run(() => ProtocolRegistrationHelper.EnsureCurrentUserRegistered());
             InitializeTrayIcon();
         }
     }
@@ -297,12 +297,16 @@ public sealed partial class MainWindow
         }
     }
 
+    private Task TrySuspendBrowserAsync() =>
+        (_preferenceSurface as ToolCenter)?.Browser?.TrySuspendBrowserAsync() ?? Task.CompletedTask;
+
     private void HideWindowToTray()
     {
         _windowHiddenToTray = true;
         try
         {
             AppWindow.Hide();
+            _ = TrySuspendBrowserAsync();
         }
         catch (Exception ex)
         {
@@ -596,6 +600,7 @@ public sealed partial class MainWindow
                 }
             }
 
+            await DisposeSessionControlHubAsync();
             if (_workspaceStream is not null)
             {
                 try { await _workspaceStream.DisposeAsync(); } catch { }
@@ -611,6 +616,7 @@ public sealed partial class MainWindow
             _followLifetime = null;
             _rpc?.Dispose();
             _rpc = null;
+            CloseTaskDrawer();
             _api = null;
 
             if (string.IsNullOrWhiteSpace(_options.AttachUrl))

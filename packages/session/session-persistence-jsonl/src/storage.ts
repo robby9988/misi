@@ -36,6 +36,23 @@ import type { SessionWriteLease } from './lease.ts'
 /** Maximum intentional wait before a routed live session batch starts writing. */
 export const LIVE_WRITE_BATCH_MAX_DELAY_MS = 200
 
+const SHARED_FROZEN_EVENTS_KEY = Symbol.for('deepseek-harness.shared-frozen-events')
+
+type GlobalWithSharedFrozenEvents = typeof globalThis & {
+  [SHARED_FROZEN_EVENTS_KEY]?: WeakSet<readonly SessionEvent[]>
+}
+
+/** Whether a frozen batch was produced directly from already-validated deeply frozen Session events. */
+function isTrustedFrozenEvents(events: readonly SessionEvent[]): boolean {
+  const registry = (globalThis as GlobalWithSharedFrozenEvents)[SHARED_FROZEN_EVENTS_KEY]
+  return registry?.has(events) === true && Object.isFrozen(events)
+}
+
+interface BufferedLiveEvent {
+  readonly event: SessionEvent
+  readonly materialized: boolean
+}
+
 /** The file-storage primitives the handle drives on its owning service. */
 export interface JsonlHandleStorage {
   /** Append encoded lines; `isMaterialized` selects create-vs-extend publication. */
@@ -55,6 +72,8 @@ export interface JsonlHandleStorage {
   readStoredLog(path: string, expectedId: SessionId, signal?: AbortSignal): Promise<SessionHandleReadResult>
   /** Whether the id is still a created-but-unmaterialized session here. */
   hasPendingSession(id: SessionId): boolean
+  /** Monotonic local write version for one session id, used to validate primed current-generation reads. */
+  localWriteVersionOf(id: SessionId): number
   /** Acquire the session's cross-process write lock in its artifact directory. */
   acquireWriteLease(header: SessionHeader): Promise<SessionWriteLease>
   /** Drop the handle's bookkeeping on close. */
@@ -73,8 +92,10 @@ export interface StorageHandleState {
   recoveredTail?: SessionEvent[] | undefined
   /** Exact fork-inherited prefix length stored with the log; `0` when unseeded. */
   inheritedEventCount: SessionLogOffset
-  /** The validated stored prefix from a write open, served to reads until the first append. */
+  /** The validated stored prefix from open, served to reads until invalidated or consumed. */
   primed?: SessionHandleReadResult | undefined
+  /** Local write version captured when priming a current-generation read handle (one-shot). */
+  primedCurrentVersion?: number | undefined
 }
 
 /**
@@ -88,8 +109,8 @@ export class JsonlSessionHandle implements SessionHandle {
   private chain: Promise<unknown> = Promise.resolve()
   private closing: Promise<void> | undefined
   private observedLength = 0
-  /** Routed live events awaiting their batching deadline (persistence-owned copies). */
-  private buffered: SessionEvent[] = []
+  /** Routed live events awaiting their batching deadline (persistence-owned or deeply frozen). */
+  private buffered: BufferedLiveEvent[] = []
   private batchTimer: ReturnType<typeof setTimeout> | undefined
   /** Set when a drain failed; the automatic timer stays quiet until the next drain. */
   private drainPaused = false
@@ -138,6 +159,15 @@ export class JsonlSessionHandle implements SessionHandle {
     if (primed !== undefined) {
       if (this.access === 'write') {
         result = this.readPrimed(primed, offset, length)
+      } else if (this.state.primedCurrentVersion !== undefined) {
+        const version = this.state.primedCurrentVersion
+        this.state.primed = undefined
+        this.state.primedCurrentVersion = undefined
+        if (storage.localWriteVersionOf(this.id) === version) {
+          result = this.readPrimed(primed, offset, length)
+        } else {
+          result = await this.readFromDisk(storage, offset, length, options?.signal)
+        }
       } else {
         const currentPath = await storage.resolveCurrentLog(this.id, options?.signal)
         if (currentPath === undefined) {
@@ -150,16 +180,26 @@ export class JsonlSessionHandle implements SessionHandle {
     } else if (this.access === 'write' && !this.state.materialized) {
       result = { eventState: 'detached', events: [] }
     } else {
-      const currentPath = await storage.resolveCurrentLog(this.id, options?.signal)
-      if (currentPath !== undefined) {
-        result = await this.readCurrent(storage, currentPath, offset, length, options?.signal)
-      } else if (storage.hasPendingSession(this.id)) {
-        result = { eventState: 'detached', events: [] }
-      } else {
-        throw new SessionPersistenceNotFoundError(this.id)
-      }
+      result = await this.readFromDisk(storage, offset, length, options?.signal)
     }
     return result
+  }
+
+  /** Resolve and read one current artifact from disk or report a pending unmaterialized session. */
+  private async readFromDisk(
+    storage: JsonlHandleStorage,
+    offset: number,
+    length: number,
+    signal?: AbortSignal,
+  ): Promise<SessionHandleReadResult> {
+    const currentPath = await storage.resolveCurrentLog(this.id, signal)
+    if (currentPath !== undefined) {
+      return this.readCurrent(storage, currentPath, offset, length, signal)
+    }
+    if (storage.hasPendingSession(this.id)) {
+      return { eventState: 'detached', events: [] }
+    }
+    throw new SessionPersistenceNotFoundError(this.id)
   }
 
   /** Read one slice from the prepared historical prefix retained by this handle. */
@@ -194,9 +234,10 @@ export class JsonlSessionHandle implements SessionHandle {
    */
   async append(events: readonly SessionEvent[], options?: SessionHandleAppendOptions): Promise<void> {
     this.storageFor('append')
-    // Validate and deep-snapshot the batch HERE, before queueing behind the
-    // chain, so the checked value is exactly the value persisted.
-    const batch = materializeAppendBatch(events)
+    // Validate and deep-snapshot caller-owned batches HERE, before queueing behind the
+    // chain, so the checked value is exactly the value persisted. Already-validated
+    // deeply frozen Session snapshots share their immutable events directly.
+    const batch = isTrustedFrozenEvents(events) ? events : materializeAppendBatch(events)
     return this.run('append', async (storage) => {
       options?.signal?.throwIfAborted()
       await this.persistContiguous(storage, batch)
@@ -266,6 +307,7 @@ export class JsonlSessionHandle implements SessionHandle {
       storage.releaseHandle(this, this.state.materialized)
       this.storage = undefined
       this.state.primed = undefined
+      this.state.primedCurrentVersion = undefined
       this.state.recoveredTail = undefined
       if (failures.length > 1) throw new AggregateError(failures, `session "${this.id}": close failed to drain and to release its write lock`)
       if (failures[0] !== undefined) throw failures[0]
@@ -280,12 +322,20 @@ export class JsonlSessionHandle implements SessionHandle {
   /**
    * Buffer one published live session event and arm the bounded batching
    * window when it is idle. The routing installer is the only caller.
-   * @param event - the live event, retained as a persistence-owned copy.
+   * @param event - the live event, retained directly when already validated and frozen.
    * @param reportBackgroundFailure - observes a deadline-driven drain failure
    *   (the events stay buffered; the next {@link drainLive} retries loudly).
+   * @param trustedFrozen - whether the event arrived directly from `Session.append`'s
+   *   deeply frozen `session/event` feed and can skip cloning and re-materialization.
    */
-  enqueueLive(event: SessionEvent, reportBackgroundFailure: (error: unknown) => void): void {
-    this.buffered.push(structuredClone(event))
+  enqueueLive(event: SessionEvent, reportBackgroundFailure: (error: unknown) => void, trustedFrozen = false): void {
+    const data: unknown = event.data
+    const alreadyFrozen = trustedFrozen
+      && Object.isFrozen(event)
+      && (typeof data !== 'object' || data === null || Object.isFrozen(data))
+    this.buffered.push(alreadyFrozen
+      ? { event, materialized: true }
+      : { event: structuredClone(event), materialized: false })
     if (this.batchTimer !== undefined || this.drainPaused) return
     this.batchTimer = setTimeout(() => {
       this.batchTimer = undefined
@@ -316,11 +366,19 @@ export class JsonlSessionHandle implements SessionHandle {
       await this.enqueueChain(async () => {
         // Only this single-flight drain splices the buffer, so the batch the
         // while-guard saw is still here when the chained turn runs.
-        const batch = this.buffered.splice(0)
+        const queued = this.buffered.splice(0)
         try {
-          await this.persistContiguous(this.storageFor('drain'), materializeAppendBatch(batch))
+          let allMaterialized = true
+          const events = new Array<SessionEvent>(queued.length)
+          for (let index = 0; index < queued.length; index += 1) {
+            const entry = queued[index] as BufferedLiveEvent
+            events[index] = entry.event
+            if (!entry.materialized) allMaterialized = false
+          }
+          const batch = allMaterialized ? events : materializeAppendBatch(events)
+          await this.persistContiguous(this.storageFor('drain'), batch)
         } catch (error: unknown) {
-          this.buffered = batch.concat(this.buffered)
+          this.buffered = queued.concat(this.buffered)
           this.drainPaused = true
           throw error
         }
@@ -572,7 +630,7 @@ export class JsonlBackendTracker {
       yield ctx.on('session/event', (session: Session, event) => {
         writers.get(session.id)?.enqueueLive(event, (error) => {
           ctx.logger.warn(`session-persistence: background write for session "${session.id}" failed (buffered events retained): ${String(error)}`)
-        })
+        }, true)
       })
       yield ctx.on('session/flush', (session: Session) => {
         const writer = writers.get(session.id)

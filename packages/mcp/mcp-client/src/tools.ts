@@ -112,6 +112,18 @@ export interface McpCallRecovery {
    * @param sends - one attempt function per raw tool name.
    */
   publish(sends: ReadonlyMap<string, McpToolSend>): void
+  /**
+   * Track one in-flight upstream tool call so idle disconnect waits until all calls finish.
+   * @param work - the upstream call to run while counted as active.
+   * @returns the upstream call's result.
+   */
+  trackCall?<T>(work: () => Promise<T>): Promise<T>
+  /**
+   * Reconnect transparently when the connection was gracefully closed while idle.
+   * @param signal - caller cancellation for the reconnect wait.
+   * @returns the reconnected generation's tool send map, or undefined when not idle-disconnected or reconnect failed.
+   */
+  reconnectIfIdle?(signal: AbortSignal): Promise<ReadonlyMap<string, McpToolSend> | undefined>
 }
 
 /**
@@ -268,11 +280,12 @@ export async function syncTools(
       }
       let result: Awaited<ReturnType<Client['callTool']>>
       try {
-        result = await client.callTool(
+        const invoke = (): ReturnType<Client['callTool']> => client.callTool(
           { name: tool.name, arguments: args },
           { signal: AbortSignal.any([execution.signal, opts.signal]),
             timeout: opts.toolCallTimeoutMs, toolDefinition: callDefinition },
         )
+        result = await (opts.recovery?.trackCall === undefined ? invoke() : opts.recovery.trackCall(invoke))
       } catch (error) {
         // The SDK reports an aborted signal as a request timeout; cancellation
         // and generation closure are reported as their own reasons instead.
@@ -300,8 +313,16 @@ export async function syncTools(
         try {
           return await send(args, execution)
         } catch (error) {
-          if (!(error instanceof McpSessionRefused)) throw error
-          return await sendAgain(tool.name, error, args, execution, opts.toolCallTimeoutMs)
+          if (error instanceof McpSessionRefused) {
+            return await sendAgain(tool.name, error, args, execution, opts.toolCallTimeoutMs)
+          }
+          if (opts.recovery?.reconnectIfIdle !== undefined
+            && error instanceof McpToolError && error.code === 'MCP_SERVER_UNAVAILABLE') {
+            const reconnected = await opts.recovery.reconnectIfIdle(execution.signal)
+            const nextSend = reconnected?.get(tool.name)
+            if (nextSend !== undefined) return await nextSend(args, execution)
+          }
+          throw error
         }
       },
     }) })

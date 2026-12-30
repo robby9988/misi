@@ -27,6 +27,8 @@ kind: "package-reference"
 
 `defineTool` 接受可选的 `discovery`（`ToolDiscovery`）。提供时填写 `summary`，再按需用 `action` 描述动作、`object` 描述操作对象、`outcome` 描述预期结果。`keywords` 可补充别名。`defineTool` 为省略的 `keywords` 补上空数组，直接构造 `ToolDefinition` 时需自行提供这个数组。
 
+`listMembers(agent, signal)` 供宿主按当前作用域查询工具可选项。提供方负责过滤不可见的名称和描述，调用方在异步查询结束后复核工具身份。
+
 可选的 `discovery.task` 用 `result` 说明预期结果，用 `requires` 补充必填参数以外的条件。`provides` 声明操作可以提供的信息类型，`inputs` 把参数名映射到信息类型，`verify` 指明核对结果所需的信息类型。`defineTool` 拒绝未声明的参数名。例如作业清单可以为 `job_id` 提供 `jobs:owned-id`。信息类型只说明可能的来源，实际值、授权和执行结果以运行时为准。
 
 `toolDiscoverySummary` 优先采用该短说明，其次采用加载策略的摘要，最后取描述首行。检索词仅供宿主匹配。参数要求和实际返回值仍由输入、输出 schema 定义。
@@ -166,6 +168,8 @@ ctx.tools.register(defineTool({
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
+
+`ToolStep.available(resolve)` 复核直接声明及加载器通过宿主字段 `loadingCatalog` 提供的候选定义。加载器缺失或被替换后，原目录失效。调用方需传入同一 Agent 的当前查询函数。执行时仍需检查审批与权限。
 
 <details>
 <summary>实现细节——点击展开</summary>

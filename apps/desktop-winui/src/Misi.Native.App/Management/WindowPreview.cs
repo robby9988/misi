@@ -1,6 +1,5 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 
@@ -12,7 +11,7 @@ internal sealed partial class ManagementPage
     {
         var list = new StackPanel { Spacing = 5 };
         var picker = new ScrollViewer { Content = list, MaxHeight = 260, Visibility = Visibility.Collapsed };
-        var preview = new Border { Height = Math.Clamp(ActualHeight - 385, 140, 360), Background = Muted, CornerRadius = new(12) };
+        var preview = new Border { Height = Math.Clamp(Scroller.ActualHeight - 385, 140, 360), Background = Muted, CornerRadius = new(12) };
         var empty = new StackPanel
         {
             Spacing = 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
@@ -21,17 +20,35 @@ internal sealed partial class ManagementPage
         };
         preview.Child = empty;
         var caption = Label("仅在本机显示，切换页面后停止。", 13, Secondary);
-        var stop = new Button { Content = "停止预览", IsEnabled = false };
-        var pause = new Button { Content = "暂停画面", IsEnabled = false };
+        var stop = new Button { Content = "停止预览", IsEnabled = false, Foreground = Danger, BorderBrush = Stroke, BorderThickness = new(1), CornerRadius = new(8) };
+        var pause = new Button { Content = "暂停画面", IsEnabled = false, CornerRadius = new(8) };
         bool hidden = false;
-        var focus = new Button { Content = "转到窗口", IsEnabled = false };
+        var focus = new Button { Content = "转到窗口", IsEnabled = false, CornerRadius = new(8) };
         NativePreview? active = null;
         pause.Click += (_, _) =>
         {
             hidden = !hidden;
             pause.Content = hidden ? "恢复画面" : "暂停画面";
-            preview.Child = hidden ? Label("画面已隐藏，任务仍可继续") : null;
-            if (preview.Child is TextBlock hint) hint.HorizontalAlignment = HorizontalAlignment.Center;
+            if (hidden)
+            {
+                var curtain = new StackPanel
+                {
+                    Spacing = 8,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Children =
+                    {
+                        IconTile("\uE769", 36, 18, 10),
+                        Label("画面已暂停", 14, Primary, heading: true),
+                        Label("后台任务仍可继续运行，点击“恢复画面”重新查看", 12.5, MutedText),
+                    },
+                };
+                foreach (var child in curtain.Children)
+                    if (child is FrameworkElement fe) fe.HorizontalAlignment = HorizontalAlignment.Center;
+                preview.Child = curtain;
+                NativeMotion.AnimateEnter(curtain, 6f);
+            }
+            else preview.Child = null;
             Place();
         };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -46,13 +63,18 @@ internal sealed partial class ManagementPage
             caption.Text = "仅在本机显示，切换页面后停止。";
             stop.IsEnabled = focus.IsEnabled = false;
         }
+        int enumGeneration = 0;
         var choose = new Button { Content = "选择窗口" };
-        choose.Click += (_, _) =>
+        choose.Click += async (_, _) =>
         {
+            var generation = ++enumGeneration;
             Stop();
             list.Children.Clear();
             picker.Visibility = Visibility.Visible;
-            foreach (var target in NativePreview.Windows())
+            var targets = await Task.Run(NativePreview.Windows);
+            if (generation != enumGeneration || !picker.IsLoaded) return;
+            list.Children.Clear();
+            foreach (var target in targets)
             {
                 var select = new Button { Content = Label(target.Title), HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Left };
@@ -112,6 +134,7 @@ internal sealed partial class ManagementPage
         };
         preview.Unloaded += (_, _) =>
         {
+            enumGeneration++;
             Scroller.SizeChanged -= ResizePreview;
             Scroller.ViewChanged -= Scroll;
             Stop();
@@ -150,24 +173,32 @@ internal sealed class NativePreview : IDisposable
     private nint _thumbnail;
     private readonly Target _target;
 
+    private const uint DwmwaCloaked = 14;
+
     internal static List<Target> Windows()
     {
         var targets = new List<Target>();
-        foreach (var process in Process.GetProcesses())
+        var currentPid = Environment.ProcessId;
+        var titleBuffer = new char[512];
+
+        EnumWindows((hwnd, _) =>
         {
-            using (process)
+            if (!IsWindowVisible(hwnd)) return true;
+            if (GetWindowThreadProcessId(hwnd, out var pid) == 0 || pid == currentPid) return true;
+            var length = GetWindowTextLengthW(hwnd);
+            if (length <= 0) return true;
+            if (DwmGetWindowAttribute(hwnd, DwmwaCloaked, out var cloaked, sizeof(int)) == 0 && cloaked != 0)
+                return true;
+
+            if (length + 1 > titleBuffer.Length) titleBuffer = new char[length + 1];
+            var copied = GetWindowTextW(hwnd, titleBuffer, titleBuffer.Length);
+            if (copied > 0)
             {
-                try
-                {
-                    if (process.Id != Environment.ProcessId && process.MainWindowHandle != 0 && process.MainWindowTitle.Length > 0)
-                        targets.Add(new(process.Id, process.MainWindowHandle, process.MainWindowTitle));
-                }
-                catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
-                {
-                    // A process can exit or restrict access during enumeration.
-                }
+                targets.Add(new Target(pid, hwnd, new string(titleBuffer, 0, copied)));
             }
-        }
+            return true;
+        }, 0);
+
         return targets;
     }
 
@@ -213,8 +244,25 @@ internal sealed class NativePreview : IDisposable
         public int Visible, ClientOnly;
     }
 
+    private delegate bool EnumWindowsProc(nint hwnd, nint lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, nint lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(nint handle);
+
+    [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextLengthW(nint handle);
+
+    [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int GetWindowTextW(nint handle, [Out] char[] lpString, int nMaxCount);
+
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint handle, out int id);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint handle);
+    [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint hwnd, uint dwAttribute, out int pvAttribute, int cbAttribute);
     [DllImport("dwmapi.dll")] private static extern int DwmRegisterThumbnail(nint owner, nint source, out nint thumbnail);
     [DllImport("dwmapi.dll")] private static extern int DwmUpdateThumbnailProperties(nint thumbnail, ref Properties properties);
     [DllImport("dwmapi.dll")] private static extern int DwmQueryThumbnailSourceSize(nint thumbnail, out global::Windows.Graphics.SizeInt32 size);

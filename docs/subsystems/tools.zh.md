@@ -56,10 +56,17 @@ type ToolLoading =
 ```ts type-equiv
 /** A registered tool: its schema plus the execution function. */
 interface ToolDefinition extends ToolSchema {
+  /** Read model-visible choices from this tool's provider in the caller's scope. */
+  readonly listMembers?: (agent: Agent, signal: AbortSignal) => Promise<{
+    complete: boolean
+    entries: readonly { name: string; description: string }[]
+  }>
   /** Registered definitions always expose a keyword list to existing readers. */
   readonly discovery?: ToolDiscovery & { readonly keywords: readonly string[] }
   /** Host-only loading policy. Omission declares the tool eagerly. */
   readonly loading?: ToolLoading
+  /** Host-only candidates advertised by this loader, pinned to their exact registrations. */
+  readonly loadingCatalog?: { readonly entries: readonly ToolDefinition[]; readonly release: boolean }
   /** Mandatory canonical output declaration. */
   readonly output: ToolOutputDefinition
   /**

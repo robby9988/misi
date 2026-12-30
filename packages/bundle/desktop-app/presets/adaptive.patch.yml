@@ -53,6 +53,7 @@
           - id: tool-fs
             name: '@deepseek-ai/dsh-tool-fs'
             config:
+              readQuery: true
               checkpoints: true
               metadata: true
           - id: tool-fs-search
@@ -70,6 +71,8 @@
                 - !!js process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:path').dirname(process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@deepseek-ai/dsh-agent-preset/package.json')), 'skills')
           - id: tool-skill
             name: '@deepseek-ai/dsh-tool-skill'
+            config:
+              catalogDescriptionBudget: 8192
           - id: command-goal
             name: '@deepseek-ai/dsh-command-goal'
           - id: tool-goal
@@ -112,6 +115,10 @@
                 name: '@deepseek-ai/dsh-command-compact'
               - id: tool-recall
                 name: '@deepseek-ai/dsh-tool-recall'
+                config:
+                  manageContext: true
+                  referenceThreshold: 8192
+                  previewReadThreshold: 32768
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
                 config:

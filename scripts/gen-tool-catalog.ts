@@ -491,7 +491,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       // The catalog seam marker opts into
       // the attachments-conditional image schema without attachment I/O.
       await ctx.plugin(CatalogAttachmentStore)
-      await ctx.plugin(ToolFs, { checkpoints: true })
+      await ctx.plugin(ToolFs, { checkpoints: true, readQuery: true })
       // Harvest the optional schema without opening native NTFS streams on the build host.
       applyFileMetadataTool(ctx, new FsSandboxController(ctx))
     },
@@ -626,16 +626,24 @@ const TOOL_PACKAGES: ToolPackage[] = [
   {
     pkg: '@deepseek-ai/dsh-tool-recall',
     dir: 'tool-recall',
-    source: 'packages/compaction/tool-recall/src/index.ts',
-    requires: ['ctx.tools', 'ctx.systemPrompt', 'ctx.sessionQuery', 'a calling Agent'],
-    writes: ['tool/call', 'tool/result'],
+    source: {
+      history_read: 'packages/compaction/tool-recall/src/index.ts',
+      history_search: 'packages/compaction/tool-recall/src/index.ts',
+      context_list: 'packages/compaction/tool-recall/src/output/controls.ts',
+      context_read: 'packages/compaction/tool-recall/src/output/controls.ts',
+      context_search: 'packages/compaction/tool-recall/src/output/controls.ts',
+      context_hide: 'packages/compaction/tool-recall/src/output/controls.ts',
+      context_manage: 'packages/compaction/tool-recall/src/output/controls.ts',
+    },
+    requires: ['ctx.tools', 'ctx.systemPrompt', 'ctx.sessionQuery', 'ctx.sessions', 'a calling Agent'],
+    writes: ['tool/call', 'tool/result', 'compaction/prune'],
     async mount(ctx) {
       await ctx.plugin(SessionStore)
       await ctx.plugin(SqliteSessionQueryEngine, { path: ':memory:', openAt: 'never' })
-      await ctx.plugin(ToolRecall)
+      await ctx.plugin(ToolRecall, { manageContext: true })
     },
     note:
-      'Read-only `history_read` and `history_search` tools for verbatim recall of shadowed compaction spans, including spans behind superseded state checkpoints. Reads exclusively through `ctx.sessionQuery.readSession()` so they work even when SQLite FTS search is disabled (`openAt: never`).',
+      'Checkpoint recall uses `ctx.sessionQuery.readSession()`. With `manageContext`, the Agent can search session inputs, fold and restore eligible entries, protect them for turns and reuse named selections.',
   },
   {
     pkg: '@deepseek-ai/dsh-tool-skill',

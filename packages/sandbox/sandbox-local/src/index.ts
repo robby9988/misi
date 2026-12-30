@@ -26,12 +26,6 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import {
-  LAUNCHER_BIN,
-  LAUNCHER_FAILURE_EXIT,
-  launcherPath as landlockLauncherPath,
-  probe as defaultProbeLandlock,
-} from '@deepseek-ai/node-addon-system/landlock-run'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { SandboxPreparationError, SandboxProvider, SandboxUnavailableError, canonicalPath } from '@deepseek-ai/dsh-sandbox'
@@ -39,7 +33,7 @@ import type { ConfinedArgv, ConfinedSandboxMode, RunnerFailureRule, SandboxEnfor
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { AclWriteGrant, isTempRootInsideWorkspace, registerAclDiagnosisSkill, tempWriteSid, workspaceWriteSid } from '@deepseek-ai/dsh-sandbox-windows-acl'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
-import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from './profiles.ts'
+import { bwrapProfileArgs, landlockProfileArgs, loadLandlockRun, seatbeltProfileArgs } from './profiles.ts'
 
 /**
  * Classify one failed Windows ACL preparation step; the platform failure, or an
@@ -248,16 +242,20 @@ const WINDOWS_ACL_RUNNER_FAILURE_EXIT = 127
  * assembled snapshot fixture at
  * `packages/test-support/session-snapshot/tests/fixtures/partial-landlock-sandbox.ts`.
  */
-const RUNNER_FAILURE_RULES = {
+const STATIC_RUNNER_FAILURE_RULES = {
   bwrap: [{ fatalSignatures: ['bwrap: '] }],
-  landlock: [{
+  seatbelt: [{ fatalSignatures: ['sandbox-exec: '] }],
+  'windows-acl': [{ allowedExitCodes: [WINDOWS_ACL_RUNNER_FAILURE_EXIT], fatalSignatures: ['windows-acl-run: '] }],
+} as const satisfies Record<Exclude<SelectedRunner['runner'], 'landlock'>, readonly RunnerFailureRule[]>
+
+function landlockFailureRules(): readonly RunnerFailureRule[] {
+  const { LAUNCHER_BIN, LAUNCHER_FAILURE_EXIT } = loadLandlockRun()
+  return [{
     allowedExitCodes: [LAUNCHER_FAILURE_EXIT],
     fatalSignatures: [`${LAUNCHER_BIN}: `],
     informationalLines: [`${LAUNCHER_BIN}: partial enforcement (older Landlock ABI)`],
-  }],
-  seatbelt: [{ fatalSignatures: ['sandbox-exec: '] }],
-  'windows-acl': [{ allowedExitCodes: [WINDOWS_ACL_RUNNER_FAILURE_EXIT], fatalSignatures: ['windows-acl-run: '] }],
-} as const satisfies Record<SelectedRunner['runner'], readonly RunnerFailureRule[]>
+  }]
+}
 
 /**
  * Local process-sandbox provider. Registers as `ctx.sandbox`. Caches the
@@ -357,7 +355,9 @@ export class LocalSandboxProvider extends SandboxProvider {
       argv: [...runnerArgv, '--', ...argv],
       enforcement: selected.enforcement,
       denialSignatures: DENIAL_SIGNATURES[selected.runner],
-      runnerFailureRules: RUNNER_FAILURE_RULES[selected.runner],
+      runnerFailureRules: selected.runner === 'landlock'
+        ? landlockFailureRules()
+        : STATIC_RUNNER_FAILURE_RULES[selected.runner],
     })
   }
 
@@ -577,7 +577,8 @@ export class LocalSandboxProvider extends SandboxProvider {
         return probe() ? 'full' : 'unusable'
       }
       case 'landlock': {
-        const probe = this.internals.probeLandlock ?? (launcher => defaultProbeLandlock(launcher, { timeoutMs: this.probeTimeoutMs }))
+        const probe = this.internals.probeLandlock
+          ?? (launcher => loadLandlockRun().probe(launcher, { timeoutMs: this.probeTimeoutMs }))
         return probe(this.landlockLauncher())
       }
       case 'seatbelt': {
@@ -595,7 +596,7 @@ export class LocalSandboxProvider extends SandboxProvider {
 
   /** The Landlock launcher to probe and exec (test hook over the resolved one). */
   private landlockLauncher(): string {
-    return this.internals.landlockLauncher ?? landlockLauncherPath()
+    return this.internals.landlockLauncher ?? loadLandlockRun().launcherPath()
   }
 
   /** The `sandbox-exec` executable to probe and exec (test hook over the system one). */

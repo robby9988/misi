@@ -14,6 +14,7 @@ import { join, parse, relative } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { LocalFileSystem } from '@deepseek-ai/dsh-fs-local'
+import { resolveHostRuntimeMemoryBudgets } from '@deepseek-ai/dsh-memory-profile'
 import type { FsVersion } from '@deepseek-ai/dsh-fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { FsTarget } from '@deepseek-ai/dsh-fs'
@@ -62,9 +63,10 @@ describe('registration', () => {
         metadataMaxFileBytes: 16 * 1024 * 1024,
         metadataMaxStreams: 128,
         readCache: false,
-        readCacheMaxBytes: 64 * 1024 * 1024,
+        readCacheMaxBytes: resolveHostRuntimeMemoryBudgets().fsReadCacheMaxBytes,
         readCacheMaxFileBytes: 2 * 1024 * 1024,
         readCacheMaxEntries: 1024,
+        readCacheIdleTtlMs: 300_000,
       })
     } finally {
       await bare.fiber.dispose()

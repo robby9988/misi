@@ -1471,6 +1471,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../util/brand
+      '@deepseek-ai/dsh-memory-profile':
+        specifier: workspace:*
+        version: link:../../util/memory-profile
       '@deepseek-ai/dsh-timeout':
         specifier: workspace:*
         version: link:../../util/timeout
@@ -1839,6 +1842,9 @@ importers:
       '@deepseek-ai/dsh-lazy-require':
         specifier: workspace:*
         version: link:../../util/lazy-require
+      '@deepseek-ai/dsh-memory-profile':
+        specifier: workspace:*
+        version: link:../../util/memory-profile
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -2699,6 +2705,9 @@ importers:
       '@deepseek-ai/dsh-session-status':
         specifier: workspace:*
         version: link:../../session/session-status
+      '@deepseek-ai/dsh-session-tool-results':
+        specifier: workspace:*
+        version: link:../../session/session-tool-results
       '@deepseek-ai/dsh-session-turn-outline':
         specifier: workspace:*
         version: link:../../session/session-turn-outline
@@ -2780,9 +2789,6 @@ importers:
       '@deepseek-ai/dsh-tool-registry-ptc':
         specifier: workspace:*
         version: link:../../core/tool-registry-ptc
-      '@deepseek-ai/dsh-session-tool-results':
-        specifier: workspace:*
-        version: link:../../session/session-tool-results
       '@deepseek-ai/dsh-tool-schedule':
         specifier: workspace:*
         version: link:../../schedule/tool-schedule
@@ -3341,6 +3347,9 @@ importers:
       '@deepseek-ai/dsh-error':
         specifier: workspace:*
         version: link:../../util/error
+      '@deepseek-ai/dsh-token-meter':
+        specifier: workspace:*
+        version: link:../../llm/token-meter
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -4414,6 +4423,9 @@ importers:
       '@deepseek-ai/dsh-home-paths':
         specifier: workspace:*
         version: link:../../util/home-paths
+      '@deepseek-ai/dsh-memory-profile':
+        specifier: workspace:*
+        version: link:../../util/memory-profile
       '@deepseek-ai/dsh-subprocess':
         specifier: workspace:*
         version: link:../../subprocess/subprocess
@@ -5199,9 +5211,6 @@ importers:
       '@deepseek-ai/dsh-experimental-forge-github':
         specifier: workspace:*
         version: link:../forge-github
-      '@deepseek-ai/dsh-forge-panel':
-        specifier: workspace:*
-        version: link:../forge-panel
       '@deepseek-ai/dsh-experimental-forge-session':
         specifier: workspace:*
         version: link:../forge-session
@@ -5214,6 +5223,9 @@ importers:
       '@deepseek-ai/dsh-forge-gitlab':
         specifier: workspace:*
         version: link:../forge-gitlab
+      '@deepseek-ai/dsh-forge-panel':
+        specifier: workspace:*
+        version: link:../forge-panel
     devDependencies:
       '@deepseek-ai/cordis':
         specifier: workspace:~
@@ -5519,6 +5531,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../util/brand
+      '@deepseek-ai/dsh-memory-profile':
+        specifier: workspace:*
+        version: link:../../util/memory-profile
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:*
         version: link:../../typert/protocol
@@ -5731,6 +5746,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../util/brand
+      '@deepseek-ai/dsh-error':
+        specifier: workspace:*
+        version: link:../../util/error
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:*
         version: link:../../typert/protocol
@@ -7016,6 +7034,9 @@ importers:
       '@deepseek-ai/dsh-fs-patch':
         specifier: workspace:*
         version: link:../fs-patch
+      '@deepseek-ai/dsh-memory-profile':
+        specifier: workspace:*
+        version: link:../../util/memory-profile
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -8570,6 +8591,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../util/brand
+      '@deepseek-ai/dsh-memory-profile':
+        specifier: workspace:*
+        version: link:../../util/memory-profile
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../util/values
@@ -10200,6 +10224,9 @@ importers:
 
   packages/session-query/session-query:
     dependencies:
+      '@deepseek-ai/dsh-memory-profile':
+        specifier: workspace:*
+        version: link:../../util/memory-profile
       '@deepseek-ai/dsh-session-format-catalog':
         specifier: workspace:*
         version: link:../../session/session-format-catalog
@@ -10243,6 +10270,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../util/brand
+      '@deepseek-ai/dsh-memory-profile':
+        specifier: workspace:*
+        version: link:../../util/memory-profile
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
@@ -10791,36 +10821,11 @@ importers:
         specifier: workspace:*
         version: link:../../util/timeout
 
-  packages/session/session-turn-outline:
-    dependencies:
-      zod:
-        specifier: 4.6.6
-        version: 4.6.6
-    devDependencies:
-      '@deepseek-ai/cordis':
-        specifier: workspace:~
-        version: link:../../../vendor/cordis
-      '@deepseek-ai/cordis-plugin-include':
-        specifier: workspace:~
-        version: link:../../../vendor/include
-      '@deepseek-ai/cordis-plugin-loader':
-        specifier: workspace:~
-        version: link:../../../vendor/loader
-      '@deepseek-ai/dsh-brand':
-        specifier: workspace:*
-        version: link:../../util/brand
-      '@deepseek-ai/dsh-llm':
-        specifier: workspace:*
-        version: link:../../llm/llm
-      '@deepseek-ai/dsh-session':
-        specifier: workspace:*
-        version: link:../../core/session
-      '@deepseek-ai/dsh-session-projection':
-        specifier: workspace:*
-        version: link:../session-projection
-
   packages/session/session-tool-results:
     dependencies:
+      '@deepseek-ai/dsh-memory-profile':
+        specifier: workspace:*
+        version: link:../../util/memory-profile
       '@deepseek-ai/dsh-typert-protocol':
         specifier: workspace:*
         version: link:../../typert/protocol
@@ -10861,6 +10866,34 @@ importers:
       '@deepseek-ai/dsh-util-values':
         specifier: workspace:*
         version: link:../../util/values
+
+  packages/session/session-turn-outline:
+    dependencies:
+      zod:
+        specifier: 4.6.6
+        version: 4.6.6
+    devDependencies:
+      '@deepseek-ai/cordis':
+        specifier: workspace:~
+        version: link:../../../vendor/cordis
+      '@deepseek-ai/cordis-plugin-include':
+        specifier: workspace:~
+        version: link:../../../vendor/include
+      '@deepseek-ai/cordis-plugin-loader':
+        specifier: workspace:~
+        version: link:../../../vendor/loader
+      '@deepseek-ai/dsh-brand':
+        specifier: workspace:*
+        version: link:../../util/brand
+      '@deepseek-ai/dsh-llm':
+        specifier: workspace:*
+        version: link:../../llm/llm
+      '@deepseek-ai/dsh-session':
+        specifier: workspace:*
+        version: link:../../core/session
+      '@deepseek-ai/dsh-session-projection':
+        specifier: workspace:*
+        version: link:../session-projection
 
   packages/session/tool-session-control:
     devDependencies:
@@ -11820,6 +11853,9 @@ importers:
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../util/brand
+      '@deepseek-ai/dsh-memory-profile':
+        specifier: workspace:*
+        version: link:../../util/memory-profile
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery

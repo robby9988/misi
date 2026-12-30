@@ -93,6 +93,7 @@ async function loadComposition(
   gzip = false,
   host = '127.0.0.1',
   tls?: Partial<TlsConfig> | null,
+  compressLoopback?: boolean,
 ): Promise<Context> {
   const root = await mkdtemp(join(tmpdir(), 'dsh-webserver-loader-'))
   const configPath = join(root, 'cordis.yml')
@@ -115,6 +116,7 @@ async function loadComposition(
         '    compression: gzip',
         '    compressionLevel: 1',
         '    compressionThresholdBytes: 16',
+        ...(compressLoopback === undefined ? [] : [`    compressLoopback: ${String(compressLoopback)}`]),
       ]
       : []),
     '',
@@ -612,6 +614,7 @@ describe('real Loader composition', () => {
       compression: 'none',
       compressionLevel: 1,
       compressionThresholdBytes: 1024,
+      compressLoopback: true,
     })
     expect(() => HttpServer.Config({
       host: '127.0.0.1', port: 0, compressionLevel: 10,
@@ -733,6 +736,83 @@ describe('real Loader composition', () => {
       expect(warnings.filter(warning => warning.name === 'MaxListenersExceededWarning')).toEqual([])
     } finally {
       process.off('warning', onWarning)
+    }
+  })
+
+  it('bypasses gzip on loopback when compressLoopback is false while still compressing non-loopback peers', { timeout: 60_000 }, async () => {
+    const loaded = await loadComposition(0, true, '127.0.0.1', undefined, false)
+    const server = loaded.webServer
+    const body = 'compressible response '.repeat(8)
+    server.register({
+      auth: 'anonymous',
+      kind: 'exact',
+      path: '/text',
+      handler: (_req, res) => {
+        res.writeHead(200, {
+          'content-type': 'text/plain; charset=utf-8',
+          'content-length': String(Buffer.byteLength(body)),
+        })
+        res.end(body)
+      },
+    })
+
+    // Real 127.0.0.1 loopback skips gzip and Negotiator (no Content-Encoding or Vary).
+    const loopback = await request(server.port, '/text', { headers: { 'accept-encoding': 'gzip' } })
+    expect(loopback).toMatchObject({ status: 200, body: body.slice(0, 80) })
+    expect(loopback.headers.get('content-encoding')).toBeNull()
+    expect(loopback.headers.get('vary')).toBeNull()
+
+    // Synthetic peer addresses cover ::1, ::ffff:127.0.0.1, other 127/8 loopback, undefined, and non-loopback.
+    const httpServer = Reflect.get(server, 'server') as { emit(event: 'request', req: object, res: object): boolean }
+    const probePeer = async (remoteAddress: string | undefined): Promise<string | undefined> => {
+      const done = Promise.withResolvers<string | undefined>()
+      const headers = new Map<string, string>()
+      const socket = { destroyed: false, remoteAddress }
+      const listeners = new Map<string, Set<() => void>>()
+      let ended = false
+      const res = {
+        socket,
+        get writableEnded() { return ended },
+        get headersSent() { return false },
+        setHeader(name: string, value: string | string[]) { headers.set(name.toLowerCase(), String(value)); return res },
+        getHeader(name: string) { return headers.get(name.toLowerCase()) },
+        removeHeader(name: string) { headers.delete(name.toLowerCase()) },
+        writeHead(_status: number, extra?: Record<string, string>) {
+          if (extra !== undefined) {
+            for (const [k, v] of Object.entries(extra)) headers.set(k.toLowerCase(), v)
+          }
+          return res
+        },
+        write: () => true,
+        end: () => {
+          ended = true
+          for (const fn of [...(listeners.get('finish') ?? [])]) fn()
+          done.resolve(headers.get('content-encoding'))
+        },
+        destroy: () => { ended = true; done.resolve(headers.get('content-encoding')) },
+        on(event: string, fn: () => void) {
+          const set = listeners.get(event) ?? new Set()
+          set.add(fn)
+          listeners.set(event, set)
+          return res
+        },
+        once(event: string, fn: () => void) { return res.on(event, fn) },
+        off(event: string, fn: () => void) { listeners.get(event)?.delete(fn); return res },
+      }
+      httpServer.emit('request', {
+        url: '/text',
+        method: 'GET',
+        headers: { 'accept-encoding': 'gzip' },
+        socket,
+      }, res)
+      return done.promise
+    }
+
+    for (const address of ['::1', '::ffff:127.0.0.1', '127.0.0.2']) {
+      expect(await probePeer(address)).toBeUndefined()
+    }
+    for (const address of ['10.1.2.3', undefined]) {
+      expect(await probePeer(address)).toBe('gzip')
     }
   })
 
@@ -1165,6 +1245,7 @@ describe('real Loader composition', () => {
       compression: 'none',
       compressionLevel: 1,
       compressionThresholdBytes: 1024,
+      compressLoopback: true,
     })
 
     const loaded = await loadComposition(0, false, '127.0.0.1', tls)

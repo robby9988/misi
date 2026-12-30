@@ -47,6 +47,7 @@ import {
   SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
   SESSION_QUERY_READ_WINDOW_MAX,
   SessionQueryError,
+  defaultPreparedSessionCacheMaxBytes,
   type Config,
 } from './config.ts'
 import { SessionCorpus, type LogicalSession } from './corpus.ts'
@@ -73,6 +74,7 @@ export {
   SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
   SESSION_QUERY_READ_WINDOW_MAX,
   SessionQueryError,
+  defaultPreparedSessionCacheMaxBytes,
 } from './config.ts'
 export { readColdSessionLog } from './cold-read.ts'
 export type { ColdSessionLog } from './cold-read.ts'
@@ -86,6 +88,7 @@ export {
   materializeSessionResultFilters,
 } from './filters.ts'
 export { assertSessionHeadersCompatible } from './sources.ts'
+export { estimatePreparedSessionBytes } from './observation.ts'
 export type { SessionObservation, SessionObservationOptions } from './observation.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -170,8 +173,20 @@ export abstract class SessionQueryEngine extends Service {
         'SESSION_QUERY_INVALID_CONFIG',
       )
     }
+    const preparedSessionCacheMaxBytes = config.preparedSessionCacheMaxBytes
+      ?? defaultPreparedSessionCacheMaxBytes()
+    if (!Number.isSafeInteger(preparedSessionCacheMaxBytes) || preparedSessionCacheMaxBytes < 0) {
+      throw new SessionQueryError(
+        'session-query: preparedSessionCacheMaxBytes must be a non-negative safe integer',
+        'SESSION_QUERY_INVALID_CONFIG',
+      )
+    }
     this._corpus = new SessionCorpus(ctx, persistedReadConcurrency)
-    this._observations = new SessionObservationReader(ctx, preparedSessionCacheSize)
+    this._observations = new SessionObservationReader(
+      ctx,
+      preparedSessionCacheSize,
+      preparedSessionCacheMaxBytes,
+    )
   }
 
   /** Register the Session-list metadata projection for this service's lifetime. */

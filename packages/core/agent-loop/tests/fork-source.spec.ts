@@ -4,6 +4,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
+import { deepFreeze } from '@deepseek-ai/dsh-util-values'
+import * as values from '@deepseek-ai/dsh-util-values'
 import { SessionId, SessionSeq, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { buildForkSeed } from '@deepseek-ai/dsh-session/fork'
 import * as persistence from '@deepseek-ai/dsh-session-persistence-jsonl'
@@ -114,4 +116,48 @@ it.each([0, 1, 2, 4])('flushes the selected prefix with initial durable count %s
   expect(await durableCount()).toBe(6)
   const reader = await ctx.sessionPersistence.open(child.agent.id, 'read')
   try { expect((await reader.read()).events).toEqual(child.agent.session.snapshotEvents()) } finally { await reader.close() }
+})
+
+it('adopts a trusted shared-frozen closed fork seed without deep-cloning inherited events', async () => {
+  const { ctx } = await fixture()
+  const parent = ctx.sessions.create(SessionId('frozen-parent'))
+  parent.append('turn/start', { turn: 1 })
+  parent.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  const prefix = parent.snapshotEvents()
+  const seed = buildForkSeed(prefix, SessionSeq(1))
+  deepFreeze(seed[seed.length - 1])
+  Object.freeze(seed)
+  const seedKey = Symbol.for('deepseek-harness.shared-frozen-seed')
+  const host = globalThis as Record<symbol, WeakSet<readonly unknown[]> | undefined>
+  const registry = host[seedKey] ??= new WeakSet<readonly unknown[]>()
+  registry.add(seed)
+
+  const snapshotSpy = vi.spyOn(values, 'snapshotJsonValue')
+  try {
+    const child = await ctx.agents.create({
+      sessionId: SessionId('frozen-child'),
+      inheritedEventCount: SessionLogOffset(2),
+      meta: { isSeeded: true },
+      seed,
+      parentSource: { sessionId: parent.id, endSeq: SessionLogOffset(2) },
+    })
+    try {
+      expect(child.agent.session.snapshotEvents()[0]).toBe(prefix[0])
+      expect(child.agent.session.snapshotEvents()[1]).toBe(prefix[1])
+      expect(snapshotSpy.mock.calls.some(([candidate]) => candidate === prefix[0] || candidate === seed)).toBe(false)
+    } finally {
+      await child.dispose()
+    }
+  } finally {
+    snapshotSpy.mockRestore()
+  }
+
+  // Non-JSON metadata on a shared-frozen seed still rejects loudly.
+  const invalidMeta: { isSeeded: true } = Object.assign({ isSeeded: true as const }, { invalid: 1n })
+  await expect(ctx.agents.create({
+    sessionId: SessionId('bad-meta-child'),
+    inheritedEventCount: SessionLogOffset(2),
+    meta: invalidMeta,
+    seed,
+  })).rejects.toThrow(/losslessly JSON-serializable/)
 })

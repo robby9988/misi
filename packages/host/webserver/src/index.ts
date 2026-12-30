@@ -179,16 +179,20 @@ export interface Config {
   compressionLevel?: number
   /** Minimum known response length eligible for gzip; unknown-length streams are eligible. @default 1024 */
   compressionThresholdBytes?: number
+  /** Whether socket-backed loopback requests (`127/8`, `::1`) negotiate gzip when `compression` is `'gzip'`. @default true */
+  compressLoopback?: boolean
 }
 
 const DEFAULT_COMPRESSION = 'none' as const
 const DEFAULT_COMPRESSION_LEVEL = 1
 const DEFAULT_COMPRESSION_THRESHOLD_BYTES = 1024
+const DEFAULT_COMPRESS_LOOPBACK = true
 
 interface ResolvedConfig extends Config {
   compression: 'none' | 'gzip'
   compressionLevel: number
   compressionThresholdBytes: number
+  compressLoopback: boolean
 }
 
 type NodeMiddleware = (
@@ -293,6 +297,13 @@ export function bindUrlHost(host: string): string | undefined {
   return isIP(text) === 6 ? `[${text}]` : text
 }
 
+/** Fast loopback check for socket peer addresses before falling back to full IP parsing. */
+function isLoopbackRemoteAddress(address: string | undefined): boolean {
+  if (address === undefined) return false
+  if (address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1') return true
+  return isLoopbackHost(address)
+}
+
 function createGzipMiddleware(config: ResolvedConfig): NodeMiddleware {
   // `compression` is typed for Express, but its runtime uses only the
   // node:http request and response members supplied here.
@@ -311,6 +322,10 @@ function createGzipMiddleware(config: ResolvedConfig): NodeMiddleware {
   return (req, res, next) => {
     // The Web Worker tunnel has no socket and transfers identity bytes.
     if ((res as { socket?: unknown }).socket === undefined) {
+      next()
+      return
+    }
+    if (!config.compressLoopback && isLoopbackRemoteAddress(req.socket.remoteAddress)) {
       next()
       return
     }
@@ -431,6 +446,7 @@ export class WebServer extends Service {
     compression: z.union([z.const('none'), z.const('gzip')]).default(DEFAULT_COMPRESSION),
     compressionLevel: z.number().step(1).min(0).max(9).default(DEFAULT_COMPRESSION_LEVEL),
     compressionThresholdBytes: z.natural().default(DEFAULT_COMPRESSION_THRESHOLD_BYTES),
+    compressLoopback: z.boolean().default(DEFAULT_COMPRESS_LOOPBACK),
   })
 
   private readonly exact = new Map<string, WebRoute | WebResourceRoute>()

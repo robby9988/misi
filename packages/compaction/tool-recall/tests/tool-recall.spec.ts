@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { agentEvents, type Agent } from '@deepseek-ai/dsh-agent'
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import {
   compactCheckpointSource,
   formatCheckpointFooter,
@@ -13,9 +14,10 @@ import {
   createToolResultMessage,
   createUserMessage,
   type ContentBlock,
+  type MessageSource,
   type ToolCallId,
 } from '@deepseek-ai/dsh-llm'
-import SessionStore, { SessionSeq, type Session, type SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { interruptedTurnClosers, SessionSeq, type Session, type SessionEvent, type SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionQuerySqlite from '@deepseek-ai/dsh-session-query-sqlite'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -24,9 +26,13 @@ import * as nativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import * as toolRecall from '@deepseek-ai/dsh-tool-recall'
 import { RecallError } from '@deepseek-ai/dsh-tool-recall'
 import { resolveToolRecallConfig } from '@deepseek-ai/dsh-tool-recall/src/config.ts'
+import { previewText, replaceResult } from '@deepseek-ai/dsh-tool-recall/src/context.ts'
+import { resultSize } from '@deepseek-ai/dsh-tool-recall/src/cost.ts'
 import { parseCheckpointSeq } from '@deepseek-ai/dsh-tool-recall/src/recall.ts'
+import { estimateMessage } from '@deepseek-ai/dsh-token-meter/estimate'
 
 type AttachmentId = Extract<ContentBlock, { type: 'image' }>['attachment']['attachmentId']
+type MemoryWorkspaceKey = Extract<MessageSource, { kind: 'memory-baseline' }>['workspaceKey']
 
 function createHarness(config: toolRecall.ToolRecallConfig = {}) {
   const ctx = new Context()
@@ -164,6 +170,707 @@ function seedTwoHopSession(ctx: Context): {
 }
 
 describe('tool-recall config and parsing', () => {
+  it('keeps result management opt-in', async () => {
+    const { ctx, ready } = createHarness()
+    try {
+      await ready
+      expect(ctx.tools.get('context_list')).toBeUndefined()
+      expect(ctx.tools.get('context_search')).toBeUndefined()
+      expect(ctx.tools.get('context_hide')).toBeUndefined()
+      expect(ctx.tools.get('context_manage')).toBeUndefined()
+      expect(ctx.tools.get('context_read')).toBeUndefined()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('keeps a read intact if the captured loader cannot supply both recovery tools', async () => {
+    const { ctx, ready } = createHarness({ manageContext: true, previewReadThreshold: 1000 })
+    try {
+      await ready
+      const session = ctx.sessions.create()
+      const agent = { ctx, session } as Agent
+      const position = { turn: 1, step: 1 }
+      session.append('turn/start', { turn: 1 })
+      session.append('step/start', position)
+      const callId = brandString<ToolCallId>('read-file')
+      const call = session.append('tool/call', { ...position, callId, name: 'read', arguments: '{}' })
+      const message = createToolResultMessage({ callId, content: [{ type: 'text', text: 'x'.repeat(2400) }], isError: false })
+      session.append('tool/result', { ...position, message }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+      session.append('step/end', position)
+      const reader = ctx.tools.get('context_read', agent)!
+      const loader = { ...reader, name: 'load_tools', loadingCatalog: { entries: [reader], release: false } }
+      ctx.tools.register(loader)
+      const toolStep = ToolStep.capture({ getAll: () => [loader] }, agent)
+      const seq = session.seq
+      await agentEvents(ctx, agent).waterfall('agent/pre-step', {
+        messages: [], turn: 1, step: 2, signal: new AbortController().signal,
+        modelSelection: { provider: 'mock', model: 'm' }, toolStep,
+      }, () => Promise.resolve({ kind: 'enter' as const, messages: [] }))
+      expect(session.seq).toBe(seq)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('counts code points, line separators and the first page of an empty result', () => {
+    expect(resultSize('', 4)).toEqual({ lines: 1, readPages: 1 })
+    expect(resultSize('🦊\n界\n', 4)).toEqual({ lines: 3, readPages: 1 })
+    expect(resultSize('🦊\n界\n🦊', 4)).toEqual({ lines: 3, readPages: 2 })
+    expect(resultSize('a\r\n\n', 4)).toEqual({ lines: 3, readPages: 1 })
+  })
+
+  it('lists original read sizes through previews and query matches and recovers legacy previews after replay', async () => {
+    const { ctx, ready } = createHarness({ manageContext: true, previewReadThreshold: 1000, maxReadChars: 256, defaultSearchLimit: 3 })
+    try {
+      await ready
+      const session = ctx.sessions.create()
+      const agent = { ctx, session } as Agent
+      const position = { turn: 1, step: 1 }
+      session.append('turn/start', { turn: 1 })
+      session.append('step/start', position)
+      const head = 'a'.repeat(384)
+      const tail = 'z'.repeat(192)
+      const text = ['<path>deploy.log</path>', '<type>file</type>', '<content>', '1: ' + head,
+        '2: ' + '🦊'.repeat(600), '3: target', '4: ' + tail, '', '(End of file - total 4 lines)', '</content>'].join('\n')
+      function read(id: string, query = false) {
+        const callId = brandString<ToolCallId>(id)
+        const call = session.append('tool/call', { ...position, callId, name: 'read', arguments: '{}' })
+        const message = createToolResultMessage({ callId, content: [{ type: 'text', text }], isError: false })
+        const meta = query ? { readQuery: 'target', contextLines: 0, offset: 1, totalLines: 4 } : undefined
+        return session.append('tool/result', { ...position, message, ...meta && { meta } }, {
+          surfaceOp: 'append', sourceEventSeqs: [call.seq],
+        })
+      }
+      const forged = read('forged')
+      const saved = read('saved')
+      const legacy = read('legacy')
+      const preview = read('preview')
+      const matches = read('matches', true)
+      session.append('step/end', position)
+      const savedHint = ` Estimated ${estimateMessage(saved.data.message)} tokens. Read 3 pages at 512 code points, search up to 5 hits/page.`
+      replaceResult(session, saved, previewText(saved.seq, text, savedHint))
+      replaceResult(session, forged, previewText(forged.seq, text, savedHint.replace('3 pages', '4 pages')))
+      const points = Array.from(text)
+      const oldHeader = `[Read preview #${legacy.seq}: 10 result lines. Load context_search for keywords or context_read for lines via load_tools if needed. Use seq ${legacy.seq}.]\n`
+      replaceResult(session, legacy, oldHeader + points.slice(0, 384).join('') + '\n[… omitted …]\n' + points.slice(-192).join(''))
+      const reader = ctx.tools.get('context_read', agent)!
+      const search = ctx.tools.get('context_search', agent)!
+      const toolStep = ToolStep.capture({ getAll: () => [reader, search] }, agent)
+      await agentEvents(ctx, agent).waterfall('agent/pre-step', {
+        messages: [], turn: 1, step: 2, signal: new AbortController().signal,
+        modelSelection: { provider: 'mock', model: 'm' }, toolStep,
+      }, () => Promise.resolve({ kind: 'enter' as const, messages: [] }))
+      const { events } = await ctx.sessionQuery.readSession(session.id)
+      const current = events.find(event => event.type === 'tool/result' && event.sourceEventSeqs?.[0] === preview.seq)
+      const block = current?.type === 'tool/result' ? current.data.message.content[0] : undefined
+      expect(block?.type === 'text' && block.text).toContain('Read 6 pages at 256 code points, search up to 3 hits/page.')
+      const replay = ctx.sessions.create(undefined, { seed: events })
+      const list = ctx.tools.get('context_list')!
+      const item = { source: 'tool', tool: 'read', hidden: true, canHide: false, lines: 10, readPages: 6 }
+      expect(await list.execute({}, execContext(replay))).toEqual({
+        results: [
+          { ...item, seq: matches.seq, tokens: estimateMessage(matches.data.message), view: 'matches' },
+          { ...item, seq: preview.seq, tokens: estimateMessage(preview.data.message), view: 'preview' },
+          { ...item, seq: legacy.seq, tokens: estimateMessage(legacy.data.message), view: 'preview' },
+        ],
+        readPageChars: 256, searchPageHits: 3, nextBefore: legacy.seq,
+      })
+      expect(await list.execute({ before: legacy.seq }, execContext(replay))).toEqual({
+        results: [{ ...item, seq: saved.seq, tokens: estimateMessage(saved.data.message), view: 'preview' }],
+        readPageChars: 256, searchPageHits: 3, nextBefore: null,
+      })
+      await expect(reader.execute({ seq: forged.seq }, execContext(replay))).rejects.toThrow(RecallError)
+      const manage = ctx.tools.get('context_manage')!
+      const restore = (seqs: number[]) => manage.execute({ action: 'restore', seqs }, execContext(replay))
+      await expect(restore([saved.seq, forged.seq])).rejects.toThrow(RecallError)
+      expect(await restore([matches.seq, saved.seq])).toMatchObject({ changed: [matches.seq, saved.seq] })
+      expect(await restore([matches.seq, saved.seq])).toMatchObject({ changed: [] })
+      for (const { seq } of [saved, legacy, preview, matches]) {
+        expect(await reader.execute({ seq, line: 6, lines: 1 }, execContext(replay))).toEqual({ seq, text: '3: target', nextOffset: null })
+      }
+      const child = ctx.sessions.create(undefined, { seed: events, inheritedEventCount: session.seq, meta: { isSeeded: true } })
+      expect(await list.execute({}, execContext(child))).toEqual({ results: [], nextBefore: null, readPageChars: 256, searchPageHits: 3 })
+      await expect(reader.execute({ seq: legacy.seq }, execContext(child))).rejects.toThrow(RecallError)
+      await expect(search.execute({ seq: matches.seq, query: 'target' }, execContext(child))).rejects.toThrow(RecallError)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('only folds ended local text results and recovers Unicode pages after replay', async () => {
+    const { ctx, ready } = createHarness({ manageContext: true, maxReadChars: 256, defaultSearchLimit: 1 })
+    try {
+      await ready
+      const session = ctx.sessions.create()
+      const exec = execContext(session)
+      function run(name: string, args: object, caller = exec) {
+        const tool = ctx.tools.get(name)
+        if (!tool) throw new Error(name)
+        return tool.execute(args, caller)
+      }
+      const list = (args = {}) => run('context_list', args)
+      session.append('turn/start', { turn: 1 })
+      const position = { turn: 1, step: 1 }
+      session.append('step/start', position)
+      function add(id: string, text: string, isError = false) {
+        const callId = brandString<ToolCallId>(id)
+        const call = session.append('tool/call', { ...position, callId, name: 'lookup', arguments: '{}' })
+        const message = createToolResultMessage({ callId, content: [{ type: 'text', text }], isError })
+        return session.append('tool/result', { ...position, message }, {
+          surfaceOp: 'append', sourceEventSeqs: [call.seq],
+        })
+      }
+      const small = add('small', 'OK')
+      const failed = add('failure', 'failed', true).seq
+      const body = 'a'.repeat(255) + '🦊界'
+      const orders = add('orders', 'line\n'.repeat(900) + body + '\nend')
+      const { seq } = orders
+      const limits = { readPageChars: 256, searchPageHits: 1 }
+      expect(await list()).toEqual({ ...limits, results: [], nextBefore: null })
+      await expect(run('context_hide', { seq })).rejects.toThrow(RecallError)
+      session.append('step/end', position)
+      const size = { seq, source: 'tool', tool: 'lookup', lines: 902, readPages: 19, tokens: estimateMessage(orders.data.message) }
+      expect(await list()).toEqual({ ...limits, results: [{ ...size, view: 'full', hidden: false, canHide: true }], nextBefore: seq })
+      expect(await list({ before: seq })).toEqual({
+        ...limits, nextBefore: null,
+        results: [{
+          seq: small.seq, source: 'tool', tool: 'lookup', view: 'full', lines: 1, readPages: 1,
+          tokens: estimateMessage(small.data.message), hidden: false, canHide: false,
+        }],
+      })
+      for (const id of [small.seq, failed, seq + 1, 0]) {
+        await expect(run('context_hide', { seq: id })).rejects.toThrow(RecallError)
+      }
+      await expect(run('context_list', {}, execContext())).rejects.toThrow(RecallError)
+      await expect(list({ before: 0 })).rejects.toThrow(RecallError)
+      const prior = session.seq
+      await run('context_hide', { seq })
+      expect(session.seq).toBe(prior + 2)
+      expect(await run('context_hide', { seq })).toEqual({ seq, savedMessageTokensEstimate: 0 })
+      expect(session.seq).toBe(prior + 2)
+      expect(await list()).toEqual({ ...limits, results: [{ ...size, view: 'hidden', hidden: true, canHide: false }], nextBefore: seq })
+      for (const args of [{ line: 0 }, { lines: 0 }, { offset: -1 }, { line: 903 }, { offset: 99999 }]) {
+        await expect(run('context_read', { seq, ...args })).rejects.toThrow(RecallError)
+      }
+      const recorded = await ctx.sessionQuery.readSession(session.id)
+      const replay = ctx.sessions.create(undefined, { seed: recorded.events })
+      const args = { seq, line: 901, lines: 1 }
+      const search = (query: string, options = {}) => run('context_search', { query, ...options }, execContext(replay))
+      expect(await search('LINE', { contextLines: 1 })).toEqual({
+        hits: [{ seq, line: 1, startLine: 1, source: 'tool', tool: 'lookup', hidden: true, excerpt: 'line\nline' }],
+        next: { seq, line: 2 },
+      })
+      expect(await search('line', { cursor: { seq, line: 2 }, contextLines: 1 })).toMatchObject({
+        hits: [{ line: 2, startLine: 1, excerpt: 'line\nline\nline' }], next: { seq, line: 3 },
+      })
+      expect(await search('🦊界', { seq })).toMatchObject({
+        hits: [{ line: 901, startLine: 901, excerpt: '...' + 'a'.repeat(157) + '🦊界' }], next: null,
+      })
+      expect(await search('.*')).toEqual({ hits: [], next: null })
+      expect(await search('OK')).toMatchObject({ hits: [{ seq: small.seq, hidden: false }] })
+      for (const query of ['   ', 'line\nend', 'q'.repeat(161)]) await expect(search(query)).rejects.toThrow(RecallError)
+      for (const options of [{ seq: failed }, { contextLines: -1 }, { cursor: { seq, line: 0 } },
+        { cursor: { seq, line: 903 } }, { cursor: { seq: failed, line: 1 } }]) {
+        await expect(search('line', options)).rejects.toThrow(RecallError)
+      }
+      expect(await run('context_read', args, execContext(replay))).toEqual({
+        seq, text: 'a'.repeat(255) + '🦊', nextOffset: 256,
+      })
+      expect(await run('context_read', { ...args, offset: 256 })).toEqual({ seq, text: '界', nextOffset: null })
+      const child = ctx.sessions.create(undefined, { seed: recorded.events, inheritedEventCount: session.seq, meta: { isSeeded: true } })
+      await expect(run('context_read', args, execContext(child))).rejects.toThrow(RecallError)
+      expect(await run('context_search', { query: 'line' }, execContext(child))).toEqual({ hits: [], next: null })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('pages across local context sources and preserves protected instructions when folding and replaying', async () => {
+    const { ctx, ready } = createHarness({ manageContext: true, maxReadChars: 256, defaultSearchLimit: 2 })
+    try {
+      await ready
+      const session = ctx.sessions.create()
+      function run(name: string, args: object, owner = session) {
+        const tool = ctx.tools.get(name)
+        if (!tool) throw new Error(name)
+        return tool.execute(args, execContext(owner))
+      }
+      function append(source: MessageSource, label: string) {
+        const text = '🦊'.repeat(256) + '\nneedle ' + label
+        const message = createUserMessage({ source, content: [{ type: 'text', text }] })
+        const { seq } = session.append('user/message', message, { surfaceOp: 'append' })
+        return { seq, source, text, label, tokens: estimateMessage(message) }
+      }
+      const catalog = append({
+        kind: 'skill-catalog', form: 'catalog', entries: [{ name: 'demo', description: 'needle catalog' }],
+      }, 'catalog')
+      expect(catalog.seq).toBe(0)
+      session.append('turn/start', { turn: 1 })
+      const invocation = append({ kind: 'skill-invocation', form: 'instructions', name: 'demo' }, 'invocation')
+      const position = { turn: 1, step: 1 }
+      session.append('step/start', position)
+      const callId = brandString<ToolCallId>('mixed')
+      const call = session.append('tool/call', { ...position, callId, name: 'lookup', arguments: '{}' })
+      const message = createToolResultMessage({ callId, content: [{ type: 'text', text: 'needle tool' }], isError: false })
+      const tool = session.append('tool/result', { ...position, message }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+      session.append('step/end', position)
+      const memory = append({
+        kind: 'memory-baseline', form: 'instructions', baseline: true, workspaceKey: brandString<MemoryWorkspaceKey>('workspace'),
+        digest: 'a'.repeat(64), entryCount: 1,
+      }, 'memory')
+      const instructions = append({
+        kind: 'agent-instructions', form: 'instructions', baseline: true,
+        changes: [{ action: 'set', scope: '.', path: 'AGENTS.md', digest: 'b'.repeat(40) }],
+      }, 'instructions')
+      const original = [instructions, memory, invocation, catalog]
+      const lookup = { seq: tool.seq, source: 'tool', tool: 'lookup' }
+      expect(await run('context_list', {})).toMatchObject({
+        results: [{ seq: instructions.seq }, { seq: memory.seq }], nextBefore: memory.seq,
+      })
+      expect(await run('context_list', { before: memory.seq })).toMatchObject({
+        results: [lookup, { seq: invocation.seq }], nextBefore: invocation.seq,
+      })
+      expect(await run('context_list', { before: invocation.seq })).toMatchObject({
+        results: [{ seq: 0 }], nextBefore: null,
+      })
+      expect(await run('context_list', { source: 'tool' })).toMatchObject({ results: [lookup], nextBefore: null })
+      expect(await run('context_search', { query: 'needle', source: 'tool' })).toMatchObject({ hits: [lookup], next: null })
+      for (const { source: { kind }, seq, text, label, tokens } of original) {
+        const canHide = kind === 'memory-baseline' || kind === 'skill-catalog'
+        const identity = { seq, tool: kind, source: kind, hidden: false }
+        expect(await run('context_list', { source: kind })).toEqual({
+          results: [{ ...identity, canHide, view: 'full', lines: 2, readPages: 2, tokens }],
+          nextBefore: null, readPageChars: 256, searchPageHits: 2,
+        })
+        expect(await run('context_search', { source: kind, query: 'needle' })).toEqual({
+          hits: [{ ...identity, line: 2, startLine: 2, excerpt: 'needle ' + label }], next: null,
+        })
+        expect(await run('context_read', { seq })).toEqual({ seq, text: '🦊'.repeat(256), nextOffset: 256 })
+        expect(await run('context_read', { seq, offset: 256 })).toEqual({ seq, text: text.slice(512), nextOffset: null })
+      }
+      expect(await run('context_search', { query: 'needle' })).toMatchObject({
+        hits: [{ seq: instructions.seq }, { seq: memory.seq }], next: { seq: tool.seq, line: 1 },
+      })
+      expect(await run('context_search', { query: 'needle', cursor: { seq: tool.seq, line: 1 } })).toMatchObject({
+        hits: [lookup, { seq: invocation.seq }], next: { seq: 0, line: 2 },
+      })
+      expect(await run('context_search', { query: 'needle', cursor: { seq: 0, line: 2 } })).toMatchObject({
+        hits: [{ seq: 0 }], next: null,
+      })
+      await expect(run('context_search', { query: 'needle', seq: 0, source: 'tool' })).rejects.toThrow(RecallError)
+      await expect(run('context_search', {
+        query: 'needle', source: 'skill-catalog', cursor: { seq: memory.seq, line: 2 },
+      })).rejects.toThrow(RecallError)
+      const prior = session.seq
+      for (const { seq } of [invocation, instructions]) {
+        await expect(run('context_hide', { seq })).rejects.toThrow(RecallError)
+        await expect(run('context_manage', { action: 'restore', seqs: [seq] })).rejects.toThrow(RecallError)
+      }
+      expect(session.seq).toBe(prior)
+      for (const { seq, source, text } of [catalog, memory]) {
+        await run('context_hide', { seq })
+        const replacement = session.snapshotEvents().at(-1)
+        expect(replacement).toMatchObject({ type: 'user/message', sourceEventSeqs: [seq], data: { source } })
+        if (replacement?.type !== 'user/message') throw new Error('Missing folded input')
+        expect(replacement.data.source).toEqual(source)
+        expect(replacement.data.content).toEqual([{
+          type: 'text', text: `[Context #${seq} hidden. Use context_read with seq ${seq} to recover the original ${source.kind}.]`,
+        }])
+        expect(session.snapshotEvents()[seq]).toMatchObject({ data: { source, content: [{ type: 'text', text }] } })
+      }
+      const { events } = await ctx.sessionQuery.readSession(session.id)
+      const replay = ctx.sessions.create(undefined, { seed: events })
+      for (const { seq, source, text, label, tokens } of [catalog, memory]) {
+        const identity = { seq, source: source.kind, tool: source.kind, hidden: true }
+        expect(await run('context_list', { source: source.kind }, replay)).toMatchObject({
+          results: [{ ...identity, view: 'hidden', canHide: false, tokens, lines: 2, readPages: 2 }], nextBefore: null,
+        })
+        expect(await run('context_search', { query: 'needle', seq }, replay)).toMatchObject({
+          hits: [{ ...identity, excerpt: 'needle ' + label }], next: null,
+        })
+        expect(await run('context_read', { seq, line: 2 }, replay)).toEqual({ seq, text: text.split('\n')[1], nextOffset: null })
+        expect(await run('context_hide', { seq }, replay)).toEqual({ seq, savedMessageTokensEstimate: 0 })
+      }
+      const child = ctx.sessions.create(undefined, { seed: events, inheritedEventCount: session.seq, meta: { isSeeded: true } })
+      for (const other of [child, ctx.sessions.create()]) {
+        expect(await run('context_list', {}, other)).toMatchObject({ results: [], nextBefore: null })
+        expect(await run('context_search', { query: 'needle' }, other)).toEqual({ hits: [], next: null })
+        await expect(run('context_read', { seq: 0 }, other)).rejects.toThrow(RecallError)
+        await expect(run('context_hide', { seq: memory.seq }, other)).rejects.toThrow(RecallError)
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('recovers a two-entry keep at each replacement and flush cut using only settled protection', async () => {
+    const { ctx, ready } = createHarness({ manageContext: true })
+    try {
+      await ready
+      const session = ctx.sessions.create()
+      const position = { turn: 1, step: 1 }
+      session.append('turn/start', { turn: 1 })
+      session.append('step/start', position)
+      const sources: MessageSource[] = [
+        { kind: 'skill-catalog', form: 'catalog', entries: [{ name: 'demo', description: 'lookup' }] },
+        { kind: 'memory-baseline', form: 'instructions', baseline: true, workspaceKey: brandString<MemoryWorkspaceKey>('project'),
+          digest: 'a'.repeat(64), entryCount: 1 },
+      ]
+      const originals = sources.map(source => session.append('user/message', createUserMessage({
+        source, content: [{ type: 'text', text: source.kind.repeat(80) }],
+      }), { surfaceOp: 'append' }))
+      const seqs = originals.map(event => event.seq)
+      session.append('step/end', position)
+      const log = { turn: 1, step: 2 }
+      session.append('step/start', log)
+      const manage = ctx.tools.get('context_manage')!
+      await manage.execute({ action: 'budget', maxTokens: 0 }, execContext(session))
+      const call = {
+        type: 'tool-call' as const, id: brandString<ToolCallId>('keep-both'), name: 'context_manage',
+        arguments: JSON.stringify({ action: 'keep', seqs, turns: 3 }),
+      }
+      session.append('assistant/message', {
+        ...log, stream: [], message: createAssistantMessage({ content: [call], source: { provider: 'mock', model: 'm' } }),
+      }, { surfaceOp: 'append' })
+      const callSeq = session.seq
+      const batch = await ctx.tools.execute({
+        calls: [call], agent: { ctx, session } as Agent, signal: new AbortController().signal, log,
+      })
+      expect(batch.results[0]?.result.value).toMatchObject({ changed: seqs })
+      const events = (await ctx.sessionQuery.readSession(session.id)).events
+      let flushed: readonly SessionEvent[] = []
+      ctx.on('session/flush', async (owner) => {
+        flushed = (await ctx.sessionQuery.readSession(owner.id)).events
+      })
+      await ctx.sessions.flush(session)
+      expect(flushed).toEqual(events)
+      for (const [prefix, restored, confirmed] of [
+        [events.slice(0, callSeq + 1), 0, false],
+        [events.slice(0, callSeq + 3), 1, false],
+        [events.slice(0, -1), 2, false],
+        [events, 2, true],
+        [flushed, 2, true],
+      ] as const) {
+        const replay = ctx.sessions.create(undefined, { seed: [...prefix, ...interruptedTurnClosers(prefix)] })
+        replay.append('turn/start', { turn: 2 })
+        const exec = execContext(replay)
+        expect(await manage.execute({ action: 'inspect' }, exec)).toMatchObject({
+          kept: confirmed ? seqs.map(seq => ({ seq, turns: 2 })) : [],
+          unconfirmedCalls: confirmed ? [] : [callSeq],
+        })
+        for (const [index, event] of originals.entries()) {
+          expect(await ctx.tools.get('context_read')!.execute({ seq: event.seq }, exec)).toMatchObject({
+            text: event.data.source.kind.repeat(80),
+          })
+          expect(await ctx.tools.get('context_list')!.execute({ source: event.data.source.kind }, exec)).toMatchObject({
+            results: [{ seq: event.seq, hidden: index >= restored, canHide: !confirmed && index < restored }],
+          })
+        }
+        expect(await manage.execute({ action: 'budget', maxTokens: 0 }, exec)).toMatchObject({
+          changed: confirmed ? [] : seqs.slice(0, restored),
+        })
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('folds a newly published catalog after first exposure and stops on cancellation or expiry', async () => {
+    const { ctx, ready } = createHarness({ manageContext: true })
+    try {
+      await ready
+      const session = ctx.sessions.create()
+      const agent = { ctx, session } as Agent
+      const signal = new AbortController().signal
+      const toolStep = ToolStep.capture(ctx.tools, agent)
+      const position = { turn: 1, step: 1 }
+      session.append('turn/start', { turn: 1 })
+      session.append('step/start', position)
+      const configure = async (args: object) => {
+        const batch = await ctx.tools.execute({
+          calls: [{ type: 'tool-call', name: 'context_manage', id: brandString<ToolCallId>(`fold-${session.seq}`), arguments: JSON.stringify(args) }],
+          agent, signal, log: position,
+        })
+        return batch.results[0]?.result
+      }
+      expect((await configure({ action: 'autoFold', source: 'agent-instructions', turns: 2 }))?.isError).toBe(true)
+      const policy = { action: 'autoFold', source: 'skill-catalog', turns: 1 }
+      expect((await configure(policy))?.value).toMatchObject({ policies: [{ source: 'skill-catalog', turns: 1 }] })
+      const prepare = async (owner: Session) => {
+        const resumed = { ctx, session: owner } as Agent
+        await agentEvents(ctx, resumed).waterfall('agent/pre-step', {
+          messages: [], ...position, signal, modelSelection: { provider: 'mock', model: 'm' }, toolStep: ToolStep.capture(ctx.tools, resumed),
+        }, () => Promise.resolve({ kind: 'enter' as const, messages: [] }))
+      }
+      const publish = async (shouldFold: boolean) => {
+        session.append('step/end', position)
+        position.step++
+        session.append('step/start', { ...position })
+        const event = session.append('user/message', createUserMessage({
+          source: { kind: 'skill-catalog', form: 'catalog', entries: [] },
+          content: [{ type: 'text', text: 'catalog '.repeat(120) }],
+        }), { surfaceOp: 'append' })
+        const beforeResponse = (await ctx.sessionQuery.readSession(session.id)).events
+        const interrupted = ctx.sessions.create(undefined, { seed: [...beforeResponse, ...interruptedTurnClosers(beforeResponse)] })
+        await prepare(interrupted)
+        expect(interrupted.surface.nodes).toContain(event.seq)
+        session.append('assistant/message', {
+          ...position, stream: [], message: createAssistantMessage({
+            content: [{ type: 'text', text: 'seen' }], source: { provider: 'mock', model: 'm' },
+          }),
+        }, { surfaceOp: 'append' })
+        session.append('step/end', { ...position })
+        expect(session.surface.nodes).toContain(event.seq)
+        position.step++
+        const seed = (await ctx.sessionQuery.readSession(session.id)).events
+        const attempts = shouldFold ? 100 : 1
+        for (let restart = 0; restart < attempts; restart++) {
+          const replay = ctx.sessions.create(undefined, { seed })
+          await prepare(replay)
+          expect(replay.surface.nodes.includes(event.seq)).toBe(!shouldFold)
+        }
+        if (shouldFold) {
+          const protectedSession = ctx.sessions.create(undefined, { seed: seed.slice(0, -1) })
+          const keep = await ctx.tools.execute({
+            calls: [{ type: 'tool-call', id: brandString<ToolCallId>('keep-catalog'), name: 'context_manage',
+              arguments: JSON.stringify({ action: 'keep', seqs: [event.seq], turns: 1 }) }],
+            agent: { ctx, session: protectedSession } as Agent, signal, log: { turn: 1, step: position.step - 1 },
+          })
+          expect(keep.results[0]?.result.value).toMatchObject({ kept: [{ seq: event.seq, turns: 1 }] })
+          protectedSession.append('step/end', { turn: 1, step: position.step - 1 })
+          await prepare(protectedSession)
+          expect(protectedSession.surface.nodes).toContain(event.seq)
+        }
+        await agentEvents(ctx, agent).waterfall('agent/pre-step', {
+          messages: [], ...position, signal, modelSelection: { provider: 'mock', model: 'm' }, toolStep,
+        }, () => Promise.resolve({ kind: 'enter' as const, messages: [] }))
+        session.append('step/start', { ...position })
+        return event.seq
+      }
+      const seq = await publish(true)
+      expect(session.surface.nodes).not.toContain(seq)
+      expect(await ctx.tools.get('context_read')!.execute({ seq }, execContext(session))).toMatchObject({ text: 'catalog '.repeat(120) })
+      expect((await configure({ action: 'stopFold', source: 'skill-catalog' }))?.value).toMatchObject({ policies: [] })
+      const next = await publish(false)
+      expect(session.surface.nodes).toContain(next)
+      await configure(policy)
+      session.append('step/end', position)
+      session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      session.append('turn/start', { turn: 2 })
+      expect(await ctx.tools.get('context_manage')!.execute({ action: 'inspect' }, execContext(session))).toMatchObject({ policies: [] })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('replays retention and saved selections, budgets only eligible text and restores original positions', async () => {
+    const { ctx, ready } = createHarness({ manageContext: true })
+    try {
+      await ready
+      const session = ctx.sessions.create()
+      session.append('turn/start', { turn: 1 })
+      const position = { turn: 1, step: 1 }
+      session.append('step/start', position)
+      const catalog = createUserMessage({
+        source: { kind: 'skill-catalog', form: 'catalog', entries: [] },
+        content: [{ type: 'text', text: 'catalog '.repeat(120) }],
+      })
+      const first = session.append('user/message', catalog, { surfaceOp: 'append' })
+      const callId = brandString<ToolCallId>('lookup')
+      const call = session.append('tool/call', { ...position, callId, name: 'lookup', arguments: '{}' })
+      const message = createToolResultMessage({ callId, content: [{ type: 'text', text: 'large '.repeat(200) }], isError: false })
+      const second = session.append('tool/result', { ...position, message }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+      session.append('step/end', position)
+      session.append('step/start', { turn: 1, step: 2 })
+      const seqs = [first.seq, second.seq]
+      async function manage(owner: Session, args: object) {
+        const batch = await ctx.tools.execute({
+          calls: [{ type: 'tool-call', name: 'context_manage', id: brandString<ToolCallId>(`manage-${owner.seq}`), arguments: JSON.stringify(args) }],
+          agent: { ctx, session: owner } as Agent, signal: new AbortController().signal, log: { turn: 1, step: 2 },
+        })
+        const result = batch.results[0]?.result
+        if (!result || result.isError) throw new Error(JSON.stringify(result?.content))
+        return result.value
+      }
+      await manage(session, { action: 'save', name: 'debug', seqs })
+      await manage(session, { action: 'keep', seqs: [second.seq], turns: 1 })
+      await expect(ctx.tools.get('context_hide')!.execute({ seq: second.seq }, execContext(session))).rejects.toThrow(RecallError)
+      const budget = await manage(session, { action: 'budget', maxTokens: 0 })
+      expect(budget).toMatchObject({
+        changed: [first.seq], protectedSeqs: [second.seq],
+        overBudget: estimateMessage(message) + estimateMessage(session.deriveMessages()[0]!),
+      })
+      const { events } = await ctx.sessionQuery.readSession(session.id)
+      const replay = ctx.sessions.create(undefined, { seed: events })
+      const state = () => ctx.tools.get('context_manage')!.execute({ action: 'inspect' }, execContext(replay))
+      expect(await state()).toMatchObject({ kept: [{ seq: second.seq, turns: 1 }], selections: [{ name: 'debug', seqs }] })
+      const child = ctx.sessions.create(undefined, { seed: events, inheritedEventCount: session.seq, meta: { isSeeded: true } })
+      expect(await ctx.tools.get('context_manage')!.execute({ action: 'inspect' }, execContext(child))).toMatchObject({
+        kept: [], selections: [], tokens: 0,
+      })
+      const stale = ctx.sessions.create(undefined, { seed: events })
+      const newer = createUserMessage({
+        source: { kind: 'skill-catalog', form: 'catalog', entries: [{ name: 'updated', description: 'updated' }] },
+        content: [{ type: 'text', text: 'new catalog '.repeat(120) }],
+      })
+      stale.append('user/message', newer, { surfaceOp: 'append' })
+      const staleSeq = stale.seq
+      await expect(ctx.tools.get('context_manage')!.execute({
+        action: 'apply', name: 'debug',
+      }, execContext(stale))).rejects.toThrow(RecallError)
+      expect(stale.seq).toBe(staleSeq)
+      expect(await manage(replay, { action: 'apply', name: 'debug' })).toMatchObject({ changed: [first.seq] })
+      expect(replay.deriveMessages().slice(0, 2)).toMatchObject([{ content: catalog.content }, message])
+      await manage(replay, { action: 'release', seqs: [second.seq] })
+      expect(await state()).toMatchObject({ kept: [] })
+      await manage(replay, { action: 'keep', seqs: [second.seq], turns: 1 })
+      await manage(replay, { action: 'delete', name: 'debug' })
+      expect(await state()).toMatchObject({ selections: [] })
+      replay.append('step/end', { turn: 1, step: 2 })
+      replay.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      replay.append('turn/start', { turn: 2 })
+      expect(await state()).toMatchObject({ kept: [] })
+      const run = (args: object) => ctx.tools.get('context_manage')!.execute(args, execContext(replay))
+      expect(await run({ action: 'budget', maxTokens: 0 })).toMatchObject({ changed: seqs })
+      const prior = replay.seq
+      for (const args of [
+        { action: 'restore', seqs: [] }, { action: 'restore', seqs: [first.seq, first.seq] },
+        { action: 'budget', maxTokens: -1 }, { action: 'budget', maxTokens: 1, seqs },
+        { action: 'keep', turns: 0, seqs }, { action: 'apply', name: 'debug' }, { action: 'inspect', name: 'debug' },
+      ]) await expect(run(args)).rejects.toThrow(RecallError)
+      await expect(run({ action: 'restore', seqs: [first.seq, prior] })).rejects.toThrow(RecallError)
+      expect(replay.seq).toBe(prior)
+      expect(await run({ action: 'restore', seqs })).toMatchObject({ changed: seqs })
+      expect(replay.deriveMessages().slice(0, 2)).toMatchObject([{ content: catalog.content }, message])
+      expect(await ctx.tools.get('context_list')!.execute({}, execContext(replay))).toMatchObject({
+        results: [{ seq: second.seq, canHide: true }, { seq: first.seq, canHide: true }], nextBefore: null,
+      })
+      const hide = () => ctx.tools.get('context_hide')!.execute({ seq: second.seq }, execContext(replay))
+      const start = replay.seq
+      await Promise.allSettled([hide(), hide()])
+      expect(replay.seq).toBe(start + 2)
+      expect(await run({ action: 'restore', seqs })).toMatchObject({ changed: [second.seq] })
+      await hide()
+      const folded = replay.eventAt(replay.surface.nodes[1]!)
+      if (folded?.type !== 'tool/result') throw new Error('Expected a folded tool message')
+      const target = folded.seq
+      replay.append([
+        ['compaction/prune', {
+          shadowedRange: { start: target, end: target }, shadowedSeqs: [target],
+          shadowedTokenCount: estimateMessage(folded.data.message),
+        }],
+        ['tool/result', { ...second.data, message: { ...message, content: [{ type: 'text', text: 'unrelated replacement' }] } }, {
+          surfaceOp: { op: 'replace', startSeq: target, endSeq: target }, sourceEventSeqs: [target],
+        }],
+      ])
+      const staleLength = replay.seq
+      await expect(run({ action: 'restore', seqs })).rejects.toThrow(RecallError)
+      expect(replay.seq).toBe(staleLength)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it.each(['a', 'b'])('keeps superseded catalogs and memory snapshots read-only after publishing version %s over a', async (next) => {
+    const { ctx, ready } = createHarness({ manageContext: true })
+    try {
+      await ready
+      const session = ctx.sessions.create()
+      const exec = execContext(session)
+      const record = (source: MessageSource) => session.append('user/message', createUserMessage({
+        source, content: [{ type: 'text', text: 'snapshot '.repeat(80) }],
+      }), { surfaceOp: 'append' }).seq
+      const versions = ['a', next].map(version => ({
+        catalog: record({ kind: 'skill-catalog', form: 'catalog', entries: [{ name: version, description: version }] }),
+        memory: record({
+          kind: 'memory-baseline', form: 'instructions', baseline: true, workspaceKey: brandString<MemoryWorkspaceKey>('workspace'),
+          digest: version.repeat(64), entryCount: 1,
+        }),
+      }))
+      const [old, latest] = versions
+      if (!old || !latest) throw new Error('Missing versions')
+      expect(await ctx.tools.get('context_list')!.execute({}, exec)).toMatchObject({
+        results: [
+          { seq: latest.memory, canHide: true }, { seq: latest.catalog, canHide: true },
+          { seq: old.memory, canHide: false }, { seq: old.catalog, canHide: false },
+        ],
+      })
+      const before = session.seq
+      for (const seq of Object.values(old)) {
+        await expect(ctx.tools.get('context_hide')!.execute({ seq }, exec)).rejects.toThrow(RecallError)
+        expect(await ctx.tools.get('context_read')!.execute({ seq }, exec)).toMatchObject({ seq, text: 'snapshot '.repeat(80) })
+      }
+      expect(session.seq).toBe(before)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('reads combined workspace baseline and scoped updates in block order and keeps both protected', async () => {
+    const { ctx, ready } = createHarness({ manageContext: true })
+    try {
+      await ready
+      const session = ctx.sessions.create()
+      const exec = execContext(session)
+      const baseline = 'workspace rules\n'.repeat(20)
+      const update = 'nested rules\n'.repeat(20)
+      const { seq } = session.append('user/message', createUserMessage({
+        source: { kind: 'agent-instructions', form: 'instructions', baseline: true, changes: [
+          { action: 'set', scope: '.', path: 'AGENTS.md', digest: 'a'.repeat(40) },
+          { action: 'set', scope: 'src', path: 'src/AGENTS.md', digest: 'b'.repeat(40) },
+        ] },
+        content: [{ type: 'text', text: baseline }, { type: 'text', text: update }],
+      }), { surfaceOp: 'append' })
+      expect(await ctx.tools.get('context_read')!.execute({ seq }, exec)).toMatchObject({ text: baseline + update })
+      expect(await ctx.tools.get('context_manage')!.execute({ action: 'budget', maxTokens: 0 }, exec)).toMatchObject({
+        changed: [], protectedSeqs: [seq],
+      })
+      await expect(ctx.tools.get('context_hide')!.execute({ seq }, exec)).rejects.toThrow(RecallError)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('excludes ordinary user imitations, multiple catalog blocks and a replacement with altered catalog metadata', async () => {
+    const { ctx, ready } = createHarness({ manageContext: true })
+    try {
+      await ready
+      const session = ctx.sessions.create()
+      const source = { kind: 'skill-catalog', form: 'catalog', entries: [{ name: 'demo', description: 'example' }] } as const
+      const content = [{ type: 'text', text: '<available_skills>needle</available_skills>'.repeat(20) }] as const
+      const original = createUserMessage({ source, content })
+      const { seq } = session.append('user/message', original, { surfaceOp: 'append' })
+      const user = createUserMessage({ source: { kind: 'user' }, content })
+      const split = createUserMessage({ source, content: [...content, ...content] })
+      const plain = session.append('user/message', user, { surfaceOp: 'append' })
+      const approval = session.append('user/message', createUserMessage({
+        source: { kind: 'user-approval' }, content,
+      }), { surfaceOp: 'append' })
+      const system = session.append('system/message', {
+        turn: 1, step: 1, message: createSystemMessage(content[0].text),
+      }, { surfaceOp: 'append' })
+      const multi = session.append('user/message', split, { surfaceOp: 'append' })
+      const forged = createUserMessage({
+        source: { ...source, update: true },
+        content: [{ type: 'text', text: `[Context #${seq} hidden. Use context_read with seq ${seq} to recover the original skill-catalog.]` }],
+      })
+      session.append([
+        ['compaction/prune', { shadowedRange: { start: seq, end: seq }, shadowedSeqs: [seq], shadowedTokenCount: estimateMessage(original) }],
+        ['user/message', forged, { surfaceOp: { op: 'replace', startSeq: seq, endSeq: seq }, sourceEventSeqs: [seq] }],
+      ])
+      const exec = execContext(session)
+      expect(await ctx.tools.get('context_list')!.execute({}, exec)).toMatchObject({ results: [], nextBefore: null })
+      expect(await ctx.tools.get('context_search')!.execute({ query: 'needle' }, exec)).toEqual({ hits: [], next: null })
+      for (const id of [seq, plain.seq, approval.seq, system.seq, multi.seq]) {
+        await expect(ctx.tools.get('context_read')!.execute({ seq: id }, exec)).rejects.toThrow(RecallError)
+        await expect(ctx.tools.get('context_hide')!.execute({ seq: id }, exec)).rejects.toThrow(RecallError)
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('validates config defaults and rejects unknown keys or invalid bounds', () => {
     expect(resolveToolRecallConfig()).toEqual({
       maxReadChars: 8_000,
@@ -184,6 +891,9 @@ describe('tool-recall config and parsing', () => {
     })
     expect(() => resolveToolRecallConfig({ extra: 1 } as toolRecall.ToolRecallConfig)).toThrow(RecallError)
     expect(() => resolveToolRecallConfig({ maxReadChars: 100 })).toThrow(RecallError)
+    expect(() => resolveToolRecallConfig({ referenceThreshold: -1 })).toThrow(RecallError)
+    expect(() => resolveToolRecallConfig({ previewReadThreshold: 100 })).toThrow(RecallError)
+    expect(() => resolveToolRecallConfig({ manageContext: true, previewReadThreshold: -1 })).toThrow(RecallError)
     expect(() => resolveToolRecallConfig({ defaultSearchLimit: 0 })).toThrow(RecallError)
     expect(() => resolveToolRecallConfig({ maxSearchLimit: 0 })).toThrow(RecallError)
     expect(() => resolveToolRecallConfig({ snippetContextChars: 10 })).toThrow(RecallError)

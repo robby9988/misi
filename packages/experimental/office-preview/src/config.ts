@@ -29,6 +29,7 @@ export const Config = z.object({
   frameTimeoutMs: z.natural().min(1).max(2_147_483_646).default(10_000),
   automaticReconnects: z.natural().max(16).default(1),
   automaticReconnectWindowMs: z.natural().min(1000).max(86_400_000).default(600_000),
+  maxOpenDocuments: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(4),
 })
 /** Resolved settings passed to the Host service. */
 export interface Config {
@@ -71,4 +72,6 @@ export interface Config {
   automaticReconnects: number
   /** Sliding window of `automaticReconnects`, in milliseconds. */
   automaticReconnectWindowMs: number
+  /** Maximum simultaneous open native GPU Office documents; oldest unleased orphan is evicted first. Defaults to 4. */
+  maxOpenDocuments: number
 }

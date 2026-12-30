@@ -69,6 +69,8 @@ class FallbackOutput {
   private tail: TextRetainer
   private startCarry = ''
   private started = false
+  private endCarry = ''
+  private endSeen = false
   private upstreamTruncated = false
 
   constructor(private readonly marker: CommandMarkers, maxOutputChars: number) {
@@ -79,6 +81,10 @@ class FallbackOutput {
     this.tailBytes = maxOutputChars * 3 + framingBytes
     this.head = new TextRetainer({ kind: 'head', maxBytes: this.headBytes })
     this.tail = new TextRetainer({ kind: 'tail', maxBytes: this.tailBytes })
+  }
+
+  get hasEndMarker(): boolean {
+    return this.endSeen
   }
 
   push(text: string, truncated: boolean): void {
@@ -95,6 +101,15 @@ class FallbackOutput {
         text = pending.slice(start)
       } else {
         this.startCarry = pending.slice(-(this.marker.start.length - 1))
+      }
+    }
+    if (!this.endSeen && text.length > 0) {
+      const pendingEnd = this.endCarry + text
+      if (pendingEnd.includes(this.marker.end)) {
+        this.endSeen = true
+        this.endCarry = ''
+      } else {
+        this.endCarry = pendingEnd.slice(-(this.marker.end.length - 1))
       }
     }
     this.head.push(text)
@@ -462,8 +477,13 @@ async function executeInSession(
   let first = true
   const incrementalFallback = new FallbackOutput(marker, config.maxOutputChars)
   let viewportFallback: FallbackOutput | undefined
-  let fallback = ''
-  let fallbackTruncated = false
+
+  const currentFallback = (): RetainedOutput => {
+    const accumulated = incrementalFallback.read()
+    return outputStart(accumulated.text, marker) !== undefined
+      ? accumulated
+      : viewportFallback?.read() ?? accumulated
+  }
 
   const completed = (): CapturedOutput | undefined => {
     const latest = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
@@ -471,8 +491,10 @@ async function executeInSession(
       const captured = commandOutput(retainedScrollback(ctx, owner, id, latest), marker, wrapped)
       if (captured !== undefined) return captured
     }
-    for (const retained of [incrementalFallback.read(), viewportFallback?.read()]) {
-      if (retained === undefined || !retained.text.includes(marker.end)) continue
+    for (const source of [incrementalFallback, viewportFallback]) {
+      if (source === undefined || !source.hasEndMarker) continue
+      const retained = source.read()
+      if (!retained.text.includes(marker.end)) continue
       const captured = commandOutput(retained, marker, wrapped)
       if (captured !== undefined) return { ...captured, clipped: retained.truncated }
     }
@@ -483,8 +505,9 @@ async function executeInSession(
     const timedOut = timeoutOf(signal, TIMEOUT_CODE)
     if (timedOut !== undefined) {
       const snapshot = retainedScrollback(ctx, owner, id)
+      const fallback = currentFallback()
       const partial = renderCaptured(
-        partialOutput(snapshot, marker, wrapped, fallback, fallbackTruncated),
+        partialOutput(snapshot, marker, wrapped, fallback.text, fallback.truncated),
         config.maxOutputChars,
       )
       await shells.reset(owner, 'persistent pwsh command timed out')
@@ -513,8 +536,9 @@ async function executeInSession(
     // session. Re-observe status before another empty read can be submitted.
     const status = ctx.terminals.list(owner).find(session => session.sessionId === id)?.status
     if (status?.kind === 'exited') {
+      const fallback = currentFallback()
       return await respondToSessionExit(
-        ctx, shells, owner, id, status, marker, wrapped, fallback, fallbackTruncated, config,
+        ctx, shells, owner, id, status, marker, wrapped, fallback.text, fallback.truncated, config,
       )
     }
     let operation
@@ -541,18 +565,13 @@ async function executeInSession(
       viewportFallback = new FallbackOutput(marker, config.maxOutputChars)
       viewportFallback.push(result.viewport, result.truncated)
     }
-    const accumulated = incrementalFallback.read()
-    const retained = outputStart(accumulated.text, marker) !== undefined
-      ? accumulated
-      : viewportFallback?.read() ?? accumulated
-    fallback = retained.text
-    fallbackTruncated = retained.truncated
     if (isAborted()) return await interrupted()
     const complete = completed()
     if (complete !== undefined) return renderCaptured(complete, config.maxOutputChars)
     if (result.sessionStatus.kind === 'exited') {
+      const fallback = currentFallback()
       return await respondToSessionExit(
-        ctx, shells, owner, id, result.sessionStatus, marker, wrapped, fallback, fallbackTruncated, config,
+        ctx, shells, owner, id, result.sessionStatus, marker, wrapped, fallback.text, fallback.truncated, config,
       )
     }
     // A kernel stdin wait may occur while PowerShell is still executing, even

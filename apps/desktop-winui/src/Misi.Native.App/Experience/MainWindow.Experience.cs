@@ -13,6 +13,7 @@ public sealed partial class MainWindow
     private readonly List<(object Target, string Key, bool IsText)> _localizedControls = [];
     private readonly Dictionary<string, string> _railNameKeys = new()
     {
+        ["工具中心"] = AppStringKeys.ToolCenter,
         ["文件与语音"] = AppStringKeys.NativeFilesAndVoice,
         ["代码与审查"] = AppStringKeys.NativeCodeAndReviews,
         ["任务记录"] = AppStringKeys.NativeTaskHistory,
@@ -149,9 +150,9 @@ public sealed partial class MainWindow
         LabelShellControl(_permissionButton, T(AppStringKeys.ModelAndPermissions));
         SetShellButtonText(_snapButton, T(AppStringKeys.SnapButton));
         SetShellButtonText(_voiceButton, T(AppStringKeys.VoiceButton));
-        SetShellButtonText(_sendButton, T(AppStringKeys.Send));
-        SetShellButtonText(_stopButton, T(AppStringKeys.Stop));
+        UpdateComposerActions();
         SetShellButtonText(_optionsPendingButton, T(AppStringKeys.MenuPending));
+        SetShellButtonText(_optionsModelsButton, T(AppStringKeys.MenuModels));
         SetShellButtonText(_optionsMultimodalButton, T(AppStringKeys.MenuMultimodal));
         _startupLabel.Text = T(_startupLabelKey);
         if (_statusKey is not null) _statusText.Text = T(_statusKey);
@@ -235,7 +236,6 @@ public sealed partial class MainWindow
         _onboardingShowing = true;
         try
         {
-            var followUp = OnboardingFollowUp.None;
             var dialog = OnboardingDialog.Create(
                 Strings,
                 closeToTray: _trayPreferences.CloseToTray,
@@ -244,8 +244,7 @@ public sealed partial class MainWindow
                 {
                     _trayPreferences = _trayPreferences with { CloseToTray = enabled };
                     _trayPreferencesStore?.TrySave(_trayPreferences);
-                },
-                onFollowUp: action => followUp = action);
+                });
             var result = await TryShowDialogAsync(dialog);
             if (result is null) return false;
 
@@ -255,11 +254,9 @@ public sealed partial class MainWindow
                 UiPreferencesStore.TrySave(UiPreferencesDirectory, _uiPreferences);
             }
 
-            switch (followUp)
+            if (result == ContentDialogResult.Primary)
             {
-                case OnboardingFollowUp.Account:
-                    await ShowSettingsAsync(account: true);
-                    break;
+                await ShowSettingsAsync(account: true);
             }
             return true;
         }

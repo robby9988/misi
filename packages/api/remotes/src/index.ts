@@ -48,12 +48,19 @@ export function apply(ctx: Context): void {
 /** Create the sole queue and listener set consumed by the registered Gateway. */
 function remoteEventSource(ctx: Context): TypertRemoteEventSource {
   return (signal) => {
-    const queue = new RemoteEventQueue()
+    const maxEventQueueSize = ctx.typertGateway.maxRemoteEventQueueSize
+    const queue = new RemoteEventQueue(maxEventQueueSize, (event) => {
+      ctx.logger.warn(
+        `api-remotes: dropped forwarded notification "${event}" because the queue reached its ${String(maxEventQueueSize)}-event bound`,
+      )
+    })
     const disposers = API_REMOTE_FORWARDED_EVENTS.map((entry) => {
       const { event, mode } = entry
       if (mode === 'emit') {
         const resources = 'resources' in entry ? entry.resources : undefined
         return ctx.on(event as never, ((...args: unknown[]) => {
+          // Skip recursive JSON validation and queue churn when no Client is subscribed to `$events`.
+          if (!ctx.typertGateway.hasEventSubscribers()) return
           queue.push({ event, args: assertJsonArgs(event, args), ...resources === undefined ? {} : { resources } })
         }) as never)
       }
@@ -83,14 +90,32 @@ function remoteEventSource(ctx: Context): TypertRemoteEventSource {
   }
 }
 
-/** One pull-driven queue bridging synchronous Cordis listeners to an AsyncIterable. */
+/** One bounded pull-driven queue bridging synchronous Cordis listeners to an AsyncIterable. */
 class RemoteEventQueue {
   private readonly buffer = new Deque<TypertRemoteEventDispatch>()
+  private bufferedEmits = 0
+  private overflowReported = false
   private waiter: (() => void) | undefined
   private done = false
 
+  constructor(
+    private readonly maxEmitQueueSize: number,
+    private readonly onOverflow: (event: string) => void,
+  ) {}
+
   push(frame: TypertRemoteEventDispatch): boolean {
     if (this.done) return false
+    const isEmit = !('context' in frame)
+    if (isEmit) {
+      if (this.bufferedEmits >= this.maxEmitQueueSize) {
+        if (!this.overflowReported) {
+          this.overflowReported = true
+          this.onOverflow(frame.event)
+        }
+        return false
+      }
+      this.bufferedEmits += 1
+    }
     this.buffer.pushBack(frame)
     this.waiter?.()
     return true
@@ -99,6 +124,8 @@ class RemoteEventQueue {
   private end(reason: unknown): void {
     if (this.done) return
     this.done = true
+    this.bufferedEmits = 0
+    this.overflowReported = false
     while (this.buffer.size > 0) {
       const dispatch = this.buffer.popFront() as TypertRemoteEventDispatch
       if ('context' in dispatch) dispatch.reject(reason)
@@ -112,7 +139,14 @@ class RemoteEventQueue {
     try {
       while (true) {
         if (this.done || signal.aborted) return
-        while (this.buffer.size > 0) yield this.buffer.popFront() as TypertRemoteEventDispatch
+        while (this.buffer.size > 0) {
+          const dispatch = this.buffer.popFront() as TypertRemoteEventDispatch
+          if (!('context' in dispatch)) {
+            this.bufferedEmits -= 1
+            if (this.bufferedEmits < this.maxEmitQueueSize) this.overflowReported = false
+          }
+          yield dispatch
+        }
         await new Promise<void>((resolve) => { this.waiter = resolve })
         this.waiter = undefined
       }

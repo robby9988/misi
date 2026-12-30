@@ -128,6 +128,44 @@ describe('inspectContext', () => {
     await ctx.fiber.dispose()
   })
 
+  it.each(['rollback', 'expiry'])('restores automatic and model attribution after temporary %s', async (end) => {
+    const { ctx, persistence } = await mount({ tokenMeter: false })
+    const loader: ToolSchema = {
+      name: 'load_tools', description: 'Adjust tools',
+      parameters: { properties: { tools: { items: { enum: ['read_file', 'grep', 'later'] } } } },
+    }
+    const later = { ...TOOLS[1]!, name: 'later' }
+    const call = (callId: string) => ({ name: 'load_tools', callId, result: 'OK' })
+    const log = new LogBuilder().header(MONDAY, DEEPSEEK, [loader, TOOLS[0]!])
+      .step(MONDAY + 1, 1, 1, usage(30, 4), 'load', call('load'))
+      .header(MONDAY + 200, DEEPSEEK, [loader, ...TOOLS])
+      .step(MONDAY + 201, 1, 2, usage(30, 4), 'apply', call('apply'))
+      .header(MONDAY + 400, DEEPSEEK, [loader, later])
+      .step(MONDAY + 401, 1, 3, usage(30, 4), end, call(end === 'rollback' ? 'rollback' : 'verify'))
+      .header(MONDAY + 600, DEEPSEEK, [loader, ...TOOLS])
+      .step(MONDAY + 601, 1, 4, usage(30, 4))
+    const results = log.events.filter(event => event.type === 'tool/result')
+    results[0]!.data.meta = { loadedTools: ['grep'] }
+    const selection = {
+      scope: 'agent', active: true, expiresAt: MONDAY + (end === 'expiry' ? 601 : 2000),
+      loadedTools: ['later'], releasedTools: ['read_file', 'grep'], activeTools: ['later'],
+    }
+    results[1]!.data.meta = { action: 'apply', ...selection }
+    results[2]!.data.meta = end === 'rollback'
+      ? { action: 'rollback', scope: 'agent', active: false, expiresAt: null,
+        loadedTools: ['read_file', 'grep'], releasedTools: ['later'], activeTools: ['read_file', 'grep'] }
+      : { temporaryTools: { action: 'verify', ...selection } }
+    persistence.store(end, log)
+    const active = await ctx.sessionInsights.inspectContext(sid(end), { requestSeq: 16 })
+    expect(active.requestInput?.items[0]?.declarations).toMatchObject([
+      { name: 'load_tools', loading: 'eager' }, { name: 'later', loading: 'model' },
+    ])
+    const last = await ctx.sessionInsights.inspectContext(sid(end))
+    expect(last.requestInput?.items[0]?.declarations).toMatchObject([
+      { name: 'load_tools', loading: 'eager' }, { name: 'read_file', loading: 'auto' }, { name: 'grep', loading: 'model' },
+    ])
+  })
+
   it('ends model attribution after release even if automatic activation reuses the header', async () => {
     const { ctx, persistence } = await mount({ tokenMeter: false })
     const loader: ToolSchema = {

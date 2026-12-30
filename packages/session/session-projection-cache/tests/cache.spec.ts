@@ -948,4 +948,109 @@ describe('SessionProjectionCache summary reads', () => {
     // No record for this id: a key-subset read reports absence like the complete face.
     expect(cache.cachedSnapshot(headerOf(brandString<SessionId>('summary-absent')), summaryKeys)).toBeUndefined()
   })
+
+  it('caches validated checkpoint views across repeated reads and invalidates on write or registration change', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
+    roots.push(root)
+    const id = brandString<SessionId>('view-cached')
+    await seedRecord(root, id, {
+      'cache-test/marks': { ver: 1, seq: SessionSeq(4), val: { marks: ['cached'] } },
+      'cache-test/summary-excluded': { ver: 1, seq: SessionSeq(2), val: { n: 7 } },
+    })
+    const ctx = new Context()
+    contexts.push(ctx)
+    await ctx.plugin(Storage)
+    await ctx.plugin({ name: storageJsonName, inject: storageJsonInject, apply: storageJsonApply, Config: storageJsonConfig }, { root })
+    await ctx.plugin({ name: storageDomainName, inject: storageDomainInject, apply: storageDomainApply, Config: storageDomainConfig }, { backend: 'json' })
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+
+    const unit = marksUnit()
+    const stateParse = vi.spyOn(unit.stateSchema, 'parse')
+    const viewParse = vi.spyOn(unit.wire.viewSchema, 'parse')
+    const excluded = {
+      ...summaryExcludedUnit,
+      stateSchema: z.object({ n: z.number() }),
+      wire: { ...summaryExcludedUnit.wire, viewSchema: z.object({ n: z.number() }) },
+    }
+    const excludedStateParse = vi.spyOn(excluded.stateSchema, 'parse')
+    const unitHandle = await ctx.sessionProjections.register(unit)
+    await ctx.sessionProjections.register(excluded)
+    await ctx.plugin(SessionProjectionCache, { writeEveryEvents: 100, writeIntervalMs: 60_000 })
+
+    const cache = ctx.sessionProjectionCache
+    const header = headerOf(id)
+    const summaryKeys = ctx.sessionProjections.summaryKeys()
+
+    // First summary read validates only the selected summary key (never touches excluded heavy rows).
+    const firstSummary = cache.cachedSnapshot(header, summaryKeys)
+    expect(firstSummary).toEqual({ asOfSeq: 4, values: { 'cache-test/marks': { marks: ['cached'] } } })
+    expect(Object.isFrozen(firstSummary)).toBe(true)
+    expect(Object.isFrozen(firstSummary?.values)).toBe(true)
+    expect(Object.isFrozen(firstSummary?.values['cache-test/marks'])).toBe(true)
+    expect(stateParse).toHaveBeenCalledTimes(1)
+    expect(viewParse).toHaveBeenCalledTimes(1)
+    expect(excludedStateParse).not.toHaveBeenCalled()
+
+    // Repeated summary read and key-subset read (including an absent row key) hit cache with zero additional Zod parses.
+    const secondSummary = cache.cachedSnapshot(header, summaryKeys)
+    expect(secondSummary).toBe(firstSummary)
+    expect(cache.cachedSnapshot(header, ['cache-test/marks', 'title'])).toEqual(firstSummary)
+    expect(stateParse).toHaveBeenCalledTimes(1)
+    expect(viewParse).toHaveBeenCalledTimes(1)
+    expect(excludedStateParse).not.toHaveBeenCalled()
+
+    // Complete read validates only the not-yet-cached excluded unit, then hits cache on repeat.
+    const firstAll = cache.cachedSnapshot(header)
+    expect(firstAll).toEqual({
+      asOfSeq: 2,
+      values: { 'cache-test/marks': { marks: ['cached'] }, 'cache-test/summary-excluded': { n: 7 } },
+    })
+    expect(stateParse).toHaveBeenCalledTimes(1)
+    expect(excludedStateParse).toHaveBeenCalledTimes(1)
+    expect(cache.cachedSnapshot(header)).toBe(firstAll)
+    expect(excludedStateParse).toHaveBeenCalledTimes(1)
+
+    // Unregistering a unit bumps registrationEpoch and invalidates cached views immediately.
+    await unitHandle.dispose()
+    const afterRelease = cache.cachedSnapshot(header)
+    expect(afterRelease).toEqual({ asOfSeq: 2, values: { 'cache-test/summary-excluded': { n: 7 } } })
+    expect(cache.cachedSnapshot(header, ctx.sessionProjections.summaryKeys())).toBeUndefined()
+    expect(cache.cachedSnapshot(header, ctx.sessionProjections.summaryKeys())).toBeUndefined()
+
+    // Re-registering and writing a new checkpoint replaces the stored record and serves fresh values.
+    await ctx.sessionProjections.register(unit)
+    const session = ctx.sessions.create(id, { meta: { createdAt: 0 } })
+    mark(session, ['updated'])
+    await cache.write(session)
+    const refreshed = cache.cachedSnapshot(header, ctx.sessionProjections.summaryKeys())
+    expect(refreshed?.values['cache-test/marks']).toEqual({ marks: ['updated'] })
+  })
+
+  it('caches negative view results for malformed or version-mismatched rows without re-parsing', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-projcache-'))
+    roots.push(root)
+    const id = brandString<SessionId>('malformed-cached')
+    await seedRecord(root, id, {
+      'cache-test/marks': { ver: 1, seq: SessionSeq(1), val: { marks: 'not-an-array' } },
+    })
+    const ctx = new Context()
+    contexts.push(ctx)
+    await ctx.plugin(Storage)
+    await ctx.plugin({ name: storageJsonName, inject: storageJsonInject, apply: storageJsonApply, Config: storageJsonConfig }, { root })
+    await ctx.plugin({ name: storageDomainName, inject: storageDomainInject, apply: storageDomainApply, Config: storageDomainConfig }, { backend: 'json' })
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+    const unit = marksUnit()
+    const stateParse = vi.spyOn(unit.stateSchema, 'parse')
+    await ctx.sessionProjections.register(unit)
+    await ctx.plugin(SessionProjectionCache, { writeEveryEvents: 100, writeIntervalMs: 60_000 })
+
+    const cache = ctx.sessionProjectionCache
+    const header = headerOf(id)
+    expect(cache.cachedSnapshot(header)).toBeUndefined()
+    expect(cache.cachedSnapshot(header)).toBeUndefined()
+    expect(cache.cachedSnapshot(header, ['cache-test/marks'])).toBeUndefined()
+    expect(stateParse).toHaveBeenCalledTimes(1)
+  })
 })

@@ -41,7 +41,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-lsp` | `lsp` | `ctx.workingDirectory`, `ctx.tools`, `ctx.lsp`, `ctx.systemPrompt` | `tool/call`, `tool/result` | - | The lsp tool keeps provider selection and language-server subprocesses behind ctx.lsp, so its model-visible schema stays stable across providers. Requires a registered provider (e.g. `@deepseek-ai/dsh-lsp-stdio`) at runtime; without one, a query returns the structured `LSP_UNAVAILABLE` error rather than changing the schema. |
 | `@deepseek-ai/dsh-tool-memory` | `memory_delete`, `memory_read`, `memory_search`, `memory_write` | `ctx.agents`, `ctx.memory`, `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionProjections`, `ctx.workingDirectory`, `ctx.llm + ctx.sessionQuery (optional background auto-extraction)` | `tool/call`, `tool/result`, `user/message (memory-baseline once per session and after compaction)`, `persistent Markdown memory files and memory_ledger domain` | - | Exposes static schemas for `memory_search`, `memory_read`, `memory_write`, and `memory_delete` so KV-cache prefixes never churn mid-conversation. Injects one frozen `MEMORY.md` baseline at session start and after compaction, and runs optional dual-track auto-extraction on compaction and idle turn intervals. |
 | `@deepseek-ai/dsh-tool-ralph` | `ralph` | `ctx.tools`, `ctx.workflowEngine`, `ctx.subagents`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents every fresh round)` | `tool/call`, `tool/result`, `workflow and child session events during execution` | - | A fixed foreground workflow starts one fresh structured child per round; the model selects only the immutable objective and an optional round cap. |
-| `@deepseek-ai/dsh-tool-recall` | `history_read`, `history_search` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `a calling Agent` | `tool/call`, `tool/result` | - | Read-only `history_read` and `history_search` tools for verbatim recall of shadowed compaction spans, including spans behind superseded state checkpoints. Reads exclusively through `ctx.sessionQuery.readSession()` so they work even when SQLite FTS search is disabled (`openAt: never`). |
+| `@deepseek-ai/dsh-tool-recall` | `context_hide`, `context_list`, `context_manage`, `context_read`, `context_search`, `history_read`, `history_search` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `ctx.sessions`, `a calling Agent` | `tool/call`, `tool/result`, `compaction/prune` | - | Checkpoint recall uses `ctx.sessionQuery.readSession()`. With `manageContext`, the Agent can search session inputs, fold and restore eligible entries, protect them for turns and reuse named selections. |
 | `@deepseek-ai/dsh-tool-skill` | `skill` | `ctx.workingDirectory`, `ctx.tools`, `ctx.agents`, `ctx.skills` | `tool/call`, `tool/result`, `user/message replacement catalogs via agent.inject()` | - | - |
 | `@deepseek-ai/dsh-tool-session-list` | `list_session`, `list_workspace` | `ctx.tools`, `ctx.sessions`, `ctx.sessionQuery`, `ctx.workspaceRegistry`, `ctx.sessionProjections` | `tool/call`, `tool/result` | - | Opt-in access to all Workspace and Session list metadata in the mounted runtime. Cold titles and activity use the optional projection cache; absent values become null titles and creation-time recency. No Agent is activated. |
 | `@deepseek-ai/dsh-tool-session-query` | `session_event_read`, `session_event_search`, `session_event_trace`, `session_search`, `session_trace` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `ctx.agents`, `a calling Agent for workspace authority` | `tool/call`, `tool/result` | - | The five read-only tools hide provider cursors and authorize every result from the immutable calling agent session. The package is opt-in; compositions that need enforced deadlines or bounded inline output also mount the generic timeout or spill policies. |
@@ -1215,7 +1215,7 @@ Source: [`packages/fs/tool-fs/src/index.ts`](../packages/fs/tool-fs/src/index.ts
 
 ### `read`
 
-Read a UTF-8 text file and return line-numbered content.
+Read a UTF-8 file. Use query to return matching lines from the selected window in the next model input. The original window remains available for context_read.
 
 ```json
 {
@@ -1232,6 +1232,14 @@ Read a UTF-8 text file and return line-numbered content.
     "limit": {
       "type": "number",
       "description": "Maximum number of lines to return. Defaults to 2000."
+    },
+    "query": {
+      "type": "string",
+      "description": "Case-insensitive literal on one line. Only searches the recorded window."
+    },
+    "contextLines": {
+      "type": "integer",
+      "description": "Nearby lines on either side of each hit, subject to the excerpt budget. Requires query."
     }
   },
   "required": [
@@ -2063,6 +2071,205 @@ A fixed foreground workflow starts one fresh structured child per round; the mod
 
 ## `@deepseek-ai/dsh-tool-recall`
 
+### `context_hide`
+
+Use only on entries with canHide. Keep needed evidence visible. Workspace rules and explicitly invoked skills are protected. context_read recovers recorded text. Folding preserves files, memory and installed skills.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "description": "Original context number from context_list."
+    }
+  },
+  "required": [
+    "seq"
+  ]
+}
+```
+
+Source: [`packages/compaction/tool-recall/src/output/controls.ts`](../packages/compaction/tool-recall/src/output/controls.ts)
+
+### `context_list`
+
+List recorded context newest first. Use source to filter. Tokens, lines and readPages describe each original. readPageChars counts Unicode code points. searchPageHits caps hits per page. Check canHide before folding.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "source": {
+      "type": "string",
+      "description": "Limit to one source. Omit for all.",
+      "enum": [
+        "tool",
+        "skill-catalog",
+        "skill-invocation",
+        "memory-baseline",
+        "agent-instructions"
+      ]
+    },
+    "before": {
+      "type": "integer",
+      "description": "Continue with nextBefore and the same source."
+    }
+  }
+}
+```
+
+Source: [`packages/compaction/tool-recall/src/output/controls.ts`](../packages/compaction/tool-recall/src/output/controls.ts)
+
+### `context_manage`
+
+Inspect current estimates and protections. Use original seqs for restore, keep (turns includes this turn), release or save (name). Keep restores and protects from folding until expiry. Apply restores a saved name. Delete removes that name. Budget folds oldest eligible messages toward maxTokens, counting protected messages and references. Estimates cover listed context only.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "inspect",
+        "restore",
+        "keep",
+        "release",
+        "budget",
+        "save",
+        "apply",
+        "delete",
+        "autoFold",
+        "stopFold"
+      ]
+    },
+    "seqs": {
+      "type": "array",
+      "description": "Distinct original numbers from context_list.",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "source": {
+      "type": "string",
+      "description": "autoFold folds new entries after their first step. stopFold cancels the policy for this source.",
+      "enum": [
+        "skill-catalog",
+        "memory-baseline"
+      ]
+    },
+    "turns": {
+      "type": "integer",
+      "description": "Positive duration for keep or autoFold, including this turn."
+    },
+    "maxTokens": {
+      "type": "integer",
+      "description": "Nonnegative target for one budget operation."
+    },
+    "name": {
+      "type": "string",
+      "description": "Session-local selection name."
+    }
+  },
+  "required": [
+    "action"
+  ]
+}
+```
+
+Source: [`packages/compaction/tool-recall/src/output/controls.ts`](../packages/compaction/tool-recall/src/output/controls.ts)
+
+### `context_read`
+
+Read the recorded snapshot as historical data. Lines start at 1. For long excerpts repeat the same range with nextOffset.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "description": "Original context number from context_list."
+    },
+    "line": {
+      "type": "integer",
+      "description": "First line, default 1."
+    },
+    "lines": {
+      "type": "integer",
+      "description": "Maximum line count, default through end."
+    },
+    "offset": {
+      "type": "integer",
+      "description": "Unicode code point offset within the selected range."
+    }
+  },
+  "required": [
+    "seq"
+  ]
+}
+```
+
+Source: [`packages/compaction/tool-recall/src/output/controls.ts`](../packages/compaction/tool-recall/src/output/controls.ts)
+
+### `context_search`
+
+Search historical context, newest first. Literal, case-insensitive, once per line. Pass next as cursor with the same query and filters. Read more with context_read. Check current instructions before using past excerpts.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "source": {
+      "type": "string",
+      "description": "Limit to one source. Omit for all.",
+      "enum": [
+        "tool",
+        "skill-catalog",
+        "skill-invocation",
+        "memory-baseline",
+        "agent-instructions"
+      ]
+    },
+    "query": {
+      "type": "string",
+      "description": "Single-line literal text."
+    },
+    "seq": {
+      "type": "integer",
+      "description": "Restrict to one original result."
+    },
+    "contextLines": {
+      "type": "integer",
+      "description": "Nearby lines on each side, subject to the excerpt budget. Default 0."
+    },
+    "cursor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "description": "Original context number from context_list."
+        },
+        "line": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "line"
+      ]
+    }
+  },
+  "required": [
+    "query"
+  ]
+}
+```
+
+Source: [`packages/compaction/tool-recall/src/output/controls.ts`](../packages/compaction/tool-recall/src/output/controls.ts)
+
 ### `history_read`
 
 Read the original shadowed conversation transcript for one compacted checkpoint id, paginated by character budget.
@@ -2139,7 +2346,7 @@ Search shadowed conversation spans across all committed checkpoints using case-i
 
 Source: [`packages/compaction/tool-recall/src/index.ts`](../packages/compaction/tool-recall/src/index.ts)
 
-Read-only `history_read` and `history_search` tools for verbatim recall of shadowed compaction spans, including spans behind superseded state checkpoints. Reads exclusively through `ctx.sessionQuery.readSession()` so they work even when SQLite FTS search is disabled (`openAt: never`).
+Checkpoint recall uses `ctx.sessionQuery.readSession()`. With `manageContext`, the Agent can search session inputs, fold and restore eligible entries, protect them for turns and reuse named selections.
 
 <a id="deepseek-aidsh-tool-skill"></a>
 

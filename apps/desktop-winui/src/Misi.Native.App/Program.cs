@@ -11,6 +11,13 @@ namespace Misi.Native.App;
 
 public sealed record AppStartupOptions
 {
+    public bool NativeChat { get; init; }
+    public string? NativeBaseUrl { get; init; }
+    public string? NativeModel { get; init; }
+    public string? NativeCwd { get; init; }
+    public uint? NativeMaxSteps { get; init; }
+    public bool NativeNoTools { get; init; }
+    public bool NativeApiKeyStdin { get; init; }
     public string? AttachUrl { get; init; }
     public string? AttachSecret { get; init; }
     public string? RepoRoot { get; init; }
@@ -22,8 +29,22 @@ public sealed record AppStartupOptions
     public string? AttachStartupError { get; init; }
     public string? AttachWarning { get; init; }
 
+    private static bool NativeRequested(string[] args) =>
+        args.Contains("--native-chat") || Environment.GetEnvironmentVariable("MISI_NATIVE_CHAT") == "1";
+
     public static AppStartupOptions Parse(string[] args)
     {
+        var native = NativeRequested(args);
+        if (native && args.Contains("--attach-url"))
+            throw new HostAttachException("--native-chat cannot be combined with --attach-url.");
+        string? nativeUrl = null, nativeModel = null, nativeCwd = null;
+        uint? nativeSteps = null;
+        string NextValue(ref int index)
+        {
+            if (++index >= args.Length || string.IsNullOrWhiteSpace(args[index]) || args[index].StartsWith("--"))
+                throw new HostAttachException("Missing native chat option value.");
+            return args[index];
+        }
         string? attachUrl = null;
         string? attachSecret = null;
         var attachUrlProvided = false;
@@ -39,6 +60,22 @@ public sealed record AppStartupOptions
         {
             switch (args[i])
             {
+                case "--native-base-url" when native:
+                    nativeUrl = NextValue(ref i);
+                    break;
+                case "--native-model" when native:
+                    nativeModel = NextValue(ref i);
+                    break;
+                case "--native-cwd" when native:
+                    nativeCwd = NextValue(ref i);
+                    break;
+                case "--native-max-steps" when native:
+                    if (!uint.TryParse(NextValue(ref i), out var steps) || steps is < 1 or > 32)
+                        throw new HostAttachException("--native-max-steps requires an integer from 1 to 32.");
+                    nativeSteps = steps;
+                    break;
+                case "--native-api-key" when native:
+                    throw new HostAttachException("Use --native-api-key-stdin with redirected input.");
                 case "--attach-url" when i + 1 < args.Length:
                     attachUrlProvided = true;
                     attachUrl = args[++i];
@@ -106,6 +143,13 @@ public sealed record AppStartupOptions
 
         return new AppStartupOptions
         {
+            NativeChat = native,
+            NativeBaseUrl = nativeUrl,
+            NativeModel = nativeModel,
+            NativeCwd = nativeCwd,
+            NativeMaxSteps = nativeSteps,
+            NativeNoTools = native && args.Contains("--native-no-tools"),
+            NativeApiKeyStdin = native && args.Contains("--native-api-key-stdin"),
             AttachUrl = attachUrl,
             AttachSecret = attachSecret,
             AttachWarning = warning,
@@ -120,6 +164,8 @@ public sealed record AppStartupOptions
 
     public static AppStartupOptions FromAttachError(string[] args, string error)
     {
+        var native = NativeRequested(args);
+        string? profileDir = null, homeDir = null;
         var smokeExit = false;
         string? smokeReport = null;
         for (var i = 0; i < args.Length; i++)
@@ -132,12 +178,18 @@ public sealed record AppStartupOptions
             {
                 smokeReport = args[++i];
             }
+            else if (native && args[i] == "--profile-dir" && i + 1 < args.Length)
+                profileDir = args[++i];
+            else if (native && args[i] == "--home-dir" && i + 1 < args.Length)
+                homeDir = args[++i];
         }
         return new AppStartupOptions
         {
             SmokeExit = smokeExit,
             SmokeReportPath = smokeReport,
             AttachStartupError = error,
+            ProfileDir = profileDir,
+            HomeDir = homeDir,
         };
     }
 }
@@ -292,7 +344,7 @@ public partial class NativeApp : Application
                     File.WriteAllText(Program.StartupOptions.SmokeReportPath, JsonSerializer.Serialize(new
                     {
                         ok = false,
-                        error = e.Exception?.ToString() ?? e.Message,
+                        error = Program.StartupOptions.NativeChat ? "Native chat UI failed." : e.Exception?.ToString() ?? e.Message,
                     }));
                 }
                 catch { }

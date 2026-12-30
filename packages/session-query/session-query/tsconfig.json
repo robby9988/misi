@@ -21,6 +21,9 @@
       "path": "../../util/error"
     },
     {
+      "path": "../../util/memory-profile"
+    },
+    {
       "path": "../../core/session"
     },
     {

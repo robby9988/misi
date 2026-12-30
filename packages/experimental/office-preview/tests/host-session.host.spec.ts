@@ -1129,3 +1129,40 @@ test('a view queued behind a closing document cannot reopen it during teardown',
     await f.dispose()
   }
 })
+
+test('bounds open documents to maxOpenDocuments, evicting the oldest unleased orphan first and rejecting when all slots hold leases', async () => {
+  expect(OfficePreview.Config({}).maxOpenDocuments).toBe(4)
+  expect(() => OfficePreview.Config({ maxOpenDocuments: 0 })).toThrow()
+
+  await using f = await fixture({ config: { maxOpenDocuments: 2 } })
+  const req = (name: string): OfficeOpenRequest => ({
+    address: `dsh-resource://file/session/fixture/${name}.docx`,
+    owner: brandString<OfficeOpenRequest['owner']>(name),
+    revision: 1,
+    path: `${name}.docx`,
+  })
+
+  // Open two documents; hold a lease only on the second so the first remains an unleased orphan.
+  const first = (await f.open(req('first'))).document!
+  const second = (await f.open(req('second'))).document!
+  const secondLeaseCtrl = new AbortController()
+  const secondLease = f.service.retain(second.documentId, brandString<OfficeClientId>('c2'), secondLeaseCtrl.signal)[Symbol.asyncIterator]()
+  expect((await secondLease.next()).done).toBe(false)
+
+  // Opening a third document evicts the unleased orphan (`first`) while preserving leased `second`.
+  const third = (await f.open(req('third'))).document!
+  expect(f.closed).toHaveBeenCalledTimes(1)
+  await expect(f.service.info(first.documentId)).rejects.toMatchObject({ code: 'office/document-expired' })
+  await expect(f.service.info(second.documentId)).resolves.toMatchObject({ documentId: second.documentId })
+
+  // Hold a lease on `third` too: now both slots are actively leased, so opening a fourth rejects with a coded HarnessError.
+  const thirdLeaseCtrl = new AbortController()
+  const thirdLease = f.service.retain(third.documentId, brandString<OfficeClientId>('c3'), thirdLeaseCtrl.signal)[Symbol.asyncIterator]()
+  expect((await thirdLease.next()).done).toBe(false)
+  await expect(f.open(req('fourth'))).rejects.toMatchObject({ code: 'OFFICE_PREVIEW_CAPACITY_EXCEEDED' })
+
+  secondLeaseCtrl.abort()
+  thirdLeaseCtrl.abort()
+  await secondLease.next()
+  await thirdLease.next()
+})

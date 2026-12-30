@@ -1607,6 +1607,10 @@ describe('TypeScript SDK snapshots over the jsonrpc runtime', () => {
           toolCallId: 'call_dynamic_ping', isError: false, content: [{ type: 'text', text: 'pong' }],
         } } })
       }
+      if (scenario.name === 'max-tokens-continue') {
+        expect(results.map(result => result.events.filter(event => event.type === 'turn/end')
+          .map(event => event.data['reason']))).toEqual([[{ kind: 'max-tokens' }], [{ kind: 'completed' }]])
+      }
       if (scenario.name === 'tool-scheduler-recovery') {
         expect(results).toHaveLength(2)
         const events = results.flatMap(result => result.events)

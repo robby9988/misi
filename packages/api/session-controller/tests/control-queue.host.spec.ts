@@ -212,4 +212,52 @@ describe('Session control Inbox projection', () => {
     }
     expect(values).toMatchObject([{ 'next-turn': [{ id: first.id }] }, { 'next-turn': [{ id: first.id }, { id: second.id }] }])
   })
+
+  it('bounds ControlQueue per subscriber, fails lagging consumers cleanly, and keeps healthy siblings running', async () => {
+    const ctx = new Context()
+    ownedContexts.add(ctx)
+    await mountAgentLoopTestDependencies(ctx)
+    const loop = await mountAgentLoopTestHarness(ctx)
+    expect(() => new SessionControlController(ctx, 0)).toThrow(/controlQueueMaxItems/)
+    expect(() => new SessionControlController(ctx, 1.5)).toThrow(/controlQueueMaxItems/)
+
+    const control = new SessionControlController(ctx, 2)
+    const agent = await loop.create(brandString<SessionId>('bounded-control'))
+    const slowAbort = new AbortController()
+    const fastAbort = new AbortController()
+    const slow = control.control(slowAbort.signal)[Symbol.asyncIterator]()
+    const fast = control.control(fastAbort.signal)[Symbol.asyncIterator]()
+    await slow.next()
+    await fast.next()
+
+    // Emit 3 updates without draining `slow`, exceeding its capacity of 2 while `fast` drains each one.
+    agent.inbox.append('next-turn', message('m1'))
+    await expect(fast.next()).resolves.toMatchObject({ done: false, value: { type: 'projection' } })
+    agent.inbox.append('next-turn', message('m2'))
+    await expect(fast.next()).resolves.toMatchObject({ done: false, value: { type: 'projection' } })
+    agent.inbox.append('next-turn', message('m3'))
+    await expect(fast.next()).resolves.toMatchObject({ done: false, value: { type: 'projection' } })
+
+    await expect(slow.next()).rejects.toMatchObject({
+      code: 'gateway/internal',
+      message: expect.stringContaining('Session control stream buffer exceeded maximum capacity (2 items)') as string,
+    })
+
+    // Healthy sibling subscriber continues receiving live updates unaffected.
+    agent.inbox.append('next-turn', message('m4'))
+    await expect(fast.next()).resolves.toMatchObject({ done: false, value: { type: 'projection' } })
+
+    // If a lagging consumer also aborts before draining, it exits cleanly without throwing.
+    const abortedSlowController = new AbortController()
+    const abortedSlow = control.control(abortedSlowController.signal)[Symbol.asyncIterator]()
+    await abortedSlow.next()
+    agent.inbox.append('next-turn', message('m5'))
+    agent.inbox.append('next-turn', message('m6'))
+    agent.inbox.append('next-turn', message('m7'))
+    abortedSlowController.abort()
+    await expect(abortedSlow.next()).resolves.toMatchObject({ done: true })
+
+    fastAbort.abort()
+    await fast.next()
+  })
 })

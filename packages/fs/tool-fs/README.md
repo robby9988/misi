@@ -25,6 +25,8 @@ Use `dsh-tool-fs` to let a model read UTF-8 files with line numbers, read suppor
 <a id="use-this-package"></a>
 ## Use this package
 
+Desktop adaptive pairs `readQuery` with [result management](../../compaction/tool-recall/README.md#manage-tool-results). For example, `{"file_path":"deploy.log","query":"Connection refused","contextLines":1}` selects matching lines with their neighbors in one call. The filesystem reads its usual bounded window once. The recall plugin selects excerpts for the next model request. The tool's structured value and original recorded window remain available. An empty match list covers only the rendered window, including its truncation limits.
+
 Tool discovery distinguishes numbered text lines (`read`), image content (`read_image`) and file summaries or index IDs (`file_metadata`).
 
 A path from a visible search tool can supply `file_path`. Confirm the file type and access before reading it.
@@ -51,7 +53,7 @@ The policy plugin is optional: without it the tools run against the bare provide
 
 | Tool | Arguments | Behavior |
 |---|---|---|
-| `read` | `file_path`, `offset?`, `limit?` | Line-numbered UTF-8 content with a pagination footer; `offset` is 1-based and `limit` defaults to and caps at the configured `readLimit` |
+| `read` | `file_path`, `offset?`, `limit?`, plus `query?` and `contextLines?` with `readQuery` | Line-numbered UTF-8 content with a pagination footer; `offset` is 1-based and `limit` defaults to and caps at the configured `readLimit` |
 | `read_image` | `file_path` | Reads and persists a PNG/JPEG/WebP/GIF source; an extension-less path (normalized attachment object paths included) is identified from its file signature; normalization can downscale it before the next model request, so the model need not create a thumbnail first |
 | `write` | `file_path`, `content` | Creates or fully replaces a file; with the policy plugin, overwriting requires a prior `read` at the unchanged version, creating does not |
 | `edit` | `file_path`, `old_string`, `new_string`, `replace_all?` | Literal replacement requiring a unique match unless `replace_all` is true; with the policy plugin, requires a prior `read` and an unchanged file |
@@ -75,6 +77,7 @@ All keys are optional. The `read`, `readImage`, `write`, and `edit` switches def
 | `checkpoints` | `false` | Register `file_history`; requires an enabled checkpoint provider |
 | `metadata` | `false` | Register `file_metadata` only when the provider advertises companion metadata support |
 | `readLimit` | `2000` | Default and maximum lines returned by one `read` call |
+| `readQuery` | `false` | Advertise `query` and `contextLines`. Pair with `tool-recall.manageContext` for selection. |
 | `readMaxLineLength` | `2000` | Characters kept per line before truncation |
 | `readMaxBytes` | `51200` | Byte cap on one `read` call's selected lines; overflow ends the window with a capped footer |
 | `readStreamMinSize` | `10485760` | Files at or above this size (or of unknown size) stream instead of loading whole into memory |
@@ -247,7 +250,7 @@ A successful read is exactly `<path><resolvedPath></path>`, newline, `<type>file
 
 #### Token effect
 
-Read output is capped by `readLimit`, `readMaxLineLength`, and `readMaxBytes`; the retained call and result are resent until compaction.
+`readLimit`, `readMaxLineLength` and `readMaxBytes` bound the original window. Later requests can carry the text, matches, a preview or a reference.
 
 #### KV Cache effect
 

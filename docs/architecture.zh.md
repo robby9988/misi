@@ -66,13 +66,13 @@ Electron 使用 Electron Node 模式启动私有 Desktop Host。Host 调用共�
 
 ## 模型输入与输出
 
-[主循环](../packages/core/agent-loop/README.zh.md#model-io) 负责步骤调度、重试和取消。[运行时绑定](../packages/core/agent-loop/README.zh.md#runtime-bindings)区分模型选择与程序按规则执行的分派。
+[主循环](../packages/core/agent-loop/README.zh.md#model-io)在提示词组装、步骤准入和能力查询时共用 `toolStep`。[运行时绑定](../packages/core/agent-loop/README.zh.md#runtime-bindings)需要在分派前开始观察。
 
 | 方向 | 职责分工 |
 |---|---|
-| 输入 | 收件箱、[提示词贡献方](subsystems/system-prompt.zh.md)、工具声明和会话历史共同形成一次不可变的模型请求。 |
+| 输入 | 收件箱、[提示词贡献方](subsystems/system-prompt.zh.md)、工具声明和会话历史共同形成一次不可变的模型请求。历史仅追加时，循环复用已冻结的消息前缀。 |
 | 输出 | [模型适配器](subsystems/llm-streaming.zh.md) 解析内容块。循环记录回复，通过[工具服务](subsystems/tools.zh.md) 执行结构化调用。 |
-| 回到输入 | 会话提供已经记录的回复和工具结果。工具附加的上下文通过收件箱进入下一步。 |
+| 回到输入 | 工具结果需要模型继续处理时，即使收件箱为空也会开启新步骤。会话提供回复和结果，收件箱提供附加上下文。 |
 
 <a id="events"></a>
 

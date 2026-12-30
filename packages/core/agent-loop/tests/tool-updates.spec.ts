@@ -334,7 +334,8 @@ describe('step tool capture', () => {
       },
     })
     let reject = true
-    ctx.on('agent/pre-step', async (_input, next) => {
+    ctx.on('agent/pre-step', async ({ toolStep }, next) => {
+      expect(toolStep).toBe(steps.at(-1))
       const decision = await next()
       return reject ? { kind: 'reject' } : decision
     })

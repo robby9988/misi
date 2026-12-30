@@ -106,72 +106,77 @@ internal sealed partial class ManagementPage
         void Render(DynamicPlugin[] rows)
         {
             list.Children.Clear();
-            if (rows.Length == 0) list.Children.Add(Feature("\uE945", AppStrings.Current[AppStringKeys.NativeNoDynamicExtensions], AppStrings.Current[AppStringKeys.NativeManageVersionsOnceATaskRegistersAn]));
+            if (rows.Length == 0)
+                list.Children.Add(EmptyCard("\uE945", AppStrings.Current[AppStringKeys.NativeNoDynamicExtensions], AppStrings.Current[AppStringKeys.NativeManageVersionsOnceATaskRegistersAn], "刷新", () => _ = RefreshList()));
             foreach (var row in rows)
             {
                 var panel = new StackPanel { Spacing = 8 };
-                list.Children.Add(SurfaceCard(panel));
+                list.Children.Add(Tray(SurfaceCard(panel)));
                 panel.Children.Add(Label(row.PluginId, 16, heading: true));
-                panel.Children.Add(Label(AppStrings.Current.Format(AppStringKeys.NativeSessionCurrentTarget, row.AgentId, row.CurrentPackageId ?? AppStrings.Current[AppStringKeys.NativeNone], row.NextPackageId ?? AppStrings.Current[AppStringKeys.NativeNone]), 13, Secondary));
+                panel.Children.Add(Label(AppStrings.Current.Format(AppStringKeys.NativeSessionCurrentTarget, row.AgentId, row.CurrentPackageId ?? AppStrings.Current[AppStringKeys.NativeNone], row.NextPackageId ?? AppStrings.Current[AppStringKeys.NativeNone]), 13, MutedText));
                 if (row.ActiveRun is { } run)
                 {
                     panel.Children.Add(Label(AppStrings.Current.Format(AppStringKeys.NativeActiveVersionRun, run.PackageId, run.PluginRunId)));
-                    panel.Children.Add(ConfirmButton(AppStrings.Current[AppStringKeys.NativeStopExtension], AppStrings.Current.Format(AppStringKeys.NativeStopRunOfVersionsWillBeKept, row.PluginId, run.PluginRunId),
-                        () => Change(row, "stop")));
+                    var runButtons = new List<FrameworkElement>
+                    {
+                        ConfirmButton(AppStrings.Current[AppStringKeys.NativeStopExtension], AppStrings.Current.Format(AppStringKeys.NativeStopRunOfVersionsWillBeKept, row.PluginId, run.PluginRunId),
+                            () => Change(row, "stop"), destructive: true),
+                    };
                     if (row.Packages.Any(p => p.PackageId == run.PackageId && p.HasClientHalf))
-                        panel.Children.Add(Command(AppStrings.Current[AppStringKeys.NativeViewClientSource], async () =>
+                        runButtons.Add(Command(AppStrings.Current[AppStringKeys.NativeViewClientSource], async () =>
                         {
                             var code = await runner.Source(row, Token);
                             var dialog = new ContentDialog
                             {
                                 XamlRoot = XamlRoot, RequestedTheme = ActualTheme, Title = run.PackageId,
                                 Content = new ScrollViewer { MaxHeight = 420, Content = new TextBlock
-                                    { Text = code, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true } },
+                                    { Text = code, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Code, Consolas, Courier New"), FontSize = 12, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true } },
                                 CloseButtonText = AppStrings.Current[AppStringKeys.NativeClose]
                             };
                             await dialog.ShowAsync();
                         }));
+                    panel.Children.Add(ActionBar(runButtons.ToArray()));
                 }
                 if (row.LatestRun is { } attempt)
                 {
                     panel.Children.Add(Label(AppStrings.Current.Format(AppStringKeys.NativeLastAttempt, attempt.PackageId, attempt.Status)));
                     var waiting = attempt.Host.WaitingFor.Concat(attempt.Client.WaitingFor).Distinct().ToArray();
                     panel.Children.Add(Label(AppStrings.Current.Format(AppStringKeys.NativeHostClient, attempt.Host.Status, attempt.Client.Status) +
-                        (waiting.Length == 0 ? "" : AppStrings.Current[AppStringKeys.NativeNwaitingForService] + string.Join("、", waiting)), 13, Secondary));
+                        (waiting.Length == 0 ? "" : AppStrings.Current[AppStringKeys.NativeNwaitingForService] + string.Join("、", waiting)), 13, MutedText));
                     if (attempt.CanReject)
-                        panel.Children.Add(ConfirmButton(AppStrings.Current[AppStringKeys.NativeRejectRun], AppStrings.Current.Format(AppStringKeys.NativeRejectTheRequestToRunVersion, row.PluginId, attempt.PackageId),
-                            () => Change(row, "reject")));
+                        panel.Children.Add(ActionBar(ConfirmButton(AppStrings.Current[AppStringKeys.NativeRejectRun], AppStrings.Current.Format(AppStringKeys.NativeRejectTheRequestToRunVersion, row.PluginId, attempt.PackageId),
+                            () => Change(row, "reject"), destructive: true)));
                 }
                 foreach (var package in row.Packages)
                 {
                     panel.Children.Add(Label($"{package.Name} · {package.PackageId}", 14, heading: true));
-                    panel.Children.Add(Label(package.Purpose, 13, Secondary));
+                    panel.Children.Add(Label(package.Purpose, 13, MutedText));
                     if (package.HasClientHalf)
                     {
                         var active = row.ActiveRun?.PackageId == package.PackageId;
                         if (active && runner.Loaded(row))
-                            panel.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeLoadedLocally], 13, Secondary));
+                            panel.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeLoadedLocally], 13, Success));
                         else if (row.ClientMode(package) is { } clientMode)
                         {
                             var request = row.LatestRun?.CanApprove == true;
                             var title = request ? AppStrings.Current[AppStringKeys.NativeApproveThisVersionAndRun] : active ? AppStrings.Current[AppStringKeys.NativeLoadThisVersionLocally] :
                                 clientMode == "update" ? AppStrings.Current[AppStringKeys.NativeSwitchAndLoad] : AppStrings.Current[AppStringKeys.NativeRunAndLoad];
                             var host = package.HasHostHalf ? AppStrings.Current[AppStringKeys.NativeHostCodeWillRunAndMayReplace] : AppStrings.Current[AppStringKeys.NativeTheCurrentRunMayBeReplaced];
-                            panel.Children.Add(ConfirmButton(title,
+                            panel.Children.Add(ActionBar(ConfirmButton(title,
                                 AppStrings.Current.Format(AppStringKeys.NativeSessionNextensionNversionN, row.AgentId, row.PluginId, package.PackageId) +
                                 (request ? AppStrings.Current.Format(AppStringKeys.NativeRequestN, row.LatestRun!.ApprovalRequestId) : "") +
                                 host + AppStrings.Current[AppStringKeys.NativeApprovalAppliesOnlyToThisVersionRestricted] +
                                 AppStrings.Current[AppStringKeys.NativeNativeControlsUnloadWhenYouLeaveOr],
-                                () => Activate(row, package)));
+                                () => Activate(row, package), primary: true)));
                         }
                     }
                     else if (row.Mode(package) is { } mode)
-                        panel.Children.Add(ConfirmButton(mode == "update" ? AppStrings.Current[AppStringKeys.NativeSwitchToThisVersion] : AppStrings.Current[AppStringKeys.NativeRunThisVersion],
+                        panel.Children.Add(ActionBar(ConfirmButton(mode == "update" ? AppStrings.Current[AppStringKeys.NativeSwitchToThisVersion] : AppStrings.Current[AppStringKeys.NativeRunThisVersion],
                             AppStrings.Current.Format(AppStringKeys.NativeRunVersionOnTheHostThisMay, row.PluginId, package.PackageId),
-                            () => Change(row, mode, package)));
+                            () => Change(row, mode, package), primary: true)));
                 }
-                panel.Children.Add(ConfirmButton(AppStrings.Current[AppStringKeys.NativeDeleteExtension], AppStrings.Current.Format(AppStringKeys.NativeStopAndDeleteAllVersionsInSession, row.AgentId, row.PluginId, row.Packages.Length),
-                    () => Change(row, "remove")));
+                panel.Children.Add(ActionBar(ConfirmButton(AppStrings.Current[AppStringKeys.NativeDeleteExtension], AppStrings.Current.Format(AppStringKeys.NativeStopAndDeleteAllVersionsInSession, row.AgentId, row.PluginId, row.Packages.Length),
+                    () => Change(row, "remove"), destructive: true)));
             }
         }
         await RefreshList();

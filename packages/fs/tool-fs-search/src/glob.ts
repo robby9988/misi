@@ -84,7 +84,18 @@ export function parseGlobArgs(args: { pattern: string; path?: string; fresh?: bo
 function globRipgrepResult(input: GlobInput, run: RipgrepRun): { root: string; paths: string[] } {
   const root = input.path === undefined ? '.' : toWorkdirRelative(input.path, run.workdir)
   if (run.noMatches) return { root, paths: [] }
-  const paths = run.stdout.split('\n').filter(line => line.length > 0).map(line => toWorkdirRelative(line, run.workdir))
+  const stdout = run.stdout
+  const len = stdout.length
+  const paths: string[] = []
+  let start = 0
+  while (start < len) {
+    let end = stdout.indexOf('\n', start)
+    if (end === -1) end = len
+    if (end > start) {
+      paths.push(toWorkdirRelative(stdout.slice(start, end), run.workdir))
+    }
+    start = end + 1
+  }
   return { root, paths }
 }
 

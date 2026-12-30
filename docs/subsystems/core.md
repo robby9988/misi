@@ -29,6 +29,20 @@ Each [reference](../../scripts/task-observation.ts) encodes the object kind, Ses
 
 `pnpm tasks` audits v4 recordings independently. A decode failure fails the command unless the retired fixture list matches both path and SHA-256. `pnpm run verify-task-observation` checks the corpus and tracing examples.
 
+### Request inputs
+
+Run `pnpm tasks snapshots/sdk/command-identity/session.v4.jsonl --inputs` to compare each recorded assistant settlement with the preceding one, including retries. Forks use the last inherited settlement as a baseline. The [input query](../../scripts/task-inputs.ts) compares named environment values, system section text and order, and declared tool names. Tool permissions and execution require separate evidence. At runtime the model can [manage tool results](../../packages/compaction/tool-recall/README.md#manage-tool-results) to select text for the next step.
+
+The text view shows source event numbers, changes and retained counts. Add `--json` for every entry without message bodies. `present` marks entries without a comparable baseline. `empty` records an explicit empty list. `unknown` marks missing lists or comparisons that need redacted text. Removed entries point to their earlier source.
+
+### Tool feedback
+
+Run `pnpm tasks snapshots/session/fs-edit/session.v4.jsonl --feedback` to follow each committed assistant tool block to its call record, original result and the next recorded request. Add `--json` for turn, step, block index and event sequences. Omit the file for corpus totals. [Feedback inspection](../../scripts/task-feedback.ts) excludes inherited requests and reports ambiguous or conflicting evidence as gaps.
+
+`in-history` places the result in the next request's Session history. `replaced` means a replacement intervened before that request. The replacement sequence also tracks later changes. `no-next-request` leaves delivery unconfirmed. A recovered result can lack a call record. Execution and final resource state require separate evidence.
+
+For `edit`, the query shows the reported hunk count when available. For `load_tools`, it compares changed names in result metadata against the two recorded declaration lists. Ordinary loads and releases retain their action. Temporary `apply` and `rollback` can do both, so each name carries its own `change` of `load` or `release`. Preview and verification report an empty change list because they only inspect the selection. A null declaration flag means the list is unavailable. The query omits arguments and result bodies.
+
 ### Task lifecycle
 
 Each node in `pnpm tasks <session.jsonl> --json` includes a [lifecycle](../../scripts/task-lifecycle.ts). Its `history` keeps the raw domain value, event and sequence for each milestone. The latest observation supplies `phase`, `outcome`, `cleanup`, `delivery` and `objective`. A start records past activity. A missing or conflicting result leaves the outcome unknown. Replacing a displayed tool result during compaction adds no execution.
@@ -75,6 +89,12 @@ The [catalog](../../scripts/contributions.ts) combines service roles, harvested 
 <a id="contribution-checks"></a>
 
 ### Verify contribution architecture
+
+Run `pnpm contributions agent-loop tools tool-recall --architecture` to inspect multiple packages in one scan. The catalog and dependency checks share parsed modules within each package. Results follow the requested order, omit repeated names and include importers outside the selection. An unknown name fails the whole query. Each invocation reads the current workspace.
+
+The `consumers` list identifies source importers. The `configuration` list identifies bundle patches that name the plugin, including nested and disabled entries. A package can have zero importers and still serve several presets.
+
+Run `pnpm contributions --architecture` for all workspace packages. Use `pnpm contributions tool-recall --architecture` for input and output files, dependencies, consumers and contribution IDs. Add `--json` to export. The check detects package cycles in TypeScript value imports, re-exports and literal dynamic imports. Share data between `src/input` and `src/output` through common modules. Direct local imports across these directories include type references in the check. Inspect plugin activation and visibility separately.
 
 Workflow's tool and contribution catalogs read shared services from the plugin's `inject`. Keep the Jobs controller requirement on the background operation. Mount checks use the owner in the contribution ID except for Web delegation, which mounts through `tool-subagent`.
 
@@ -523,7 +543,7 @@ Pre-step decisions use the same identified `UserMessage` type as durable user-ro
 
 Source: [`packages/core/agent/src/types.ts`](../../packages/core/agent/src/types.ts)
 
-`agent/pre-step` receives one payload carrying the exclusive claimed batch (`messages`), the proposed step's coordinates (`turn`, `step`), and the current turn's cancellation `signal`. The initial proposal runs inside an open turn before any step; a tool continuation may submit an empty claimed batch between steps:
+`agent/pre-step` receives a `PreStepInput` with the exclusive claimed batch (`messages`), step coordinates (`turn`, `step`), cancellation `signal` and captured `modelSelection`. The driver supplies the same `toolStep` used for prompt assembly. If a standalone caller omits it, listeners cannot infer the step's declarations from the current registry. A tool continuation can submit an empty batch.
 
 It returns a `PreStepDecision`. Reject opens no step. Enter supplies the complete message batch appended after `step/start`; claimed messages omitted by the final decision remain removed, while input inserted after the claim stays pending:
 
@@ -1172,10 +1192,10 @@ Reject a proposed step or replace the messages that enter it. Calling `next()` p
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
  * @mode waterfall
  */
-'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal; modelSelection: Readonly<ModelSelection> }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
+'agent/pre-step'(this: Scoped<Agent>, payload: PreStepInput, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
 ```
 
-Types: [Scoped](scope.md) · [UserMessage](session.md)
+Types: [Scoped](scope.md)
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 

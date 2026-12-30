@@ -9,12 +9,12 @@ import type { PatchHunk } from '@deepseek-ai/dsh-fs-patch'
 import { Context } from '@deepseek-ai/cordis'
 import { constants as bufferConstants } from 'node:buffer'
 import { once } from 'node:events'
-import { watch } from 'chokidar'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import z from '@deepseek-ai/schemastery'
 import { FileSystem, FsError, type FsVersion } from '@deepseek-ai/dsh-fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { resolveHostRuntimeMemoryBudgets } from '@deepseek-ai/dsh-memory-profile'
 import type {
   FsCheckpointId,
   FsCheckpointRollbackReport,
@@ -57,8 +57,8 @@ import {
   writeFileAtomic,
 } from './fsio.ts'
 import type { FsIoInternals, PathInfo } from './fsio.ts'
-import { CheckpointStore, resolveCheckpointConfig } from './checkpoints.ts'
-import type { CheckpointConfig, CheckpointInternals, ResolvedCheckpointConfig } from './checkpoints.ts'
+import { CheckpointStore, contentHash, resolveCheckpointConfig } from './checkpoints.ts'
+import type { CheckpointConfig, CheckpointInternals, PublishedFileState, ResolvedCheckpointConfig } from './checkpoints.ts'
 import { createWindowsMetadataBackend } from './metadata-win32.ts'
 import type { WindowsMetadataBackend } from './metadata-win32.ts'
 import { ReadTextCache } from './read-cache.ts'
@@ -86,19 +86,22 @@ export interface Config {
   checkpoints?: CheckpointConfig
   /** Retain verified small readText results. Defaults to false; other read methods are unchanged. */
   readCache?: boolean
-  /** Retained text budget, charged at two bytes per UTF-16 code unit. Defaults to 64 MiB. */
+  /** Retained text budget, charged at two bytes per UTF-16 code unit. Omission scales with the host memory profile (16 / 32 / 64 MiB). */
   readCacheMaxBytes?: number
   /** Largest raw file eligible for readText retention. Defaults to 2 MiB. */
   readCacheMaxFileBytes?: number
   /** Maximum retained files, including empty files. Defaults to 1024. */
   readCacheMaxEntries?: number
+  /** Milliseconds an unaccessed cached file stays retained before eviction; 0 disables idle expiry. Defaults to 300000. */
+  readCacheIdleTtlMs?: number
 }
 
 type ResolvedConfig = Omit<Required<Config>, 'checkpoints'> & { checkpoints: ResolvedCheckpointConfig }
 const DEFAULT_DIFF_BASIS_MAX_BYTES = 10 * 1024 * 1024
-const DEFAULT_READ_CACHE_MAX_BYTES = 64 * 1024 * 1024
 const DEFAULT_READ_CACHE_MAX_FILE_BYTES = 2 * 1024 * 1024
 const DEFAULT_READ_CACHE_MAX_ENTRIES = 1024
+const DEFAULT_READ_CACHE_IDLE_TTL_MS = 300_000
+const MAX_TIMER_DELAY_MS = 2_147_483_647
 const MAX_DIFF_BASIS_BYTES = Math.min(
   bufferConstants.MAX_LENGTH,
   bufferConstants.MAX_STRING_LENGTH,
@@ -115,6 +118,8 @@ export class LocalFileSystem extends FileSystem {
     signal.throwIfAborted()
     const path = resolve(this.processPath(target))
     const directory = (await this.stat(target, signal))?.type === 'directory'
+    signal.throwIfAborted()
+    const { watch } = await import('chokidar')
     signal.throwIfAborted()
     const root = directory ? path : dirname(path)
     const watcher = watch(root, {
@@ -150,9 +155,10 @@ export class LocalFileSystem extends FileSystem {
       ttlMs: z.number().default(30 * 60 * 1000),
     }).default({}),
     readCache: z.boolean().default(false),
-    readCacheMaxBytes: z.number().default(DEFAULT_READ_CACHE_MAX_BYTES),
+    readCacheMaxBytes: z.number(),
     readCacheMaxFileBytes: z.number().default(DEFAULT_READ_CACHE_MAX_FILE_BYTES),
     readCacheMaxEntries: z.number().default(DEFAULT_READ_CACHE_MAX_ENTRIES),
+    readCacheIdleTtlMs: z.number().default(DEFAULT_READ_CACHE_IDLE_TTL_MS),
   })
 
   /** Validated config (schemastery applied the defaults before construction). */
@@ -177,9 +183,10 @@ export class LocalFileSystem extends FileSystem {
       metadataEnabled: config.metadataEnabled ?? false, metadataMaxBytes: config.metadataMaxBytes ?? 65536,
       metadataMaxFileBytes: config.metadataMaxFileBytes ?? 16 * 1024 * 1024, metadataMaxStreams: config.metadataMaxStreams ?? 128,
       readCache: config.readCache ?? false,
-      readCacheMaxBytes: config.readCacheMaxBytes ?? DEFAULT_READ_CACHE_MAX_BYTES,
+      readCacheMaxBytes: config.readCacheMaxBytes ?? resolveHostRuntimeMemoryBudgets().fsReadCacheMaxBytes,
       readCacheMaxFileBytes: config.readCacheMaxFileBytes ?? DEFAULT_READ_CACHE_MAX_FILE_BYTES,
       readCacheMaxEntries: config.readCacheMaxEntries ?? DEFAULT_READ_CACHE_MAX_ENTRIES,
+      readCacheIdleTtlMs: config.readCacheIdleTtlMs ?? DEFAULT_READ_CACHE_IDLE_TTL_MS,
     } as ResolvedConfig
     if (!Number.isSafeInteger(resolved.diffBasisMaxBytes)
       || resolved.diffBasisMaxBytes <= 0
@@ -190,6 +197,11 @@ export class LocalFileSystem extends FileSystem {
       if (!Number.isSafeInteger(resolved[field]) || resolved[field] <= 0) {
         throw new Error(`fs-local: ${field} must be a positive safe integer`)
       }
+    }
+    if (!Number.isSafeInteger(resolved.readCacheIdleTtlMs)
+      || resolved.readCacheIdleTtlMs < 0
+      || resolved.readCacheIdleTtlMs > MAX_TIMER_DELAY_MS) {
+      throw new Error(`fs-local: readCacheIdleTtlMs must be a non-negative safe integer no greater than ${MAX_TIMER_DELAY_MS}`)
     }
     this.config = resolved
     for (const field of ['metadataMaxBytes', 'metadataMaxFileBytes', 'metadataMaxStreams'] as const) {
@@ -203,6 +215,7 @@ export class LocalFileSystem extends FileSystem {
         maxBytes: resolved.readCacheMaxBytes,
         maxFileBytes: resolved.readCacheMaxFileBytes,
         maxEntries: resolved.readCacheMaxEntries,
+        idleTtlMs: resolved.readCacheIdleTtlMs,
       })
       this.readCache = cache
       ctx.effect(() => () => { cache.dispose() })
@@ -271,7 +284,7 @@ export class LocalFileSystem extends FileSystem {
 
   private withMutation<T>(targets: readonly FsTarget[],
     action: (originals: readonly (PathInfo | null)[] | undefined, backup?: () => Promise<void>) => Promise<T>,
-    published: (value: T, before: readonly (FsVersion | undefined)[]) => readonly (FsVersion | undefined)[],
+    published: (value: T, before: readonly PublishedFileState[]) => readonly PublishedFileState[],
     signal?: AbortSignal): Promise<T> {
     return this.checkpointStore.mutation(targets,
       run => this.withWriteLocks(targets.map(target => target.targetKey), run), action, published, signal)
@@ -392,7 +405,7 @@ export class LocalFileSystem extends FileSystem {
         : { before: null, identical: existing?.size === bytes && await matchesFileContent(target.targetKey, content, bytes, signal) }
       const version = await this.storeContent(target, content, existing, identical, backup, signal, expected)
       return { operation: existing ? 'update' : 'create', version, before, after: normalizeLineEndings(content) }
-    }, result => [result.version], signal)
+    }, result => [{ version: result.version, digest: contentHash(content) }], signal)
   }
 
   override async writeBytes(
@@ -406,7 +419,7 @@ export class LocalFileSystem extends FileSystem {
       const identical = existing?.size === data.byteLength && await matchesFileContent(target.targetKey, data, data.byteLength, signal)
       const version = await this.storeContent(target, data, existing, identical, backup, signal, expected)
       return { operation: existing ? 'update' : 'create', version }
-    }, result => [result.version], signal)
+    }, result => [{ version: result.version, digest: contentHash(data) }], signal)
   }
 
   private async storeContent(
@@ -442,16 +455,18 @@ export class LocalFileSystem extends FileSystem {
     target: FsTarget, verb: 'edit' | 'patch', expected: { version: FsVersion } | undefined,
     signal: AbortSignal | undefined, transform: (before: string) => string,
   ): Promise<FsEditOutcome> {
+    let written = ''
     return this.withMutation([target], async (originals, backup) => {
       const existing = await this.requireFile(target, expected, verb, originals?.[0])
       const original = await readForEdit(target.targetKey, target.displayPath, signal)
       const after = transform(original.content)
       const content = restoreLineEndings(after, original.lineEndings)
+      written = content
       // The edit decoder removes an initial UTF-8 BOM. It still counts toward the file size.
       const identical = content === original.raw && Buffer.byteLength(content) === existing.size
       const version = await this.storeContent(target, content, existing, identical, backup, signal)
       return { version, before: original.content, after }
-    }, result => [result.version], signal)
+    }, result => [{ version: result.version, digest: contentHash(written) }], signal)
   }
 
   override async deleteFile(target: FsTarget, expected?: { version: FsVersion }, signal?: AbortSignal): Promise<FsDeleteOutcome> {
@@ -472,12 +487,14 @@ export class LocalFileSystem extends FileSystem {
     if (source.targetKey === destination.targetKey) {
       throw new FsError(`cannot move "${source.displayPath}" to itself`, 'FS_SAME_TARGET')
     }
+    let written = ''
     return this.withMutation([source, destination], async (originals, backup) => {
       const sourceInfo = await this.requireFile(source, options.expectedSource, 'move', originals?.[0])
       const existing = await this.writeTarget(destination, options.expectedDestination, originals?.[1])
       const original = await readForEdit(source.targetKey, source.displayPath, signal)
       const after = options.hunks === undefined ? original.content : this.patchContent(source, original.content, options.hunks)
       const content = restoreLineEndings(after, original.lineEndings)
+      written = content
       const before = existing && Buffer.byteLength(content, 'utf8') < this.config.diffBasisMaxBytes
         ? await readTextForDiff(destination.targetKey, this.config.diffBasisMaxBytes, signal) : null
       await backup?.()
@@ -502,7 +519,10 @@ export class LocalFileSystem extends FileSystem {
         return { sourceBefore, destination: outcome, sourceDeleted: false, sourceFailure: { code: error.code, message: error.message } }
       }
       return { sourceBefore, destination: outcome, sourceDeleted: true }
-    }, (result, before) => [result.sourceDeleted ? undefined : before[0], result.destination.version], signal)
+    }, (result, before) => [
+      result.sourceDeleted ? undefined : before[0],
+      { version: result.destination.version, digest: contentHash(written) },
+    ], signal)
   }
 
   private async writeTarget(target: FsTarget, expected?: FsWriteIntent, original?: PathInfo | null): Promise<PathInfo | null> {

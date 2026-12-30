@@ -5,7 +5,7 @@ import type { ToolCallBlock } from '@deepseek-ai/dsh-llm'
 import { ToolCallRecovery } from '@deepseek-ai/dsh-session'
 import { ToolBatchExecutionError, type ToolBatchResult } from '@deepseek-ai/dsh-tools'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
-import type { ModelAttempt, StepEndReason } from '../step.ts'
+import type { ModelAttempt, StepOutcome } from '../step.ts'
 import type { AttemptPrefetcher } from './prefetch.ts'
 
 /**
@@ -64,13 +64,13 @@ function queueContexts(agent: Agent, batch: ToolBatchResult): void {
  * @param ctx - context that owns the loop services.
  * @param attempt - request whose tool identities govern execution.
  * @param calls - structured calls from the committed reply.
- * @returns a completed step for a concluding batch, otherwise null for a continuation.
+ * @returns whether the batch concludes the step or needs a model response.
  */
 export async function executeToolCalls(
   ctx: Context,
   attempt: ModelAttempt,
   calls: readonly ToolCallBlock[],
-): Promise<StepEndReason | null> {
+): Promise<StepOutcome> {
   const { position, request, toolStep } = attempt
   const { agent } = toolStep
   const maxParallelToolCalls = ctx.agentLoop.config.maxParallelToolCalls.get()
@@ -79,7 +79,7 @@ export async function executeToolCalls(
       calls, signal: request.signal, agent, log: position, maxParallelToolCalls, toolStep,
     })
     queueContexts(agent, result)
-    return result.concluded ? { kind: 'completed' } : null
+    return result.concluded ? { kind: 'completed' } : { kind: 'tool-feedback' }
   } catch (error: unknown) {
     if (!(error instanceof ToolBatchExecutionError)) throw error
     queueContexts(agent, error.partial)

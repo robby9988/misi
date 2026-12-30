@@ -1,5 +1,6 @@
 /** Optional batch decompression of the complete frames in a current JSONL file. */
 
+import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import type { ZstdFrameDecoder, ZstdFrameRange } from './zstd.ts'
 
@@ -19,7 +20,9 @@ type DecodeBatch = (source: Buffer) => FrameBatch | null
 function loadDecoder(): DecodeBatch | null {
   let addon: { decodeFrames?: DecodeBatch } | null | undefined
   try {
-    addon = createRequire(import.meta.url)('../native/dsh_session_zstd.node') as typeof addon
+    const kernel = '../../../../native/kernel/lib/win32-x64/dsh_kernel_napi.node'
+    const specifier = existsSync(new URL(kernel, import.meta.url)) ? kernel : '../native/dsh_session_zstd.node'
+    addon = createRequire(import.meta.url)(specifier) as typeof addon
   } catch (_optionalAddonUnavailable) {
     // A missing binary or an unsupported ABI leaves the Node decoder available.
     return null

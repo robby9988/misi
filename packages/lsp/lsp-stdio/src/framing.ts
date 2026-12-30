@@ -7,8 +7,10 @@
 
 import { LspError } from '@deepseek-ai/dsh-lsp'
 
-/** The header/body separator in the LSP base protocol. */
-const HEADER_SEPARATOR = '\r\n\r\n'
+/** Byte length of the `\r\n\r\n` header/body separator in the LSP base protocol. */
+const HEADER_SEPARATOR_BYTES = 4
+const CR = 0x0d
+const LF = 0x0a
 
 /** Cap on the header section so a server that never sends the separator cannot grow the buffer forever. */
 const MAX_HEADER_BYTES = 1 << 16
@@ -26,11 +28,14 @@ export function encodeMessage(message: unknown): Buffer {
 
 /**
  * A streaming decoder for `Content-Length`-framed JSON-RPC. Feed it stdout chunks; it returns any
- * whole message bodies that completed. It parses only the `Content-Length` header and ignores other
- * headers (e.g. `Content-Type`), matching the base protocol.
+ * whole message bodies that completed. Chunks accumulate without copying until a full header or
+ * message body is available, parsing only `Content-Length` and ignoring other headers.
  */
 export class MessageDecoder {
-  private buffer: Buffer = Buffer.alloc(0)
+  private readonly chunks: Buffer[] = []
+  private headOffset = 0
+  private bufferedBytes = 0
+  private expectedBodyBytes: number | undefined
   private readonly maxMessageBytes: number
 
   /**
@@ -48,7 +53,10 @@ export class MessageDecoder {
    *   `LSP_MESSAGE_TOO_LARGE` when a body exceeds `maxMessageBytes`.
    */
   push(chunk: Buffer): unknown[] {
-    this.buffer = this.buffer.length === 0 ? chunk : Buffer.concat([this.buffer, chunk])
+    if (chunk.length > 0) {
+      this.chunks.push(chunk)
+      this.bufferedBytes += chunk.length
+    }
     const messages: unknown[] = []
     for (;;) {
       const step = this.next()
@@ -60,29 +68,32 @@ export class MessageDecoder {
 
   /** Parse and consume the next complete message, or report that more bytes are needed. */
   private next(): { ready: false } | { ready: true; message: unknown } {
-    const separator = this.buffer.indexOf(HEADER_SEPARATOR)
-    if (separator < 0) {
-      if (this.buffer.length > MAX_HEADER_BYTES) {
-        throw protocolError(`LSP header exceeded ${MAX_HEADER_BYTES} bytes without a terminator`)
+    if (this.expectedBodyBytes === undefined) {
+      const separator = this.findHeaderSeparator()
+      if (separator < 0) {
+        if (this.bufferedBytes > MAX_HEADER_BYTES) {
+          throw protocolError(`LSP header exceeded ${MAX_HEADER_BYTES} bytes without a terminator`)
+        }
+        return { ready: false }
       }
-      return { ready: false }
+      if (separator > MAX_HEADER_BYTES) {
+        throw protocolError(`LSP header exceeded ${MAX_HEADER_BYTES} bytes`)
+      }
+      const headerText = this.consume(separator).toString('ascii')
+      this.discard(HEADER_SEPARATOR_BYTES)
+      const contentLength = parseContentLength(headerText)
+      if (contentLength > this.maxMessageBytes) {
+        throw new LspError(
+          `LSP message length ${contentLength} exceeds the ${this.maxMessageBytes}-byte limit`,
+          'LSP_MESSAGE_TOO_LARGE',
+        )
+      }
+      this.expectedBodyBytes = contentLength
     }
-    if (separator > MAX_HEADER_BYTES) {
-      throw protocolError(`LSP header exceeded ${MAX_HEADER_BYTES} bytes`)
-    }
-    const headerText = this.buffer.toString('ascii', 0, separator)
-    const contentLength = parseContentLength(headerText)
-    if (contentLength > this.maxMessageBytes) {
-      throw new LspError(
-        `LSP message length ${contentLength} exceeds the ${this.maxMessageBytes}-byte limit`,
-        'LSP_MESSAGE_TOO_LARGE',
-      )
-    }
-    const bodyStart = separator + HEADER_SEPARATOR.length
-    const bodyEnd = bodyStart + contentLength
-    if (this.buffer.length < bodyEnd) return { ready: false }
-    const body = this.buffer.toString('utf8', bodyStart, bodyEnd)
-    this.buffer = this.buffer.subarray(bodyEnd)
+    if (this.bufferedBytes < this.expectedBodyBytes) return { ready: false }
+    const bodyLength = this.expectedBodyBytes
+    this.expectedBodyBytes = undefined
+    const body = this.consume(bodyLength).toString('utf8')
     try {
       return { ready: true, message: JSON.parse(body) }
     } catch (error) {
@@ -92,6 +103,105 @@ export class MessageDecoder {
         { cause: error },
       )
     }
+  }
+
+  /**
+   * Scan queued chunks for `\r\n\r\n` without concatenating them, handling separators split across
+   * arbitrary chunk boundaries.
+   */
+  private findHeaderSeparator(): number {
+    let matched = 0
+    let scanned = 0
+    let isFirst = true
+    for (const chunk of this.chunks) {
+      let index = isFirst ? this.headOffset : 0
+      isFirst = false
+      while (index < chunk.length) {
+        if (matched === 0) {
+          const nextCr = chunk.indexOf(CR, index)
+          if (nextCr < 0) {
+            scanned += chunk.length - index
+            break
+          }
+          scanned += nextCr - index + 1
+          index = nextCr + 1
+          matched = 1
+          continue
+        }
+        const byte = chunk.readUInt8(index)
+        index += 1
+        scanned += 1
+        if (byte === CR) {
+          matched = matched === 2 ? 3 : 1
+        } else if (byte === LF) {
+          if (matched === 3) return scanned - HEADER_SEPARATOR_BYTES
+          matched = matched === 1 ? 2 : 0
+        } else {
+          matched = 0
+        }
+      }
+    }
+    return -1
+  }
+
+  /** Consume `length` bytes from the head of the chunk queue, concatenating at most once. */
+  private consume(length: number): Buffer {
+    if (length === 0) return Buffer.alloc(0)
+    const parts: Buffer[] = []
+    let remaining = length
+    let consumedChunks = 0
+    let nextHeadOffset = this.headOffset
+    for (const current of this.chunks) {
+      const start = consumedChunks === 0 ? this.headOffset : 0
+      const available = current.length - start
+      if (consumedChunks === 0 && available >= length) {
+        this.headOffset = start + length
+        this.bufferedBytes -= length
+        if (this.headOffset === current.length) {
+          this.chunks.shift()
+          this.headOffset = 0
+        }
+        return current.subarray(start, start + length)
+      }
+      if (available <= remaining) {
+        parts.push(start === 0 ? current : current.subarray(start))
+        remaining -= available
+        consumedChunks += 1
+        nextHeadOffset = 0
+        if (remaining === 0) break
+      } else {
+        parts.push(current.subarray(start, start + remaining))
+        nextHeadOffset = start + remaining
+        break
+      }
+    }
+    this.chunks.splice(0, consumedChunks)
+    this.headOffset = nextHeadOffset
+    this.bufferedBytes -= length
+    return Buffer.concat(parts, length)
+  }
+
+  /** Drop `length` bytes from the head of the chunk queue without allocating a combined buffer. */
+  private discard(length: number): void {
+    let remaining = length
+    let consumedChunks = 0
+    let nextHeadOffset = this.headOffset
+    for (const current of this.chunks) {
+      const start = consumedChunks === 0 ? this.headOffset : 0
+      const available = current.length - start
+      if (available <= remaining) {
+        remaining -= available
+        consumedChunks += 1
+        nextHeadOffset = 0
+        if (remaining === 0) break
+      } else {
+        nextHeadOffset = start + remaining
+        break
+      }
+    }
+    if (consumedChunks > 0) this.chunks.splice(0, consumedChunks)
+    this.headOffset = nextHeadOffset
+    this.bufferedBytes -= length
   }
 }
 

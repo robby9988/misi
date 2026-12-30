@@ -10,6 +10,7 @@ import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import SessionStore, { SESSION_FORMAT_VERSION, SessionSeq, type Session, type SessionEvent, type SessionHeader, type SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import SessionController, { resolveResidencyDefaults } from '../src/index.ts'
 import type { SessionRequestId } from '../src/types.ts'
 import { createSessionTestController, testSessionPersistence } from './test-remote.ts'
 
@@ -40,6 +41,7 @@ function storedEvent(seq: number, text: string): SessionEvent {
 interface ResidencyHarnessOptions {
   readonly stored?: Map<SessionId, StoredRecord>
   readonly idleReleaseMs?: number
+  readonly maxResidentSessions?: number
   readonly residencySweepMs?: number
   readonly touchThrottleMs?: number
   readonly withPersistence?: boolean
@@ -138,6 +140,7 @@ async function residencyHarness(options: ResidencyHarnessOptions = {}) {
     defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }),
     cwd,
     idleReleaseMs: options.idleReleaseMs ?? 15 * 60_000,
+    ...(options.maxResidentSessions === undefined ? {} : { maxResidentSessions: options.maxResidentSessions }),
     residencySweepMs: options.residencySweepMs ?? 60_000,
     touchThrottleMs: options.touchThrottleMs ?? 30_000,
   })
@@ -354,5 +357,189 @@ describe('ApiSessionResidency user-perspective lifecycle', () => {
     slow.releaseDispose()
     const claimed = await claiming
     expect(claimed.sessionId).toBe(slowId)
+  })
+
+  it('arms the residency sweep timer only while resumable Agents are tracked and clears it when 0 remain', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    const h = await residencyHarness({ idleReleaseMs: 2_000, residencySweepMs: 1_000 })
+
+    // 0 tracked agents at startup -> no idle sweep timer armed.
+    expect(vi.getTimerCount()).toBe(0)
+
+    const first = await h.controller.create({ cwd: h.cwd })
+    expect(vi.getTimerCount()).toBe(1)
+
+    // Tracking a second agent reuses the single sweep interval.
+    const second = await h.controller.create({ cwd: h.cwd })
+    expect(vi.getTimerCount()).toBe(1)
+
+    // Keep the second agent warm while the first hibernates; timer stays armed for the second.
+    await vi.advanceTimersByTimeAsync(1_500)
+    h.controller.touch(second.sessionId)
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(h.ctx.agents.get(first.sessionId)).toBeUndefined()
+    expect(h.ctx.agents.get(second.sessionId)).toBeDefined()
+    expect(vi.getTimerCount()).toBe(1)
+
+    // Once the last tracked agent hibernates, the timer disarms immediately.
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(h.ctx.agents.get(second.sessionId)).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+
+    // Creating a new agent later re-arms the timer and hibernates cleanly.
+    const third = await h.controller.create({ cwd: h.cwd })
+    expect(vi.getTimerCount()).toBe(1)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(h.ctx.agents.get(third.sessionId)).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('resolves memory-tier residency defaults and validates maxResidentSessions and searchVisibilityCacheTtlMs', () => {
+    expect(resolveResidencyDefaults({ DSH_MEMORY_TIER: 'low' })).toEqual({
+      maxResidentSessions: 2,
+      idleReleaseMs: 5 * 60_000,
+    })
+    expect(resolveResidencyDefaults({ DSH_MEMORY_TIER: 'balanced' })).toEqual({
+      maxResidentSessions: 5,
+      idleReleaseMs: 15 * 60_000,
+    })
+    expect(resolveResidencyDefaults({ DSH_MEMORY_TIER: 'high' })).toEqual({
+      maxResidentSessions: 10,
+      idleReleaseMs: 15 * 60_000,
+    })
+    const fallback = resolveResidencyDefaults({ DSH_MEMORY_TIER: 'not-a-tier' })
+    expect([2, 5, 10]).toContain(fallback.maxResidentSessions)
+
+    expect(SessionController.Config({ maxResidentSessions: 0, searchVisibilityCacheTtlMs: 0 })).toMatchObject({
+      maxResidentSessions: 0,
+      searchVisibilityCacheTtlMs: 0,
+    })
+    for (const invalid of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => SessionController.Config({ maxResidentSessions: invalid })).toThrow()
+      expect(() => SessionController.Config({ searchVisibilityCacheTtlMs: invalid })).toThrow()
+    }
+  })
+
+  it('evicts the least-recently-used eligible idle session when maxResidentSessions is exceeded and respects touch()', async () => {
+    const h = await residencyHarness({ idleReleaseMs: 0, maxResidentSessions: 2, residencySweepMs: 1_000 })
+    const a = await h.controller.create({ cwd: h.cwd })
+    const b = await h.controller.create({ cwd: h.cwd })
+    expect(h.ctx.agents.list()).toHaveLength(2)
+
+    // Touching A promotes it to most-recently-used, so creating C evicts B (not A).
+    h.controller.touch(a.sessionId)
+    const c = await h.controller.create({ cwd: h.cwd })
+    await vi.waitFor(() => {
+      expect(h.ctx.agents.get(b.sessionId)).toBeUndefined()
+    })
+    expect(h.ctx.agents.get(a.sessionId)).toBeDefined()
+    expect(h.ctx.agents.get(c.sessionId)).toBeDefined()
+    expect(h.removed).toEqual([])
+    expect(h.disposedIds).toEqual([b.sessionId])
+
+    // Disabling the cap with maxResidentSessions: 0 retains all sessions regardless of count.
+    const uncapped = await residencyHarness({ idleReleaseMs: 0, maxResidentSessions: 0, residencySweepMs: 1_000 })
+    await uncapped.controller.create({ cwd: uncapped.cwd })
+    await uncapped.controller.create({ cwd: uncapped.cwd })
+    await uncapped.controller.create({ cwd: uncapped.cwd })
+    expect(uncapped.ctx.agents.list()).toHaveLength(3)
+    expect(uncapped.disposedIds).toEqual([])
+  })
+
+  it('never evicts sessions retained by agent/retain-idle (persistent shells) even when over maxResidentSessions', async () => {
+    const h = await residencyHarness({ idleReleaseMs: 0, maxResidentSessions: 2, residencySweepMs: 1_000 })
+    const retainedIds = new Set<SessionId>()
+    const stopRetain = h.ctx.on('agent/retain-idle', ({ agent }) => (retainedIds.has(agent.id) ? true : undefined))
+
+    const a = await h.controller.create({ cwd: h.cwd })
+    const b = await h.controller.create({ cwd: h.cwd })
+    retainedIds.add(a.sessionId)
+    retainedIds.add(b.sessionId)
+
+    // C pushes count to 3 > 2, but A and B are retained (persistent shells) and C is foreground -> ZERO evictions!
+    const c = await h.controller.create({ cwd: h.cwd })
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(h.ctx.agents.get(a.sessionId)).toBeDefined()
+    expect(h.ctx.agents.get(b.sessionId)).toBeDefined()
+    expect(h.ctx.agents.get(c.sessionId)).toBeDefined()
+    expect(h.disposedIds).toEqual([])
+
+    // Creating D makes C eligible (non-foreground, not retained) -> C is evicted while A, B, and D stay alive.
+    const d = await h.controller.create({ cwd: h.cwd })
+    await vi.waitFor(() => {
+      expect(h.ctx.agents.get(c.sessionId)).toBeUndefined()
+    })
+    expect(h.ctx.agents.get(a.sessionId)).toBeDefined()
+    expect(h.ctx.agents.get(b.sessionId)).toBeDefined()
+    expect(h.ctx.agents.get(d.sessionId)).toBeDefined()
+    expect(h.disposedIds).toEqual([c.sessionId])
+
+    // Once A releases its persistent shell, creating E evicts A (the oldest now-eligible session).
+    retainedIds.delete(a.sessionId)
+    const e = await h.controller.create({ cwd: h.cwd })
+    await vi.waitFor(() => {
+      expect(h.ctx.agents.get(a.sessionId)).toBeUndefined()
+    })
+    expect(h.ctx.agents.get(b.sessionId)).toBeDefined()
+    expect(h.ctx.agents.get(e.sessionId)).toBeDefined()
+    stopRetain()
+  })
+
+  it('reclaims excess busy sessions on a later sweep once idle and logs transient cap-eviction flush errors', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    const h = await residencyHarness({ idleReleaseMs: 60_000, maxResidentSessions: 1, residencySweepMs: 1_000 })
+    const a = await h.controller.create({ cwd: h.cwd })
+    const agentA = h.ctx.agents.get(a.sessionId)!
+    ;(agentA as { status: string }).status = 'running'
+
+    // Creating B cannot evict running A; B stays foreground.
+    const b = await h.controller.create({ cwd: h.cwd })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(h.ctx.agents.get(a.sessionId)).toBeDefined()
+    expect(h.ctx.agents.get(b.sessionId)).toBeDefined()
+
+    // Once A becomes idle, transient flush failure logs a warning and the next sweep evicts A to restore the cap.
+    ;(agentA as { status: string }).status = 'idle'
+    const warn = vi.spyOn(h.ctx.logger, 'warn')
+    const flushSpy = vi.spyOn(h.ctx.sessions, 'flush').mockRejectedValueOnce(new Error('cap flush error'))
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('cap flush error'))
+    expect(h.ctx.agents.get(a.sessionId)).toBeDefined()
+
+    flushSpy.mockResolvedValue(true)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(h.ctx.agents.get(a.sessionId)).toBeUndefined()
+    expect(h.ctx.agents.get(b.sessionId)).toBeDefined()
+  })
+
+  it('coalesces concurrent cap evictions when multiple sessions are created back to back', async () => {
+    const h = await residencyHarness({ idleReleaseMs: 0, maxResidentSessions: 1, residencySweepMs: 1_000, holdDispose: true })
+    const a = await h.controller.create({ cwd: h.cwd })
+    const b = await h.controller.create({ cwd: h.cwd })
+    // While A's disposal is held, creating C queues a follow-up eviction pass for B.
+    await new Promise(resolve => setTimeout(resolve, 10))
+    const c = await h.controller.create({ cwd: h.cwd })
+    h.releaseDispose()
+    await vi.waitFor(() => {
+      expect(h.ctx.agents.get(a.sessionId)).toBeUndefined()
+    })
+    h.releaseDispose()
+    await vi.waitFor(() => {
+      expect(h.ctx.agents.get(b.sessionId)).toBeUndefined()
+    })
+    expect(h.ctx.agents.get(c.sessionId)).toBeDefined()
+  })
+
+  it('stops an in-flight idle sweep cleanly when the residency effect disposes mid-sweep', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+    const h = await residencyHarness({ idleReleaseMs: 1_000, maxResidentSessions: 0, residencySweepMs: 1_000, holdDispose: true })
+    await h.controller.create({ cwd: h.cwd })
+    await h.controller.create({ cwd: h.cwd })
+    await vi.advanceTimersByTimeAsync(2_000)
+    // Dispose the context while the first session's hibernation is awaiting release; the second session is skipped.
+    const disposing = h.ctx.fiber.dispose()
+    h.releaseDispose()
+    await disposing
+    expect(h.disposedIds).toHaveLength(1)
   })
 })

@@ -8,12 +8,13 @@ import { Context } from '@deepseek-ai/cordis'
 import { FsError, type FsTarget, type FsTargetKey, type FsVersion } from '@deepseek-ai/dsh-fs'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { parsePatch } from '@deepseek-ai/dsh-fs-patch'
+import { MIB } from '@deepseek-ai/dsh-memory-profile'
 import { LocalFileSystem, type Config } from '../src/index.ts'
 import { ReadTextCache } from '../src/read-cache.ts'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...original, open: vi.fn(original.open) }
+  return { ...original, open: vi.fn(original.open), stat: vi.fn(original.stat) }
 })
 
 const originalFs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
@@ -27,7 +28,10 @@ afterEach(async () => {
   await Promise.allSettled(pending.splice(0))
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
   vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+  vi.useRealTimers()
   vi.mocked(open).mockReset().mockImplementation(originalFs.open)
+  vi.mocked(stat).mockReset().mockImplementation(originalFs.stat)
   for (const root of directories.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
@@ -103,6 +107,56 @@ describe('bounded immutable text retention', () => {
     expect(cache.get(key('b'), version('v1'))).toBeUndefined()
     expect(cache.get(key('c'), version('v1'))).toBeUndefined()
   })
+
+  it('evicts unaccessed entries after idleTtlMs and stops timers when empty', () => {
+    vi.useFakeTimers()
+    const cache = new ReadTextCache({ maxBytes: 32, maxFileBytes: 32, maxEntries: 4, idleTtlMs: 1_000 })
+    expect(vi.getTimerCount()).toBe(0)
+    cache.put(key('a'), version('v1'), 'a', cache.generation)
+    expect(vi.getTimerCount()).toBe(1)
+
+    vi.advanceTimersByTime(600)
+    expect(cache.get(key('a'), version('v1'))).toBe('a')
+    cache.put(key('b'), version('v1'), 'b', cache.generation)
+
+    // First timer fires at 1000ms: both entries were accessed at 600ms, so neither expires yet and a follow-up timer arms.
+    vi.advanceTimersByTime(400)
+    expect(cache.get(key('b'), version('v1'))).toBe('b')
+
+    // Advancing past a's idle window (1600ms) evicts a while b (accessed at 1000ms) remains until 2000ms.
+    vi.advanceTimersByTime(700)
+    expect(cache.get(key('a'), version('v1'))).toBeUndefined()
+    expect(cache.get(key('b'), version('v1'))).toBe('b')
+
+    // Advancing 1000ms with no access evicts b and leaves zero active timers.
+    vi.advanceTimersByTime(1_000)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(cache.get(key('b'), version('v1'))).toBeUndefined()
+
+    // Invalidation that empties the cache clears its idle timer immediately.
+    cache.put(key('c'), version('v1'), 'c', cache.generation)
+    expect(vi.getTimerCount()).toBe(1)
+    cache.invalidate([key('c')])
+    expect(vi.getTimerCount()).toBe(0)
+    cache.dispose()
+  })
+
+  it('evicts expired entries lazily on get and disables timers when idleTtlMs is 0', () => {
+    vi.useFakeTimers()
+    const expiring = new ReadTextCache({ maxBytes: 32, maxFileBytes: 32, maxEntries: 4, idleTtlMs: 1_000 })
+    expiring.put(key('a'), version('v1'), 'a', expiring.generation)
+    vi.setSystemTime(Date.now() + 1_000)
+    expect(expiring.get(key('a'), version('v1'))).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+    expiring.dispose()
+
+    const persistent = new ReadTextCache({ maxBytes: 32, maxFileBytes: 32, maxEntries: 4, idleTtlMs: 0 })
+    persistent.put(key('a'), version('v1'), 'a', persistent.generation)
+    expect(vi.getTimerCount()).toBe(0)
+    vi.advanceTimersByTime(600_000)
+    expect(persistent.get(key('a'), version('v1'))).toBe('a')
+    persistent.dispose()
+  })
 })
 
 describe('local readText cache', () => {
@@ -116,15 +170,40 @@ describe('local readText cache', () => {
     expect(open).not.toHaveBeenCalled()
   })
 
-  it('reopens every cache hit while reusing valid text without decoding again', async () => {
+  it('reopens every cache hit without a redundant path stat and reuses valid text without decoding again', async () => {
     const { fs, file } = await setup()
     const target = await file('file', '\ufeff中文\r\n🚀')
     const decoded = vi.spyOn(TextDecoder.prototype, 'decode')
+    vi.mocked(stat).mockClear()
     expect(await fs.readText(target)).toBe('中文\r\n🚀')
     expect(await fs.readText(target)).toBe('中文\r\n🚀')
     expect(decoded).toHaveBeenCalledTimes(1)
     expect(open).toHaveBeenCalledTimes(2)
     expect(open).toHaveBeenLastCalledWith(target.targetKey, 'r')
+    expect(stat).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['low', 16 * MIB],
+    ['balanced', 32 * MIB],
+    ['high', 64 * MIB],
+  ] as const)('defaults readCacheMaxBytes from the %s memory profile tier when omitted', async (tier, expectedBytes) => {
+    vi.stubEnv('DSH_MEMORY_TIER', tier)
+    const { fs } = await setup({ readCache: true })
+    expect(fs.config.readCacheMaxBytes).toBe(expectedBytes)
+    const explicit = await setup({ readCache: true, readCacheMaxBytes: 4096 })
+    expect(explicit.fs.config.readCacheMaxBytes).toBe(4096)
+  })
+
+  it('validates readCacheIdleTtlMs at plugin load and allows 0 to disable idle eviction', async () => {
+    const { fs } = await setup({ readCache: true, readCacheIdleTtlMs: 0 })
+    expect(fs.config.readCacheIdleTtlMs).toBe(0)
+    for (const limit of [-1, 1.5, 2_147_483_648]) {
+      const ctx = new Context()
+      contexts.push(ctx)
+      await expect(ctx.plugin(LocalFileSystem, { readCacheIdleTtlMs: limit }))
+        .rejects.toThrow('readCacheIdleTtlMs must be a non-negative safe integer')
+    }
   })
 
   it.each(['readCacheMaxBytes', 'readCacheMaxFileBytes', 'readCacheMaxEntries'] as const)('rejects invalid %s at plugin load', async (field) => {

@@ -2,16 +2,19 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { isModelInvocable, isSkillName, renderSkillContent, SkillError } from '@deepseek-ai/dsh-skill'
 
 /**
  * Register the skill schema, execution and result rendering together.
  * @param ctx - plugin context owning the registration.
  * @param excludedSkills - names unavailable to model calls.
+ * @param listMembers - model-visible names and full routing descriptions.
  */
-export function registerSkillTool(ctx: Context, excludedSkills: ReadonlySet<string>): void {
+export function registerSkillTool(ctx: Context, excludedSkills: ReadonlySet<string>, listMembers: NonNullable<ToolDefinition['listMembers']>): void {
   const skillTool = defineTool({
     name: 'skill',
+    listMembers,
     description: 'Load the full instructions for a skill. Call it before acting on a task that names or clearly matches a skill in the session skill catalog.',
     parameters: {
       name: { type: 'string', required: true, description: 'The exact skill name from the available skills list.' },

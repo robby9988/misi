@@ -25,21 +25,24 @@ internal sealed partial class SettingsParityView
                 || match(field.Ns)).ToArray();
             if (matched.Length == 0) continue;
             _content.Children.Add(GroupTitle(section));
+            var rows = new List<FrameworkElement>();
             foreach (var (ns, field, title, description, kind) in matched)
             {
                 var view = _document.Namespace(ns);
                 if (view is null)
                 {
-                    _content.Children.Add(GapCard(title, $"后端未挂载 {ns} 命名空间，无法读取或写入该字段"));
+                    rows.Add(GapCard(title, $"后端未挂载 {ns} 命名空间，无法读取或写入该字段"));
                     rendered++;
                     continue;
                 }
-                _content.Children.Add(FieldCard(view, field, title, description, kind));
+                rows.Add(FieldCard(view, field, title, description, kind));
                 rendered++;
             }
+            _content.Children.Add(SettingsCard(rows.ToArray()));
         }
         _content.Children.Add(DocumentCard(_document));
-        if (rendered == 0 && groups.Length == 0) _content.Children.Add(Label("没有匹配的设置", 14, Secondary));
+        if (rendered == 0 && groups.Length == 0)
+            _content.Children.Add(EmptyStateCard("\uE721", "没有匹配的设置", $"没有找到包含“{query}”的设置字段。", "清除搜索", () => { _filter.Text = ""; }));
     }
 
     private FrameworkElement NamespaceEditor(NamespaceView[] groups, bool writable)
@@ -49,8 +52,8 @@ internal sealed partial class SettingsParityView
         var field = new ComboBox { PlaceholderText = "选择字段", HorizontalAlignment = HorizontalAlignment.Stretch };
         var input = new TextBox { Header = "字段值（JSON）", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
             MaxHeight = 180, IsEnabled = false };
-        var save = new Button { Content = "应用修改", IsEnabled = false };
-        var reset = new Button { Content = AppStrings.Current[AppStringKeys.NativeResetThisGroup], IsEnabled = false };
+        var save = NativeStyles.ApplyPrimary(new Button { Content = "应用修改", IsEnabled = false, CornerRadius = new(8) });
+        var reset = NativeStyles.ApplyDangerOutline(new Button { Content = AppStrings.Current[AppStringKeys.NativeResetThisGroup], IsEnabled = false, CornerRadius = new(8) });
         NamespaceView? current = null;
         group.SelectionChanged += (_, _) =>
         {
@@ -109,7 +112,7 @@ internal sealed partial class SettingsParityView
 
     private FrameworkElement GroupTitle(string text)
     {
-        var title = Label(text, 13, Secondary, true);
+        var title = Label(text, 16, Primary, true);
         title.Margin = new(2, 10, 0, 0);
         return title;
     }
@@ -182,7 +185,7 @@ internal sealed partial class SettingsParityView
         var current = view.Field(field).ValueKind == JsonValueKind.Number ? view.Field(field).GetInt32() : min;
         var input = new TextBox { Text = current.ToString(), Width = 96, IsEnabled = _document?.Writable == true };
         AutomationProperties.SetName(input, title);
-        var save = new Button { Content = "保存", IsEnabled = false, Width = 64 };
+        var save = NativeStyles.ApplyPrimary(new Button { Content = "保存", IsEnabled = false, Width = 68, CornerRadius = new(8) });
         input.TextChanged += (_, _) => save.IsEnabled = _document?.Writable == true
             && input.Text != current.ToString()
             && int.TryParse(input.Text, out var candidate) && candidate >= min && candidate <= max;
@@ -223,7 +226,7 @@ internal sealed partial class SettingsParityView
             Width = 200, IsEnabled = _document?.Writable == true,
         };
         AutomationProperties.SetName(input, title);
-        var save = new Button { Content = "保存", IsEnabled = false, Width = 64 };
+        var save = NativeStyles.ApplyPrimary(new Button { Content = "保存", IsEnabled = false, Width = 68, CornerRadius = new(8) });
         input.TextChanged += (_, _) => save.IsEnabled = _document?.Writable == true && input.Text != current;
         save.Click += async (_, _) => await SaveFieldAsync(view, field, JsonSerializer.SerializeToElement(input.Text));
         var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
@@ -256,7 +259,7 @@ internal sealed partial class SettingsParityView
     {
         var revision = document.Namespaces.Length > 0
             ? document.Namespaces.Max(item => item.Revision) : 0;
-        var open = new Button { Content = AppStrings.Current[AppStringKeys.NativeOpenSettingsFileInLocalEditor] };
+        var open = NativeStyles.ApplySecondary(new Button { Content = AppStrings.Current[AppStringKeys.NativeOpenSettingsFileInLocalEditor] });
         open.Click += (_, _) => _ = RunAsync(() => _client.OpenDocumentAsync(Token));
         return SettingsCard(
             Label("设置状态", 13, heading: true),
@@ -280,7 +283,7 @@ internal sealed partial class SettingsParityView
 
     private async Task FinishSaveAsync(NamespaceView view)
     {
-        if (view.Ns == "ui-theme" && _applyAppearance != null)
+        if (view.Ns == "ui-theme")
             _applyAppearance(await Settings.AppearanceAsync(Token));
         if (view.Ns == "permission") _permissions = await _client.PermissionCatalogAsync(Token);
         Notice("设置已保存");
@@ -290,24 +293,39 @@ internal sealed partial class SettingsParityView
     private void RenderProviders(string query, Func<string, bool> match)
     {
         _content.Children.Add(Heading("模型供应商"));
-        var prices = new Button { Content = "比较模型费率", CornerRadius = new(8) };
+        if (query.Length == 0 || match("API 密钥") || _credentials.Any(item => match(item.Reference)))
+            RenderKeys();
+        var prices = NativeStyles.ApplySecondary(new Button { Content = "比较模型费率", CornerRadius = new(8) });
         prices.Click += (_, _) => _ = RunAsync(CompareRatesAsync);
         _content.Children.Add(Row("用量预算", "查看本机计价目录中的基础费率", prices));
         var rows = _configurable.Where(item => match(item.DisplayName) || match(item.Provider)
             || match(item.SettingsNs)).ToArray();
         if (rows.Length == 0 && query.Length == 0) rows = _configurable;
-        if (rows.Length == 0) _content.Children.Add(Label("后端未声明可配置供应商", 14, Secondary));
-        foreach (var item in rows) _content.Children.Add(ProviderCard(item));
+        if (rows.Length == 0)
+            _content.Children.Add(EmptyStateCard("\uE7F1", query.Length > 0 ? "没有匹配的模型供应商" : "后端未声明可配置供应商",
+                query.Length > 0 ? $"没有找到匹配“{query}”的供应商。" : "请检查宿主配置文件中的模型提供方声明。",
+                query.Length > 0 ? "清除搜索" : null, query.Length > 0 ? () => { _filter.Text = ""; } : null));
+        else
+        {
+            var providerList = new StackPanel { Spacing = 8 };
+            foreach (var item in rows) providerList.Children.Add(ProviderCard(item));
+            _content.Children.Add(providerList);
+        }
         var registered = _providers.Where(item => match(item.Name) || match(item.Id)).ToArray();
         if (registered.Length > 0 || query.Length > 0)
         {
             _content.Children.Add(GroupTitle("已注册路由"));
-            if (registered.Length == 0) _content.Children.Add(Label("没有匹配的路由", 14, Secondary));
-            foreach (var provider in registered)
+            if (registered.Length == 0) _content.Children.Add(EmptyStateCard("\uE721", "没有匹配的路由", "清空搜索词以查看全部已注册模型路由。", "清除搜索", () => { _filter.Text = ""; }));
+            else
             {
-                _content.Children.Add(SettingsCard(
-                    Label(provider.Name, 14),
-                    Label($"路由 {provider.Id}", 12, Secondary)));
+                var routeList = new StackPanel { Spacing = 8 };
+                foreach (var provider in registered)
+                {
+                    routeList.Children.Add(SettingsCard(
+                        Label(provider.Name, 14, Primary, heading: true),
+                        Label($"路由 {provider.Id}", 12, MutedText)));
+                }
+                _content.Children.Add(routeList);
             }
         }
     }
@@ -329,7 +347,7 @@ internal sealed partial class SettingsParityView
             },
             Label($"路由 {item.Provider} · 设置命名空间 {item.SettingsNs}", 12, Secondary),
         };
-        var discover = new Button { Content = "查看模型", CornerRadius = new(8) };
+        var discover = NativeStyles.ApplySecondary(new Button { Content = "查看模型", CornerRadius = new(8) });
         AutomationProperties.SetName(discover, "查看模型 " + item.DisplayName);
         discover.Click += (_, _) => _ = RunAsync(() => DiscoverAsync(item));
         lines.Add(discover);
@@ -360,14 +378,19 @@ internal sealed partial class SettingsParityView
         return tag;
     }
 
-    private void RenderKeys(string query, Func<string, bool> match)
+    private void RenderKeys()
     {
-        _content.Children.Add(Heading("API 密钥"));
-        foreach (var credential in _credentials.Where(item => match(item.Reference) || query.Length == 0))
+        var keys = new StackPanel { Spacing = 8 };
+        foreach (var credential in _credentials) keys.Children.Add(KeyCard(credential));
+        var panel = new Expander
         {
-            _content.Children.Add(KeyCard(credential));
-        }
-        if (_credentials.Length == 0) _content.Children.Add(Label("后端未返回凭据状态", 14, Secondary));
+            Header = "API 密钥", IsExpanded = _keysExpanded || _filter.Text.Trim().Length > 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = keys,
+        };
+        panel.Expanding += (_, _) => _keysExpanded = true;
+        panel.Collapsed += (_, _) => _keysExpanded = false;
+        _content.Children.Add(panel);
     }
 
     private FrameworkElement KeyCard(CredentialInfo credential)
@@ -375,10 +398,11 @@ internal sealed partial class SettingsParityView
         var key = new PasswordBox
         {
             PlaceholderText = credential.Configured ? "已配置，输入新密钥可替换" : "输入 API 密钥",
-            PasswordRevealMode = PasswordRevealMode.Hidden, IsEnabled = credential.Writable, Width = 240,
+            PasswordRevealMode = PasswordRevealMode.Hidden, IsEnabled = credential.Writable,
+            HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0,
         };
         AutomationProperties.SetName(key, $"{credential.Reference} 密钥");
-        var save = new Button { Content = "保存", IsEnabled = false, Width = 64 };
+        var save = NativeStyles.ApplyPrimary(new Button { Content = "保存", IsEnabled = false, Width = 68, CornerRadius = new(8) });
         key.PasswordChanged += (_, _) => save.IsEnabled = credential.Writable && key.Password.Length > 0;
         save.Click += async (_, _) => await RunAsync(async () =>
         {
@@ -389,10 +413,11 @@ internal sealed partial class SettingsParityView
             Notice($"已保存 {credential.Reference}");
             Render();
         });
-        var remove = new Button
+        var remove = NativeStyles.ApplyDangerOutline(new Button
         {
-            Content = "移除", IsEnabled = credential.Configured && credential.Writable, Width = 64,
-        };
+            Content = "移除", IsEnabled = credential.Configured && credential.Writable, Width = 68,
+            CornerRadius = new(8),
+        });
         remove.Click += async (_, _) => await RunAsync(async () =>
         {
             var confirm = new ContentDialog { XamlRoot = XamlRoot, RequestedTheme = ActualTheme,

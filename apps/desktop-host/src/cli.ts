@@ -1,7 +1,18 @@
 /** Public dsh commands using the immutable runtime carried by the Desktop installation. */
 
+import { enableCompileCache } from 'node:module'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { runCli } from '@deepseek-ai/dsh/lib/bin.js'
+
+function enableBestEffortCompileCache(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.NODE_DISABLE_COMPILE_CACHE) return
+  const directory = env.NODE_COMPILE_CACHE || undefined
+  try {
+    enableCompileCache(directory)
+  } catch (_error) {
+    // Compile caching is a startup optimization; read-only or unavailable cache paths must not fail the CLI.
+  }
+}
 
 /**
  * Locate the archive containing a packaged runtime.
@@ -19,6 +30,7 @@ export function runtimeArchivePath(runtimeDir: string): string | undefined {
  * @returns Completion of the selected CLI command; profile plugins own their process lifetime.
  */
 export async function runDesktopCli(supportDir: string): Promise<void> {
+  enableBestEffortCompileCache()
   await runCli({
     manageDesktopProfile: true,
     packageManager: {
@@ -34,6 +46,7 @@ export async function runDesktopCli(supportDir: string): Promise<void> {
 }
 
 if (import.meta.main) {
+  enableBestEffortCompileCache()
   if (process.platform === 'win32') {
     const { installWindowsCliSignals } = await import('./windows-cli-signals.ts')
     await installWindowsCliSignals()

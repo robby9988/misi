@@ -280,3 +280,116 @@ it.each([false, true])('distinguishes local work from unfinished negotiation (tr
   await vi.advanceTimersByTimeAsync(101)
   expect(await closing).toEqual({ closeConfirmed: !created, cleanupError: 'McpLocalError: MCP cleanup did not settle' })
 })
+
+it('disconnects an idle on-demand server after idleDisconnectMs, waits for in-flight calls, and reconnects transparently', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  const ctx = await toolContext()
+  let callCount = 0
+  let releaseSlow: (() => void) | undefined
+  let slowEntered: (() => void) | undefined
+  const servings: Array<{ close(): Promise<void> }> = []
+  mockTransport.mockReset().mockImplementation(() => {
+    const server = new McpServer({ name: 'fixture', version: '1' })
+    server.registerTool('ping', { inputSchema: z.object({ slow: z.boolean().optional() }) }, async (args) => {
+      callCount++
+      if (args.slow === true) {
+        slowEntered?.()
+        await new Promise<void>((resolve) => { releaseSlow = resolve })
+      }
+      return { content: [{ type: 'text', text: `pong-${callCount}` }] }
+    })
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    servings.push(serveStdio(() => server, { transport: serverTransport }))
+    return clientTransport
+  })
+  const status = new McpStatusCell(() => {})
+  const connection = startConnection(
+    ctx,
+    { ...config, connectionMode: 'on-demand', startupTimeoutMs: 30_000, idleDisconnectMs: 200 },
+    resolveReconnectPolicy({ enabled: false }, 'fixture'),
+    status,
+  )
+  onTestFinished(async () => {
+    releaseSlow?.()
+    await connection.dispose()
+    await Promise.all(servings.map(serving => serving.close()))
+  })
+  await connection.ready
+  expect(status.current()).toEqual({ state: 'idle' })
+
+  // Connect on first use.
+  const connected = await executeToolFixture(ctx, {
+    name: 'mcp__fixture__connect', arguments: {}, callId: ToolCallId('c1'), signal: new AbortController().signal,
+  })
+  expect(connected.isError).toBe(false)
+  expect(mockTransport).toHaveBeenCalledTimes(1)
+  expect(status.current()).toMatchObject({ state: 'connected' })
+
+  // Start an in-flight call; staying active longer than idleDisconnectMs must not disconnect.
+  const entered = new Promise<void>((resolve) => { slowEntered = resolve })
+  const slowCall = executeToolFixture(ctx, {
+    name: 'mcp__fixture__ping', arguments: { slow: true }, callId: ToolCallId('slow'), signal: new AbortController().signal,
+  })
+  await entered
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(status.current()).toMatchObject({ state: 'connected' })
+  releaseSlow?.()
+  const slowResult = await slowCall
+  expect(slowResult).toMatchObject({ isError: false, content: [{ type: 'text', text: 'pong-1' }] })
+
+  // After finishing, idling past idleDisconnectMs gracefully closes the transport and returns to idle.
+  await vi.advanceTimersByTimeAsync(200)
+  await vi.waitFor(() => { expect(status.current()).toEqual({ state: 'idle' }) })
+
+  // Next tool call transparently reconnects a fresh transport and succeeds.
+  const nextResult = await executeToolFixture(ctx, {
+    name: 'mcp__fixture__ping', arguments: {}, callId: ToolCallId('after-idle'), signal: new AbortController().signal,
+  })
+  expect(nextResult).toMatchObject({ isError: false, content: [{ type: 'text', text: 'pong-2' }] })
+  expect(mockTransport).toHaveBeenCalledTimes(2)
+  expect(status.current()).toMatchObject({ state: 'connected' })
+})
+
+it('leaves eager servers connected by default and supports explicit idleDisconnectMs: 0 on on-demand servers', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  const ctx = await toolContext()
+  const servings: Array<{ close(): Promise<void> }> = []
+  mockTransport.mockReset().mockImplementation(() => {
+    const server = new McpServer({ name: 'fixture', version: '1' })
+    server.registerTool('ping', { inputSchema: z.object({}) }, async () => ({ content: [{ type: 'text', text: 'ok' }] }))
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair()
+    servings.push(serveStdio(() => server, { transport: serverTransport }))
+    return clientTransport
+  })
+  const eagerStatus = new McpStatusCell(() => {})
+  const eager = startConnection(
+    ctx,
+    { ...config, serverName: 'eager-srv', connectionMode: 'eager', startupTimeoutMs: 30_000 },
+    resolveReconnectPolicy({ enabled: false }, 'eager-srv'),
+    eagerStatus,
+  )
+  const onDemandStatus = new McpStatusCell(() => {})
+  const onDemand = startConnection(
+    ctx,
+    { ...config, serverName: 'ondemand-no-idle', connectionMode: 'on-demand', startupTimeoutMs: 30_000, idleDisconnectMs: 0 },
+    resolveReconnectPolicy({ enabled: false }, 'ondemand-no-idle'),
+    onDemandStatus,
+  )
+  onTestFinished(async () => {
+    await eager.dispose()
+    await onDemand.dispose()
+    await Promise.all(servings.map(serving => serving.close()))
+  })
+  await Promise.all([eager.ready, onDemand.ready])
+  await executeToolFixture(ctx, {
+    name: 'mcp__ondemand-no-idle__connect', arguments: {}, callId: ToolCallId('c2'), signal: new AbortController().signal,
+  })
+  expect(eagerStatus.current().state).toBe('connected')
+  expect(onDemandStatus.current().state).toBe('connected')
+
+  await vi.advanceTimersByTimeAsync(1_200_000)
+  expect(eagerStatus.current().state).toBe('connected')
+  expect(onDemandStatus.current().state).toBe('connected')
+})

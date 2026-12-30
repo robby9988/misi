@@ -649,12 +649,79 @@ fn blit(dst: &mut [u8], dst_width: u32, dst_height: u32, x: u32, y: u32, src: &[
     }
 }
 
+fn cropped_dimensions(src_width: u32, src_height: u32, region: &CaptureRegion) -> (u32, u32) {
+    let left = region.left.min(src_width);
+    let top = region.top.min(src_height);
+    let right = region.left.saturating_add(region.width).min(src_width);
+    let bottom = region.top.saturating_add(region.height).min(src_height);
+    (right.saturating_sub(left), bottom.saturating_sub(top))
+}
+
+/// Allocates a `width x height` BGRA buffer filled with one opaque pixel value.
+pub(crate) fn fill_bgra(width: u32, height: u32, color: [u8; 4]) -> Vec<u8> {
+    let mut pixels = vec![0u8; width as usize * height as usize * 4];
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.copy_from_slice(&color);
+    }
+    pixels
+}
+
+/// Computes the smallest integer downscale factor in `1..=max_scale` that fits the composite budget.
+///
+/// Strip width and height are monotonically non-increasing in `scale`, so binary search finds the exact
+/// minimum viable factor by integer arithmetic before any tile pixels are allocated or downscaled.
+pub(crate) fn select_strip_scale(
+    crop_dims: &[(u32, u32)],
+    anchor_width: u32,
+    anchor_height: u32,
+    max_dimension: u32,
+    max_image_pixels: u32,
+    max_scale: u32,
+) -> Option<u32> {
+    if crop_dims.is_empty() || max_scale == 0 {
+        return None;
+    }
+    let dividers = u64::from(DIVIDER) * crop_dims.len().saturating_sub(1) as u64;
+    let max_dim = u64::from(max_dimension);
+    let max_pixels = u64::from(max_image_pixels);
+    let fits = |scale: u32| -> bool {
+        let mut strip_width = dividers;
+        let mut strip_height = 0u64;
+        for &(crop_w, crop_h) in crop_dims {
+            strip_width += u64::from(crop_w / scale);
+            strip_height = strip_height.max(u64::from(crop_h / scale) + u64::from(TIMESTAMP_BAR_HEIGHT));
+        }
+        let width = u64::from(anchor_width).max(strip_width);
+        let height = u64::from(anchor_height) + strip_height;
+        width <= max_dim && height <= max_dim && width.saturating_mul(height) <= max_pixels
+    };
+    if fits(1) {
+        return Some(1);
+    }
+    if max_scale == 1 || !fits(max_scale) {
+        return None;
+    }
+    let mut lo = 2u32;
+    let mut hi = max_scale;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if fits(mid) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    Some(lo)
+}
+
 fn tile_for(keyframe: &Keyframe, region: Option<&CaptureRegion>, label_offset_ms: u64, scale: u32) -> (Vec<u8>, u32, u32) {
     let (crop, crop_width, crop_height) = match region {
-        Some(region) => crop_bgra(&keyframe.pixels, keyframe.width, keyframe.height, region),
-        None => (keyframe.pixels.clone(), keyframe.width, keyframe.height),
+        Some(region) => {
+            let (cropped, w, h) = crop_bgra(&keyframe.pixels, keyframe.width, keyframe.height, region);
+            downscale_bgra(&cropped, w, h, scale)
+        }
+        None => downscale_bgra(&keyframe.pixels, keyframe.width, keyframe.height, scale),
     };
-    let (crop, crop_width, crop_height) = downscale_bgra(&crop, crop_width, crop_height, scale);
     let height = crop_height + TIMESTAMP_BAR_HEIGHT;
     let mut tile = vec![0u8; crop_width as usize * height as usize * 4];
     draw_timestamp_bar(&mut tile, crop_width, height, &format!("+{}ms", keyframe.timestamp_ms - label_offset_ms));
@@ -732,46 +799,48 @@ pub fn compose_burst_image(summary: &BurstSummary, options: &ComposeOptions<'_>)
         final_frame.height + DIVIDER
     };
     let anchor_width = if layout == BurstLayout::RoiStripOnly { 0 } else { final_frame.width };
-    let mut scale = 1u32;
-    loop {
-        let tiles: Vec<(Vec<u8>, u32, u32)> = strip_frames
-            .iter()
-            .map(|keyframe| tile_for(keyframe, crop, start_ms, scale))
-            .collect();
-        let (strip_width, strip_height) = strip_dimensions(&tiles);
-        let width = anchor_width.max(strip_width);
-        let height = anchor_height + strip_height;
-        let fits = width <= options.max_dimension
-            && height <= options.max_dimension
-            && u64::from(width) * u64::from(height) <= u64::from(options.max_image_pixels);
-        if fits {
-            // Gaps and any unused row width stay opaque dark instead of transparent black.
-            let mut pixels: Vec<u8> = DARK_BGRA.iter().copied().cycle().take(width as usize * height as usize * 4).collect();
-            if layout != BurstLayout::RoiStripOnly {
-                let anchor = anchor_only(true);
-                blit(&mut pixels, width, height, 0, 0, &anchor.pixels, anchor_width, final_frame.height);
-            }
-            render_strip(&mut pixels, width, height, anchor_height, &tiles);
-            return Some(CompositeImage {
-                width,
-                height,
-                pixels,
-                layout,
-                anchor_width: final_frame.width,
-                anchor_height: final_frame.height,
-            });
-        }
-        if transition {
-            // Thumbnails shrink with the frame until the row fits; nothing is cropped.
-            let next = scale + 1;
-            if final_frame.width / next == 0 || final_frame.height / next == 0 {
-                return Some(anchor_only(true));
-            }
-            scale = next;
-        } else if region.as_ref().is_none_or(|region| region.width / scale <= 1) {
-            return Some(anchor_only(true));
-        } else {
-            scale += 1;
-        }
+    let crop_dims: Vec<(u32, u32)> = strip_frames
+        .iter()
+        .map(|keyframe| match crop {
+            Some(region) => cropped_dimensions(keyframe.width, keyframe.height, region),
+            None => (keyframe.width, keyframe.height),
+        })
+        .collect();
+    let max_scale = if transition {
+        final_frame.width.min(final_frame.height).max(1)
+    } else {
+        region.as_ref().map_or(1, |region| (region.width / 2 + 1).max(1))
+    };
+    let Some(scale) = select_strip_scale(
+        &crop_dims,
+        anchor_width,
+        anchor_height,
+        options.max_dimension,
+        options.max_image_pixels,
+        max_scale,
+    ) else {
+        return Some(anchor_only(true));
+    };
+    let tiles: Vec<(Vec<u8>, u32, u32)> = strip_frames
+        .iter()
+        .map(|keyframe| tile_for(keyframe, crop, start_ms, scale))
+        .collect();
+    let (strip_width, strip_height) = strip_dimensions(&tiles);
+    let width = anchor_width.max(strip_width);
+    let height = anchor_height + strip_height;
+    // Gaps and any unused row width stay opaque dark instead of transparent black.
+    let mut pixels = fill_bgra(width, height, DARK_BGRA);
+    if layout != BurstLayout::RoiStripOnly {
+        let anchor = anchor_only(true);
+        blit(&mut pixels, width, height, 0, 0, &anchor.pixels, anchor_width, final_frame.height);
     }
+    render_strip(&mut pixels, width, height, anchor_height, &tiles);
+    Some(CompositeImage {
+        width,
+        height,
+        pixels,
+        layout,
+        anchor_width: final_frame.width,
+        anchor_height: final_frame.height,
+    })
 }

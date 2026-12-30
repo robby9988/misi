@@ -2,7 +2,7 @@
 
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock, ToolSchema } from '@deepseek-ai/dsh-llm'
-import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
+import { deepFreeze, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { PreparedToolRead, ToolDefinition, ToolDiscovery, ToolExecution, ToolExecutionResult, ToolGuidance, ToolRunContext, ToolResult } from './contracts.ts'
 import { assertSupportedJsonSchema, isJsonSchemaRecord, isPlainJsonArray, JsonSchemaError, validateJsonSchemaValue } from './json-schema.ts'
@@ -501,6 +501,10 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
   readonly deferLoading?: true
   /** Host-only declaration policy for native roots that support on-demand tools. */
   readonly loading?: ToolDefinition['loading']
+  /** Exact offers from a scoped loader, omitted from its model schema. */
+  readonly loadingCatalog?: ToolDefinition['loadingCatalog']
+  /** Host-only discovery of choices accepted by this exact tool. */
+  readonly listMembers?: ToolDefinition['listMembers']
   /** Task vocabulary for host discovery. Omitted general keywords become an empty list. */
   readonly discovery?: ToolDiscovery
   /** Optional positive cooperative timeout budget in milliseconds. */
@@ -576,6 +580,24 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
   presentResult?(args: InferArgs<S>, result: ToolResult): ToolResultView | undefined
 }
 
+/** Compiled `defineTool` parameter schemas cached lazily as deeply frozen snapshots for repeated prompt assembly. */
+const compiledParameters = new WeakSet<object>()
+const frozenCompiledParameters = new WeakMap<object, Record<string, unknown>>()
+
+/** Return a cached deeply frozen snapshot for a `defineTool`-compiled parameter schema without freezing the definition's copy. */
+function cachedFrozenCompiledParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+  if (!compiledParameters.has(parameters)) return parameters
+  let cached = frozenCompiledParameters.get(parameters)
+  if (cached === undefined) {
+    const snapshot = snapshotJsonValue(parameters)
+    /* v8 ignore next -- defineTool compiled and asserted this parameter schema as lossless JSON. */
+    if (snapshot === undefined) return parameters
+    cached = deepFreeze(snapshot)
+    frozenCompiledParameters.set(parameters, cached)
+  }
+  return cached
+}
+
 /**
  * Define a first-party tool with inferred arguments and strict execution
  * validation. Replay-only presenters validate softly and fall back to generic
@@ -613,6 +635,7 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
     throw new Error(`defineTool(${options.name}): timeoutMs must be a positive finite number`)
   }
   const parameters = parameterSchemaSpecToJsonSchema(options.parameters)
+  compiledParameters.add(parameters)
   for (const input of Object.keys(options.discovery?.task?.inputs ?? {})) {
     if (!Object.hasOwn(options.parameters, input)) {
       throw new Error(`defineTool(${options.name}): discovery refers to unknown input "${input}"`)
@@ -621,6 +644,8 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
   const outputSchema = valueSchemaSpecToJsonSchema(options.output.schema)
   const validate = (args: unknown): string[] => validateJsonSchemaValue(parameters, args, '')
   const tool: ToolDefinition = {
+    ...(options.loadingCatalog && { loadingCatalog: options.loadingCatalog }),
+    ...(options.listMembers && { listMembers: options.listMembers }),
     name: options.name,
     description: options.description,
     parameters: parameters as unknown as Record<string, unknown>,
@@ -708,7 +733,7 @@ export function defineTool<const S extends ParameterSchemaSpec, const O extends 
  */
 export function projectToolSchema(definition: ToolDefinition, detachParameters: boolean): ToolSchema {
   const { name, description, parameters, deferLoading } = definition
-  const detached = detachParameters ? snapshotJsonValue(parameters) : parameters
+  const detached = detachParameters ? snapshotJsonValue(parameters) : cachedFrozenCompiledParameters(parameters)
   if (detached === undefined) throw new Error(`tool "${name}" parameters must be lossless JSON before schema projection`)
   return { name, description, parameters: detached, ...deferLoading === true ? { deferLoading } : {} }
 }

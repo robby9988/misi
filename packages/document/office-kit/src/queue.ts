@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { OfficeKitError } from './errors.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { resolveHostRuntimeMemoryBudgets } from '@deepseek-ai/dsh-memory-profile'
 import type { OfficeKitKey, OfficeKitGeneration } from './identity.ts'
 import type {
   OfficeConversionFormat, OfficeImage, OfficeKitPriority, OfficeKitSource, OfficeRecalculationFormat, DocumentRenderer,
@@ -113,6 +114,8 @@ export class ConversionQueue {
   private readonly queue: Job[] = []
   private readonly tasks = new Set<Promise<void>>()
   private readonly jobs = new Set<Job>()
+  /** Resolved maximum retained output bytes for this queue. */
+  readonly maxCachedBytes: number
   private cachedBytes = 0
   private sourceBytes = 0
   private running = 0
@@ -126,7 +129,9 @@ export class ConversionQueue {
    * @param convert - executes one admitted conversion and settles after scratch cleanup.
    */
   constructor(private readonly config: Config, private readonly generation: OfficeKitGeneration,
-    private readonly convert: Convert) {}
+    private readonly convert: Convert) {
+    this.maxCachedBytes = config.maxCachedBytes ?? resolveHostRuntimeMemoryBudgets().officeKitCacheMaxBytes
+  }
 
   /**
    * Admit metadata before loading source bytes and share conversion across authorized readers.
@@ -306,8 +311,8 @@ export class ConversionQueue {
   }
   private retain(result: Stored): void {
     const bytes = outputBytes(result)
-    if (bytes > this.config.maxCachedBytes) return
-    while (this.ready.size >= this.config.maxCachedEntries || this.cachedBytes + bytes > this.config.maxCachedBytes) {
+    if (bytes > this.maxCachedBytes) return
+    while (this.ready.size >= this.config.maxCachedEntries || this.cachedBytes + bytes > this.maxCachedBytes) {
       const [key, oldest] = this.ready.entries().next().value as [OfficeKitKey, Stored]
       this.ready.delete(key)
       this.cachedBytes -= outputBytes(oldest)

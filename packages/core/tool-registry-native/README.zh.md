@@ -39,12 +39,18 @@ Agent 步骤使用 [agent-loop 并发配置](../agent-loop/README.zh.md)，循�
 
 调用 `load_tools` 并传入 `{"action":"release","tools":["grep"]}`，当前 Agent 从下一步起移除对应的临时声明。省略 `action` 或指定 `load` 可以恢复。已捕获的步骤保留原声明。任一名称无效时整批拒绝，重复释放成功并返回空变更列表。常驻工具始终可用，新的匹配用户消息可以重新激活自动工具。释放只调整声明，工具注册、权限检查和运行中的作业有各自的生命周期。
 
+用 `{"action":"preview","tools":["grep"],"releaseTools":["find"],"ttlSeconds":300}` 预览临时组合。将操作改为 `"action":"apply"` 并发送相同参数，即可在当前 Agent 批量生效。期限必须是正整数秒，两个列表合计至少提供一个名称，同一名称只能出现在其中一个列表。每个 Agent 同时只能有一个临时组合。用 `{"action":"verify"}` 查看组合，或用 `{"action":"rollback"}` 撤销。注册表每次读取声明前检查期限。后续加载、释放和自动匹配优先于相应工具的临时设置，回滚后仍然有效。
+
+这四种操作返回 `scope`（`agent`）、`action`、`active`、Unix 毫秒时间戳 `expiresAt`（或 `null`）以及 `activeTools` 中当前可见且已声明的目录工具名。预览返回预计到期时间和声明，`active` 为 `false`。`loadedTools` 和 `releasedTools` 在预览、生效和验证时表示相对常规声明的变化，在回滚时表示本次撤销带来的变化。
+
 `auto` 工具在 `agent/inbox/claimed` 同步匹配用户文本，命中后进入当前步骤。每个 Agent 单独保存加载过的定义，恢复会话和派生子 Agent 时重新选择。撤回、替换及作用域过滤始终生效。若作用域仅允许某个目标工具并过滤了加载器，根注册表直接声明获准工具。
 
 -----
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
+
+原生加载器用同一组作用域内的定义生成 `loadingCatalog`、模型参数和执行候选。替换定义会使当前步骤的旧目录失效。
 
 `load_tools` 使用固定贡献 ID。路径观察按 Agent 匹配步骤中的加载器对象。
 

@@ -23,14 +23,25 @@ internal sealed class FloatingVoiceCapsuleWindow : Window
 
     private readonly Border _shell = new();
     private readonly Ellipse _statusDot = new() { Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _statusText = new() { FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _statusText = new() { FontSize = 12, FontWeight = FontWeights.Medium, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _partialText = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly Button _stopButton = new() { Content = "结束", FontSize = 11, Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(10) };
-    private readonly Button _cancelButton = new() { Content = "取消", FontSize = 11, Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(10) };
+    private readonly Button _stopButton = NativeStyles.ApplyDanger(new Button { Content = "结束", FontSize = 11.5, MinHeight = 28, Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(8) });
+    private readonly Button _cancelButton = NativeStyles.ApplySecondary(new Button { Content = "取消", FontSize = 11.5, MinHeight = 28, Padding = new Thickness(10, 4, 10, 4), CornerRadius = new CornerRadius(8) });
+
+    private readonly SolidColorBrush _shellBgBrush = new();
+    private readonly SolidColorBrush _shellBorderBrush = new();
+    private readonly SolidColorBrush _statusInkBrush = new();
+    private readonly SolidColorBrush _partialInkBrush = new();
+    private readonly SolidColorBrush _dotBrush = new();
 
     private IntPtr _hwnd;
     private bool _stylesConfigured;
     private bool _closed;
+    private bool _colorsInitialized;
+    private bool _lastDark;
+    private VoiceSessionPhase _lastPhase;
+
+    internal bool IsClosed => _closed;
 
     internal event Action? StopRequested;
     internal event Action? CancelRequested;
@@ -44,6 +55,8 @@ internal sealed class FloatingVoiceCapsuleWindow : Window
         textStack.Children.Add(_partialText);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_stopButton, "结束语音输入");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_cancelButton, "取消语音输入");
         _stopButton.Click += (_, _) => StopRequested?.Invoke();
         _cancelButton.Click += (_, _) => CancelRequested?.Invoke();
         actions.Children.Add(_stopButton);
@@ -61,9 +74,14 @@ internal sealed class FloatingVoiceCapsuleWindow : Window
         row.Children.Add(textStack);
         row.Children.Add(actions);
 
-        _shell.CornerRadius = new CornerRadius(18);
+        _shell.CornerRadius = new CornerRadius(22);
         _shell.BorderThickness = new Thickness(1);
         _shell.Padding = new Thickness(14, 10, 12, 10);
+        _shell.Background = _shellBgBrush;
+        _shell.BorderBrush = _shellBorderBrush;
+        _statusText.Foreground = _statusInkBrush;
+        _partialText.Foreground = _partialInkBrush;
+        _statusDot.Fill = _dotBrush;
         _shell.Child = row;
         Content = _shell;
 
@@ -169,25 +187,31 @@ internal sealed class FloatingVoiceCapsuleWindow : Window
     private void ApplyColors(VoiceSessionPhase phase, ElementTheme theme)
     {
         bool dark = theme == ElementTheme.Dark;
-        _shell.Background = new SolidColorBrush(dark
-            ? Color.FromArgb(245, 24, 24, 27)
-            : Color.FromArgb(248, 255, 255, 255));
-        _shell.BorderBrush = new SolidColorBrush(dark
-            ? Color.FromArgb(255, 63, 63, 70)
-            : Color.FromArgb(255, 228, 228, 231));
-        _statusText.Foreground = new SolidColorBrush(dark ? Colors.White : Color.FromArgb(255, 24, 24, 27));
-        _partialText.Foreground = new SolidColorBrush(dark
-            ? Color.FromArgb(255, 161, 161, 170)
-            : Color.FromArgb(255, 82, 82, 91));
+        if (_colorsInitialized && dark == _lastDark && phase == _lastPhase) return;
 
-        var dotColor = phase switch
+        var palette = Misi.Native.Core.Experience.NativeThemePalette.For(dark);
+        if (!_colorsInitialized || dark != _lastDark)
         {
-            VoiceSessionPhase.Listening => Color.FromArgb(255, 239, 68, 68),
-            VoiceSessionPhase.Transcribing => Color.FromArgb(255, 245, 158, 11),
-            VoiceSessionPhase.Completed => Color.FromArgb(255, 34, 197, 94),
-            VoiceSessionPhase.Error => Color.FromArgb(255, 220, 38, 38),
-            _ => Color.FromArgb(255, 113, 113, 122),
-        };
-        _statusDot.Fill = new SolidColorBrush(dotColor);
+            _shellBgBrush.Color = NativeMotion.FromRgb(palette.Card, 248);
+            _shellBorderBrush.Color = NativeMotion.FromRgb(palette.Outline);
+            _statusInkBrush.Color = NativeMotion.FromRgb(palette.Ink);
+            _partialInkBrush.Color = NativeMotion.FromRgb(palette.Secondary);
+            _lastDark = dark;
+        }
+
+        if (!_colorsInitialized || dark != _lastDark || phase != _lastPhase)
+        {
+            _dotBrush.Color = phase switch
+            {
+                VoiceSessionPhase.Listening => NativeMotion.FromRgb(palette.Danger),
+                VoiceSessionPhase.Transcribing => NativeMotion.FromRgb(palette.OrangeIcon),
+                VoiceSessionPhase.Completed => NativeMotion.FromRgb(palette.Positive),
+                VoiceSessionPhase.Error => NativeMotion.FromRgb(palette.Danger),
+                _ => NativeMotion.FromRgb(palette.Muted),
+            };
+            _lastPhase = phase;
+        }
+
+        _colorsInitialized = true;
     }
 }

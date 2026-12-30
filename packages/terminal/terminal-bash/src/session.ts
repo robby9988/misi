@@ -64,10 +64,42 @@ interface TextChunk {
   start: number
   /** Byte offsets equal string offsets and no line break can be lost. */
   plain: boolean
+  /** Count of '\n' code units within `text.slice(start)`. */
+  newlines: number
+  /** True when multiple appends were concatenated into this chunk's `text`. */
+  coalesced: boolean
+  /** Lazily cached indices of '\n' in `text` (each `>= start`), cleared on mutation. */
+  newlinePositions: number[] | undefined
+  prev: TextChunk | undefined
   next: TextChunk | undefined
 }
 
-/** Retention work is amortized over appended text; reads assemble the retained chunks. */
+interface ChunkPosition {
+  chunk: TextChunk
+  index: number
+}
+
+/**
+ * Copy a string slice into an independent backing store, preserving lone
+ * UTF-16 surrogates verbatim when non-ASCII code units may be present.
+ */
+function detachText(text: string, plain: boolean): string {
+  return plain
+    ? Buffer.from(text, 'latin1').toString('latin1')
+    : Buffer.from(text, 'utf16le').toString('utf16le')
+}
+
+/**
+ * Detach a filtered slice only when its decoded source chunk is substantially
+ * larger and could otherwise stay pinned by a V8 SlicedString.
+ */
+function detachLargeSlice(text: string, decoded: string | undefined): string {
+  if (decoded === undefined || text === decoded) return text
+  if (decoded.length < 256 || text.length * 2 >= decoded.length) return text
+  return Buffer.from(text, 'utf16le').toString('utf16le')
+}
+
+/** Retention work is amortized over appended text; line-indexed reads touch only the requested range. */
 class BoundedTextBuffer {
   private head: TextChunk | undefined
   private tail: TextChunk | undefined
@@ -102,20 +134,35 @@ class BoundedTextBuffer {
     }
     const newline = text.indexOf('\n')
     const plain = bytes === text.length && newline === -1
+    let chunkNewlines = 0
     for (let index = newline; index !== -1; index = text.indexOf('\n', index + 1)) {
-      this.newlines += 1
+      chunkNewlines += 1
     }
+    this.newlines += chunkNewlines
     this.lastCodeUnit = text.charCodeAt(text.length - 1)
     // The head never grows, so eviction never rescans a growing string.
     if (tail !== undefined && tail !== this.head && tail.text.length + text.length <= COALESCED_CHUNK_UNITS) {
       tail.text += text
       tail.plain &&= plain
+      tail.newlines += chunkNewlines
+      tail.coalesced = true
+      tail.newlinePositions = undefined
     } else {
-      if (tail !== undefined && tail.text.length <= COALESCED_CHUNK_UNITS) {
-        // Copy coalesced fragments into one string; large tails already own their storage.
-        tail.text = Buffer.from(tail.text, 'utf16le').toString('utf16le')
+      if (tail !== undefined && tail.coalesced && tail.text.length <= COALESCED_CHUNK_UNITS) {
+        // Flatten coalesced fragments into one string; single-append and large tails already own their storage.
+        tail.text = detachText(tail.text, tail.plain)
+        tail.coalesced = false
       }
-      const chunk: TextChunk = { text, start: 0, plain, next: undefined }
+      const chunk: TextChunk = {
+        text,
+        start: 0,
+        plain,
+        newlines: chunkNewlines,
+        coalesced: false,
+        newlinePositions: undefined,
+        prev: tail,
+        next: undefined,
+      }
       if (tail === undefined) this.head = chunk
       else tail.next = chunk
       this.tail = chunk
@@ -140,15 +187,21 @@ class BoundedTextBuffer {
       const paired = first >= 0xd800 && first <= 0xdbff
         && second !== undefined && second >= 0xdc00 && second <= 0xdfff
       this.bytes -= paired ? 4 : first < 0x80 ? 1 : first < 0x800 ? 2 : 3
-      if (first === 10) this.newlines -= 1
+      if (first === 10) {
+        this.newlines -= 1
+        head.newlines -= 1
+        head.newlinePositions = undefined
+      }
       this.advance(paired ? 2 : 1)
     }
     const head = this.head
     if (head !== undefined && head.start >= head.text.length / 2) {
       // Copy UTF-16 verbatim so a small suffix cannot retain an oversized input's backing store.
       // Copying only after discarding at least half keeps this work amortized over discarded text.
-      head.text = Buffer.from(head.text.slice(head.start), 'utf16le').toString('utf16le')
+      head.text = detachText(head.text.slice(head.start), head.plain)
       head.start = 0
+      head.coalesced = false
+      head.newlinePositions = undefined
     }
   }
 
@@ -158,9 +211,109 @@ class BoundedTextBuffer {
       const count = Math.min(units, head.text.length - head.start)
       head.start += count
       units -= count
-      if (head.start === head.text.length) this.head = head.next
+      if (head.start === head.text.length) {
+        this.head = head.next
+        if (this.head !== undefined) this.head.prev = undefined
+      }
     }
     if (this.head === undefined) this.tail = undefined
+  }
+
+  private chunkNewlinePositions(chunk: TextChunk): number[] {
+    if (chunk.newlinePositions !== undefined) return chunk.newlinePositions
+    const positions: number[] = []
+    for (let index = chunk.text.indexOf('\n', chunk.start); index !== -1; index = chunk.text.indexOf('\n', index + 1)) {
+      positions.push(index)
+    }
+    chunk.newlinePositions = positions
+    return positions
+  }
+
+  private locateNewlineFromEnd(newlinesFromEnd: number, head: TextChunk, tail: TextChunk): ChunkPosition {
+    let remaining = newlinesFromEnd
+    let chunk: TextChunk | undefined = tail
+    while (chunk !== undefined) {
+      if (remaining <= chunk.newlines) {
+        const positions = this.chunkNewlinePositions(chunk)
+        const index = positions[positions.length - remaining] ?? chunk.start
+        return { chunk, index }
+      }
+      remaining -= chunk.newlines
+      chunk = chunk.prev
+    }
+    return { chunk: head, index: head.start }
+  }
+
+  private afterPosition(position: ChunkPosition): ChunkPosition {
+    const nextIndex = position.index + 1
+    if (nextIndex < position.chunk.text.length) return { chunk: position.chunk, index: nextIndex }
+    if (position.chunk.next !== undefined) return { chunk: position.chunk.next, index: position.chunk.next.start }
+    return { chunk: position.chunk, index: position.chunk.text.length }
+  }
+
+  /**
+   * Read a line-indexed tail window without assembling or splitting the whole buffer.
+   * @param offset - lines to skip from the newest line.
+   * @param count - maximum logical lines to return.
+   * @param maxReadBytes - UTF-8 byte cap applied to the newest suffix of the requested window.
+   * @returns Paginated scrollback slice matching full-text split semantics.
+   */
+  readLines(offset: number, count: number, maxReadBytes: number): TerminalReadResult {
+    const head = this.head
+    const tail = this.tail
+    const totalLines = head === undefined ? 0 : this.newlines + 1
+    if (head === undefined || tail === undefined || offset >= totalLines) {
+      return { text: '', totalLines, lineBegin: offset, lineEnd: offset, truncated: this.dropped }
+    }
+    const endPos: ChunkPosition = offset === 0
+      ? { chunk: tail, index: tail.text.length }
+      : this.locateNewlineFromEnd(offset, head, tail)
+    const startPos: ChunkPosition = count >= totalLines - offset
+      ? { chunk: head, index: head.start }
+      : this.afterPosition(this.locateNewlineFromEnd(offset + count, head, tail))
+
+    // Every UTF-16 code unit encodes to at least one UTF-8 byte, so collecting at most
+    // `maxReadBytes + 1` code units from the end preserves the exact UTF-8 tail and
+    // truncation signal without materializing earlier megabytes of a long line.
+    const unitBudget = maxReadBytes + 1
+    const parts: string[] = []
+    let collectedUnits = 0
+    let current: TextChunk | undefined = endPos.chunk
+    let sliceEnd = endPos.index
+    while (current !== undefined) {
+      const isStart = current === startPos.chunk
+      const sliceStart = isStart ? startPos.index : current.start
+      const available = sliceEnd - sliceStart
+      if (available > 0) {
+        const needed = unitBudget - collectedUnits
+        if (available >= needed) {
+          parts.push(current.text.slice(sliceEnd - needed, sliceEnd))
+          break
+        }
+        parts.push(current.text.slice(sliceStart, sliceEnd))
+        collectedUnits += available
+      }
+      if (isStart) break
+      current = current.prev
+      if (current !== undefined) sliceEnd = current.text.length
+    }
+    parts.reverse()
+    const requested = parts.length === 1 ? (parts[0] as string) : parts.join('')
+    const bounded = utf8Tail(requested, maxReadBytes)
+    let returnedLines = 0
+    if (bounded.text.length > 0) {
+      returnedLines = 1
+      for (let index = bounded.text.indexOf('\n'); index !== -1; index = bounded.text.indexOf('\n', index + 1)) {
+        returnedLines += 1
+      }
+    }
+    return {
+      text: bounded.text,
+      totalLines,
+      lineBegin: offset,
+      lineEnd: offset + returnedLines,
+      truncated: this.dropped || bounded.truncated,
+    }
   }
 
   consume(): TerminalSendRead {
@@ -526,28 +679,11 @@ export class LocalPtySession implements TerminalBackendSession {
   }
 
   read(request: TerminalReadRequest): TerminalReadResult {
-    const snapshot = this.scrollback.snapshot()
-    const lines = snapshot.text.split('\n')
-    const totalLines = snapshot.text.length === 0 ? 0 : lines.length
     const offset = request.offset ?? 0
     const count = request.count ?? 500
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('PTY read offset must be a non-negative safe integer')
     if (!Number.isSafeInteger(count) || count <= 0) throw new Error('PTY read count must be a positive safe integer')
-    if (offset >= totalLines) {
-      return { text: '', totalLines, lineBegin: offset, lineEnd: offset, truncated: snapshot.truncated }
-    }
-    const end = totalLines - offset
-    const start = Math.max(0, end - count)
-    const requested = lines.slice(start, end).join('\n')
-    const bounded = utf8Tail(requested, this.config.maxReadBytes)
-    const returnedLines = bounded.text.length === 0 ? 0 : bounded.text.split('\n').length
-    return {
-      text: bounded.text,
-      totalLines,
-      lineBegin: offset,
-      lineEnd: offset + returnedLines,
-      truncated: snapshot.truncated || bounded.truncated,
-    }
+    return this.scrollback.readLines(offset, count, this.config.maxReadBytes)
   }
 
   async signal(signal: TerminalSignal): Promise<TerminalSignalResult> {
@@ -638,8 +774,8 @@ export class LocalPtySession implements TerminalBackendSession {
   private appendOutput(text: string, decoded?: string): void {
     if (text.length === 0) return
     this.lastOutputAt = Date.now()
-    // A filtered slice can pin the entire decoded chunk. Share one owned string across both windows.
-    const owned = text === decoded ? decoded : Buffer.from(text, 'utf16le').toString('utf16le')
+    // Detach only when a filtered slice could pin a much larger decoded chunk.
+    const owned = detachLargeSlice(text, decoded)
     this.scrollback.append(owned)
     this.active?.append(owned)
   }
@@ -771,17 +907,31 @@ export class LocalPtySession implements TerminalBackendSession {
 
   private queueEmulatorData(data: string): void {
     if (this.emulatorClosed || data.length === 0) return
+    // Fast path: when the emulator is idle and the chunk fits inside one write budget,
+    // pass the decoded string straight through without a UTF-16 -> UTF-8 -> UTF-16 round-trip.
+    if (!this.emulatorWriting && this.emulatorBuffer.bytes === 0
+      && (data.length * 3 <= this.config.emulatorChunkBytes
+        || (data.length <= this.config.emulatorChunkBytes
+          && Buffer.byteLength(data) <= this.config.emulatorChunkBytes))) {
+      this.ensureEmulatorWritePromise()
+      this.writeToEmulator(data)
+      return
+    }
     const dropped = this.emulatorBuffer.append(data)
     if (this.emulatorBuffer.bytes > 0) {
-      if (this.emulatorWriteDone === undefined) {
-        const idle = Promise.withResolvers<undefined>()
-        this.emulatorWrites = idle.promise
-        this.emulatorWriteDone = () => { idle.resolve(undefined) }
-      }
+      this.ensureEmulatorWritePromise()
       this.pumpEmulator()
     }
     if (this.emulatorWriting && (dropped > 0 || this.emulatorBuffer.bytes >= this.config.emulatorBacklogBytes)) {
       this.pauseOutput()
+    }
+  }
+
+  private ensureEmulatorWritePromise(): void {
+    if (this.emulatorWriteDone === undefined) {
+      const idle = Promise.withResolvers<undefined>()
+      this.emulatorWrites = idle.promise
+      this.emulatorWriteDone = () => { idle.resolve(undefined) }
     }
   }
 
@@ -796,8 +946,12 @@ export class LocalPtySession implements TerminalBackendSession {
       return
     }
     const data = this.emulatorBuffer.shift()
-    this.emulatorWriting = true
     if (this.emulatorBuffer.bytes <= Math.floor(this.config.emulatorBacklogBytes / 2)) this.resumeOutput()
+    this.writeToEmulator(data)
+  }
+
+  private writeToEmulator(data: string): void {
+    this.emulatorWriting = true
     try {
       this.emulator.write(data, () => {
         this.emulatorWriting = false

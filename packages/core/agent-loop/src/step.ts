@@ -14,5 +14,5 @@ export interface ModelAttempt {
   readonly toolStep: ToolStep
 }
 
-/** A completed step can close the turn. A tool continuation still owes a model request. */
-export type StepEndReason = Extract<TurnEndReason, { kind: 'completed' | 'max-tokens' }>
+/** Tool feedback requires a new request even when the inbox is empty. */
+export type StepOutcome = Extract<TurnEndReason, { kind: 'completed' | 'max-tokens' }> | { kind: 'tool-feedback' }

@@ -1,0 +1,18 @@
+[package]
+name = "dsh-kernel-napi"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde_json.workspace = true
+dsh-agent-loop = { path = "../../../agent-loop" }
+dsh-kernel-core = { path = "../dsh-kernel-core" }
+napi = "=3.16.3"
+napi-derive = "=3.7.2"
+
+[build-dependencies]
+napi-build = "=2.7.0"

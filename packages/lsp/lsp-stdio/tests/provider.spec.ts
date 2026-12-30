@@ -130,6 +130,43 @@ describe('lsp-stdio provider resolution', () => {
     await ctx.fiber.dispose()
   })
 
+  it('validates maxInstances and idleTimeoutMs at load and accepts 0 to disable bounds', async () => {
+    const ctx = new Context()
+    await ctx.plugin(Lsp)
+    await ctx.plugin(LocalSubprocessRuntime)
+    await ctx.plugin(LocalFileSystem, { cwd: process.cwd() })
+    for (const maxInstances of [-1, 1.5]) {
+      await expect(ctx.plugin(LspLocal, config('bad-pool', {
+        command: process.execPath,
+        args: ['-e', ''],
+        extensionToLanguage: { '.ts': 'typescript' },
+        maxInstances,
+      }))).rejects.toThrow(/servers\.bad-pool\.maxInstances must be a non-negative integer/)
+    }
+    for (const idleTimeoutMs of [-1, 1.5]) {
+      await expect(ctx.plugin(LspLocal, config('bad-idle', {
+        command: process.execPath,
+        args: ['-e', ''],
+        extensionToLanguage: { '.ts': 'typescript' },
+        idleTimeoutMs,
+      }))).rejects.toThrow(/servers\.bad-idle\.idleTimeoutMs must be a non-negative integer/)
+    }
+    await expect(ctx.plugin(LspLocal, config('bad-idle', {
+      command: process.execPath,
+      args: ['-e', ''],
+      extensionToLanguage: { '.ts': 'typescript' },
+      idleTimeoutMs: MAX_TIMER_DELAY_MS + 1,
+    }))).rejects.toThrow(/servers\.bad-idle\.idleTimeoutMs/)
+    await expect(ctx.plugin(LspLocal, config('unbounded', {
+      command: process.execPath,
+      args: ['-e', ''],
+      extensionToLanguage: { '.ts': 'typescript' },
+      maxInstances: 0,
+      idleTimeoutMs: 0,
+    }))).resolves.toBeDefined()
+    await ctx.fiber.dispose()
+  })
+
   // Node's X_OK probe is an existence check on Windows, which has no executable mode bit.
   it.skipIf(process.platform === 'win32')('rejects an absolute command that is not executable at load', async () => {
     const notExe = join(root, 'not-exe.txt')

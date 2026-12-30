@@ -282,6 +282,61 @@ describe('listDirectory', () => {
     })
   })
 
+  it('lists an empty directory without error', async () => {
+    const empty = join(dir, 'empty')
+    await mkdir(empty)
+    expect(await listDirectory(localTarget(empty))).toEqual([])
+  })
+
+  it('lists many mixed entries concurrently in deterministic sorted order with safe symlink resolution', async () => {
+    const root = join(dir, 'many')
+    const external = join(dir, 'external-target.txt')
+    await mkdir(root)
+    await writeFile(external, 'external-data')
+    for (let i = 24; i >= 1; i--) {
+      const label = String(i).padStart(2, '0')
+      if (i % 5 === 0) {
+        await mkdir(join(root, `entry-${label}`))
+      } else {
+        await writeFile(join(root, `entry-${label}`), `body-${label}`)
+      }
+    }
+    await symlink(external, join(root, 'entry-00-link'))
+    await symlink(join(root, 'missing'), join(root, 'entry-99-dangling'))
+
+    const entries = await listDirectory(localTarget(root))
+    const expectedNames = [
+      'entry-00-link',
+      ...Array.from({ length: 24 }, (_, idx) => `entry-${String(idx + 1).padStart(2, '0')}`),
+      'entry-99-dangling',
+    ].sort((left, right) => left.localeCompare(right))
+    expect(entries.map(entry => entry.name)).toEqual(expectedNames)
+    expect(entries.find(entry => entry.name === 'entry-00-link')).toMatchObject({
+      type: 'file',
+      size: 13,
+      target: {
+        displayPath: join(root, 'entry-00-link'),
+        targetKey: await realpath(external),
+      },
+    })
+    expect(entries.find(entry => entry.name === 'entry-01')).toMatchObject({
+      type: 'file',
+      size: 7,
+      target: {
+        displayPath: join(root, 'entry-01'),
+        targetKey: await realpath(join(root, 'entry-01')),
+      },
+    })
+    expect(entries.find(entry => entry.name === 'entry-05')).toMatchObject({
+      type: 'directory',
+      target: {
+        displayPath: join(root, 'entry-05'),
+        targetKey: await realpath(join(root, 'entry-05')),
+      },
+    })
+    expect(entries.find(entry => entry.name === 'entry-99-dangling')?.type).toBe('other')
+  })
+
   it('rejects missing, non-directory, and aborted listing requests', async () => {
     await expect(listDirectory(localTarget(join(dir, 'missing')))).rejects.toMatchObject({ code: 'FS_NOT_FOUND' })
     const file = join(dir, 'a.txt')

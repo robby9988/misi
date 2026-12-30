@@ -4,6 +4,7 @@ import { receiverAddon } from './desktop-receiver.ts'
 import { totalmem } from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { GIB, MIB } from '@deepseek-ai/dsh-memory-profile'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { afterEach, expect, test, vi } from 'vitest'
 import { windowBudget } from '../src/config.ts'
@@ -122,10 +123,10 @@ test('builds one forwarder over the Desktop service with the configured limits a
   expect(forwarder.methods.closeAll.mock.invocationCallOrder[0]).toBeLessThan(f.claim.release.mock.invocationCallOrder[0]!)
 })
 
-test('sizes the window budget at half of physical memory by default and reduces a larger budget to physical memory with a warning', async () => {
+test('sizes the window budget from memory-profile tiers by default and reduces a larger explicit budget to physical memory with a warning', async () => {
   const f = await fixture()
   try {
-    expect(budgetOf(0)).toBe(Math.max(256 * 1024 ** 2, Math.floor(totalmem() / 2)))
+    expect(budgetOf(0)).toBe(windowBudget('auto', totalmem()))
     expect(f.warn).not.toHaveBeenCalled()
   } finally { await f.dispose() }
   const large = await fixture({ config: { maxBytes: totalmem() + 1 } })
@@ -135,11 +136,14 @@ test('sizes the window budget at half of physical memory by default and reduces 
       `Frame forwarding maxBytes ${totalmem() + 1} exceeds the ${totalmem()} bytes of physical memory; the window budget is ${totalmem()} bytes.`,
     )
   } finally { await large.dispose() }
-  expect(windowBudget('auto', 16 * 1024 ** 3)).toBe(8 * 1024 ** 3)
-  expect(windowBudget('auto', 300 * 1024 ** 2)).toBe(256 * 1024 ** 2)
-  expect(windowBudget('auto', 200 * 1024 ** 2)).toBe(200 * 1024 ** 2)
-  expect(windowBudget(16 * 1024 ** 3, 16 * 1024 ** 3)).toBe(16 * 1024 ** 3)
-  expect(windowBudget(16 * 1024 ** 3 + 1, 16 * 1024 ** 3)).toBe(16 * 1024 ** 3)
+  expect(windowBudget('auto', 8 * GIB)).toBe(256 * MIB)
+  expect(windowBudget('auto', 16 * GIB)).toBe(512 * MIB)
+  expect(windowBudget('auto', 32 * GIB)).toBe(1024 * MIB)
+  expect(windowBudget('auto', 300 * MIB)).toBe(256 * MIB)
+  expect(windowBudget('auto', 200 * MIB)).toBe(200 * MIB)
+  expect(windowBudget('auto', 32 * GIB, 'low')).toBe(256 * MIB)
+  expect(windowBudget(16 * GIB, 16 * GIB)).toBe(16 * GIB)
+  expect(windowBudget(16 * GIB + 1, 16 * GIB)).toBe(16 * GIB)
 })
 
 test('claims Desktop shared textures once the Desktop Host provides them and releases the claim when they go away', async () => {

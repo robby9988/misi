@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Dispatching;
 using Misi.Native.Core.Multimodal;
@@ -6,14 +5,18 @@ using Misi.Native.Core.Multimodal;
 namespace Misi.Native.App.Multimodal;
 
 /// <summary>
-/// Manages Win32 global hotkeys (RegisterHotKey via window subclassing) and the low-level
-/// keyboard hook (WH_KEYBOARD_LL) for push-to-talk (PTT) and Esc cancellation.
-/// All events are marshaled onto the UI DispatcherQueue and hooks are deterministically released on Dispose.
+/// Manages Win32 global hotkeys (<c>RegisterHotKey</c> via window subclassing) with zero idle wakeups.
+/// Combo hotkeys (voice toggle, snap, and combo push-to-talk) use <c>WM_HOTKEY</c> + <c>MOD_NOREPEAT</c>;
+/// combo PTT dynamically registers Raw Input (<c>RIDEV_INPUTSINK</c>) only while held to detect key-up
+/// and immediately removes it (<c>RIDEV_REMOVE</c>) on release, cancel, or dispose.
+/// A low-level keyboard hook (<c>WH_KEYBOARD_LL</c>) is installed only when the user explicitly enables
+/// single-key PTT (such as Right Alt or Right Ctrl) that <c>RegisterHotKey</c> cannot express.
 /// </summary>
 internal sealed class GlobalHotkeyAndPttService : IDisposable
 {
     private const int HotkeyIdVoice = 0x4D01;
     private const int HotkeyIdSnap = 0x4D02;
+    private const int HotkeyIdPtt = 0x4D03;
     private static readonly UIntPtr SubclassId = new(0x4D10);
 
     private readonly IntPtr _hwnd;
@@ -25,6 +28,10 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
     private bool _subclassInstalled;
     private bool _voiceRegistered;
     private bool _snapRegistered;
+    private bool _pttHotkeyRegistered;
+    private bool _rawInputRegistered;
+    private bool _comboPttHeld;
+    private ParsedShortcut? _pttComboShortcut;
     private IntPtr _hookHandle;
     private uint _pttVk;
     private bool _pttEnabled;
@@ -40,7 +47,8 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
 
     internal string? VoiceShortcutError { get; private set; }
     internal string? SnapShortcutError { get; private set; }
-    internal bool PttHookActive => _hookHandle != IntPtr.Zero;
+    internal string? PttShortcutError { get; private set; }
+    internal bool PttHookActive => _hookHandle != IntPtr.Zero || _pttHotkeyRegistered;
 
     internal GlobalHotkeyAndPttService(IntPtr hwnd, DispatcherQueue dispatcher, Func<bool> isVoiceActive)
     {
@@ -60,9 +68,14 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
     {
         if (_disposed) return;
 
+        StopRawInputReleaseMonitor();
+        ReleaseKeyboardHook();
         UnregisterHotkeys();
         VoiceShortcutError = null;
         SnapShortcutError = null;
+        PttShortcutError = null;
+        _pttComboShortcut = null;
+        _comboPttHeld = false;
 
         var voiceParsed = string.IsNullOrWhiteSpace(preferences.VoiceToggleAccelerator)
             ? null
@@ -70,12 +83,18 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
         var snapParsed = string.IsNullOrWhiteSpace(preferences.SnapAccelerator)
             ? null
             : ShortcutParser.Parse(preferences.SnapAccelerator);
+        var comboPtt = preferences.Win32PttEnabled ? preferences.ResolvedPttComboShortcut : null;
 
-        var conflicts = ShortcutParser.DetectConflicts(new Dictionary<string, ParsedShortcut?>
+        var bindings = new Dictionary<string, ParsedShortcut?>
         {
             ["voice"] = voiceParsed?.Success == true ? voiceParsed.Shortcut : null,
             ["snap"] = snapParsed?.Success == true ? snapParsed.Shortcut : null,
-        });
+        };
+        if (comboPtt is not null)
+        {
+            bindings["ptt"] = comboPtt;
+        }
+        var conflicts = ShortcutParser.DetectConflicts(bindings);
 
         if (voiceParsed is not null)
         {
@@ -100,7 +119,7 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
             {
                 SnapShortcutError = snapParsed.Error ?? "截图快捷键无效";
             }
-            else if (conflicts.Count > 0)
+            else if (conflicts.Any(c => c.SecondName == "snap"))
             {
                 SnapShortcutError = $"快捷键 {snapParsed.Shortcut.Canonical} 与语音快捷键冲突";
             }
@@ -119,22 +138,44 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
         _pttVk = MultimodalPreferences.GetVirtualKeyCode(preferences.ResolvedPttKey);
         _pttTracker.Reset();
 
-        if (_pttEnabled)
+        if (!_pttEnabled)
         {
-            EnsureKeyboardHook();
+            // Zero idle wakeups: neither WH_KEYBOARD_LL nor RIDEV_INPUTSINK is active when PTT is disabled.
+            return;
         }
-        else
+
+        if (comboPtt is not null)
         {
-            ReleaseKeyboardHook();
+            if (conflicts.Any(c => c.SecondName == "ptt"))
+            {
+                PttShortcutError = $"按住说话快捷键 {comboPtt.Canonical} 与其他全局快捷键冲突";
+                return;
+            }
+            if (_hwnd != IntPtr.Zero)
+            {
+                _pttHotkeyRegistered = Win32MultimodalInterop.RegisterHotKey(
+                    _hwnd, HotkeyIdPtt, comboPtt.Win32Modifiers, comboPtt.VirtualKey);
+                if (_pttHotkeyRegistered)
+                {
+                    _pttComboShortcut = comboPtt;
+                }
+                else
+                {
+                    PttShortcutError = $"按住说话快捷键 {comboPtt.Canonical} 已被其他程序占用";
+                }
+            }
+            return;
         }
+
+        // Single-key PTT (Right Alt / Right Ctrl) cannot be expressed by RegisterHotKey;
+        // install WH_KEYBOARD_LL only when explicitly enabled by the user.
+        EnsureKeyboardHook();
     }
 
     private void EnsureKeyboardHook()
     {
         if (_hookHandle != IntPtr.Zero || _disposed) return;
-        using var process = Process.GetCurrentProcess();
-        using var module = process.MainModule;
-        var hMod = Win32MultimodalInterop.GetModuleHandle(module?.ModuleName);
+        var hMod = Win32MultimodalInterop.GetModuleHandle(null);
         _hookHandle = Win32MultimodalInterop.SetWindowsHookEx(
             Win32MultimodalInterop.WH_KEYBOARD_LL,
             _keyboardProc,
@@ -150,6 +191,50 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
         _pttTracker.Reset();
     }
 
+    private bool StartRawInputReleaseMonitor()
+    {
+        if (_disposed || _hwnd == IntPtr.Zero) return false;
+        if (_rawInputRegistered) return true;
+
+        var devices = new[]
+        {
+            new Win32MultimodalInterop.RawInputDevice
+            {
+                UsagePage = Win32MultimodalInterop.HID_USAGE_PAGE_GENERIC,
+                Usage = Win32MultimodalInterop.HID_USAGE_GENERIC_KEYBOARD,
+                Flags = Win32MultimodalInterop.RIDEV_INPUTSINK,
+                HwndTarget = _hwnd,
+            },
+        };
+        _rawInputRegistered = Win32MultimodalInterop.RegisterRawInputDevices(
+            devices,
+            (uint)devices.Length,
+            (uint)Marshal.SizeOf<Win32MultimodalInterop.RawInputDevice>());
+        return _rawInputRegistered;
+    }
+
+    private void StopRawInputReleaseMonitor()
+    {
+        _comboPttHeld = false;
+        if (!_rawInputRegistered) return;
+        _rawInputRegistered = false;
+
+        var devices = new[]
+        {
+            new Win32MultimodalInterop.RawInputDevice
+            {
+                UsagePage = Win32MultimodalInterop.HID_USAGE_PAGE_GENERIC,
+                Usage = Win32MultimodalInterop.HID_USAGE_GENERIC_KEYBOARD,
+                Flags = Win32MultimodalInterop.RIDEV_REMOVE,
+                HwndTarget = IntPtr.Zero,
+            },
+        };
+        _ = Win32MultimodalInterop.RegisterRawInputDevices(
+            devices,
+            (uint)devices.Length,
+            (uint)Marshal.SizeOf<Win32MultimodalInterop.RawInputDevice>());
+    }
+
     private void UnregisterHotkeys()
     {
         if (_hwnd == IntPtr.Zero) return;
@@ -162,6 +247,11 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
         {
             Win32MultimodalInterop.UnregisterHotKey(_hwnd, HotkeyIdSnap);
             _snapRegistered = false;
+        }
+        if (_pttHotkeyRegistered)
+        {
+            Win32MultimodalInterop.UnregisterHotKey(_hwnd, HotkeyIdPtt);
+            _pttHotkeyRegistered = false;
         }
     }
 
@@ -180,8 +270,76 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
                 _dispatcher.TryEnqueue(() => SnapTriggered?.Invoke());
                 return IntPtr.Zero;
             }
+            if (id == HotkeyIdPtt)
+            {
+                if (!_comboPttHeld && _pttComboShortcut is not null && StartRawInputReleaseMonitor())
+                {
+                    _comboPttHeld = true;
+                    _dispatcher.TryEnqueue(() => PttKeyDown?.Invoke());
+                }
+                return IntPtr.Zero;
+            }
+        }
+        else if (!_disposed && uMsg == Win32MultimodalInterop.WM_INPUT && _rawInputRegistered)
+        {
+            ProcessRawInputMessage(lParam);
         }
         return Win32MultimodalInterop.DefSubclassProc(hWnd, uMsg, wParam, lParam);
+    }
+
+    private void ProcessRawInputMessage(IntPtr hRawInput)
+    {
+        var combo = _pttComboShortcut;
+        if (!_comboPttHeld || combo is null || hRawInput == IntPtr.Zero) return;
+
+        uint headerSize = (uint)Marshal.SizeOf<Win32MultimodalInterop.RawInputHeader>();
+        uint requiredSize = 0;
+        if (Win32MultimodalInterop.GetRawInputData(
+                hRawInput,
+                Win32MultimodalInterop.RID_INPUT,
+                IntPtr.Zero,
+                ref requiredSize,
+                headerSize) != 0
+            || requiredSize < Marshal.SizeOf<Win32MultimodalInterop.RawInputKeyboard>()
+            || requiredSize > 1024)
+        {
+            return;
+        }
+
+        IntPtr buffer = Marshal.AllocHGlobal((int)requiredSize);
+        try
+        {
+            uint read = Win32MultimodalInterop.GetRawInputData(
+                hRawInput,
+                Win32MultimodalInterop.RID_INPUT,
+                buffer,
+                ref requiredSize,
+                headerSize);
+            if (read == uint.MaxValue || read < Marshal.SizeOf<Win32MultimodalInterop.RawInputKeyboard>())
+            {
+                return;
+            }
+
+            var raw = Marshal.PtrToStructure<Win32MultimodalInterop.RawInputKeyboard>(buffer);
+            if (raw.Header.Type != Win32MultimodalInterop.RIM_TYPEKEYBOARD) return;
+
+            bool isBreak = (raw.Keyboard.Flags & Win32MultimodalInterop.RI_KEY_BREAK) != 0;
+            var outcome = PttComboReleaseMatcher.Evaluate(combo, raw.Keyboard.VKey, isBreak);
+            if (outcome == PttComboRawEvent.EscapeCancelled)
+            {
+                StopRawInputReleaseMonitor();
+                _dispatcher.TryEnqueue(() => EscapePressedWhileActive?.Invoke());
+            }
+            else if (outcome == PttComboRawEvent.Released)
+            {
+                StopRawInputReleaseMonitor();
+                _dispatcher.TryEnqueue(() => PttKeyUp?.Invoke());
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
     }
 
     private IntPtr LowLevelKeyboardCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -278,6 +436,7 @@ internal sealed class GlobalHotkeyAndPttService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        StopRawInputReleaseMonitor();
         ReleaseKeyboardHook();
         UnregisterHotkeys();
         if (_subclassInstalled && _hwnd != IntPtr.Zero)

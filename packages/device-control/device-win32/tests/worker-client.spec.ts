@@ -322,6 +322,48 @@ describe('Win32Worker', () => {
       .resolves.toEqual({ ok: true })
   })
 
+  it('reassembles large multi-chunk frames and split UTF-8 with a single Buffer.concat per line', async () => {
+    const payload = '中文-'.repeat(1_000) + 'A'.repeat(200_000)
+    const multiMock = peer((req, stdout) => {
+      const full = Buffer.from(JSON.stringify({ id: req.id, ok: true, value: { payload } }) + '\n', 'utf8')
+      // Split across ~64 uneven chunks so multi-byte UTF-8 sequences cross chunk boundaries.
+      const step = 3_331
+      stdout.write(Buffer.alloc(0))
+      for (let offset = 0; offset < full.length; offset += step) {
+        stdout.write(full.subarray(offset, Math.min(offset + step, full.length)))
+      }
+    })
+    const worker = makeWorker(multiMock, 'capture')
+    const concatSpy = vi.spyOn(Buffer, 'concat')
+    try {
+      await expect(worker.request('uia_capabilities', {}, new AbortController().signal))
+        .resolves.toEqual({ payload })
+      expect(concatSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      concatSpy.mockRestore()
+    }
+  })
+
+  it('handles an interrupt reply sharing a chunk with a partial response line', async () => {
+    const splitInterruptMock = peer((req, stdout) => {
+      if (req.operation === 'interrupt_input') {
+        const pendingTier3 = splitInterruptMock.requests.find(r => r.operation === 'pointer_click')
+        if (pendingTier3 !== undefined) {
+          const intLine = JSON.stringify({ id: req.id, ok: true, value: { interrupted: true } }) + '\n'
+          const replyLine = JSON.stringify({ id: pendingTier3.id, ok: true, value: { completed: true } }) + '\n'
+          stdout.write(intLine + replyLine.slice(0, 12))
+          queueMicrotask(() => { stdout.write(replyLine.slice(12)) })
+        }
+      }
+    })
+    const worker = makeWorker(splitInterruptMock, 'input')
+    const abort = new AbortController()
+    const pending = worker.request('pointer_click', {}, abort.signal)
+    await splitInterruptMock.started.promise
+    abort.abort(new Error('split interrupt'))
+    await expect(pending).resolves.toEqual({ completed: true })
+  })
+
   it('handles crash on start', async () => {
     const faultStartMock = peer()
     let failFirstDone: ((err: Error) => void) | undefined
@@ -376,5 +418,54 @@ describe('Win32Worker', () => {
     await expect(q1).rejects.toMatchObject({ code: 'DEVICE_DISPOSED' })
     await expect(q2).rejects.toMatchObject({ code: 'DEVICE_DISPOSED' })
     await d
+  })
+
+  it('shuts down an idle worker after workerIdleTimeoutMs and transparently respawns on the next request', async () => {
+    vi.useFakeTimers()
+    const mock = peer()
+    const worker = makeWorker(mock, 'uia', { workerIdleTimeoutMs: 500 })
+
+    await expect(worker.request('uia_capabilities', {}, new AbortController().signal))
+      .resolves.toEqual({ operation: 'uia_capabilities' })
+    expect(mock.launches).toHaveLength(1)
+    expect(mock.handles[0]?.terminate).not.toHaveBeenCalled()
+
+    // A request arriving before the idle timeout cancels the timer and reuses the live worker.
+    await vi.advanceTimersByTimeAsync(400)
+    await expect(worker.request('uia_capabilities', {}, new AbortController().signal))
+      .resolves.toEqual({ operation: 'uia_capabilities' })
+    expect(mock.launches).toHaveLength(1)
+    expect(mock.handles[0]?.terminate).not.toHaveBeenCalled()
+
+    // Advancing past the full idle timeout shuts down the worker.
+    await vi.advanceTimersByTimeAsync(500)
+    expect(mock.handles[0]?.terminate).toHaveBeenCalledTimes(1)
+
+    // The next request transparently spawns a fresh worker process.
+    await expect(worker.request('uia_capabilities', {}, new AbortController().signal))
+      .resolves.toEqual({ operation: 'uia_capabilities' })
+    expect(mock.launches).toHaveLength(2)
+
+    // Disposing while an idle timer is armed clears it cleanly.
+    await worker.dispose()
+    expect(mock.handles[1]?.terminate).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables idle shutdown when workerIdleTimeoutMs is 0 and marks worker unusable if idle shutdown fails', async () => {
+    vi.useFakeTimers()
+    const disabledMock = peer()
+    const disabledWorker = makeWorker(disabledMock, 'uia', { workerIdleTimeoutMs: 0 })
+    await disabledWorker.request('uia_capabilities', {}, new AbortController().signal)
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(disabledMock.handles[0]?.terminate).not.toHaveBeenCalled()
+    await disabledWorker.dispose()
+
+    const failExitMock = peer(undefined, { failExit: true })
+    const failExitWorker = makeWorker(failExitMock, 'uia', { workerIdleTimeoutMs: 100 })
+    await failExitWorker.request('uia_capabilities', {}, new AbortController().signal)
+    await vi.advanceTimersByTimeAsync(100)
+    await expect(failExitWorker.request('uia_capabilities', {}, new AbortController().signal))
+      .rejects.toMatchObject({ code: 'DEVICE_CLEANUP_FAILED' })
+    await expect(failExitWorker.dispose()).rejects.toMatchObject({ code: 'DEVICE_CLEANUP_FAILED' })
   })
 })

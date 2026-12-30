@@ -2,7 +2,7 @@
 
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { deepFreeze } from '@deepseek-ai/dsh-util-values'
+import { deepFreezeTracked } from './freeze.ts'
 import type { ContentBlock, MessageId, ToolCallId } from './types.ts'
 
 /** Provider/model identity and adapter-private replay data for an assistant message. */
@@ -235,7 +235,7 @@ type NewAssistantMessage = Omit<AssistantMessage, 'id' | 'role' | 'source'> & {
  * @returns an immutable snapshot that preserves the identity.
  */
 export function freezeMessage<T extends Message>(message: T): T {
-  return deepFreeze(structuredClone(message))
+  return deepFreezeTracked(structuredClone(message))
 }
 
 /**
@@ -246,7 +246,7 @@ export function freezeMessage<T extends Message>(message: T): T {
 export function createMessage<T extends NewMessage>(
   input: T & { readonly id?: never },
 ): T & Pick<Message, 'id'> {
-  return deepFreeze(structuredClone({
+  return deepFreezeTracked(structuredClone({
     ...input,
     id: brandString<MessageId>(randomUUID()),
   }))

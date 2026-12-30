@@ -9,8 +9,12 @@ export const WINDOWS_TERMINAL_SELECTION = 'windows-terminal' as const
 export const WINDOWS_TERMINAL_REQUEST = 'DSH_WINDOWS_TERMINAL_REQUEST' as const
 /** Maximum complete UTF-8 JSON frame, including its terminating newline. */
 export const TERMINAL_FRAME_BYTES = 256 * 1024
-/** Native output is split into bounded binary chunks before base64 encoding. */
+/** Native output is split into bounded binary chunks for framing over the private pipe. */
 export const TERMINAL_DATA_BYTES = 32 * 1024
+/** Binary frame tag for length-prefixed raw PTY data frames: `[0x01][uint32BE length][payload]`. */
+export const TERMINAL_BINARY_DATA_TAG = 0x01 as const
+/** Header size in bytes for one length-prefixed binary PTY data frame. */
+export const TERMINAL_BINARY_HEADER_BYTES = 5 as const
 
 /** Target-only environment and terminal dimensions received by the private relay. */
 export interface WindowsTerminalRequest {
@@ -28,9 +32,15 @@ export type WindowsTerminalControl =
 /** Relay-to-host events never contain raw process handles. */
 export type WindowsTerminalEvent =
   | { type: 'ready'; pid: number }
+  | { type: 'data'; data: Buffer }
   | { type: 'data'; base64: string }
   | { type: 'exit'; outcome: SubprocessOutcome }
   | { type: 'error'; message: string }
+
+/** JSON-serializable control or event frame carried over newline-delimited JSON. */
+export type WindowsTerminalJsonFrame =
+  | WindowsTerminalControl
+  | Exclude<WindowsTerminalEvent, { type: 'data'; data: Buffer }>
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -84,10 +94,16 @@ export function parseWindowsTerminalControl(value: unknown): WindowsTerminalCont
 export function parseWindowsTerminalEvent(value: unknown): WindowsTerminalEvent {
   if (object(value)) {
     if (value.type === 'ready' && keys(value, ['type', 'pid']) && positive(value.pid, 0xffffffff)) return { type: 'ready', pid: value.pid }
-    if (value.type === 'data' && keys(value, ['type', 'base64']) && typeof value.base64 === 'string'
-      && value.base64.length <= Math.ceil(TERMINAL_DATA_BYTES / 3) * 4
-      && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(value.base64)) {
-      return { type: 'data', base64: value.base64 }
+    if (value.type === 'data') {
+      if (keys(value, ['type', 'data']) && Buffer.isBuffer(value.data)
+        && value.data.byteLength <= TERMINAL_DATA_BYTES) {
+        return { type: 'data', data: value.data }
+      }
+      if (keys(value, ['type', 'base64']) && typeof value.base64 === 'string'
+        && value.base64.length <= Math.ceil(TERMINAL_DATA_BYTES / 3) * 4
+        && /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u.test(value.base64)) {
+        return { type: 'data', base64: value.base64 }
+      }
     }
     if (value.type === 'error' && keys(value, ['type', 'message']) && typeof value.message === 'string') return { type: 'error', message: value.message }
     if (value.type === 'exit' && keys(value, ['type', 'outcome']) && object(value.outcome)
@@ -101,44 +117,200 @@ export function parseWindowsTerminalEvent(value: unknown): WindowsTerminalEvent 
 }
 
 /**
- * Serialize a complete control or event inside the private frame budget.
+ * Serialize a complete JSON control or lifecycle event inside the private frame budget.
  * @param value - trusted event or control to send.
  * @returns newline-terminated JSON.
  */
-export function terminalFrame(value: WindowsTerminalControl | WindowsTerminalEvent): string {
+export function terminalFrame(value: WindowsTerminalJsonFrame): string {
   const frame = `${JSON.stringify(value)}\n`
   if (Buffer.byteLength(frame) > TERMINAL_FRAME_BYTES) throw new Error('Windows terminal frame exceeds its byte limit')
   return frame
 }
 
-/** Strict incremental UTF-8 JSONL reader with a complete-frame byte limit. */
+/**
+ * Serialize bounded raw PTY bytes as a length-prefixed binary frame:
+ * `[0x01][uint32BE payloadLength][payload]`.
+ * @param payload - raw terminal output bytes, at most `TERMINAL_DATA_BYTES`.
+ * @returns framed binary buffer ready for the private stdout pipe.
+ */
+export function terminalDataFrame(payload: Buffer | Uint8Array): Buffer {
+  if (payload.byteLength > TERMINAL_DATA_BYTES) {
+    throw new Error('Windows terminal binary data frame exceeds its byte limit')
+  }
+  const frame = Buffer.allocUnsafe(TERMINAL_BINARY_HEADER_BYTES + payload.byteLength)
+  frame[0] = TERMINAL_BINARY_DATA_TAG
+  frame.writeUInt32BE(payload.byteLength, 1)
+  frame.set(payload, TERMINAL_BINARY_HEADER_BYTES)
+  return frame
+}
+
+/** Strict incremental reader for JSONL frames and length-prefixed binary PTY data frames. */
 export class WindowsTerminalFrames {
-  private pending = Buffer.alloc(0)
+  private readonly chunks: Buffer[] = []
+  private readonly allowBinary: boolean
+  private headIndex = 0
+  private headOffset = 0
+  private bufferedBytes = 0
+  private scannedJsonBytes = 0
+  private scanChunkIndex = 0
+  private scanChunkOffset = 0
   private readonly decoder = new TextDecoder('utf-8', { fatal: true })
 
   /**
-   * Consume bytes, invoking the callback only for complete validated JSON frames.
+   * @param options - set `allowBinary: false` on control-only pipes that reject binary data frames.
+   */
+  constructor(options: { allowBinary?: boolean } = {}) {
+    this.allowBinary = options.allowBinary ?? true
+  }
+
+  private resetJsonScan(): void {
+    this.scannedJsonBytes = 0
+    this.scanChunkIndex = this.headIndex
+    this.scanChunkOffset = this.headOffset
+  }
+
+  private chunkAt(index: number): Buffer {
+    return this.chunks[index] as Buffer
+  }
+
+  private peekByte(): number {
+    return this.chunkAt(this.headIndex)[this.headOffset] as number
+  }
+
+  private readUInt32BEAt(offset: number): number {
+    let chunkIndex = this.headIndex
+    let chunkOffset = this.headOffset + offset
+    while (chunkOffset >= this.chunkAt(chunkIndex).length) {
+      chunkOffset -= this.chunkAt(chunkIndex).length
+      chunkIndex += 1
+    }
+    const chunk = this.chunkAt(chunkIndex)
+    if (chunkOffset + 4 <= chunk.length) return chunk.readUInt32BE(chunkOffset)
+    let value = 0
+    for (let index = 0; index < 4; index += 1) {
+      if (chunkOffset >= this.chunkAt(chunkIndex).length) {
+        chunkIndex += 1
+        chunkOffset = 0
+      }
+      value = (value * 256) + (this.chunkAt(chunkIndex)[chunkOffset] as number)
+      chunkOffset += 1
+    }
+    return value
+  }
+
+  private compact(): void {
+    if (this.bufferedBytes === 0) {
+      this.chunks.length = 0
+      this.headIndex = 0
+      this.headOffset = 0
+    } else if (this.headIndex >= 64) {
+      this.chunks.splice(0, this.headIndex)
+      this.headIndex = 0
+    }
+    this.resetJsonScan()
+  }
+
+  private consume(length: number): void {
+    let remaining = length
+    this.bufferedBytes -= length
+    while (remaining > 0) {
+      const head = this.chunkAt(this.headIndex)
+      const available = head.length - this.headOffset
+      if (remaining < available) {
+        this.headOffset += remaining
+        break
+      }
+      remaining -= available
+      this.headIndex += 1
+      this.headOffset = 0
+    }
+    this.compact()
+  }
+
+  private take(length: number): Buffer {
+    if (length === 0) return Buffer.alloc(0)
+    const head = this.chunkAt(this.headIndex)
+    const available = head.length - this.headOffset
+    if (length <= available) {
+      const slice = head.subarray(this.headOffset, this.headOffset + length)
+      this.consume(length)
+      return slice
+    }
+    const out = Buffer.allocUnsafe(length)
+    let written = 0
+    while (written < length) {
+      const chunk = this.chunkAt(this.headIndex)
+      const count = Math.min(length - written, chunk.length - this.headOffset)
+      chunk.copy(out, written, this.headOffset, this.headOffset + count)
+      written += count
+      this.bufferedBytes -= count
+      this.headOffset += count
+      if (this.headOffset === chunk.length) {
+        this.headIndex += 1
+        this.headOffset = 0
+      }
+    }
+    this.compact()
+    return out
+  }
+
+  /**
+   * Consume bytes, invoking the callback only for complete validated JSON or binary frames.
    * @param chunk - bytes read from the private pipe.
    * @param accept - synchronous recipient for each decoded frame.
    */
   push(chunk: Buffer, accept: (value: unknown) => void): void {
-    let start = 0
-    for (let index = 0; index < chunk.length; index++) {
-      if (chunk[index] !== 10) continue
-      const suffix = chunk.subarray(start, index)
-      if (this.pending.length + suffix.length + 1 > TERMINAL_FRAME_BYTES) throw new Error('Windows terminal frame exceeds its byte limit')
-      const bytes = this.pending.length === 0 ? suffix : Buffer.concat([this.pending, suffix])
-      this.pending = Buffer.alloc(0)
-      accept(JSON.parse(this.decoder.decode(bytes)))
-      start = index + 1
+    if (chunk.length === 0) return
+    const wasEmpty = this.bufferedBytes === 0
+    this.chunks.push(chunk)
+    this.bufferedBytes += chunk.length
+    if (wasEmpty) this.resetJsonScan()
+
+    while (this.bufferedBytes > 0) {
+      if (this.peekByte() === TERMINAL_BINARY_DATA_TAG) {
+        if (!this.allowBinary) throw new Error('Windows terminal control is malformed')
+        if (this.bufferedBytes < TERMINAL_BINARY_HEADER_BYTES) return
+        const payloadLength = this.readUInt32BEAt(1)
+        if (payloadLength > TERMINAL_DATA_BYTES) {
+          throw new Error('Windows terminal binary data frame exceeds its byte limit')
+        }
+        if (this.bufferedBytes < TERMINAL_BINARY_HEADER_BYTES + payloadLength) return
+        this.consume(TERMINAL_BINARY_HEADER_BYTES)
+        const payload = this.take(payloadLength)
+        accept({ type: 'data', data: payload })
+        continue
+      }
+
+      let newlineFound = false
+      while (this.scanChunkIndex < this.chunks.length) {
+        const current = this.chunkAt(this.scanChunkIndex)
+        const newline = current.indexOf(10, this.scanChunkOffset)
+        if (newline !== -1) {
+          const lineBytes = this.scannedJsonBytes + (newline - this.scanChunkOffset)
+          if (lineBytes + 1 > TERMINAL_FRAME_BYTES) {
+            throw new Error('Windows terminal frame exceeds its byte limit')
+          }
+          const bytes = this.take(lineBytes)
+          this.consume(1)
+          accept(JSON.parse(this.decoder.decode(bytes)))
+          newlineFound = true
+          break
+        }
+        this.scannedJsonBytes += current.length - this.scanChunkOffset
+        this.scanChunkIndex += 1
+        this.scanChunkOffset = 0
+      }
+      if (!newlineFound) {
+        if (this.bufferedBytes + 1 > TERMINAL_FRAME_BYTES) {
+          throw new Error('Windows terminal frame exceeds its byte limit')
+        }
+        return
+      }
     }
-    const rest = chunk.subarray(start)
-    if (this.pending.length + rest.length + 1 > TERMINAL_FRAME_BYTES) throw new Error('Windows terminal frame exceeds its byte limit')
-    if (rest.length > 0) this.pending = Buffer.concat([this.pending, rest])
   }
 
   /** Reject a transport ending in the middle of a frame. */
   end(): void {
-    if (this.pending.length !== 0) throw new Error('Windows terminal pipe ended with an incomplete frame')
+    if (this.bufferedBytes !== 0) throw new Error('Windows terminal pipe ended with an incomplete frame')
   }
 }

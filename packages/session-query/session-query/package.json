@@ -65,6 +65,7 @@
     "@deepseek-ai/dsh-error": "workspace:*"
   },
   "dependencies": {
+    "@deepseek-ai/dsh-memory-profile": "workspace:*",
     "@deepseek-ai/dsh-session-format-catalog": "workspace:*",
     "zod": "4.6.6"
   }

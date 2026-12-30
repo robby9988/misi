@@ -36,6 +36,7 @@ interface Recognizer {
   setConfig(config: object): void
   decode(stream: Stream): void
   getResult(stream: Stream): { text: string }
+  free?(): void
 }
 interface Detector {
   acceptWaveform(samples: Float32Array): void
@@ -49,6 +50,26 @@ interface Sherpa {
   OfflineRecognizer: new (config: object) => Recognizer
   Vad: new (config: object, bufferSeconds: number) => Detector
   readWave: (filename: string) => { samples: Float32Array; sampleRate: number }
+}
+
+const WAV_HEADER_BYTES = 44
+const PCM_INT16_SCALE = 1 / 32768
+
+/**
+ * Convert validated 16-bit signed little-endian PCM WAV bytes into normalized `[-1, 1)` samples
+ * without per-sample closure allocation. Handles arbitrary `Uint8Array` byte offsets safely.
+ * @param audio - complete 16-bit mono PCM WAV buffer with a 44-byte header.
+ * @returns normalized float32 samples ready for Silero VAD and sherpa-onnx.
+ */
+export function decodePcm16Le(audio: Uint8Array): Float32Array {
+  const byteLength = audio.byteLength - WAV_HEADER_BYTES
+  const length = byteLength >>> 1
+  const pcm = new DataView(audio.buffer, audio.byteOffset + WAV_HEADER_BYTES, byteLength)
+  const samples = new Float32Array(length)
+  for (let i = 0; i < length; i++) {
+    samples[i] = pcm.getInt16(i * 2, true) * PCM_INT16_SCALE
+  }
+  return samples
 }
 
 /**
@@ -83,8 +104,7 @@ export function createTranscriber(
     hotwords: readonly string[],
     beforeDecode?: (stream: Stream) => void,
   ): { text: string; inferenceSeconds: number } => {
-    const pcm = new DataView(audio.buffer, audio.byteOffset + 44, audio.byteLength - 44)
-    const samples = Float32Array.from({ length: pcm.byteLength / 2 }, (_, i) => pcm.getInt16(i * 2, true) / 32768)
+    const samples = decodePcm16Le(audio)
     detector.reset()
     const started = performance.now()
     const texts: string[] = []
@@ -171,13 +191,15 @@ export function createTranscriber(
     let activeLanguage = ''
     let activeHotwordsList: string[] = []
     let activeHotwords = new Set<string>()
-    let recognizer = buildFunAsr(activeLanguage, activeHotwordsList)
+    let recognizer: Recognizer | undefined = buildFunAsr(activeLanguage, activeHotwordsList)
     if (config.runCpuProbe === true && config.probeAudio) {
       const wave = sherpa.readWave(config.probeAudio)
       const stream = recognizer.createStream()
       stream.acceptWaveform({ sampleRate: wave.sampleRate, samples: wave.samples })
       recognizer.decode(stream)
       if (!isProbeTranscriptUsable(recognizer.getResult(stream).text)) {
+        recognizer.free?.()
+        recognizer = undefined
         throw new CpuUnsupportedError('Fun-ASR-Nano INT8 produced empty output on this CPU')
       }
     }
@@ -194,8 +216,15 @@ export function createTranscriber(
             activeHotwordsList = hotwords
             activeHotwords = new Set(hotwords.map(word => word.toLowerCase()))
           }
+          // Release the existing ~1 GB recognizer and drop its reference before constructing
+          // the replacement so two ONNX models are never resident simultaneously.
+          recognizer?.free?.()
+          recognizer = undefined
           recognizer = buildFunAsr(activeLanguage, activeHotwordsList)
         }
+      }
+      if (recognizer === undefined) {
+        recognizer = buildFunAsr(activeLanguage, activeHotwordsList)
       }
       const result = decodeSegments(recognizer, audio, hotwords)
       return { text: result.text, audioSeconds, inferenceSeconds: result.inferenceSeconds }

@@ -129,6 +129,7 @@ export type TypertGatewayErrorCode =
   | 'gateway/context-not-found'
   | 'gateway/context-unavailable'
   | 'gateway/definition-unavailable'
+  | 'gateway/event-queue-overflow'
   | 'gateway/input-invalid'
   | 'gateway/interactions-forbidden'
   | 'gateway/invocation-unavailable'
@@ -155,11 +156,20 @@ export interface TypertGateway {
   /** Carrier adapter shared by WebSocket and in-process transports. */
   readonly wireStream: TypertGatewayWireStream
 
+  /** Maximum queued forwarded Remote event frames tolerated per queue before backpressure triggers. */
+  readonly maxRemoteEventQueueSize: number
+
   /**
    * Check for an active owner Client event stream, the only kind that can answer forwarded waterfalls.
    * @returns whether an owner stream is open and has not been cancelled.
    */
   hasLiveClient(): boolean
+
+  /**
+   * Check for an active Client event stream (owner or non-owner) subscribed to forwarded notifications.
+   * @returns whether at least one event stream is open and has not been cancelled.
+   */
+  hasEventSubscribers(): boolean
 
   /** @returns detached metadata for all unsettled forwarded events in arrival order. */
   getPendingRemoteEvents(): readonly PendingRemoteEventInfo[]

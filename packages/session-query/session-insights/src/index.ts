@@ -18,6 +18,7 @@ import { inspectContext } from './context-inspector.ts'
 import { getFleet } from './fleet.ts'
 import { InsightsError } from './error.ts'
 import { sessionUsageLedgerProjectionDefinition } from './ledger-projection.ts'
+import { ensurePiAiCatalogPricing } from './pricing-catalog.ts'
 import { listEffectivePricingCatalog } from './pricing-engine.ts'
 import { openInsightsDatabase } from './schema.ts'
 import { InsightsSqliteStore, type InsightsSources } from './sqlite-store.ts'
@@ -203,7 +204,8 @@ export default class SessionInsightsService extends Service {
   async getOverview(request: InsightsOverviewRequest = {}): Promise<InsightsOverviewResult> {
     const { nowMs, ...rows } = request
     const pricing = this._pricing(nowMs)
-    const overview = await (await this._store()).overview(rows, pricing)
+    const [store] = await Promise.all([this._store(), ensurePiAiCatalogPricing()])
+    const overview = await store.overview(rows, pricing)
     return { ...overview, extensions: await this._overviewExtensions({ request, kpis: overview.kpis }) }
   }
 
@@ -216,7 +218,8 @@ export default class SessionInsightsService extends Service {
    */
   async getDaySessions(request: InsightsDaySessionsRequest): Promise<InsightsDaySessionsResult> {
     const { nowMs, ...rows } = request
-    return (await this._store()).daySessions(rows, this._pricing(nowMs))
+    const [store] = await Promise.all([this._store(), ensurePiAiCatalogPricing()])
+    return store.daySessions(rows, this._pricing(nowMs))
   }
 
   /**
@@ -243,6 +246,7 @@ export default class SessionInsightsService extends Service {
    * @throws {InsightsError} `INSIGHTS_SESSION_NOT_FOUND` when the session is not in the logical corpus.
    */
   async getFleet(sessionId: SessionId): Promise<FleetLineageResult> {
+    await ensurePiAiCatalogPricing()
     return getFleet({ query: this._own.sessionQuery, sources: this._sources(), pricing: this._pricing(undefined) }, sessionId)
   }
 

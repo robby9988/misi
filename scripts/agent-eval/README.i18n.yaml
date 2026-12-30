@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write scripts/agent-eval/README.md
+/:
+  en: 42f461624a9c9757
+  zh: 45e800ce173a4d0d
+/agent-task-evaluation:
+  en: c427ad246eaf0b6b
+  zh: 4aabb673449fb5ab
+/agent-task-evaluation/summary:
+  en: 582eaaa1f8a4be78
+  zh: 1edab3d84259f4b8
+/agent-task-evaluation/table-of-contents:
+  en: 26e8b65a9366f8cc
+  zh: c913b378f5d66c17
+/agent-task-evaluation/run-a-task:
+  en: 507fe7da7894e942
+  zh: 7439c0a50fa70476
+/agent-task-evaluation/inspect-a-run:
+  en: 5c84ed1791cf4a7a
+  zh: 495fd17af8a18fe0
+/agent-task-evaluation/interpret-scores:
+  en: 6493eef2c662cd2a
+  zh: 4a070113d323de9a
+/agent-task-evaluation/budget-live-requests:
+  en: c67a94de5f1be59b
+  zh: df9703154d3448ef

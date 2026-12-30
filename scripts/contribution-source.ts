@@ -6,17 +6,14 @@ import type { ContributionId, ContributionLink } from './contribution-model.ts'
 /**
  * Record named protocol imports and explicit type references separately from service requirements.
  * @param owner - importing workspace package.
- * @param file - repository-relative source path.
- * @param text - TypeScript module text.
+ * @param source - Parsed module with a repository-relative file name.
  * @param protocols - public module specifiers and their catalog definitions.
  * @returns one edge per target and import mode in this file.
  */
-export function protocolImports(owner: string, file: string, text: string,
+export function protocolImports(owner: string, source: ts.SourceFile,
   protocols: ReadonlyMap<string, ContributionId>): ContributionLink[] {
-  if (!text.includes('@deepseek-ai/dsh-llm') && !text.includes('@deepseek-ai/dsh-session')) return []
   const imports = new Map<ContributionId, Set<string>>()
   const references = new Map<ContributionId, Set<string>>()
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest)
   for (const statement of source.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue
     const clause = statement.importClause
@@ -37,7 +34,7 @@ export function protocolImports(owner: string, file: string, text: string,
   const edges: ContributionLink[] = []
   for (const [relation, group] of [['imports', imports], ['references', references]] as const) {
     for (const [to, names] of group) {
-      edges.push({ from: `${owner}:package:root`, relation, to, usage: { source: file, names: [...names].sort() } })
+      edges.push({ from: `${owner}:package:root`, relation, to, usage: { source: source.fileName, names: [...names].sort() } })
     }
   }
   return edges
@@ -59,13 +56,11 @@ function literal(object: ts.ObjectLiteralExpression, key: string): string | unde
 
 /**
  * Find projection objects and direct commands with literal names in one TypeScript module.
- * @param file - repository-relative module path.
- * @param text - module source.
+ * @param source - Parsed module shared with protocol and architecture inspection.
  * @returns definitions identifiable without invoking factories or evaluating configuration.
  */
-export function sourceDefinitions(file: string, text: string): SourceDefinition[] {
-  if (!text.includes('stateVersion') && !text.includes('commands')) return []
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest)
+export function sourceDefinitions(source: ts.SourceFile): SourceDefinition[] {
+  if (!source.text.includes('stateVersion') && !source.text.includes('commands')) return []
   const result: SourceDefinition[] = []
   function visit(node: ts.Node): void {
     if (ts.isObjectLiteralExpression(node)) {

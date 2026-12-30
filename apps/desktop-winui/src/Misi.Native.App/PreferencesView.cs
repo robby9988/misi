@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Misi.Native.Core.Experience;
 using Misi.Native.Core.Protocol;
 using Windows.System;
 
@@ -9,20 +10,27 @@ namespace Misi.Native.App;
 
 internal sealed class PreferencesView : PreferenceSurface
 {
-    private const string General = "常规与外观", Profile = "个人资料", Tasks = "任务与协作", Extensions = "已装扩展";
+    private const string General = "常规与外观", Profile = "个人资料", Models = "模型与权限", Advanced = "设置字段", Extensions = "已装扩展";
     private readonly Action<Appearance> _apply;
     private readonly Func<Task> _extensions;
+    private readonly Action<string, string?> _openSection;
     private readonly StackPanel _groups = new() { Spacing = 2 };
     private WorkPreferences? _values;
     private string _selected;
+    private readonly ComboBox _picker;
     private bool _selecting;
+    private bool _expandKeys;
+    private bool EditingModels => _selected is Models or Advanced;
+    private static string Voice => AppStrings.Current[AppStringKeys.NativeVoiceAndNarration];
 
-    public PreferencesView(DshApiClient api, Action close, Action<Appearance> apply, Func<Task> extensions, bool account)
+    public PreferencesView(DshApiClient api, Action close, Action<Appearance> apply, Func<Task> extensions,
+        Action<string, string?> openSection, string section)
         : base(api, 236, "搜索设置…")
     {
         _apply = apply;
         _extensions = extensions;
-        _selected = account ? Profile : General;
+        _openSection = openSection;
+        _selected = section switch { "账号" => Profile, Models => Models, _ => General };
         Sidebar.Children.Add(Nav("返回工作区", "\uE72B", close));
         var searchRow = new Grid { Margin = new(0, 11, 0, 0) };
         Search.Padding = new(32, 5, 58, 5);
@@ -40,29 +48,32 @@ internal sealed class PreferencesView : PreferenceSurface
         });
         Sidebar.Children.Add(searchRow);
         Sidebar.Children.Add(_groups);
-        var picker = new ComboBox
+        _picker = new ComboBox
         {
-            ItemsSource = new[] { Profile, General, Tasks, Extensions }, SelectedItem = _selected,
+            ItemsSource = new[] { General, Profile, Models, Advanced, Voice, Extensions, AppStrings.Current[AppStringKeys.ToolCenter] }, SelectedItem = _selected,
             HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed,
         };
-        AutomationProperties.SetName(picker, "设置分组");
-        Sidebar.Children.Add(picker);
-        picker.SelectionChanged += (_, _) =>
+        AutomationProperties.SetName(_picker, "设置分组");
+        Sidebar.Children.Add(_picker);
+        _picker.SelectionChanged += (_, _) =>
         {
-            if (picker.SelectedItem is not string name) return;
+            if (_selecting || _picker.SelectedItem is not string name) return;
             if (name == Extensions) _ = _extensions();
+            else if (name == Voice) _openSection("文件与语音", Voice);
+            else if (name == AppStrings.Current[AppStringKeys.ToolCenter]) _openSection("工具中心", null);
             else if (name != _selected || Search.Text.Length > 0) Select(name);
         };
         SizeChanged += (_, _) =>
         {
-            picker.Visibility = Compact ? Visibility.Visible : Visibility.Collapsed;
+            _picker.Visibility = Compact ? Visibility.Visible : Visibility.Collapsed;
             _groups.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
-            if (Compact) picker.SelectedItem = _selected;
+            if (Compact) _picker.SelectedItem = _selected;
         };
-        Search.TextChanged += (_, _) => { if (!_selecting) Render(); };
+        Search.TextChanged += (_, _) => { if (!_selecting && !EditingModels) Render(); };
         Loaded += (_, _) => Api.Mux.BroadcastEventReceived += OnSettingsChanged;
         Unloaded += (_, _) => Api.Mux.BroadcastEventReceived -= OnSettingsChanged;
-        Scroller.MaxWidth = 860;
+        Scroller.MaxWidth = 936;
+        Body.Spacing = 20;
         Body.VerticalAlignment = VerticalAlignment.Top;
         Scroller.VerticalContentAlignment = VerticalAlignment.Top;
         Render();
@@ -81,15 +92,15 @@ internal sealed class PreferencesView : PreferenceSurface
                 Token.ThrowIfCancellationRequested();
                 _values = _values with { Appearance = appearance };
                 _apply(appearance);
-                if (_selected == General || Search.Text.Length > 0) Render();
+                if (_selected == General || !EditingModels && Search.Text.Length > 0) Render();
             });
         });
     }
 
     protected override void ArrangeContent(double width)
     {
-        var padding = width < 580 ? 12 : 40;
-        Scroller.Padding = new(padding, width < 580 ? 20 : 58, padding, 24);
+        var padding = width < 580 ? 14 : 32;
+        Scroller.Padding = new(padding, width < 580 ? 16 : 28, padding, 24);
     }
 
     protected override async Task LoadAsync()
@@ -98,13 +109,15 @@ internal sealed class PreferencesView : PreferenceSurface
         Token.ThrowIfCancellationRequested();
         _apply(_values.Appearance);
         if (!_values.Appearance.Writable) Notice("当前配置为只读");
-        if (_selected != Profile || Search.Text.Length > 0) Render();
+        if (!EditingModels && (_selected != Profile || Search.Text.Length > 0)) Render();
     }
 
-    private void Select(string name)
+    private void Select(string name, bool expandKeys = false)
     {
         _selected = name;
+        _expandKeys = expandKeys;
         _selecting = true;
+        _picker.SelectedItem = name;
         Search.Text = "";
         _selecting = false;
         Render();
@@ -113,6 +126,13 @@ internal sealed class PreferencesView : PreferenceSurface
 
     private void Render()
     {
+        Search.PlaceholderText = _selected switch
+        {
+            Models => "搜索供应商或密钥…",
+            Advanced => "搜索设置字段…",
+            _ => "搜索设置…",
+        };
+        AutomationProperties.SetName(Search, Search.PlaceholderText);
         var query = Search.Text.Trim();
         var searching = query.Length > 0;
         bool Match(string keywords) => keywords.Contains(query, StringComparison.OrdinalIgnoreCase);
@@ -134,24 +154,25 @@ internal sealed class PreferencesView : PreferenceSurface
         bool tools = Match("任务与协作 并行工具调用上限");
         bool agents = Match("任务与协作 子智能体 数量 并发 深度");
         bool extensions = Match("已装扩展 插件 发现 扩展中心");
-        if (profile || theme || font || notifications)
+        if (!searching) Group("设置");
+        Item(General, "\uE713");
+        Item(Profile, "\uE77B");
+        if (!searching)
         {
-            Group("常用偏好");
-            if (profile) Item(Profile, "\uE77B");
-            if (theme || font || notifications) Item(General, "\uE713");
-        }
-        if (tools || agents)
-        {
-            Group("工作与安全");
-            Item(Tasks, "\uE8B7");
-        }
-        if (extensions)
-        {
-            Group("扩展管理");
+            Item(Models, "\uE7F1");
+            Item(Advanced, "\uE8B9");
+            Group("常用工具");
+            _groups.Children.Add(Nav(Voice, "\uE720", () => _openSection("文件与语音", Voice)));
             _groups.Children.Add(Nav(Extensions, "\uE74C", () => _ = _extensions()));
+            _groups.Children.Add(Nav(AppStrings.Current[AppStringKeys.ToolCenter], "\uE80A", () => _openSection("工具中心", null)));
+        }
+        if (EditingModels)
+        {
+            Body.Children.Add(new SettingsParityView(Api, _apply, Scroller, Search, _selected == Advanced, _expandKeys));
+            return;
         }
 
-        Body.Children.Add(Label(searching ? "搜索结果" : _selected, 20, heading: true));
+        Body.Children.Add(Label(searching ? "搜索结果" : _selected, 24, heading: true));
         if (!searching && _selected == Profile)
         {
             Section("账户与 API 密钥", new LoginPage(Api, Settings));
@@ -184,7 +205,7 @@ internal sealed class PreferencesView : PreferenceSurface
                 if (rows.Count > 0) Section("外观与显示", rows.ToArray());
                 if (notifications)
                 {
-                    var open = new Button { Content = "打开系统设置", FontSize = 13 };
+                    var open = NativeStyles.ApplySecondary(new Button { Content = "打开系统设置", FontSize = 13 });
                     open.Click += async (_, _) => await RunAsync(async () =>
                     {
                         if (!await Launcher.LaunchUriAsync(new Uri("ms-settings:notifications")))
@@ -192,9 +213,6 @@ internal sealed class PreferencesView : PreferenceSurface
                     });
                     Section("通知与提醒", Row("系统通知设置", "在 Windows 设置中管理提醒样式", open));
                 }
-            }
-            if (searching || _selected == Tasks)
-            {
                 if (tools) Section("工具调用", Limit(values, "并行工具调用上限", "每轮可同时执行的工具数量",
                     "maxParallelToolCalls", values.ParallelTools));
                 if (agents) Section("子智能体", Limit(values, "最大并发数量", "可同时运行的子智能体数量",
@@ -203,8 +221,22 @@ internal sealed class PreferencesView : PreferenceSurface
             }
         }
         if (searching && extensions)
-            Section("扩展管理", Nav("打开扩展中心", "\uE74C", () => _ = _extensions()));
-        if (searching && Body.Children.Count == 1) Body.Children.Add(Label("没有匹配的设置", 14, Secondary));
+            Section("扩展管理", Nav("查看已装扩展", "\uE74C", () => _ = _extensions()));
+        if (searching)
+        {
+            var links = new List<FrameworkElement>();
+            if (Match("模型与权限 模型供应商 API 密钥"))
+                links.Add(Nav(Models, "\uE7F1", () => Select(Models, Match("API 密钥"))));
+            if (Match(AppStrings.Current[AppStringKeys.ToolCenter]))
+                links.Add(Nav(AppStrings.Current[AppStringKeys.ToolCenter], "\uE80A", () => _openSection("工具中心", null)));
+            if (Match("高级设置 设置字段")) links.Add(Nav(Advanced, "\uE8B9", () => Select(Advanced)));
+            foreach (var tab in ManagementPage.Destinations.Where(tab => Match(tab.Title)))
+                links.Add(Nav(tab.Title, tab.Glyph, () => _openSection(tab.Group, tab.Title)));
+            if (links.Count > 0) Section("相关功能", links.ToArray());
+        }
+        if (searching && Body.Children.Count == 1)
+            Body.Children.Add(EmptyStateCard("\uE721", "没有匹配的设置", $"没有找到包含“{query}”的设置项。", "清除搜索", () => { Search.Text = ""; }));
+        NativeMotion.AnimateEnter(Body, 6f);
     }
 
     private FrameworkElement Limit(WorkPreferences current, string title, string description, string field, int value)
@@ -212,7 +244,7 @@ internal sealed class PreferencesView : PreferenceSurface
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         var input = new TextBox { Text = value.ToString(), Width = 84, IsEnabled = current.Appearance.Writable };
         AutomationProperties.SetName(input, title);
-        var save = new Button { Content = "保存", IsEnabled = false };
+        var save = NativeStyles.ApplyPrimary(new Button { Content = "保存", IsEnabled = false });
         input.TextChanged += (_, _) => save.IsEnabled = current.Appearance.Writable && input.Text != value.ToString();
         save.Click += async (_, _) =>
         {
@@ -266,7 +298,7 @@ internal sealed class PreferencesView : PreferenceSurface
             choices.RowDefinitions.Add(new() { Height = GridLength.Auto });
             var selected = current.Preference == mode;
             var stack = new StackPanel { Spacing = 10 };
-            var preview = new Grid { Height = 40, CornerRadius = new(6) };
+            var preview = new Grid { Height = 56, CornerRadius = new(8) };
             preview.ColumnDefinitions.Add(new());
             preview.ColumnDefinitions.Add(new() { Width = mode == "system" ? new(1, GridUnitType.Star) : new(0) });
             preview.Children.Add(Miniature(mode == "dark"));
@@ -275,7 +307,7 @@ internal sealed class PreferencesView : PreferenceSurface
             {
                 var check = new Border
                 {
-                    Background = Accent, CornerRadius = new(8), Width = 16, Height = 16,
+                    Background = PrimaryAction, CornerRadius = new(8), Width = 16, Height = 16,
                     HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
                     Child = new FontIcon { Glyph = "\uE73E", FontSize = 10, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
                 };
@@ -283,14 +315,23 @@ internal sealed class PreferencesView : PreferenceSurface
                 preview.Children.Add(check);
             }
             stack.Children.Add(preview);
-            stack.Children.Add(Label(title, 12));
-            var button = new Button
+            stack.Children.Add(Label(title, 12, selected ? Primary : Secondary, selected));
+            var button = NativeStyles.ApplyCardButton(new Button
             {
-                Content = stack, Background = Surface, BorderBrush = selected ? Accent : Stroke,
-                BorderThickness = new(selected ? 2 : 1), Padding = new(selected ? 8 : 9), CornerRadius = new(8),
-                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                IsEnabled = current.Writable, MinHeight = 90,
-            };
+                Content = stack,
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(selected ? 8 : 9),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                IsEnabled = current.Writable,
+                MinHeight = 90,
+            });
+            if (selected)
+            {
+                button.BorderBrush = PrimaryAction;
+                button.BorderThickness = new Thickness(2);
+            }
+            NativeMotion.AttachInteractiveLift(button, -1.5f);
             AutomationProperties.SetName(button, title + (selected ? "，已选中" : ""));
             button.Click += async (_, _) => { if (!selected) await SaveThemeAsync(current with { Preference = mode }); };
             Add(choices, button, choices.Children.Count);
@@ -312,14 +353,15 @@ internal sealed class PreferencesView : PreferenceSurface
 
     private static Grid Miniature(bool dark)
     {
-        var accent = new SolidColorBrush(Paint(dark ? 0xe53935u : 0x1684e6u));
-        var edge = new SolidColorBrush(Paint(dark ? 0x3a404du : 0xd7d0c3u));
-        var grid = new Grid { Background = new SolidColorBrush(Paint(dark ? 0x121316u : 0xf6f3ecu)), Padding = new(6) };
+        var palette = Misi.Native.Core.Experience.NativeThemePalette.For(dark);
+        var accent = new SolidColorBrush(Paint(palette.PrimaryAction));
+        var edge = new SolidColorBrush(Paint(palette.Line));
+        var grid = new Grid { Background = new SolidColorBrush(Paint(palette.Tray)), Padding = new(6) };
         grid.ColumnDefinitions.Add(new() { Width = new(0.2, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new());
         grid.Children.Add(new Border { Height = 6, MaxWidth = 20, Background = accent, CornerRadius = new(3),
             VerticalAlignment = VerticalAlignment.Top, Margin = new(1, 3, 4, 0) });
-        var pane = new Grid { Background = new SolidColorBrush(Paint(dark ? 0x191b20u : 0xffffffu)),
+        var pane = new Grid { Background = new SolidColorBrush(Paint(palette.Surface)),
             BorderBrush = edge, BorderThickness = new(1), CornerRadius = new(4), Padding = new(4) };
         pane.Children.Add(new Border { Height = 4, MaxWidth = 40, Background = edge, CornerRadius = new(2),
             HorizontalAlignment = HorizontalAlignment.Left, Width = 32, VerticalAlignment = VerticalAlignment.Top });
@@ -352,11 +394,13 @@ internal sealed class PreferencesView : PreferenceSurface
 
     private void Section(string title, params FrameworkElement[] rows)
     {
-        var group = new StackPanel { Spacing = 6 };
-        group.Children.Add(Label(title, 12, Secondary, true));
-        var card = new StackPanel { Background = Card, BorderBrush = Stroke, BorderThickness = new(1), CornerRadius = new(12) };
+        var group = new StackPanel { Spacing = 10 };
+        var label = Label(title, 16, Primary, true);
+        label.Margin = new Thickness(0);
+        group.Children.Add(label);
+        var card = new StackPanel { Background = Card, BorderBrush = Stroke, BorderThickness = new(1), CornerRadius = new(14) };
         foreach (var row in rows)
-            card.Children.Add(new Border { Padding = new(16, 10, 16, 10), BorderBrush = Stroke,
+            card.Children.Add(new Border { Padding = new(18, 16, 18, 16), BorderBrush = Stroke,
                 BorderThickness = new(0, card.Children.Count == 0 ? 0 : 1, 0, 0), Child = row });
         group.Children.Add(card);
         Body.Children.Add(group);

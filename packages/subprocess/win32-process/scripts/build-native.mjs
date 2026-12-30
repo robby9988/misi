@@ -1,7 +1,7 @@
 /** Build and verify the Windows Node-API owner; consumers never compile on install. */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -43,7 +43,9 @@ if (!check) {
     if (built.error) throw built.error
     if (built.status !== 0) throw new Error(`Windows native build failed with ${built.status ?? built.signal}`)
     mkdirSync(output, { recursive: true })
-    copyFileSync(join(targetRoot, target, 'release', 'dsh_windows_job.dll'), binary)
+    const compiled = join(targetRoot, target, 'release', 'dsh_windows_job.dll')
+    // Windows can lock a loaded addon against writes even when its bytes are identical.
+    if (!existsSync(binary) || !readFileSync(compiled).equals(readFileSync(binary))) copyFileSync(compiled, binary)
   } finally {
     if (temporary) rmSync(targetRoot, { recursive: true, force: true })
   }

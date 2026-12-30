@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,10 +11,14 @@ import SessionStore, {
 } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
+import * as checkpointPolicy from '../src/index.ts'
+import { registerWriteTools } from './fixtures/write-tools.ts'
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url))
 const childScript = fileURLToPath(new URL('./fixtures/crash-child.ts', import.meta.url))
-const tsxLoader = fileURLToPath(import.meta.resolve('tsx'))
+const tsxLoader = import.meta.resolve('tsx')
 const sessionId = brandString<SessionId>('semantic-checkpoint-crash')
 const roots: string[] = []
 const CHILD_FAILPOINT_TIMEOUT_MS = 30_000
@@ -37,13 +41,13 @@ async function waitForMarker(path: string, expected: string): Promise<string> {
   return content
 }
 
-async function crashAt(mode: 'request' | 'tool'): Promise<{ root: string; markerText: string }> {
+async function crashAt(mode: 'request' | 'tool' | 'nested'): Promise<{ root: string; markerText: string }> {
   const root = await mkdtemp(join(tmpdir(), `dsh-semantic-${mode}-`))
   roots.push(root)
   const marker = join(root, 'failpoint')
   // Keep the open-before-write window deterministic: readiness is marker content, not path existence.
   await writeFile(marker, '')
-  const expectedMarker = mode === 'request' ? 'request-dispatched' : 'tool-side-effect'
+  const expectedMarker = mode === 'request' ? 'request-dispatched' : mode
   // The SIGKILL-at-failpoint choreography stays custom: the child must die
   // mid-write, so no timeout or graceful termination may reach it first.
   const child = execa(process.execPath, ['--import', tsxLoader, childScript, mode, root, marker], {
@@ -55,9 +59,9 @@ async function crashAt(mode: 'request' | 'tool'): Promise<{ root: string; marker
   })
   try {
     const markerText = await waitForMarker(marker, expectedMarker)
-    child.kill('SIGKILL')
+    expect(child.kill('SIGKILL')).toBe(true)
     const exit = await child
-    expect({ code: exit.exitCode ?? null, signal: exit.signal ?? null }).toEqual({ code: null, signal: 'SIGKILL' })
+    expect(exit.signal).toBe('SIGKILL')
     return { root, markerText }
   } catch (error: unknown) {
     child.kill('SIGKILL')
@@ -65,10 +69,7 @@ async function crashAt(mode: 'request' | 'tool'): Promise<{ root: string; marker
   }
 }
 
-// Read the crashed durable log and balance it the way a resuming reader does:
-// the stored events stay untouched; `interruptedTurnClosers` supplies the
-// in-memory closers for the interrupted tail turn.
-async function load(root: string): Promise<SessionEvent[]> {
+async function readStoredEvents(root: string): Promise<readonly SessionEvent[]> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
@@ -76,7 +77,7 @@ async function load(root: string): Promise<SessionEvent[]> {
     const handle = await ctx.sessionPersistence.open(sessionId, 'read')
     try {
       const { events } = await handle.read()
-      return [...events, ...interruptedTurnClosers(events)]
+      return events
     } finally {
       await handle.close()
     }
@@ -89,11 +90,12 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
-describe.skipIf(process.platform === 'win32')('semantic checkpoint hard-crash recovery', () => {
+describe('semantic checkpoint hard-crash recovery', () => {
   it('persists the complete request before model dispatch', async () => {
     const crashed = await crashAt('request')
     expect(crashed.markerText).toBe('request-dispatched')
-    const events = await load(crashed.root)
+    const stored = await readStoredEvents(crashed.root)
+    const events = [...stored, ...interruptedTurnClosers(stored)]
     expect(events.map(event => event.type)).toEqual([
       'agent/inbox/spliced', 'turn/start', 'agent/inbox/spliced',
       'step/start', 'system/message', 'user/message', 'request/header', 'request/context', 'step/end', 'turn/end',
@@ -103,19 +105,44 @@ describe.skipIf(process.platform === 'win32')('semantic checkpoint hard-crash re
     })
   })
 
-  it('persists tool intent before a side effect and repairs its missing result as unknown', async () => {
-    const crashed = await crashAt('tool')
-    expect(crashed.markerText).toBe('tool-side-effect')
-    const events = await load(crashed.root)
-    expect(events.some(event => event.type === 'assistant/message')).toBe(true)
-    expect(events.some(event => event.type === 'tool/call')).toBe(true)
-    const result = events.find(event => event.type === 'tool/result')
-    expect(result?.type === 'tool/result' && result.data.error).toEqual({
-      name: 'ToolOutcomeUnknownError', code: TOOL_OUTCOME_UNKNOWN,
-    })
-    if (result?.type !== 'tool/result' || result.data.message.content[0]?.type !== 'text') {
-      throw new Error('expected a text tool result')
+  it.each(['tool', 'nested'] as const)('resumes twice without resending an unacknowledged %s write', async (mode) => {
+    const { root } = await crashAt(mode)
+    const ledger = join(root, 'failpoint')
+    const stored = await readStoredEvents(root)
+    expect(stored.at(-1)).toMatchObject({ type: 'tool/call', data: { callId: 'crash-call' } })
+    for (let restart = 0; restart < 2; restart++) {
+      const ctx = new Context()
+      try {
+        await mountAgentLoopTestDependencies(ctx)
+        await ctx.plugin(AgentLoop, { agents: [] })
+        await ctx.plugin(JsonlSessionPersistence, { root, compression: 'none' })
+        await ctx.plugin(checkpointPolicy)
+        registerWriteTools(ctx, nested => appendFile(ledger, nested ? 'nested' : 'tool'))
+        const handle = await ctx.agents.resume({ resumeSessionId: sessionId })
+        const events = handle.agent.session.snapshotEvents()
+        expect(handle.agent.status).toBe('idle')
+        expect(handle.agent.inbox.nextTurn).toHaveLength(0)
+        expect(events.filter(event => event.type === 'tool/call')).toMatchObject([
+          { data: { callId: 'crash-call', name: mode === 'nested' ? 'composite' : 'crash_tool' } },
+        ])
+        const results = events.filter(event => event.type === 'tool/result')
+        expect(results).toMatchObject([{
+          data: {
+            error: { name: 'ToolOutcomeUnknownError', code: TOOL_OUTCOME_UNKNOWN },
+            message: { source: { callId: 'crash-call' } },
+          },
+        }])
+        const content = results[0]?.data.message.content[0]
+        expect(content?.type === 'text' && content.text).toContain('Do not retry blindly.')
+        await handle.dispose()
+      } finally {
+        await ctx.fiber.dispose()
+      }
+      expect(await readFile(ledger, 'utf8')).toBe(mode)
+      const persisted = await readStoredEvents(root)
+      expect(persisted.filter(event => event.type === 'tool/result')).toMatchObject([
+        { data: { error: { code: TOOL_OUTCOME_UNKNOWN } } },
+      ])
     }
-    expect(result.data.message.content[0].text).toContain('Do not retry blindly.')
   })
 })

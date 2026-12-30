@@ -118,7 +118,8 @@ export class WindowsJobTerminalHandle implements SubprocessTerminalHandle {
         }
         if (this.terminalPid === 0 || this.exitSeen) throw new Error('Windows terminal relay emitted an event outside its live session')
         if (event.type === 'data') {
-          if (!this.output.write(Buffer.from(event.base64, 'base64'))) this.launch.stdout?.pause()
+          const bytes = 'data' in event ? event.data : Buffer.from(event.base64, 'base64')
+          if (!this.output.write(bytes)) this.launch.stdout?.pause()
           return
         }
         this.exitSeen = true

@@ -61,6 +61,8 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 A successful `releasedTools` result ends model attribution on the following step. If a new user message immediately restores the same automatic tool, that step shows automatic activation even when it reuses the request header.
 
+For temporary selections, the inspector uses the recorded step start and `expiresAt` to check expiry. A rollback or expiry restores the earlier loading attribution of temporarily hidden tools. Preview and verification leave attribution intact. The recorded request header determines which tools appear.
+
 Each item identifies its source event and estimated token count. `reportedTokens` includes cache reads and writes when available. The inventory describes the Agent input before provider formatting and omits message bodies and tool arguments.
 
 `getFleet(sessionId)` returns the lineage tree from the outermost known ancestor down to the target and its descendants, with per-node usage, context pressure, timing, and cost. `listPricingCatalog(options)` returns the effective catalog: the configured overrides first, then the verified rows, then optionally the catalog fallback rows; extra `overrides` passed in the options list before the configured ones.

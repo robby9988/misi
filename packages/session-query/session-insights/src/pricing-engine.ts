@@ -12,7 +12,7 @@
  */
 
 import { utcDay } from './ledger-projection.ts'
-import { OFFICIAL_VERIFIED_PRICING, PI_AI_CATALOG_PRICING } from './pricing-catalog.ts'
+import { getPiAiCatalogPricing, getPiAiCatalogPricingByKey, OFFICIAL_VERIFIED_PRICING } from './pricing-catalog.ts'
 import type {
   BucketCostEvaluation,
   ModelCostSummary,
@@ -44,9 +44,6 @@ const PROMPT_BAND_RANGE: Readonly<Record<UsagePromptBand, readonly [floor: numbe
 
 const OFFICIAL_BY_KEY: ReadonlyMap<string, ModelPricingEntry> = new Map(
   OFFICIAL_VERIFIED_PRICING.map(row => [row.key, row]),
-)
-const CATALOG_BY_KEY: ReadonlyMap<string, ModelPricingEntry> = new Map(
-  PI_AI_CATALOG_PRICING.map(row => [row.key, row]),
 )
 
 /**
@@ -181,7 +178,7 @@ export function resolveModelPricing(
   const routeKey = `${provider}:${model}`
   const row = overrideRowFor(provider, model, options.overrides ?? [])
     ?? OFFICIAL_BY_KEY.get(routeKey)
-    ?? CATALOG_BY_KEY.get(routeKey)
+    ?? getPiAiCatalogPricingByKey().get(routeKey)
   if (row === undefined) {
     return { provider, model, key: routeKey, rates: null, tiers: [], sourceKind: 'unpriced', freshness: 'unpriced', knownFree: false }
   }
@@ -278,7 +275,7 @@ export function listEffectivePricingCatalog(options: PricingCatalogListingOption
   const overrides = options.overrides ?? []
   const covered = new Set(overrides.map(override => override.key))
   const catalog = options.includeCatalogFallback === true
-    ? [...OFFICIAL_VERIFIED_PRICING, ...PI_AI_CATALOG_PRICING]
+    ? [...OFFICIAL_VERIFIED_PRICING, ...getPiAiCatalogPricing()]
     : OFFICIAL_VERIFIED_PRICING
   return [
     ...overrides.map(overrideRow),

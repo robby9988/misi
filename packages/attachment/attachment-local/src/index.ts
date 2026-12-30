@@ -16,6 +16,13 @@ import type {
   StoredImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
 import { dshCachePath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import {
+  MIB,
+  parseMemoryTier,
+  readHostMemoryInput,
+  resolveMemoryProfile,
+  type MemoryTier,
+} from '@deepseek-ai/dsh-memory-profile'
 import type { NormalizationPolicy } from './normalization.ts'
 import { CompressionLimiter, compressionFailure } from './compression-limiter.ts'
 import { commitPreparedImageFile, normalizedImagePath, prepareImageFile, readImageFile, validateImageFile } from './store.ts'
@@ -66,6 +73,33 @@ export const MAX_IMAGE_COMPRESSION_CONCURRENCY = 8
 const DEFAULT_REQUEST_IMAGE_MIN_SHRINK_FACTOR = 1.1
 const DEFAULT_REQUEST_IMAGE_BYTE_HEADROOM = 0.95
 
+const REQUEST_IMAGE_CACHE_MAX_BYTES_BY_TIER: Record<MemoryTier, number> = {
+  low: 16 * MIB,
+  balanced: 32 * MIB,
+  high: 64 * MIB,
+}
+
+/**
+ * Resolve the tier-scaled default byte cap for the in-memory request-image
+ * variant LRU from host memory or `DSH_MEMORY_TIER`.
+ * @param env - Environment checked for `DSH_MEMORY_TIER`.
+ * @returns Default byte ceiling (`16 MiB` low, `32 MiB` balanced, `64 MiB` high).
+ */
+export function resolveRequestImageCacheMaxBytes(env: NodeJS.ProcessEnv = process.env): number {
+  let tierOverride: MemoryTier | undefined
+  try {
+    tierOverride = parseMemoryTier(env.DSH_MEMORY_TIER)
+  } catch (_invalidEnvTier) {
+    // Ignore malformed environment overrides so LocalAttachmentStore still boots.
+  }
+  const profile = resolveMemoryProfile({ ...readHostMemoryInput(), tierOverride })
+  return REQUEST_IMAGE_CACHE_MAX_BYTES_BY_TIER[profile.tier]
+}
+
+function requestImageMemoryCacheKey(variantId: string, ref: ImageAttachmentRef): string {
+  return `${variantId}|${ref.mediaType}|${String(ref.width)}|${String(ref.height)}|${String(ref.bytes)}`
+}
+
 /** Local attachment backend configuration. */
 export interface Config {
   /** Explicit harness home; omitted follows `MISI_HOME`, then `~/.misi`. */
@@ -95,6 +129,11 @@ export interface Config {
   requestImageMinShrinkFactor?: number
   /** Fraction of the hard byte limit used to estimate the next request-image size; in (0, 1]. Default: 0.95. */
   requestImageByteHeadroom?: number
+  /**
+   * Maximum encoded bytes retained in the in-memory request-image variant LRU.
+   * Zero disables in-memory caching; omitted scales by host memory tier (16 MiB low, 32 MiB balanced, 64 MiB high).
+   */
+  requestImageCacheMaxBytes?: number
 }
 
 function abortReason(signal: AbortSignal): Error {
@@ -170,6 +209,7 @@ export class LocalAttachmentStore extends AttachmentStore {
     normalizedImageMaxBytes: z.number().step(1).min(1).default(DEFAULT_NORMALIZED_IMAGE_MAX_BYTES),
     requestImageMinShrinkFactor: z.number().min(1 + Number.EPSILON).max(Number.MAX_VALUE).default(DEFAULT_REQUEST_IMAGE_MIN_SHRINK_FACTOR),
     requestImageByteHeadroom: z.number().min(Number.MIN_VALUE).max(1).default(DEFAULT_REQUEST_IMAGE_BYTE_HEADROOM),
+    requestImageCacheMaxBytes: z.number().step(1).min(0),
     imageCompressionConcurrency: z.number().step(1).min(1).max(MAX_IMAGE_COMPRESSION_CONCURRENCY)
       .default(DEFAULT_IMAGE_COMPRESSION_CONCURRENCY),
   })
@@ -181,12 +221,17 @@ export class LocalAttachmentStore extends AttachmentStore {
   readonly normalizationPolicy: Readonly<NormalizationPolicy>
   /** Resolved instance-level compression limit. */
   readonly imageCompressionConcurrency: number
+  /** Resolved byte cap for the in-memory request-image variant LRU (`0` disables caching). */
+  readonly requestImageCacheMaxBytes: number
   private readonly requestImageResizePolicy: Readonly<RequestImageResizePolicy>
   private readonly cacheRoot: string
   private readonly compression: CompressionLimiter
   /** One immutable object is enough to compare a retry, including a renamed upload. */
   private lastFile?: FileAttachmentRef
   private readonly requestInflight = new Map<string, SharedRequest<RequestImageAttachment>>()
+  private readonly requestImageCache = new Map<string, RequestImageAttachment>()
+  private requestImageCacheBytes = 0
+  private disposed = false
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
@@ -224,7 +269,17 @@ export class LocalAttachmentStore extends AttachmentStore {
       )
     }
     this.imageCompressionConcurrency = compressionConcurrency
+    const requestImageCacheMaxBytes = config.requestImageCacheMaxBytes ?? resolveRequestImageCacheMaxBytes()
+    if (!Number.isSafeInteger(requestImageCacheMaxBytes) || requestImageCacheMaxBytes < 0) {
+      throw new Error('attachment-local: requestImageCacheMaxBytes must be a non-negative safe integer')
+    }
+    this.requestImageCacheMaxBytes = requestImageCacheMaxBytes
     this.compression = new CompressionLimiter(compressionConcurrency)
+    ctx.effect(() => () => {
+      this.disposed = true
+      this.requestImageCache.clear()
+      this.requestImageCacheBytes = 0
+    }, 'attachment-local.request-image-cache')
   }
 
   async validateImage(input: SaveImageAttachment): Promise<void> {
@@ -237,7 +292,11 @@ export class LocalAttachmentStore extends AttachmentStore {
       () => prepareImageFile(input, this.imageLimits, this.normalizationPolicy),
     )))
     const refs: ImageAttachmentRef[] = []
-    for (const image of prepared) refs.push(await commitPreparedImageFile(this.root, image))
+    for (const image of prepared) {
+      const ref = await commitPreparedImageFile(this.root, image)
+      this.invalidateCachedAttachment(ref.attachmentId)
+      refs.push(ref)
+    }
     return refs
   }
 
@@ -245,7 +304,9 @@ export class LocalAttachmentStore extends AttachmentStore {
     const prepared = await this.compression.run(
       () => prepareImageFile(input, this.imageLimits, this.normalizationPolicy),
     )
-    return commitPreparedImageFile(this.root, prepared)
+    const ref = await commitPreparedImageFile(this.root, prepared)
+    this.invalidateCachedAttachment(ref.attachmentId)
+    return ref
   }
 
   async readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment> {
@@ -293,6 +354,9 @@ export class LocalAttachmentStore extends AttachmentStore {
     signal?.throwIfAborted()
     const variantId = requestImageVariantId(ref, target, this.requestImageResizePolicy)
     const key = String(variantId)
+    const cacheKey = requestImageMemoryCacheKey(key, ref)
+    const cached = this.readCachedRequestImage(cacheKey, ref)
+    if (cached !== undefined) return Promise.resolve(cached)
     let operation = this.requestInflight.get(key)
     if (operation?.controller.signal.aborted) {
       this.requestInflight.delete(key)
@@ -307,6 +371,7 @@ export class LocalAttachmentStore extends AttachmentStore {
           this.requestImageResizePolicy,
           sharedSignal,
         )
+        this.storeCachedRequestImage(cacheKey, request)
         return request
       }))
       operation = shared
@@ -316,6 +381,44 @@ export class LocalAttachmentStore extends AttachmentStore {
       }).catch(() => {})
     }
     return operation.wait(signal)
+  }
+
+  private readCachedRequestImage(cacheKey: string, ref: ImageAttachmentRef): RequestImageAttachment | undefined {
+    if (this.requestImageCacheMaxBytes === 0) return undefined
+    const entry = this.requestImageCache.get(cacheKey)
+    if (entry === undefined) return undefined
+    this.requestImageCache.delete(cacheKey)
+    this.requestImageCache.set(cacheKey, entry)
+    return entry.attachment === ref ? entry : { ...entry, attachment: ref }
+  }
+
+  private storeCachedRequestImage(cacheKey: string, value: RequestImageAttachment): void {
+    if (this.disposed || this.requestImageCacheMaxBytes === 0) return
+    if (value.bytes > this.requestImageCacheMaxBytes) return
+    const existing = this.requestImageCache.get(cacheKey)
+    if (existing !== undefined) {
+      this.requestImageCache.delete(cacheKey)
+      this.requestImageCacheBytes -= existing.bytes
+    }
+    while (this.requestImageCacheBytes + value.bytes > this.requestImageCacheMaxBytes && this.requestImageCache.size > 0) {
+      const oldestKey = this.requestImageCache.keys().next().value
+      /* v8 ignore next -- Map size is positive above, so the first iterator entry exists. */
+      if (oldestKey === undefined) break
+      const oldest = this.requestImageCache.get(oldestKey)
+      this.requestImageCache.delete(oldestKey)
+      /* v8 ignore else -- every key yielded from this Map resolves to its stored entry. */
+      if (oldest !== undefined) this.requestImageCacheBytes -= oldest.bytes
+    }
+    this.requestImageCache.set(cacheKey, value)
+    this.requestImageCacheBytes += value.bytes
+  }
+
+  private invalidateCachedAttachment(attachmentId: ImageAttachmentRef['attachmentId']): void {
+    for (const [key, entry] of this.requestImageCache) {
+      if (entry.attachment.attachmentId !== attachmentId) continue
+      this.requestImageCache.delete(key)
+      this.requestImageCacheBytes -= entry.bytes
+    }
   }
 
 }

@@ -48,6 +48,25 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+/** Check whether an object graph is recursively frozen so shared tool parameters cannot be mutated. */
+function isDeeplyFrozen(root: unknown): boolean {
+  const seen = new Set<object>()
+  const stack: unknown[] = [root]
+  while (stack.length > 0) {
+    const current = stack.pop()
+    if (current === null || typeof current !== 'object') continue
+    if (seen.has(current)) continue
+    if (!Object.isFrozen(current)) return false
+    seen.add(current)
+    if (Array.isArray(current)) {
+      for (let index = 0; index < current.length; index += 1) stack.push(current[index])
+    } else {
+      for (const value of Object.values(current)) stack.push(value)
+    }
+  }
+  return true
+}
+
 /** Merge-extensible context for one prompt assembly. */
 export interface AssembleContext {
   /** Session receiving system updates; omission produces a registry-only presentation. */
@@ -781,7 +800,7 @@ export class SystemPrompt extends Service {
       const schemas = result.schemas.map(({ name, description, parameters, deferLoading }): ToolSchema => ({
         name,
         description,
-        parameters: structuredClone(parameters),
+        parameters: this.detachToolParameters(parameters),
         ...deferLoading === true ? { deferLoading } : {},
       }))
       collected.push(...schemas)
@@ -845,6 +864,18 @@ export class SystemPrompt extends Service {
     })
     assertDistinctSections(renderedSections)
     return { ...presentation, tools, systemUpdates: retry => this.systemUpdates(session, renderedSections, retry) }
+  }
+
+  private readonly verifiedFrozenParameters = new WeakSet<object>()
+
+  /** Reuse deeply frozen tool parameter graphs without re-cloning; clone mutable or partially frozen ones. */
+  private detachToolParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+    if (this.verifiedFrozenParameters.has(parameters)) return parameters
+    if (Object.isFrozen(parameters) && isDeeplyFrozen(parameters)) {
+      this.verifiedFrozenParameters.add(parameters)
+      return parameters
+    }
+    return structuredClone(parameters)
   }
 
   /** Writes that bring a Session's committed sections to one assembly's captured sections. */

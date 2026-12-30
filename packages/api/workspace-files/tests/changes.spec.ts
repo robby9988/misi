@@ -110,7 +110,7 @@ describe('workspaceFiles.changes — target frames', () => {
   it('acknowledges readiness before draining target observations queued during root resolution', async () => {
     const path = join(harness.workspace, 'early.txt')
     await writeFile(path, 'current contents')
-    const service = harness.endpoint()
+    const service = harness.endpoint({ coalesceWindowMs: 0 })
     const current = await service.stat(harness.scope, path, new AbortController().signal)
     const fs = harness.ctx.fs
     const resolve = fs.resolve.bind(fs)
@@ -131,6 +131,7 @@ describe('workspaceFiles.changes — target frames', () => {
       const lifetime = await entered.promise
       expect(lifetime).toBeInstanceOf(AbortSignal)
       expect(lifetime?.aborted).toBe(false)
+      await observe(join(harness.workspace, 'unrelated-early.txt'), present('ignored'))
       await observe(path, present('old-observation'))
       await observe(path, { kind: 'absent' })
       expect(acknowledged).not.toHaveBeenCalled()
@@ -243,7 +244,7 @@ describe('workspaceFiles.changes — target frames', () => {
   it('stats each queued invalidation when pulled instead of replaying its observed version', async () => {
     const path = join(harness.workspace, 'queued.txt')
     await writeFile(path, 'first')
-    const service = harness.endpoint()
+    const service = harness.endpoint({ coalesceWindowMs: 0 })
     const stream = open(service, path)
     await ready(stream)
     await observe(path, present('queued-one'))
@@ -286,6 +287,102 @@ describe('workspaceFiles.changes — target frames', () => {
     await observe(path, { kind: 'absent' })
     await expect(later).resolves.toEqual(expected)
     await expect(one.next()).resolves.toEqual({ done: true, value: undefined })
+  })
+
+  it('coalesces burst invalidations within coalesceWindowMs into one stat and frame', async () => {
+    const path = join(harness.workspace, 'burst.txt')
+    await writeFile(path, 'v1')
+    const service = harness.endpoint({ coalesceWindowMs: 30 })
+    const target = await harness.ctx.fs.resolve(path)
+    const current = await service.stat(harness.scope, path, new AbortController().signal)
+    const stream = open(service, path)
+    await ready(stream)
+    const stat = vi.spyOn(harness.ctx.fs, 'stat')
+    const changed = watch.mock.calls[0]![1]
+
+    const first = stream.next()
+    for (let i = 0; i < 20; i++) {
+      changed()
+      harness.ctx.emit('fs/observed', target, present(`burst-${String(i)}`), undefined)
+    }
+    await expect(first).resolves.toEqual({
+      done: false,
+      value: { kind: 'change', change: { absolutePath: current.absolutePath, version: current.version } },
+    })
+    expect(stat).toHaveBeenCalledTimes(1)
+
+    // A later burst after the first window flushed produces a second coalesced frame.
+    await writeFile(path, 'v2-longer')
+    const updated = await service.stat(harness.scope, path, stream.controller.signal)
+    stat.mockClear()
+    const second = stream.next()
+    changed()
+    changed()
+    await expect(second).resolves.toEqual({
+      done: false,
+      value: { kind: 'change', change: { absolutePath: updated.absolutePath, version: updated.version } },
+    })
+    expect(stat).toHaveBeenCalledTimes(1)
+  })
+
+  it('deduplicates and bounds pre-resolution observations, collapsing overflow into one target refresh', async () => {
+    const path = join(harness.workspace, 'bounded.txt')
+    await writeFile(path, 'initial')
+    const service = harness.endpoint({ coalesceWindowMs: 20, maxPendingChanges: 2 })
+    const current = await service.stat(harness.scope, path, new AbortController().signal)
+    const fs = harness.ctx.fs
+    const resolve = fs.resolve.bind(fs)
+    const root = await resolve(harness.workspace)
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    vi.spyOn(fs, 'resolve').mockImplementation(async (requested, options) => {
+      if (requested !== harness.workspace) return resolve(requested, options)
+      entered.resolve(undefined)
+      await release.promise
+      return root
+    })
+    const stream = open(service, path)
+    const first = stream.next()
+    try {
+      await entered.promise
+      // Queue duplicate unrelated paths plus overflow beyond maxPendingChanges=2 before target resolves.
+      await observe(join(harness.workspace, 'a.txt'), present('1'))
+      await observe(join(harness.workspace, 'a.txt'), present('2'))
+      await observe(join(harness.workspace, 'b.txt'), present('3'))
+      await observe(join(harness.workspace, 'c.txt'), present('4'))
+      release.resolve(undefined)
+      await expect(first).resolves.toEqual({ done: false, value: { kind: 'ready' } })
+      await expect(stream.next()).resolves.toEqual({
+        done: false,
+        value: { kind: 'change', change: { absolutePath: current.absolutePath, version: current.version } },
+      })
+    } finally {
+      release.resolve(undefined)
+    }
+  })
+
+  it('bounds non-coalesced queues to maxPendingChanges and appends one resync refresh on overflow', async () => {
+    const path = join(harness.workspace, 'fifo-bounded.txt')
+    await writeFile(path, 'initial')
+    const service = harness.endpoint({ coalesceWindowMs: 0, maxPendingChanges: 2 })
+    const current = await service.stat(harness.scope, path, new AbortController().signal)
+    const stream = open(service, path)
+    await ready(stream)
+    const stat = vi.spyOn(harness.ctx.fs, 'stat')
+    for (let i = 0; i < 6; i++) {
+      await observe(path, present(`obs-${String(i)}`))
+    }
+    // Two buffered entries plus one collapsed overflow refresh = 3 frames (not 6).
+    for (let i = 0; i < 3; i++) {
+      await expect(stream.next()).resolves.toEqual({
+        done: false,
+        value: { kind: 'change', change: { absolutePath: current.absolutePath, version: current.version } },
+      })
+    }
+    expect(stat).toHaveBeenCalledTimes(3)
+    const pending = stream.next()
+    stream.controller.abort()
+    await expect(pending).resolves.toEqual({ done: true, value: undefined })
   })
 })
 

@@ -18,16 +18,41 @@
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <AssemblyName>Misi.Native.App</AssemblyName>
     <ApplicationIcon Condition="Exists('Assets\Brand\Misi.ico')">Assets\Brand\Misi.ico</ApplicationIcon>
+    <SatelliteResourceLanguages>zh-CN;en-US</SatelliteResourceLanguages>
+    <GarbageCollectionAdaptationMode>1</GarbageCollectionAdaptationMode>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <PublishReferencesSymbols>false</PublishReferencesSymbols>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
+    <!-- Modular Windows App SDK 1.8.260921001 components required by WinUI 3; omits Runtime MSIX, ML/ONNX/DirectML, AI, Widgets, and DWriteCore. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="1.8.260803003" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="1.8.260803002" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.InteractiveExperiences" Version="1.8.260708001" />
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="..\..\lib\native\win32-x64\dsh_kernel.dll" Condition="Exists('..\..\lib\native\win32-x64\dsh_kernel.dll')"
+             Link="KernelNative\dsh_kernel.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="..\..\lib\native\win32-x64\frame-forwarding.*;..\..\lib\native\win32-x64\shared-texture-hop.*"
              Link="OfficeNative\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\Brand\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <ProjectReference Include="..\Misi.Native.Core\Misi.Native.Core.csproj" />
   </ItemGroup>
+
+  <!-- Self-contained WinAppSDK component targets include all 86 locale .mui folders; exclude all except zh-CN and en-US to match SatelliteResourceLanguages. -->
+  <Target Name="PruneUnusedWindowsAppSdkMuiResources"
+          BeforeTargets="AddMicrosoftWindowsAppSDKPayloadFilesFromComponents"
+          DependsOnTargets="GetWindowsAppSDKNativePlatform">
+    <ItemGroup>
+      <_AllWindowsAppSdkMui Include="%(WindowsAppSdkComponentPackages.Identity)runtimes-framework\win-$(NativePlatform)\native\**\*.mui" />
+      <MicrosoftWindowsAppSDKFilesExcluded Include="@(_AllWindowsAppSdkMui)"
+                                           Condition="'$([System.String]::Copy(`%(RecursiveDir)`).Replace(`/`, `\`).ToLowerInvariant())' != 'zh-cn\' and '$([System.String]::Copy(`%(RecursiveDir)`).Replace(`/`, `\`).ToLowerInvariant())' != 'en-us\'" />
+    </ItemGroup>
+  </Target>
 </Project>

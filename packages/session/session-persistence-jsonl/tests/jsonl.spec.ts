@@ -1518,6 +1518,8 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     const header = meta('closing-reader')
     await writeLog(ctx.sessionPersistence, header, oneTurnLog())
     const reader = await ctx.sessionPersistence.open(header.id, 'read')
+    // Consume the one-shot primed read from open() so the subsequent read resolves from disk.
+    expect((await reader.read(0, 0)).events).toEqual([])
     const storage = ctx.sessionPersistence as SessionPersistence & JsonlHandleStorage
     const gate = Promise.withResolvers<undefined>()
     const resolveLog = storage.resolveCurrentLog.bind(storage)
@@ -1535,6 +1537,44 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
       lookup.mockRestore()
     }
     await expect(pending).resolves.toMatchObject({ events: oneTurnLog().slice(1, 3) })
+  })
+
+  it('primes current-generation read opens so the immediate first read skips resolveCurrentLog and still observes local appends', async () => {
+    const header = meta('primed-current-read', '/work')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    const storage = ctx.sessionPersistence as SessionPersistence & JsonlHandleStorage
+    const resolveSpy = vi.spyOn(storage, 'resolveCurrentLog')
+    const reader = await ctx.sessionPersistence.open(header.id, 'read')
+    try {
+      const first = await reader.read()
+      expect(first.eventState).toBe('shared-frozen')
+      expect(first.events).toEqual(oneTurnLog())
+      expect(resolveSpy).not.toHaveBeenCalled()
+
+      // A subsequent read on the same handle re-checks disk for freshness.
+      const second = await reader.read()
+      expect(second.events).toEqual(oneTurnLog())
+      expect(resolveSpy).toHaveBeenCalledOnce()
+    } finally {
+      await reader.close()
+    }
+
+    // If a local write lands between open('read') and the first read(), primed is invalidated.
+    resolveSpy.mockClear()
+    const readerDuringWrite = await ctx.sessionPersistence.open(header.id, 'read')
+    try {
+      const suffix: SessionEvent[] = [
+        { type: 'turn/start', seq: SessionSeq(6), time: 9, data: { turn: 2 } },
+        { type: 'turn/end', seq: SessionSeq(7), time: 10, data: { turn: 2, reason: { kind: 'completed' } } },
+      ]
+      await appendBatch(ctx.sessionPersistence, header.id, suffix)
+      const fresh = await readerDuringWrite.read()
+      expect(fresh.events).toEqual([...oneTurnLog(), ...suffix])
+      expect(resolveSpy).toHaveBeenCalledOnce()
+    } finally {
+      await readerDuringWrite.close()
+      resolveSpy.mockRestore()
+    }
   })
 
   it('close drains a routed event that arrives while it waits for an in-flight append', async () => {
@@ -1732,6 +1772,8 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     await writeLog(ctx.sessionPersistence, m, oneTurnLog())
     const handle = await ctx.sessionPersistence.open(m.id, 'read')
     try {
+      // Consume the one-shot primed read from open() so the subsequent read hits disk.
+      expect((await handle.read(0, 0)).events).toEqual([])
       const internals = ctx.sessionPersistence as unknown as { coldLogMemo: Map<SessionId, unknown> }
       internals.coldLogMemo.clear()
       statRace.path = rawLogPath(root, '/work', m.id)
@@ -1751,6 +1793,8 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     await writeLog(ctx.sessionPersistence, m, oneTurnLog())
     const handle = await ctx.sessionPersistence.open(m.id, 'read')
     try {
+      // Consume the one-shot primed read from open() so the subsequent read hits disk.
+      expect((await handle.read(0, 0)).events).toEqual([])
       const internals = ctx.sessionPersistence as unknown as { coldLogMemo: Map<SessionId, unknown> }
       internals.coldLogMemo.clear()
       statRace.mode = 'churn'
@@ -3053,8 +3097,8 @@ describe('JsonlSessionPersistence listing concurrency', () => {
     return (await readdir(dir, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => join(dir, entry.name))
   }
 
-  it('validates listConcurrency as a positive integer that defaults to 3', () => {
-    expect(JsonlSessionPersistence.Config({ root: listingRoot }).listConcurrency).toBe(3)
+  it('validates listConcurrency as a positive integer that defaults to 8', () => {
+    expect(JsonlSessionPersistence.Config({ root: listingRoot }).listConcurrency).toBe(8)
     expect(JsonlSessionPersistence.Config({ root: listingRoot, listConcurrency: 1 }).listConcurrency).toBe(1)
     expect(() => JsonlSessionPersistence.Config({ root: listingRoot, listConcurrency: 0 })).toThrow()
     expect(() => JsonlSessionPersistence.Config({ root: listingRoot, listConcurrency: 1.5 })).toThrow()
@@ -3095,5 +3139,90 @@ describe('JsonlSessionPersistence listing concurrency', () => {
     await expect(listingCtx.sessionPersistence.list()).rejects.toBe(laterSessionFailure)
     listingProbe.failures.set(earlierSession, earlierSessionFailure)
     await expect(listingCtx.sessionPersistence.list()).rejects.toBe(earlierSessionFailure)
+  })
+})
+
+describe('JsonlSessionHandle single-copy frozen write paths', () => {
+  it('avoids structuredClone and double materialization on frozen session/event deliveries while cloning mutable inputs', async () => {
+    const dir = await freshRoot()
+    const ctx = new Context()
+    liveContexts.push(ctx)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+    const session = ctx.sessions.create(brandString<SessionId>('frozen-live-write'))
+    const handle = await ctx.sessionPersistence.create(session.header)
+    const cloneSpy = vi.spyOn(globalThis, 'structuredClone')
+    try {
+      session.append('turn/start', { turn: 1 })
+      session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      await ctx.sessions.flush(session)
+      expect(cloneSpy).not.toHaveBeenCalled()
+      const reader = await ctx.sessionPersistence.open(session.id, 'read')
+      try {
+        expect((await reader.read()).events).toEqual(session.snapshotEvents())
+      } finally {
+        await reader.close()
+      }
+
+      // Mutable caller event still clones and validates via materializeAppendBatch.
+      const mutableEvent: SessionEvent = {
+        type: 'turn/start',
+        seq: SessionSeq(2),
+        time: 3,
+        data: { turn: 2 },
+      }
+      ;(handle as JsonlSessionHandle).enqueueLive(mutableEvent, () => {})
+      expect(cloneSpy).toHaveBeenCalledTimes(1)
+      mutableEvent.data.turn = 99
+      await ctx.sessions.flush(session)
+      const readerAfter = await ctx.sessionPersistence.open(session.id, 'read')
+      try {
+        expect((await readerAfter.read()).events.at(-1)).toMatchObject({ type: 'turn/start', seq: 2, data: { turn: 2 } })
+      } finally {
+        await readerAfter.close()
+      }
+    } finally {
+      cloneSpy.mockRestore()
+      await handle.close()
+    }
+  })
+
+  it('bypasses redundant re-materialization for trusted frozen event snapshots while still validating untrusted frozen batches', async () => {
+    const dir = await freshRoot()
+    const ctx = new Context()
+    liveContexts.push(ctx)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(JsonlSessionPersistence, { root: dir, compression: 'none' })
+    const session = ctx.sessions.create(brandString<SessionId>('trusted-frozen-append'))
+    session.append('turn/start', { turn: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const snapshot = session.snapshotEvents()
+    const registryKey = Symbol.for('deepseek-harness.shared-frozen-events')
+    const host = globalThis as Record<symbol, WeakSet<readonly SessionEvent[]> | undefined>
+    const registry = host[registryKey] ??= new WeakSet<readonly SessionEvent[]>()
+    registry.add(snapshot)
+
+    const handle = await ctx.sessionPersistence.create(session.header)
+    try {
+      await handle.append(snapshot)
+      const reader = await ctx.sessionPersistence.open(session.id, 'read')
+      try {
+        expect((await reader.read()).events).toEqual(snapshot)
+      } finally {
+        await reader.close()
+      }
+
+      // Untrusted frozen batch with non-JSON data is still rejected loudly.
+      const hostileEvent: SessionEvent = Object.freeze({
+        type: 'turn/start' as const,
+        seq: SessionSeq(2),
+        time: 3,
+        data: Object.freeze(Object.assign({ turn: 2 }, { bad: 1n })),
+      })
+      const hostile: readonly SessionEvent[] = Object.freeze([hostileEvent])
+      await expect(handle.append(hostile)).rejects.toThrow(/losslessly JSON-serializable/)
+    } finally {
+      await handle.close()
+    }
   })
 })

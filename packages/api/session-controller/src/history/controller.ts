@@ -9,7 +9,7 @@ import {
   DEFAULT_MAX_MESSAGES, paginate, pageRecords, entryFor, addressId,
   validateHistoryWindow, validateAddress, rejectNotFound,
 } from '../history.ts'
-import { EventListener, ProjectionListener } from './listener.ts'
+import { DEFAULT_LISTENER_BUFFER_MAX_ITEMS, EventListener, ProjectionListener } from './listener.ts'
 import { SessionAssistantStreamsListener } from './assistant-stream.ts'
 import type {
   SessionEventFrame, SessionEventsPage, SessionPageRequest,
@@ -24,8 +24,14 @@ export class HistoryController {
   /** Reconnect state for this controller's assistant subscriptions. */
   readonly streamsListener: SessionAssistantStreamsListener
 
-  /** @param ctx - Host context carrying Session reads and projections. */
-  constructor(private readonly ctx: Context) {
+  /**
+   * @param ctx - Host context carrying Session reads and projections.
+   * @param listenerBufferMaxItems - Maximum buffered notifications per passive subscription.
+   */
+  constructor(
+    private readonly ctx: Context,
+    private readonly listenerBufferMaxItems = DEFAULT_LISTENER_BUFFER_MAX_ITEMS,
+  ) {
     this.streamsListener = new SessionAssistantStreamsListener(this.ctx)
   }
 
@@ -55,7 +61,7 @@ export class HistoryController {
    * @returns subscription readiness followed by event frames; readiness does not establish existence.
    */
   async *observeEvent(request: SessionObserveEventRequest, signal: AbortSignal): AsyncIterable<SessionEventFrame> {
-    using listener = new EventListener(this.ctx, addressId(request.address), signal)
+    using listener = new EventListener(this.ctx, addressId(request.address), signal, undefined, this.listenerBufferMaxItems)
     yield { type: 'ready' }
     yield* listener.events()
   }
@@ -109,7 +115,7 @@ export class HistoryController {
    * @returns readiness followed by one change frame per committed event, listing every key it changed.
    */
   async *observeProjections(request: SessionProjectionsRequest, signal: AbortSignal): AsyncIterable<SessionProjectionFrame> {
-    using listener = new ProjectionListener(this.ctx, request.sessionId, signal)
+    using listener = new ProjectionListener(this.ctx, request.sessionId, signal, this.listenerBufferMaxItems)
     yield { type: 'ready' }
     yield* listener.changes()
   }

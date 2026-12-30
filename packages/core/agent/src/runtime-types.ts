@@ -24,6 +24,16 @@ declare module '@deepseek-ai/dsh-system-prompt' {
   }
 }
 
+/** Step admission data. Plugins can add the captured capabilities they own. */
+export interface PreStepInput {
+  agent: Agent
+  messages: UserMessage[]
+  turn: number
+  step: number
+  signal: AbortSignal
+  modelSelection: Readonly<ModelSelection>
+}
+
 /**
  * Merge-extensible agent options. Route fields may be live accessors until the
  * Session records a selection or request; step preparation captures their value.
@@ -356,7 +366,7 @@ declare module '@deepseek-ai/cordis' {
      * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
      * @mode waterfall
      */
-    'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal; modelSelection: Readonly<ModelSelection> }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
+    'agent/pre-step'(this: Scoped<Agent>, payload: PreStepInput, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
     /**
      * Replace the frozen call configuration. `await next()` yields the config
      * the machine would use (the step's model selection with agent options on

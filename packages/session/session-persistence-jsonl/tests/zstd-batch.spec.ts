@@ -5,6 +5,8 @@ import { scanZstdFrames } from '../src/zstd.ts'
 import { PublicZstdFrameDecoder } from '../src/zstd-public-decoder.ts'
 
 const load = vi.hoisted(() => vi.fn<() => object>())
+const existsSync = vi.hoisted(() => vi.fn(() => false))
+vi.mock('node:fs', () => ({ existsSync }))
 vi.mock('node:module', () => ({ createRequire: () => load }))
 
 const frame = zstdCompressSync('x')
@@ -27,6 +29,16 @@ afterEach(() => {
 })
 
 describe('current Zstandard frame batches', () => {
+  it.each([
+    [true, '../../../../native/kernel/lib/win32-x64/dsh_kernel_napi.node'],
+    [false, '../native/dsh_session_zstd.node'],
+  ] as const)('selects one decoder when kernel availability is %s', (available, specifier) => {
+    existsSync.mockReturnValueOnce(available)
+    load.mockReturnValue({})
+    expect(decode().length).toBe(4097)
+    expect(load).toHaveBeenCalledExactlyOnceWith(specifier)
+  })
+
   it('returns empty frames and all verified plaintext from consecutive batches', () => {
     const empty = zstdCompressSync('')
     const batch = Buffer.concat([empty, ...Array<Buffer>(511).fill(frame)])

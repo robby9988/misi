@@ -53,6 +53,31 @@ it('removes temporary compiler artifacts after a failed native build', () => {
   expect(existsSync(readFileSync(record, 'utf8'))).toBe(false)
 })
 
+it.each([true, false])('compares compiled bytes before touching a loaded Windows addon (equal=%s)', (equal) => {
+  const preload = `
+    import childProcess from 'node:child_process'
+    import fs from 'node:fs'
+    import { syncBuiltinESMExports } from 'node:module'
+    childProcess.spawnSync = () => ({ status: 0 })
+    const read = fs.readFileSync
+    fs.readFileSync = (path, ...args) => {
+      if (String(path).endsWith('dsh_windows_job.dll')) return Buffer.from('new')
+      if (String(path).endsWith('dsh_windows_job.node')) return Buffer.from('${equal ? 'new' : 'old'}')
+      return read(path, ...args)
+    }
+    const exists = fs.existsSync
+    fs.existsSync = path => String(path).endsWith('dsh_windows_job.node') || exists(path)
+    fs.copyFileSync = () => { throw new Error('injected write lock') }
+    syncBuiltinESMExports()
+  `
+  const result = spawnSync(process.execPath, [
+    '--import', `data:text/javascript,${encodeURIComponent(preload)}`,
+    script, '--arch', 'x64', '--target', 'x86_64-pc-windows-msvc',
+  ], { env: { ...process.env, CARGO_TARGET_DIR: scratch() }, encoding: 'utf8' })
+  expect(result.status).not.toBe(0)
+  expect(result.stderr).toContain(equal ? 'not a PE image' : 'injected write lock')
+})
+
 it('preserves an explicitly supplied external compiler cache', () => {
   const root = scratch()
   const cache = join(root, 'cache')

@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { truncateWithoutSplittingSurrogatePair } from '@deepseek-ai/dsh-output-retention'
+import { TextRetainer, truncateWithoutSplittingSurrogatePair } from '@deepseek-ai/dsh-output-retention'
 import { TerminalError } from '@deepseek-ai/dsh-terminal'
 import type { TerminalReadResult, TerminalSessionId } from '@deepseek-ai/dsh-terminal'
 import { deadline, timeoutOf } from '@deepseek-ai/dsh-timeout'
@@ -49,7 +49,80 @@ interface RetainedOutput {
 interface CapturedOutput {
   text: string
   incomplete: boolean
+  clipped?: boolean
   exitCode?: number
+}
+
+interface FallbackRead {
+  text: string
+  upstreamTruncated: boolean
+  clipped: boolean
+}
+
+/** Bounded prefix and completion suffix for one command's fallback output. */
+class FallbackOutput {
+  private readonly headBytes: number
+  private readonly tailBytes: number
+  private head: TextRetainer
+  private tail: TextRetainer
+  private startCarry = ''
+  private started = false
+  private upstreamTruncated = false
+  private sawOutput = false
+
+  constructor(private readonly marker: CommandMarkers, maxOutputChars: number) {
+    // A UTF-16 code unit needs at most three UTF-8 bytes. The additional
+    // window holds both marker strings, a numeric status, and line endings.
+    const framingBytes = Buffer.byteLength(marker.start + marker.end) + 32
+    this.headBytes = maxOutputChars * 3 + framingBytes
+    this.tailBytes = maxOutputChars * 3 + framingBytes
+    this.head = new TextRetainer({ kind: 'head', maxBytes: this.headBytes })
+    this.tail = new TextRetainer({ kind: 'tail', maxBytes: this.tailBytes })
+  }
+
+  get hasOutput(): boolean {
+    return this.sawOutput
+  }
+
+  markTruncated(): void {
+    this.upstreamTruncated = true
+  }
+
+  push(text: string, truncated: boolean): void {
+    this.upstreamTruncated ||= truncated
+    if (text.length === 0) return
+    this.sawOutput = true
+    if (!this.started) {
+      const pending = this.startCarry + text
+      const start = pending.indexOf(this.marker.start)
+      if (start >= 0) {
+        this.started = true
+        this.startCarry = ''
+        this.head = new TextRetainer({ kind: 'head', maxBytes: this.headBytes })
+        this.tail = new TextRetainer({ kind: 'tail', maxBytes: this.tailBytes })
+        text = pending.slice(start)
+      } else {
+        this.startCarry = pending.slice(-(this.marker.start.length - 1))
+      }
+    }
+    this.head.push(text)
+    this.tail.push(text)
+  }
+
+  read(): FallbackRead {
+    const head = this.head.finish()
+    if (!head.truncated) {
+      return { text: head.text, upstreamTruncated: this.upstreamTruncated, clipped: false }
+    }
+    // NUL prevents joining incomplete marker/status fragments across omitted
+    // bytes. The retained prefix exceeds the rendered character allowance,
+    // so this separator never reaches the clipped model-visible result.
+    return {
+      text: head.text + '\0' + this.tail.finish().text,
+      upstreamTruncated: this.upstreamTruncated,
+      clipped: true,
+    }
+  }
 }
 
 interface PersistentShells {
@@ -111,8 +184,7 @@ function commandOutput(
 function partialOutput(
   snapshot: RetainedOutput,
   marker: CommandMarkers,
-  fallback: string,
-  fallbackTruncated = false,
+  fallback: FallbackRead,
 ): CapturedOutput {
   const startMarker = snapshot.text.lastIndexOf(marker.start)
   if (startMarker >= 0) {
@@ -121,15 +193,16 @@ function partialOutput(
       incomplete: false,
     }
   }
-  const fallbackStart = fallback.lastIndexOf(marker.start)
+  const fallbackStart = fallback.text.lastIndexOf(marker.start)
   const afterStart = fallbackStart < 0
-    ? fallback
-    : fallback.slice(fallbackStart + marker.start.length).replace(/^\r?\n/, '')
+    ? fallback.text
+    : fallback.text.slice(fallbackStart + marker.start.length).replace(/^\r?\n/, '')
   const fallbackEnd = afterStart.lastIndexOf(marker.end)
   const beforeEnd = fallbackEnd < 0 ? afterStart : afterStart.slice(0, fallbackEnd)
   return {
     text: trimTrailingNewline(beforeEnd),
-    incomplete: fallbackTruncated || fallbackStart < 0,
+    incomplete: fallback.upstreamTruncated || fallbackStart < 0,
+    clipped: fallback.clipped,
   }
 }
 
@@ -164,7 +237,7 @@ function retainedScrollback(
 }
 
 function renderCaptured(output: CapturedOutput, maxOutputChars: number): string {
-  const rendered = maybeTruncate(output.text, maxOutputChars, output.incomplete)
+  const rendered = maybeTruncate(output.text, maxOutputChars, output.incomplete || output.clipped === true)
   const withPrefix = output.incomplete && output.text.length > 0
     ? LOST_PREFIX_MESSAGE + rendered
     : rendered
@@ -206,15 +279,14 @@ async function respondToSessionExit(
   id: TerminalSessionId,
   status: { exitCode: number | null; signal: NodeJS.Signals | null },
   marker: CommandMarkers,
-  fallback: string,
-  fallbackTruncated: boolean,
+  fallback: FallbackRead,
   config: ResolvedConfig,
 ): Promise<string> {
   const snapshot = retainedScrollback(ctx, owner, id)
   await shells.reset(owner, 'persistent bash shell exited')
   return [
     renderShellExitStatus(
-      renderCaptured(partialOutput(snapshot, marker, fallback, fallbackTruncated), config.maxOutputChars),
+      renderCaptured(partialOutput(snapshot, marker, fallback), config.maxOutputChars),
       status.exitCode,
       status.signal,
     ),
@@ -318,8 +390,17 @@ async function executeCommand(
   const marker = markers()
   const wrapped = wrapCommand(command, marker)
   let first = true
-  let fallback = ''
-  let fallbackTruncated = false
+  const incrementalFallback = new FallbackOutput(marker, config.maxOutputChars)
+  let viewportFallback: FallbackOutput | undefined
+
+  const readFallback = (): FallbackRead => {
+    if (incrementalFallback.hasOutput) {
+      const accumulated = incrementalFallback.read()
+      if (accumulated.text.includes(marker.start) || viewportFallback === undefined) return accumulated
+      return viewportFallback.read()
+    }
+    return viewportFallback?.read() ?? incrementalFallback.read()
+  }
 
   while (true) {
     // The shell may flip to exited between iterations (a fast `exit` can
@@ -328,7 +409,7 @@ async function executeCommand(
     const status = ctx.terminals.list(owner).find(session => session.sessionId === id)?.status
     if (status?.kind === 'exited') {
       return await respondToSessionExit(
-        ctx, shells, owner, id, status, marker, fallback, fallbackTruncated, config,
+        ctx, shells, owner, id, status, marker, readFallback(), config,
       )
     }
     let operation
@@ -346,14 +427,20 @@ async function executeCommand(
       throw error
     }
     const incremental = operation.readOutput()
-    fallback = incremental.delta.length > 0 ? fallback + incremental.delta : result.viewport
-    fallbackTruncated ||= incremental.truncated || result.truncated
+    if (incremental.delta.length > 0) {
+      incrementalFallback.push(incremental.delta, incremental.truncated)
+    } else if (result.viewport.length > 0) {
+      viewportFallback = new FallbackOutput(marker, config.maxOutputChars)
+      viewportFallback.push(result.viewport, result.truncated)
+    } else if (incremental.truncated || result.truncated) {
+      incrementalFallback.markTruncated()
+    }
     const latest = ctx.terminals.read(owner, id, { offset: 0, count: SCROLLBACK_PAGE_LINES })
     const timedOut = timeoutOf(commandDeadline.signal, TIMEOUT_CODE)
     if (timedOut !== undefined) {
       const snapshot = retainedScrollback(ctx, owner, id, latest)
       const partial = renderCaptured(
-        partialOutput(snapshot, marker, fallback, fallbackTruncated),
+        partialOutput(snapshot, marker, readFallback()),
         config.maxOutputChars,
       )
       await shells.reset(owner, 'persistent bash command timed out')
@@ -375,7 +462,7 @@ async function executeCommand(
     }
     if (result.sessionStatus.kind === 'exited') {
       return await respondToSessionExit(
-        ctx, shells, owner, id, result.sessionStatus, marker, fallback, fallbackTruncated, config,
+        ctx, shells, owner, id, result.sessionStatus, marker, readFallback(), config,
       )
     }
     // The shell reads stdin again (its prompt, or a foreground child's own
@@ -385,7 +472,7 @@ async function executeCommand(
     if (result.waitReason === 'stdin_read') {
       const snapshot = retainedScrollback(ctx, owner, id, latest)
       return renderCaptured(
-        partialOutput(snapshot, marker, fallback, fallbackTruncated),
+        partialOutput(snapshot, marker, readFallback()),
         config.maxOutputChars,
       )
     }

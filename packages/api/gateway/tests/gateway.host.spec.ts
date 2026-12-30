@@ -1240,7 +1240,39 @@ describe('TypertGatewayService', () => {
         await expect(call()).resolves.toEqual({ ok: true, value: primitive })
       }
       service.nextResult = { toJSON: 'ordinary' }
-      await expect(call()).resolves.toEqual({ ok: true, value: service.nextResult })
+      const plainObj = service.nextResult
+      const plainObjResult = await call()
+      expect(plainObjResult).toEqual({ ok: true, value: plainObj })
+      // Plain JSON-safe objects and arrays avoid constructing a deep-copied shadow graph.
+      if (!plainObjResult.ok) throw new Error('plain object projection failed')
+      expect(plainObjResult.value).toBe(plainObj)
+
+      const plainArray = [1, { nested: 'ok' }, [true, null]]
+      service.nextResult = plainArray
+      const plainArrayResult = await call()
+      expect(plainArrayResult).toEqual({ ok: true, value: plainArray })
+      if (!plainArrayResult.ok) throw new Error('plain array projection failed')
+      expect(plainArrayResult.value).toBe(plainArray)
+
+      // Arrays copy lazily when a later element transforms, preserving earlier elements.
+      service.nextResult = ['head', bytes, 'tail']
+      await expect(call()).resolves.toEqual({
+        ok: true,
+        value: ['head', null, 'tail'],
+        attachments: [{ path: [1], bytes }],
+      })
+
+      // Objects with a getter-only property still snapshot it once so JSON serialization never re-reads it.
+      let getterOnlyReads = 0
+      service.nextResult = { prefix: 'ok', get count() { return ++getterOnlyReads } }
+      const getterOnlyResult = await call()
+      expect(getterOnlyResult).toEqual({ ok: true, value: { prefix: 'ok', count: 1 } })
+      expect(getterOnlyReads).toBe(1)
+
+      // A toJSON returning a distinct object with its own toJSON strips the inner toJSON without re-running it.
+      const innerWithToJson = { a: 1, toJSON: () => 'must-not-run', b: 2 }
+      service.nextResult = { toJSON: () => innerWithToJson }
+      await expect(call()).resolves.toEqual({ ok: true, value: { a: 1, b: 2 } })
 
       const protectedName = JSON.parse('{"__proto__":null}') as Record<string, unknown>
       Object.defineProperty(protectedName, '__proto__', { value: bytes, enumerable: true })

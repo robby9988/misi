@@ -9,7 +9,11 @@ import type { Provider } from '@earendil-works/pi-ai'
 import { builtinProviders } from '@earendil-works/pi-ai/providers/all'
 
 interface ProviderData {
+  name: string
+  servesChat: boolean
   env: readonly string[]
+  oauthLabel?: string
+  apiKeyLabel?: string
   defaultBaseURL?: string
   baseURLEnv?: readonly string[]
 }
@@ -110,8 +114,17 @@ export async function generateProviderData(providers: readonly Provider[] = buil
       ...(SUPPLEMENTS[provider.id]?.baseURLEnv ?? []),
       ...[provider.baseUrl ?? '', ...urls].flatMap(url => [...url.matchAll(/\{([A-Z][A-Z0-9_]+)\}/g)].map(match => match[1]!)),
     ])]
+    const servesChat = urls.length > 0 || (provider.getAllModels?.().length ?? 0) === 0
+    const oauthLabel = provider.auth.oauth === undefined
+      ? undefined
+      : (provider.auth.oauth.loginLabel ?? provider.auth.oauth.name)
+    const apiKeyLabel = provider.auth.apiKey?.login === undefined ? undefined : provider.auth.apiKey.name
     data[provider.id] = {
+      name: provider.name,
+      servesChat,
       env,
+      ...oauthLabel === undefined ? {} : { oauthLabel },
+      ...apiKeyLabel === undefined ? {} : { apiKeyLabel },
       ...fixed && !fixed.includes('{') ? { defaultBaseURL: fixed } : {},
       ...baseURLEnv.length === 0 ? {} : { baseURLEnv },
     }
@@ -128,11 +141,22 @@ export async function syncProviderData(check: boolean, cached = false): Promise<
   const source = '/** Generated from the installed pi-ai catalog. Run pnpm gen-provider-data; do not edit. */\n\n'
     + "import type { BuiltinProvider } from '@earendil-works/pi-ai/providers/all'\n"
     + "import type { LlmConfigurableProvider } from '@deepseek-ai/dsh-llm'\n\n"
-    + "type ProviderData = Pick<LlmConfigurableProvider, 'defaultBaseURL' | 'baseURLEnv'> & { env: readonly string[] }\n\n"
-    + '/** Catalog endpoints and environment names; no credentials are evaluated at runtime. */\n'
+    + "type ProviderData = Pick<LlmConfigurableProvider, 'defaultBaseURL' | 'baseURLEnv'> & {\n"
+    + '  name: string\n'
+    + '  servesChat: boolean\n'
+    + '  env: readonly string[]\n'
+    + '  oauthLabel?: string\n'
+    + '  apiKeyLabel?: string\n'
+    + '}\n\n'
+    + '/** Catalog endpoints, display metadata, and environment names; no credentials are evaluated at runtime. */\n'
     + 'export const PROVIDER_DATA: Record<BuiltinProvider, ProviderData> & Partial<Record<string, ProviderData>> = {\n'
     + Object.entries(await generateProviderData()).map(([id, data]) => {
-      const fields = [`env: [${data.env.map(quote).join(', ')}]`,
+      const fields = [
+        `name: ${quote(data.name)}`,
+        `servesChat: ${String(data.servesChat)}`,
+        `env: [${data.env.map(quote).join(', ')}]`,
+        ...data.oauthLabel === undefined ? [] : [`oauthLabel: ${quote(data.oauthLabel)}`],
+        ...data.apiKeyLabel === undefined ? [] : [`apiKeyLabel: ${quote(data.apiKeyLabel)}`],
         ...data.defaultBaseURL === undefined ? [] : [`defaultBaseURL: ${quote(data.defaultBaseURL)}`],
         ...data.baseURLEnv === undefined ? [] : [`baseURLEnv: [${data.baseURLEnv.map(quote).join(', ')}]`],
       ]

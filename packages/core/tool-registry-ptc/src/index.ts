@@ -2,10 +2,10 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
+import type { PtcProgramFormat, PtcRuntime } from '@deepseek-ai/dsh-ptc-runtime'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
 import { RUN_CODE_NAME, projectToolSchema } from '@deepseek-ai/dsh-tools'
-import type { ToolDefinition, ToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools'
+import type { JsonSchemaNode, ToolDefinition, ToolRegistry, ToolStep } from '@deepseek-ai/dsh-tools'
 import { ToolEntries, ToolExecutionPipeline, toolErrorMessage } from '@deepseek-ai/dsh-tools/pipeline'
 import { createRunCodeTransport, requirePtcRuntime, requireRuntimeLanguage } from './ptc.ts'
 import { renderToolsSdk } from './ts-types.ts'
@@ -42,6 +42,17 @@ export class PtcToolRegistry implements ToolRegistry {
   private readonly pipeline: ToolExecutionPipeline
   private readonly calls: PtcCalls
   private readonly entry: ToolDefinition
+  private sdkCache?: {
+    readonly programFormat: PtcProgramFormat
+    readonly entries: readonly {
+      readonly definition: ToolDefinition
+      readonly name: string
+      readonly description: string
+      readonly parameters: Record<string, unknown>
+      readonly output: JsonSchemaNode
+    }[]
+    readonly rendered: string
+  }
 
   /**
    * @param ctx - owning context: policy events, runtime and working-directory lookup, and program cleanup on disposal.
@@ -140,10 +151,38 @@ export class PtcToolRegistry implements ToolRegistry {
    */
   renderSdk(toolStep: ToolStep): string {
     const runtime = this.options.runtime ?? requirePtcRuntime(this.ctx)
-    return renderToolsSdk(this.bindings(toolStep.agent, toolStep).map(definition => ({
-      ...projectToolSchema(definition, false),
-      output: definition.output.schema,
-    })), runtime.programFormat, this.entry.name)
+    const programFormat = runtime.programFormat
+    const bindings = this.bindings(toolStep.agent, toolStep)
+    const projected = bindings.map((definition) => {
+      const schema = projectToolSchema(definition, false)
+      return {
+        definition,
+        name: schema.name,
+        description: schema.description,
+        parameters: schema.parameters,
+        output: definition.output.schema,
+      }
+    })
+    const cached = this.sdkCache
+    if (
+      cached !== undefined
+      && cached.programFormat === programFormat
+      && cached.entries.length === projected.length
+      && projected.every((item, index) => {
+        const previous = cached.entries[index]
+        return previous !== undefined
+          && previous.definition === item.definition
+          && previous.name === item.name
+          && previous.description === item.description
+          && previous.parameters === item.parameters
+          && previous.output === item.output
+      })
+    ) {
+      return cached.rendered
+    }
+    const rendered = renderToolsSdk(projected, programFormat, this.entry.name)
+    this.sdkCache = { programFormat, entries: projected, rendered }
+    return rendered
   }
 
   /**

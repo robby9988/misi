@@ -4,9 +4,30 @@
  * @module @deepseek-ai/dsh-sandbox-local/profiles
  */
 
-import { grantArgs as landlockGrantArgs } from '@deepseek-ai/node-addon-system/landlock-run'
+import { createRequire } from 'node:module'
+import type * as LandlockRun from '@deepseek-ai/node-addon-system/landlock-run'
 import { workspaceWritableRoots, writableRoots } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
+
+const require = createRequire(import.meta.url)
+let landlockRunModule: typeof LandlockRun | undefined
+
+/**
+ * Report whether `@deepseek-ai/node-addon-system/landlock-run` has been loaded into this process.
+ * @returns `true` after the first Landlock evaluation loads the module.
+ */
+export function isLandlockRunLoaded(): boolean {
+  return landlockRunModule !== undefined
+}
+
+/**
+ * Lazily load `@deepseek-ai/node-addon-system/landlock-run` only when Linux Landlock confinement is evaluated.
+ * @returns the cached Landlock launcher module.
+ */
+export function loadLandlockRun(): typeof LandlockRun {
+  landlockRunModule ??= require('@deepseek-ai/node-addon-system/landlock-run') as typeof LandlockRun
+  return landlockRunModule
+}
 
 /**
  * Build the bwrap profile arguments for one file-effect policy.
@@ -32,7 +53,7 @@ export function landlockProfileArgs(policy: SandboxPolicy): string[] {
   if (policy.mode === 'workspace-write') {
     readWrite.push('/tmp', ...workspaceWritableRoots(policy))
   }
-  return landlockGrantArgs({ readOnly: ['/'], readWrite })
+  return loadLandlockRun().grantArgs({ readOnly: ['/'], readWrite })
 }
 
 /** Quote one path as an SBPL string literal. */

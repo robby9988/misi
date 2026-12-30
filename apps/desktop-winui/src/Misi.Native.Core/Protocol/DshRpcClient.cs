@@ -1,5 +1,5 @@
+using System.Buffers;
 using System.Net.Http.Headers;
-using System.Text;
 using System.Text.Json;
 using Misi.Native.Core.Parity;
 using Misi.Native.Core.Host;
@@ -18,6 +18,7 @@ public sealed partial class DshRpcClient : IDisposable
     internal string Origin => _baseUri.GetLeftPart(UriPartial.Authority);
     private readonly string _cookieHeader;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly MediaTypeHeaderValue JsonMediaType = new("application/json") { CharSet = "utf-8" };
 
     public DshRpcClient(Uri baseUri, string desktopSecret, HttpClient? httpClient = null)
     {
@@ -33,29 +34,63 @@ public sealed partial class DshRpcClient : IDisposable
         });
     }
 
+    internal static byte[] SerializeRpcRequestUtf8(string rpcId, string method, object? args)
+    {
+        var buffer = new ArrayBufferWriter<byte>(256);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("type"u8, "client-request"u8);
+            writer.WriteString("rpcId"u8, rpcId);
+            writer.WriteString("method"u8, method);
+            writer.WritePropertyName("payload"u8);
+            writer.WriteStartObject();
+            writer.WritePropertyName("args"u8);
+            WriteArgs(writer, args);
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    private static void WriteArgs(Utf8JsonWriter writer, object? args)
+    {
+        if (args is null)
+        {
+            writer.WriteStartObject();
+            writer.WriteEndObject();
+            return;
+        }
+        if (args is JsonElement element)
+        {
+            element.WriteTo(writer);
+            return;
+        }
+        JsonSerializer.Serialize(writer, args, args.GetType(), JsonOptions);
+    }
+
+    private static ByteArrayContent CreateJsonUtf8Content(byte[] utf8Bytes)
+    {
+        var content = new ByteArrayContent(utf8Bytes);
+        content.Headers.ContentType = JsonMediaType;
+        return content;
+    }
+
     public async Task<JsonElement> CallRawAsync(RemoteEndpoint target, object? args, CancellationToken ct = default)
     {
         var endpoint = target.RequireMode(ParityMethodMode.Unary);
         var rpcId = Guid.NewGuid().ToString("N");
         var requestUri = HostAttachSecurity.ValidateRequestUri(_baseUri, new Uri(_baseUri, $"api/{endpoint}"));
-        var payload = new
-        {
-            type = "client-request",
-            rpcId,
-            method = endpoint,
-            payload = new { args = args ?? new { } },
-        };
-        var json = JsonSerializer.Serialize(payload, JsonOptions);
+        var utf8Body = SerializeRpcRequestUtf8(rpcId, endpoint, args);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, requestUri)
         {
-            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            Content = CreateJsonUtf8Content(utf8Body),
         };
         request.Headers.TryAddWithoutValidation("Cookie", _cookieHeader);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-        var bodyText = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
         if (!response.IsSuccessStatusCode)
         {
@@ -64,7 +99,8 @@ public sealed partial class DshRpcClient : IDisposable
                 $"RPC {endpoint} failed with HTTP {(int)response.StatusCode}.");
         }
 
-        using var doc = JsonDocument.Parse(bodyText);
+        await using var responseStream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var doc = await JsonDocument.ParseAsync(responseStream, cancellationToken: ct).ConfigureAwait(false);
         var root = doc.RootElement;
         if (!root.TryGetProperty("result", out var resultElement))
         {

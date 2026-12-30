@@ -1,6 +1,6 @@
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import LlmRuntime, { createUserMessage, type ToolCallId, HarnessError, type ContentBlock  } from '@deepseek-ai/dsh-llm'
@@ -14,6 +14,7 @@ import ApprovalService, { type ApprovalOutcome, type ApprovalRequest } from '@de
 import ToolRuntime, { ToolContextUnavailableError, defineTool, projectToolSchema, JsonSchemaError, parameterSchemaSpecToJsonSchema, validateArgs, ToolArgsError, ToolNotFoundError, TOOL_ABORTED, TOOL_ABORTED_BEFORE_DISPATCH, type InferArgs, type ParameterSchemaSpec, type PreToolDecision, type PostToolDecision, type JsonSchemaNode, type ToolDefinition, type ToolDispatchExecution, type ToolExecutionResult, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
+import * as values from '@deepseek-ai/dsh-util-values'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -3211,4 +3212,82 @@ it('settles every unowned call when cancellation precedes the batch', async () =
   } finally {
     await ctx.fiber.dispose()
   }
+})
+
+describe('ToolExecutionPipeline single materialization', () => {
+  it('snapshots and freezes an unmodified successful result once without double materialization', async () => {
+    const ctx = await setup()
+    try {
+      const payload = { ok: true, nested: [1, 2, 3] }
+      const rendered = [{ type: 'text' as const, text: 'rendered-once' }]
+      const meta = { tag: 'v1' }
+      ctx.tools.register(defineTool({
+        name: 'once_tool',
+        description: 'returns structured payload once',
+        parameters: {},
+        output: {
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              ok: { type: 'boolean', required: true },
+              nested: { type: 'array', required: true, items: { type: 'integer' } },
+            },
+          },
+          render: () => rendered,
+          presentationMeta: () => meta,
+        },
+        async execute() { return payload },
+      }))
+      const snapshotSpy = vi.spyOn(values, 'snapshotJsonValue')
+      try {
+        const result = await executeToolFixture(ctx, {
+          signal: testToolSignal,
+          callId: brandString<ToolCallId>('single-mat'),
+          name: 'once_tool',
+          arguments: {},
+        })
+        expect(result.isError).toBe(false)
+        expect(Object.isFrozen(result)).toBe(true)
+        expect(Object.isFrozen(result.content)).toBe(true)
+        expect(Object.isFrozen(result.meta)).toBe(true)
+        if (!result.isError) expect(Object.isFrozen(result.value)).toBe(true)
+        // One snapshot each for arguments, value, render content, and presentationMeta — none for finish().
+        expect(snapshotSpy.mock.calls.filter(([candidate]) => candidate === payload)).toHaveLength(1)
+        expect(snapshotSpy.mock.calls.filter(([candidate]) => candidate === rendered)).toHaveLength(1)
+        expect(snapshotSpy.mock.calls.filter(([candidate]) => candidate === meta)).toHaveLength(1)
+        expect(snapshotSpy).toHaveBeenCalledTimes(4)
+      } finally {
+        snapshotSpy.mockRestore()
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('re-materializes and isolates mutations when finalizeContent returns replacement content', async () => {
+    const ctx = await setup()
+    try {
+      const replacement: ContentBlock[] = [{ type: 'text', text: 'finalized' }]
+      ctx.tools.register(defineTool({
+        name: 'finalized_tool',
+        description: 'replaces content in finalizeContent',
+        parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        async execute() { return 'initial' },
+        finalizeContent: () => replacement,
+      }))
+      const result = await executeToolFixture(ctx, {
+        signal: testToolSignal,
+        callId: brandString<ToolCallId>('finalized-mat'),
+        name: 'finalized_tool',
+        arguments: {},
+      })
+      replacement.push({ type: 'text', text: 'mutated-after' })
+      expect(result.content).toEqual([{ type: 'text', text: 'finalized' }])
+      expect(Object.isFrozen(result.content)).toBe(true)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
 })

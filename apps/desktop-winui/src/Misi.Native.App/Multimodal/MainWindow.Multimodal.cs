@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -21,6 +22,7 @@ public sealed partial class MainWindow
     private SnapOverlayWindow? _snapOverlay;
     private SpeechRecognizer? _activeRecognizer;
     private DispatcherQueueTimer? _capsuleDismissTimer;
+    private DispatcherQueueTimer? _capsuleIdleCloseTimer;
     private bool _mainWindowFocused = true;
     private bool _multimodalDisposed;
     private int _voiceSessionToken;
@@ -32,7 +34,7 @@ public sealed partial class MainWindow
     private void InitializeMultimodal()
     {
         _multimodalPrefs = MultimodalPreferencesStore.Load(MultimodalProfileDir);
-        _ = SnapFileHelper.PruneStaleTempFiles(MultimodalProfileDir, TimeSpan.FromHours(24), maxFilesToKeep: 30);
+        ScheduleSnapTempPruning(MultimodalProfileDir);
 
         Activated += OnMainWindowActivatedForMultimodal;
 
@@ -43,6 +45,17 @@ public sealed partial class MainWindow
         {
             _voiceState.DismissFeedback();
             SyncVoiceCapsule();
+        };
+
+        _capsuleIdleCloseTimer = DispatcherQueue.CreateTimer();
+        _capsuleIdleCloseTimer.Interval = TimeSpan.FromSeconds(60);
+        _capsuleIdleCloseTimer.IsRepeating = false;
+        _capsuleIdleCloseTimer.Tick += (_, _) =>
+        {
+            if (_multimodalDisposed || _voiceState.IsSessionActive) return;
+            var capsule = _voiceCapsule;
+            _voiceCapsule = null;
+            capsule?.CloseSafely();
         };
 
         if (_options.SmokeExit) return;
@@ -66,6 +79,21 @@ public sealed partial class MainWindow
         SyncVoiceCapsule();
     }
 
+    private static void ScheduleSnapTempPruning(string profileDirectory)
+    {
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                _ = SnapFileHelper.PruneStaleTempFiles(profileDirectory, TimeSpan.FromHours(24), maxFilesToKeep: 30);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"Snap temp cleanup skipped: {ex.GetType().Name}");
+            }
+        });
+    }
+
     private void NotifyShortcutRegistrationIssues()
     {
         if (_hotkeyService is null) return;
@@ -76,6 +104,10 @@ public sealed partial class MainWindow
         else if (!string.IsNullOrWhiteSpace(_hotkeyService.SnapShortcutError))
         {
             ShellNotice(_hotkeyService.SnapShortcutError);
+        }
+        else if (!string.IsNullOrWhiteSpace(_hotkeyService.PttShortcutError))
+        {
+            ShellNotice(_hotkeyService.PttShortcutError);
         }
     }
 
@@ -162,7 +194,7 @@ public sealed partial class MainWindow
             _attachments.Add(pngPath);
         }
         RefreshAttachments();
-        _ = SnapFileHelper.PruneStaleTempFiles(MultimodalProfileDir, TimeSpan.FromHours(24), maxFilesToKeep: 30);
+        ScheduleSnapTempPruning(MultimodalProfileDir);
         Activate();
         _promptInput.Focus(FocusState.Programmatic);
     }
@@ -484,11 +516,20 @@ public sealed partial class MainWindow
 
         if (!snapshot.IsVisible)
         {
-            _voiceCapsule?.HideWithoutFocus();
+            if (_voiceCapsule is not null)
+            {
+                _voiceCapsule.HideWithoutFocus();
+                if (_capsuleIdleCloseTimer is not null && !_capsuleIdleCloseTimer.IsRunning)
+                {
+                    _capsuleIdleCloseTimer.Start();
+                }
+            }
             return;
         }
 
-        if (_voiceCapsule is null)
+        _capsuleIdleCloseTimer?.Stop();
+
+        if (_voiceCapsule is null || _voiceCapsule.IsClosed)
         {
             _voiceCapsule = new FloatingVoiceCapsuleWindow();
             _voiceCapsule.StopRequested += () => HandleVoiceAction(_voiceState.OnToggleShortcut(Environment.TickCount64));
@@ -520,11 +561,15 @@ public sealed partial class MainWindow
             Header = "启用 Win32 按住说话（Push-to-Talk）",
             IsOn = _multimodalPrefs.Win32PttEnabled,
         };
+        var existingComboPtt = _multimodalPrefs.ResolvedPttComboShortcut;
+        var pttKeyItems = existingComboPtt is not null
+            ? new[] { "Right Alt (右 Alt)", "Right Ctrl (右 Ctrl)", existingComboPtt.Canonical }
+            : new[] { "Right Alt (右 Alt)", "Right Ctrl (右 Ctrl)" };
         var pttKeyCombo = new ComboBox
         {
             Header = "按住说话触发键",
-            ItemsSource = new[] { "Right Alt (右 Alt)", "Right Ctrl (右 Ctrl)" },
-            SelectedIndex = _multimodalPrefs.ResolvedPttKey == PttKey.RightCtrl ? 1 : 0,
+            ItemsSource = pttKeyItems,
+            SelectedIndex = existingComboPtt is not null ? 2 : (_multimodalPrefs.ResolvedPttKey == PttKey.RightCtrl ? 1 : 0),
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         var statusNote = new TextBlock
@@ -570,14 +615,17 @@ public sealed partial class MainWindow
             VoiceToggleAccelerator = voiceRaw,
             SnapAccelerator = snapRaw,
             Win32PttEnabled = pttToggle.IsOn,
-            Win32PttKey = pttKeyCombo.SelectedIndex == 1 ? "right_ctrl" : "right_alt",
+            Win32PttKey = pttKeyCombo.SelectedIndex == 2 && existingComboPtt is not null
+                ? existingComboPtt.Canonical
+                : pttKeyCombo.SelectedIndex == 1 ? "right_ctrl" : "right_alt",
         };
 
         _multimodalPrefs = MultimodalPreferencesStore.Save(MultimodalProfileDir, next);
         _hotkeyService?.ApplyPreferences(_multimodalPrefs);
         NotifyShortcutRegistrationIssues();
         if (string.IsNullOrWhiteSpace(_hotkeyService?.VoiceShortcutError)
-            && string.IsNullOrWhiteSpace(_hotkeyService?.SnapShortcutError))
+            && string.IsNullOrWhiteSpace(_hotkeyService?.SnapShortcutError)
+            && string.IsNullOrWhiteSpace(_hotkeyService?.PttShortcutError))
         {
             ShellNotice("已保存并应用多模态快捷键设置");
         }
@@ -590,10 +638,12 @@ public sealed partial class MainWindow
             parts.Add($"语音快捷键异常：{_hotkeyService.VoiceShortcutError}");
         if (!string.IsNullOrWhiteSpace(_hotkeyService?.SnapShortcutError))
             parts.Add($"截图快捷键异常：{_hotkeyService.SnapShortcutError}");
+        if (!string.IsNullOrWhiteSpace(_hotkeyService?.PttShortcutError))
+            parts.Add($"按住说话快捷键异常：{_hotkeyService.PttShortcutError}");
         if (_multimodalPrefs.Win32PttEnabled && _hotkeyService is not null && !_hotkeyService.PttHookActive)
             parts.Add("Win32 按住说话钩子未就绪");
         return parts.Count == 0
-            ? "状态正常：支持全局语音开关、右 Alt/Ctrl 按住说话（Esc 取消）与冻结屏幕截图标注。"
+            ? "状态正常：支持全局语音开关、按住说话与冻结屏幕截图标注。"
             : string.Join("\n", parts);
     }
 
@@ -605,6 +655,7 @@ public sealed partial class MainWindow
         _voiceSessionToken = _voiceSessions.CurrentToken;
         Activated -= OnMainWindowActivatedForMultimodal;
         _capsuleDismissTimer?.Stop();
+        _capsuleIdleCloseTimer?.Stop();
         _hotkeyService?.Dispose();
         _hotkeyService = null;
         _snapOverlay?.CloseSafely();

@@ -100,7 +100,7 @@ export interface Config {
 
 - `inject`: `agents` · `sessions` · `llm` · `tools` · `systemPrompt` · `sessionProjections`
 - `refs`: [`AgentOptions`](subsystems/core.zh.md) · [`SessionId`](subsystems/core.zh.md) · `Volatile` (`@deepseek-ai/cosmokit`)
-- `source`: [`packages/core/agent-loop/src/index.ts:141`](../packages/core/agent-loop/src/index.ts)
+- `source`: [`packages/core/agent-loop/src/index.ts:167`](../packages/core/agent-loop/src/index.ts)
 
 ```ts config-catalog
 /** Agent-loop plugin configuration. */
@@ -187,7 +187,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-gateway`
 
 - `inject`: `typert` · `remoteAccess`
-- `source`: [`packages/api/gateway/src/index.ts:158`](../packages/api/gateway/src/index.ts)
+- `source`: [`packages/api/gateway/src/index.ts:160`](../packages/api/gateway/src/index.ts)
 
 ```ts config-catalog
 /** Gateway transport configuration. */
@@ -203,6 +203,13 @@ export interface Config {
   readonly streamOutboxBytes?: number
   /** Per-message compression for the Remote stream WebSocket; `'none'` disables the extension. @default 'deflate' */
   readonly websocketCompression?: 'none' | 'deflate'
+  /** Whether loopback WebSocket connections negotiate `permessage-deflate` when `websocketCompression` is `'deflate'`. @default false */
+  readonly websocketCompressLoopback?: boolean
+  /**
+   * Maximum queued forwarded Remote event frames per subscriber before that
+   * stream fails with `gateway/event-queue-overflow`. @default 4096
+   */
+  readonly maxRemoteEventQueueSize?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-gateway -->
@@ -232,7 +239,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:84`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:120`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -241,12 +248,29 @@ export interface Config {
   readonly nativeOpen?: boolean
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
-  /** Minimum idle time in milliseconds before releasing a persisted Web Agent. Zero disables release. */
+  /**
+   * Minimum idle time in milliseconds before releasing a persisted Web Agent.
+   * Zero disables idle release; omitted scales by host memory tier (5 min low, 15 min balanced/high).
+   */
   readonly idleReleaseMs?: number
+  /**
+   * Maximum tracked resident Web Agents before evicting the least-recently-used eligible idle Session.
+   * Zero disables the count cap; omitted scales by host memory tier (2 low, 5 balanced, 10 high).
+   */
+  readonly maxResidentSessions?: number
   /** Interval in milliseconds between idle Web Agent sweeps, at least one second. */
   readonly residencySweepMs?: number
   /** Minimum interval in milliseconds between Client focus heartbeats for one Session. Zero disables throttling. */
   readonly touchThrottleMs?: number
+  /** Milliseconds to reuse persisted search-visibility listings across `list()` and `search()`. Zero disables caching. */
+  readonly searchVisibilityCacheTtlMs?: number
+  /** Maximum buffered live frames per `session.control` subscriber before disconnecting it to resynchronize. */
+  readonly controlQueueMaxItems?: number
+  /**
+   * Maximum buffered live notifications per `follow`/`observeEvent`/`observeProjections`
+   * subscriber before disconnecting it to resynchronize.
+   */
+  readonly listenerBufferMaxItems?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-api-session-controller -->
@@ -343,7 +367,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-workspace-files`
 
 - `inject`: `fs` · `sandboxPolicy` · `sessions` · `typert`
-- `source`: [`packages/api/workspace-files/src/index.ts:104`](../packages/api/workspace-files/src/index.ts)
+- `source`: [`packages/api/workspace-files/src/index.ts:108`](../packages/api/workspace-files/src/index.ts)
 
 ```ts config-catalog
 /** Deployment caps on one page, one listing, or one search. */
@@ -364,6 +388,10 @@ export interface Config {
   readonly maxEntries: number
   /** Budgets on one search's matches, listed files, deadline and ripgrep process. */
   readonly search: SearchLimits
+  /** Burst coalescing window in milliseconds for change-feed invalidations; `0` disables coalescing. @default 50 */
+  readonly coalesceWindowMs?: number
+  /** Maximum queued invalidations per change stream before collapsing excess into one refresh. @default 4096 */
+  readonly maxPendingChanges?: number
 }
 
 /** Deployment budgets on one search's results, listed files and process. */
@@ -390,7 +418,7 @@ export interface SearchLimits {
 
 ## `@deepseek-ai/dsh-attachment-local`
 
-- `source`: [`packages/attachment/attachment-local/src/index.ts:70`](../packages/attachment/attachment-local/src/index.ts)
+- `source`: [`packages/attachment/attachment-local/src/index.ts:104`](../packages/attachment/attachment-local/src/index.ts)
 
 ```ts config-catalog
 /** Local attachment backend configuration. */
@@ -422,6 +450,11 @@ export interface Config {
   requestImageMinShrinkFactor?: number
   /** Fraction of the hard byte limit used to estimate the next request-image size; in (0, 1]. Default: 0.95. */
   requestImageByteHeadroom?: number
+  /**
+   * Maximum encoded bytes retained in the in-memory request-image variant LRU.
+   * Zero disables in-memory caching; omitted scales by host memory tier (16 MiB low, 32 MiB balanced, 64 MiB high).
+   */
+  requestImageCacheMaxBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-attachment-local -->
@@ -811,6 +844,8 @@ export interface DeviceWin32ConfigInput {
   timeoutMs?: number | null
   /** Deadline to confirm helper process exit after termination in milliseconds. */
   shutdownTimeoutMs?: number | null
+  /** Idle duration in milliseconds before a worker process shuts down; `0` disables idle shutdown. */
+  workerIdleTimeoutMs?: number | null
   /** Maximum UTF-8 bytes in one complete worker request frame. */
   maxRequestBytes?: number | null
   /** Maximum UTF-8 bytes in one complete worker response frame. */
@@ -1481,7 +1516,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-frame-forwarding`
 
 - `inject`: `remoteAccess`
-- `source`: [`packages/experimental/frame-forwarding/src/config.ts:13`](../packages/experimental/frame-forwarding/src/config.ts)
+- `source`: [`packages/experimental/frame-forwarding/src/config.ts:14`](../packages/experimental/frame-forwarding/src/config.ts)
 
 ```ts config-catalog
 /** Receiver limits passed to the Host service. */
@@ -1490,9 +1525,9 @@ export interface Config {
   maxFrames: number
   /**
    * Native surface allocation budget that every channel of the Desktop window shares, including idle pooled surfaces:
-   * `auto` is half of physical memory and at least 256 MiB. The budget never exceeds physical memory; a larger byte
-   * count is reduced to it with a Host warning when the first channel opens. A producer whose allocation does not fit
-   * waits until other channels return surfaces.
+   * `auto` selects the host memory-profile tier ceiling (`256 / 512 / 1024 MiB` for `low / balanced / high`). The
+   * budget never exceeds physical memory; a larger numeric byte count is reduced to it with a Host warning when the
+   * first channel opens. A producer whose allocation does not fit waits until other channels return surfaces.
    */
   maxBytes: 'auto' | number
   /**
@@ -1542,12 +1577,14 @@ export interface Config {
   checkpoints?: CheckpointConfig
   /** Retain verified small readText results. Defaults to false; other read methods are unchanged. */
   readCache?: boolean
-  /** Retained text budget, charged at two bytes per UTF-16 code unit. Defaults to 64 MiB. */
+  /** Retained text budget, charged at two bytes per UTF-16 code unit. Omission scales with the host memory profile (16 / 32 / 64 MiB). */
   readCacheMaxBytes?: number
   /** Largest raw file eligible for readText retention. Defaults to 2 MiB. */
   readCacheMaxFileBytes?: number
   /** Maximum retained files, including empty files. Defaults to 1024. */
   readCacheMaxEntries?: number
+  /** Milliseconds an unaccessed cached file stays retained before eviction; 0 disables idle expiry. Defaults to 300000. */
+  readCacheIdleTtlMs?: number
 }
 
 /** Opt-in limits for one local provider's in-process checkpoint history. */
@@ -1818,6 +1855,8 @@ export interface Config {
   compressionLevel?: number
   /** Minimum known response length eligible for gzip; unknown-length streams are eligible. @default 1024 */
   compressionThresholdBytes?: number
+  /** Whether socket-backed loopback requests (`127/8`, `::1`) negotiate gzip when `compression` is `'gzip'`. @default true */
+  compressLoopback?: boolean
 }
 
 /**
@@ -2311,7 +2350,7 @@ export type Config = Readonly<Record<string, never>>
 ## `@deepseek-ai/dsh-lsp-stdio`
 
 - `inject`: `fs` · `lsp` · `subprocess`
-- `source`: [`packages/lsp/lsp-stdio/src/index.ts:71`](../packages/lsp/lsp-stdio/src/index.ts)
+- `source`: [`packages/lsp/lsp-stdio/src/index.ts:80`](../packages/lsp/lsp-stdio/src/index.ts)
 
 ```ts config-catalog
 /** Plugin configuration: provider id → local language-server configuration. */
@@ -2344,6 +2383,13 @@ export interface LspLocalServerConfig {
   shutdownTimeoutMs?: number
   /** Request-cancel and SIGTERM→SIGKILL grace (ms). Default 2000. */
   killGraceMs?: number
+  /**
+   * Maximum pooled instances across workspaces for this provider; `0` means unlimited.
+   * Omission defaults from the host memory profile (`1 / 2 / 4`).
+   */
+  maxInstances?: number
+  /** Milliseconds an idle language server stays alive before graceful shutdown; `0` disables idle shutdown. Default 600000. */
+  idleTimeoutMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-lsp-stdio -->
@@ -2354,7 +2400,7 @@ export interface LspLocalServerConfig {
 ## `@deepseek-ai/dsh-mcp-client`
 
 - `inject`: `tools`
-- `source`: [`packages/mcp/mcp-client/src/index.ts:158`](../packages/mcp/mcp-client/src/index.ts)
+- `source`: [`packages/mcp/mcp-client/src/index.ts:168`](../packages/mcp/mcp-client/src/index.ts)
 
 ```ts config-catalog
 /** Configuration for one stdio or Streamable HTTP MCP server. */
@@ -2406,6 +2452,11 @@ export interface StdioConfig {
   toolMetadataCacheTtlMs: number
   /** Maximum UTF-8 bytes of serialized tool metadata retained for reconnects (default 1048576). */
   toolMetadataCacheMaxBytes: number
+  /**
+   * Milliseconds an idle connection stays open before graceful disconnect; 0 disables.
+   * Defaults to 600000 in on-demand mode and 0 in eager mode.
+   */
+  idleDisconnectMs?: number
 }
 
 /** Config for connecting to an MCP server over Streamable HTTP (SSE). */
@@ -2452,6 +2503,11 @@ export interface StreamableHttpConfig {
   toolMetadataCacheTtlMs: number
   /** Maximum UTF-8 bytes of serialized tool metadata retained for reconnects (default 1048576). */
   toolMetadataCacheMaxBytes: number
+  /**
+   * Milliseconds an idle connection stays open before graceful disconnect; 0 disables.
+   * Defaults to 600000 in on-demand mode and 0 in eager mode.
+   */
+  idleDisconnectMs?: number
 }
 
 /** Automatic reconnect policy for one MCP server connection. */
@@ -2502,6 +2558,8 @@ export interface Config {
   defaultToolLoading: 'eager' | 'on-demand' | 'search'
   /** Default reconnect metadata cache TTL in milliseconds when an entry omits `toolMetadataCacheTtlMs`. */
   defaultToolMetadataCacheTtlMs?: number
+  /** Default idle disconnect timeout in milliseconds for `on-demand` servers when an entry omits `idleDisconnectMs`; `0` disables. */
+  defaultIdleDisconnectMs: number
 }
 
 /**
@@ -2549,6 +2607,11 @@ export interface McpManagedServerEntry {
   toolMetadataCacheTtlMs?: number
   /** Serialized metadata UTF-8 byte limit; omission uses the MCP client default of 1048576. */
   toolMetadataCacheMaxBytes?: number
+  /**
+   * Milliseconds an idle connection stays open before graceful disconnect; `0` disables.
+   * Omission inherits manager default in `on-demand` mode and `0` in `eager` mode.
+   */
+  idleDisconnectMs?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-mcp-manager -->
@@ -2698,10 +2761,12 @@ export interface Config {
   maxBackgroundConversions: number
   /** Maximum retained content-addressed outputs. */
   maxCachedEntries: number
-  /** Maximum retained output bytes. */
-  maxCachedBytes: number
+  /** Maximum retained output bytes; omission scales with the host memory profile (`32 / 64 / 128 MiB`). */
+  maxCachedBytes?: number
   /** Maximum retained source-version aliases to cached content. */
   maxSourceEntries: number
+  /** Milliseconds an idle LibreOffice converter slot stays warm before disposal; `0` disables idle disposal. */
+  converterIdleTimeoutMs: number
   /** Absolute directory for converted and recalculated files, with one subdirectory per Session. */
   outputDirectory: string
   /** Milliseconds a converted or recalculated file is kept. */
@@ -2763,7 +2828,7 @@ export type DocumentRenderer = 'libreoffice' | 'poppler'
 ## `@deepseek-ai/dsh-office-preview`
 
 - `inject`: `remoteAccess` · `fs` · `sandboxPolicy`
-- `source`: [`packages/experimental/office-preview/src/config.ts:34`](../packages/experimental/office-preview/src/config.ts)
+- `source`: [`packages/experimental/office-preview/src/config.ts:35`](../packages/experimental/office-preview/src/config.ts)
 
 ```ts config-catalog
 /** Resolved settings passed to the Host service. */
@@ -2807,6 +2872,8 @@ export interface Config {
   automaticReconnects: number
   /** Sliding window of `automaticReconnects`, in milliseconds. */
   automaticReconnectWindowMs: number
+  /** Maximum simultaneous open native GPU Office documents; oldest unleased orphan is evicted first. Defaults to 4. */
+  maxOpenDocuments: number
 }
 
 /** Native GPU drawing backend: Skia Ganesh or Skia Graphite through WebGPU. */
@@ -3221,7 +3288,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-sandbox-local`
 
-- `source`: [`packages/sandbox/sandbox-local/src/index.ts:63`](../packages/sandbox/sandbox-local/src/index.ts)
+- `source`: [`packages/sandbox/sandbox-local/src/index.ts:57`](../packages/sandbox/sandbox-local/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config. All optional — `static Config` supplies the defaults. */
@@ -3378,7 +3445,7 @@ export interface RuntimeProcessEvents {
 
 - `inject`: `sessions` · `sessionProjections` · `sessionQuery`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/session-query/session-insights/src/index.ts:80`](../packages/session-query/session-insights/src/index.ts)
+- `source`: [`packages/session-query/session-insights/src/index.ts:81`](../packages/session-query/session-insights/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -3462,7 +3529,7 @@ export type SessionLogCompressionLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 
 ## `@deepseek-ai/dsh-session-persistence-jsonl`
 
-- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:108`](../packages/session/session-persistence-jsonl/src/index.ts)
+- `source`: [`packages/session/session-persistence-jsonl/src/index.ts:114`](../packages/session/session-persistence-jsonl/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config for the JSONL backend's root, physical encoding, and listing concurrency. */
@@ -3480,7 +3547,7 @@ export interface Config {
   /**
    * Maximum directory, header, and stat reads in flight across all concurrent
    * listings of this backend (`list()`, the root encoding check, and historical
-   * fingerprints). Defaults to 3.
+   * fingerprints). Defaults to 8.
    */
   listConcurrency?: number
 }
@@ -3496,7 +3563,7 @@ export type JsonlCompression = 'zstd' | 'none'
 ## `@deepseek-ai/dsh-session-projection-cache`
 
 - `inject`: `storageDomain` · `sessionProjections` · `sessions`
-- `source`: [`packages/session/session-projection-cache/src/index.ts:76`](../packages/session/session-projection-cache/src/index.ts)
+- `source`: [`packages/session/session-projection-cache/src/index.ts:90`](../packages/session/session-projection-cache/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -3522,7 +3589,7 @@ export interface Config {
 
 - `inject`: `sessions` · `sessionProjections`
 - `refs`: [`SessionQueryConfig`](../packages/session-query/session-query/src/index.ts)
-- `source`: [`packages/session-query/session-query-sqlite/src/index.ts:93`](../packages/session-query/session-query-sqlite/src/index.ts)
+- `source`: [`packages/session-query/session-query-sqlite/src/index.ts:120`](../packages/session-query/session-query-sqlite/src/index.ts)
 
 ```ts config-catalog
 /** Combined session-query configuration backed by SQLite full-text search. */
@@ -3549,10 +3616,22 @@ export interface Config extends SessionQueryConfig {
   maxLimit?: number
   /** Maximum snippet length in Unicode code points. Defaults to 240. */
   snippetChars?: number
-  /** Maximum concurrent persisted-log reads in one inherited batch read. Defaults to 4. */
+  /** Maximum concurrent persisted-log reads during reconciliation and inherited batch reads. Defaults to 4. */
   persistedReadConcurrency?: number
+  /** Maximum persisted sessions committed per streaming SQLite batch transaction. Defaults to 16. */
+  indexBatchSize?: number
+  /**
+   * Optional SQLite page cache ceiling in KiB (`PRAGMA cache_size = -N`).
+   * Defaults to a host memory-profile budget (`low`: 8000, `balanced`: 16000, `high`: 32000).
+   */
+  sqliteCacheSizeKib?: number
   /** Maximum cold prepared-Session observations the inherited reader retains for reuse. Defaults to 5. */
   preparedSessionCacheSize?: number
+  /**
+   * Maximum estimated retained bytes across cold prepared-Session observations
+   * held for reuse (`0` disables retaining unpinned entries).
+   */
+  preparedSessionCacheMaxBytes?: number
 }
 
 /** SQLite module/handle opening phase; `never` disables full-text search entirely. */
@@ -3633,13 +3712,15 @@ export interface Config extends SessionTitleTargetConfig {
 ## `@deepseek-ai/dsh-session-tool-results`
 
 - `inject`: `remoteAccess` · `sessions` · `typert`
-- `source`: [`packages/session/session-tool-results/src/index.ts:26`](../packages/session/session-tool-results/src/index.ts)
+- `source`: [`packages/session/session-tool-results/src/index.ts:100`](../packages/session/session-tool-results/src/index.ts)
 
 ```ts config-catalog
-/** Count limit for each live Session's transient tool results. */
+/** Count and byte limits for each live Session's transient tool results. */
 export interface Config {
   /** Maximum retained results per Session, including values awaiting a result event. */
   maxResultsPerSession: number
+  /** Maximum retained bytes per Session across live values; omitted scales with host memory tier (8/16/32 MiB). */
+  maxBytesPerSession?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-session-tool-results -->
@@ -3682,7 +3763,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-skill-filesystem`
 
 - `inject`: `skills`
-- `source`: [`packages/skill/skill-filesystem/src/index.ts:49`](../packages/skill/skill-filesystem/src/index.ts)
+- `source`: [`packages/skill/skill-filesystem/src/index.ts:50`](../packages/skill/skill-filesystem/src/index.ts)
 
 ```ts config-catalog
 /** Local filesystem skill provider configuration. */
@@ -3705,6 +3786,8 @@ export interface Config {
   watchStabilityThresholdMs?: number
   /** Milliseconds between Chokidar stability or polling probes. */
   watchPollIntervalMs?: number
+  /** Fallback `fs.watchFile` poll interval in milliseconds for missing roots when `fs.watch` is unavailable or polling is enabled. */
+  watchMissingPollIntervalMs?: number
   /** Maximum distinct project roots whose skill directories remain watched. */
   watchMaxProjects?: number
   /** Whether watched symbolic links follow their target files. */
@@ -3890,7 +3973,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-spill-local`
 
-- `source`: [`packages/spill/spill-local/src/index.ts:32`](../packages/spill/spill-local/src/index.ts)
+- `source`: [`packages/spill/spill-local/src/index.ts:33`](../packages/spill/spill-local/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config (all optional — `static Config` supplies the defaults). */
@@ -3903,7 +3986,7 @@ export interface Config {
   root?: string
   /**
    * Age in days after which a spill file is eligible for the one-shot startup
-   * cleanup sweep. Defaults to `30`; `0` disables cleanup entirely. Files whose
+   * cleanup sweep. Defaults to `30`; `0` disables age-based cleanup. Files whose
    * `mtime` is strictly older than the cutoff are deleted and emptied
    * directories are pruned; fresh files, symlinks, and unrelated entries are
    * left untouched. On POSIX, cleanup skips roots and session directories that
@@ -3912,6 +3995,12 @@ export interface Config {
    * ages out.
    */
   cleanupPeriodDays?: number
+  /**
+   * Maximum cumulative bytes across spill directories before oldest spill files
+   * are pruned; `0` disables byte-quota pruning. Omission defaults from the host
+   * memory profile (`256 / 512 / 1024 MiB`).
+   */
+  maxTotalBytes?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-spill-local -->
@@ -4058,6 +4147,8 @@ export interface Config {
 export interface Config {
   /** Directory holding one `<unit>.json` file (or `<unit>/` tree) per unit. */
   root: string
+  /** Maximum concurrent per-record file reads during `loadAll()`. */
+  readConcurrency?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-storage-json -->
@@ -4355,7 +4446,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-system-prompt`
 
 - `inject`: `sessionProjections`
-- `source`: [`packages/core/system-prompt/src/index.ts:317`](../packages/core/system-prompt/src/index.ts)
+- `source`: [`packages/core/system-prompt/src/index.ts:336`](../packages/core/system-prompt/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the deployment-authored fragment of the system prompt (see {@link Config.personaPrefix} for its contract). */
@@ -4830,6 +4921,8 @@ export interface Config {
   checkpoints?: boolean
   /** Default and maximum number of lines returned by one `read` call. */
   readLimit?: number
+  /** Offer literal searches within recorded reads when paired with the recall plugin. */
+  readQuery?: boolean
   /** Maximum characters returned for a single line before truncation. */
   readMaxLineLength?: number
   /** Maximum bytes returned for the selected lines of one `read` call. */
@@ -5105,12 +5198,18 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-tool-recall`
 
-- `inject`: `tools` · `systemPrompt` · `sessionQuery`
+- `inject`: `tools` · `systemPrompt` · `sessionQuery` · `sessions`
 - `source`: [`packages/compaction/tool-recall/src/config.ts:10`](../packages/compaction/tool-recall/src/config.ts)
 
 ```ts config-catalog
 /** Optional budgets governing `history_read` pagination and `history_search` snippets. */
 export interface ToolRecallConfig {
+  /** Expose recorded tools, skills, memory and workspace instructions to the current Session's context controls. */
+  manageContext?: boolean
+  /** Minimum text length in UTF-16 units for inline result references. Zero disables hints. */
+  referenceThreshold?: number
+  /** Preview successful read results at or above this UTF-16 length. Zero disables previews. */
+  previewReadThreshold?: number
   /** Maximum characters returned per `history_read` page. Safe integer `>= 256`; defaults to `8000`. */
   maxReadChars?: number
   /** Default hit limit for `history_search`. Safe integer `>= 1`; defaults to `10`. */
@@ -5195,6 +5294,8 @@ export interface Config {
 export interface Config {
   /** Maximum normalized description length rendered in the session catalog; minimum 3. */
   catalogDescriptionMaxLength?: number
+  /** Shared UTF-16 allowance for normalized descriptions, with a minimum of three per skill. */
+  catalogDescriptionBudget?: number
   /** Exact skill names omitted from this tool's catalog, named loads and user invocations. */
   excludedSkills?: string[]
 }
@@ -5445,10 +5546,18 @@ export interface Config {
 - `source`: [`packages/typert/loader/src/index.ts:48`](../packages/typert/loader/src/index.ts)
 
 ```ts config-catalog
-/** Additional package artifacts whose owning plugins are nested behind another Loader entry. */
+/** Additional package artifacts and discovery timing for Loader-mounted plugins. */
 export interface Config {
-  /** Exact npm package names that must resolve and export `./typert`. */
+  /** Exact npm package names that must resolve and export `./typert` during activation. */
   packages?: string[]
+  /**
+   * When to import `./typert` artifacts discovered from Loader entries outside `packages`.
+   * `'ready'` defers non-configured entries until `appReady` commits when the launcher supplies it;
+   * `'eager'` imports all currently mounted entries during activation.
+   */
+  discoveryMode?: 'eager' | 'ready'
+  /** Maximum deferred `./typert` imports started concurrently per event-loop turn after readiness. */
+  deferredBatchSize?: number
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-typert-loader -->

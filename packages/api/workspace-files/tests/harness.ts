@@ -83,6 +83,8 @@ export async function openWorkspace(prefix: string): Promise<Harness> {
           timeoutMs: caps?.search?.timeoutMs ?? 30000,
           stderrMaxBytes: caps?.search?.stderrMaxBytes ?? 65536,
         },
+        ...(caps?.coalesceWindowMs === undefined ? {} : { coalesceWindowMs: caps.coalesceWindowMs }),
+        ...(caps?.maxPendingChanges === undefined ? {} : { maxPendingChanges: caps.maxPendingChanges }),
       })
       return service
     },

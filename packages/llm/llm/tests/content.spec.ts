@@ -20,7 +20,38 @@ import {
 } from '../src/index.ts'
 import type { ContentBlock, RequestMessage, RequestUserInput, ToolHistory, ToolSchema } from '../src/index.ts'
 
+import { deepFreezeTracked, isDeeplyFrozen } from '../src/freeze.ts'
+
 const source = { kind: 'test' as const }
+
+describe('deepFreezeTracked', () => {
+  it('freezes nested graphs, leaves AbortSignal mutable, and skips already-tracked subgraphs', () => {
+    const ac = new AbortController()
+    let reads = 0
+    const child: { label: string } = { label: 'stable' }
+    deepFreezeTracked(child)
+    expect(isDeeplyFrozen(child)).toBe(true)
+
+    const graph = {
+      signal: ac.signal,
+      child,
+      get counter() {
+        reads += 1
+        return 'ok'
+      },
+    }
+    deepFreezeTracked(graph)
+    expect(Object.isFrozen(graph)).toBe(true)
+    expect(Object.isFrozen(ac.signal)).toBe(false)
+    ac.abort('still live')
+    expect(ac.signal.aborted).toBe(true)
+    expect(reads).toBe(1)
+
+    // Re-freezing an already-tracked graph does not re-walk its properties.
+    deepFreezeTracked(graph)
+    expect(reads).toBe(1)
+  })
+})
 
 const OMITTED = '[omitted]'
 
@@ -354,6 +385,15 @@ describe('file projection', () => {
     Object.freeze(content[1])
     Object.freeze(content)
     expect(contentHasFile(content)).toBe(true)
+    // Repeated lookup on deeply frozen content hits the cache consistently.
+    expect(contentHasFile(content)).toBe(true)
+
+    // Shallow-frozen array containing a mutable block is NOT cached so later mutations stay visible.
+    const mutableBlock: { type: 'text' | 'file'; text: string } = { type: 'text', text: 'mutable' }
+    const shallowFrozen = Object.freeze([mutableBlock as ContentBlock])
+    expect(contentHasFile(shallowFrozen)).toBe(false)
+    mutableBlock.type = 'file'
+    expect(contentHasFile(shallowFrozen)).toBe(true)
   })
 
   it('renders the handle with the read path or the explicit no-path fallback', () => {

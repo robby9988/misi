@@ -1,12 +1,15 @@
 /** UTF-8 input queued behind the single outstanding headless terminal write. */
 
 import { Buffer } from 'node:buffer'
+import { existsSync } from 'node:fs'
 import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
 
 type PrefixScanner = (prefix: Buffer) => boolean
 
+const kernel = '../../../../native/kernel/lib/win32-x64/dsh_kernel_napi.node'
 const loadScanner = createLazyRequire<{ canEvictPrefix: PrefixScanner }>(
-  '../native/dsh_terminal_native.node', import.meta.url,
+  existsSync(new URL(kernel, import.meta.url)) ? kernel : '../native/dsh_terminal_native.node',
+  import.meta.url,
 )
 
 function completePrefix(prefix: Buffer): boolean {

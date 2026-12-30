@@ -1,11 +1,159 @@
 /** Fixed-size recovery facts; positional attachment prices remain a rebuildable cache. */
 import { z } from 'zod'
 import { assembleAssistantStream } from '@deepseek-ai/dsh-llm'
-import type { TokenUsage } from '@deepseek-ai/dsh-llm'
+import type { AssistantStreamRecord, ContentBlock, TokenUsage } from '@deepseek-ai/dsh-llm'
 import { canonicalHeader, deriveEventMessage, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
-import { estimateContent, estimateMessage, ROLE_OVERHEAD } from './estimate.ts'
+import { estimateContent, estimateMessage, estimateStructuralBlock, ROLE_OVERHEAD } from './estimate.ts'
+
+const CHARS_PER_TOKEN = 4
+const BLOCK_OVERHEAD = 4
+
+interface StreamBlockMetric {
+  readonly blockType: string
+  textLength: number
+  toolCallNameLength: number
+  toolCallArgumentsLength: number
+  closedBlock: ContentBlock | undefined
+}
+
+function estimateFallbackStream(stream: readonly AssistantStreamRecord[]): number {
+  const content = assembleAssistantStream(stream).blocks()
+  /* v8 ignore next -- reached only for unknown stream variants where assembleAssistantStream throws. */
+  return content.length === 0 ? 0 : estimateContent(content) + ROLE_OVERHEAD
+}
+
+/**
+ * Price one compact provider stream directly from record lengths and closed
+ * blocks without concatenating delta strings or allocating a BlockAssembler.
+ * Matches `assembleAssistantStream(stream).blocks()` + `estimateContent` +
+ * `ROLE_OVERHEAD` across closed/open blocks, stragglers, and max-tokens
+ * tool-call pruning, delegating unknown variants to preserve exact error types.
+ */
+function estimateAssistantStreamTokens(stream: readonly AssistantStreamRecord[]): number {
+  if (stream.length === 0) return 0
+  const partials = new Map<number, StreamBlockMetric>()
+  let finishKind: string | undefined
+  const ensure = (index: number, blockType: string): StreamBlockMetric => {
+    let partial = partials.get(index)
+    if (partial === undefined) {
+      partial = {
+        blockType,
+        textLength: 0,
+        toolCallNameLength: 0,
+        toolCallArgumentsLength: 0,
+        closedBlock: undefined,
+      }
+      partials.set(index, partial)
+    }
+    return partial
+  }
+  for (const record of stream) {
+    switch (record.type) {
+      case 'text-chunks': {
+        const partial = ensure(record.index, 'text')
+        if (partial.closedBlock !== undefined) break
+        for (const fragment of record.texts) partial.textLength += fragment.length
+        break
+      }
+      case 'reasoning-chunks': {
+        const partial = ensure(record.index, 'reasoning')
+        if (partial.closedBlock !== undefined) break
+        for (const fragment of record.texts) partial.textLength += fragment.length
+        break
+      }
+      case 'tool-call-chunks': {
+        const partial = ensure(record.index, 'tool-call')
+        if (partial.closedBlock !== undefined) break
+        if (record.name) partial.toolCallNameLength = record.name.length
+        for (const fragment of record.args) partial.toolCallArgumentsLength += fragment.length
+        break
+      }
+      case 'chunk': {
+        const chunk = record.chunk
+        switch (chunk.type) {
+          case 'block-start':
+            ensure(chunk.index, chunk.blockType)
+            break
+          case 'text-delta': {
+            const partial = ensure(chunk.index, 'text')
+            if (partial.closedBlock === undefined) partial.textLength += chunk.text.length
+            break
+          }
+          case 'reasoning-delta': {
+            const partial = ensure(chunk.index, 'reasoning')
+            if (partial.closedBlock === undefined) partial.textLength += chunk.text.length
+            break
+          }
+          case 'tool-call-delta': {
+            const partial = ensure(chunk.index, 'tool-call')
+            if (partial.closedBlock !== undefined) break
+            if (chunk.name) partial.toolCallNameLength = chunk.name.length
+            partial.toolCallArgumentsLength += chunk.argumentsDelta.length
+            break
+          }
+          case 'block-end': {
+            const partial = ensure(chunk.index, chunk.block.type)
+            if (partial.closedBlock === undefined) partial.closedBlock = chunk.block
+            break
+          }
+          case 'usage':
+            break
+          case 'finish':
+            finishKind = chunk.reason.kind
+            break
+          default:
+            return estimateFallbackStream(stream)
+        }
+        break
+      }
+      default:
+        return estimateFallbackStream(stream)
+    }
+  }
+  const dropToolCalls = finishKind === 'max-tokens'
+  let kept = 0
+  let tokens = 0
+  for (const partial of partials.values()) {
+    const closed = partial.closedBlock
+    if (closed !== undefined) {
+      if (dropToolCalls && closed.type === 'tool-call') continue
+      kept += 1
+      switch (closed.type) {
+        case 'text':
+        case 'reasoning':
+          tokens += Math.ceil(closed.text.length / CHARS_PER_TOKEN) + BLOCK_OVERHEAD
+          break
+        case 'tool-call':
+          tokens += Math.ceil(closed.name.length / CHARS_PER_TOKEN)
+            + Math.ceil(closed.arguments.length / CHARS_PER_TOKEN)
+            + BLOCK_OVERHEAD
+          break
+        default:
+          tokens += estimateStructuralBlock(closed)
+      }
+      continue
+    }
+    switch (partial.blockType) {
+      case 'text':
+      case 'reasoning':
+        kept += 1
+        tokens += Math.ceil(partial.textLength / CHARS_PER_TOKEN) + BLOCK_OVERHEAD
+        break
+      case 'tool-call':
+        if (dropToolCalls) continue
+        kept += 1
+        tokens += Math.ceil(partial.toolCallNameLength / CHARS_PER_TOKEN)
+          + Math.ceil(partial.toolCallArgumentsLength / CHARS_PER_TOKEN)
+          + BLOCK_OVERHEAD
+        break
+      default:
+        return estimateFallbackStream(stream)
+    }
+  }
+  return kept === 0 ? 0 : tokens + ROLE_OVERHEAD
+}
 
 const seqSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).transform(SessionSeq)
 const countSchema = z.number()
@@ -67,8 +215,7 @@ export function advanceMeasurement(state: MeasurementState, event: SessionEvent)
       let assistantTokens: number
       let usage: TokenUsage | null = null
       if (event.data.usage !== undefined && state.headerSeq !== null) {
-        const content = assembleAssistantStream(event.data.stream).blocks()
-        assistantTokens = content.length === 0 ? 0 : estimateContent(content) + ROLE_OVERHEAD
+        assistantTokens = estimateAssistantStreamTokens(event.data.stream)
         usage = event.data.usage
       } else {
         const message = deriveEventMessage(event)

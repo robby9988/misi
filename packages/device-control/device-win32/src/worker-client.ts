@@ -32,7 +32,8 @@ interface PendingReply {
 
 interface WorkerProcess {
   readonly process: SubprocessHandle
-  buffer: Buffer
+  readonly chunks: Buffer[]
+  bufferedBytes: number
   pending: PendingReply | undefined
   interruptId: string | undefined
   fault: DeviceControlError | undefined
@@ -65,6 +66,8 @@ const TIER3_OPERATIONS: ReadonlySet<string> = new Set([
 
 const INTERRUPT_GRACE_MS = 500
 
+const UTF8_FATAL_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
 const KNOWN_SAFE_RETRY_CODES: ReadonlySet<string> = new Set([
   'DEVICE_INVALID_ARGS',
   'DEVICE_STALE_SNAPSHOT',
@@ -96,6 +99,8 @@ export class Win32Worker implements Win32WorkerPort {
   private readonly lifecycle = new AbortController()
   private disposal: Promise<void> | undefined
   private unusable: DeviceControlError | undefined
+  private inFlight = 0
+  private idleTimer: NodeJS.Timeout | undefined
 
   /**
    * Create a lazy worker wrapper; no process spawns until the first request.
@@ -127,9 +132,54 @@ export class Win32Worker implements Win32WorkerPort {
     signal: AbortSignal,
   ): Promise<Record<string, JsonValue>> {
     const combined = AbortSignal.any([signal, this.lifecycle.signal])
-    const run = this.tail.then(() => this.perform(operation, args, combined))
+    this.inFlight += 1
+    this.clearIdleTimer()
+    const run = this.tail.then(async () => {
+      try {
+        return await this.perform(operation, args, combined)
+      } finally {
+        this.inFlight -= 1
+        if (this.inFlight === 0) this.armIdleTimer()
+      }
+    })
     this.tail = run.then(() => undefined, () => undefined)
     return run
+  }
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer === undefined) return
+    clearTimeout(this.idleTimer)
+    this.idleTimer = undefined
+  }
+
+  private armIdleTimer(): void {
+    if (this.config.workerIdleTimeoutMs === 0
+      || this.live === undefined
+      || this.disposal !== undefined
+      || this.lifecycle.signal.aborted) {
+      return
+    }
+    this.idleTimer = setTimeout(() => {
+      this.scheduleIdleStop()
+    }, this.config.workerIdleTimeoutMs)
+    this.idleTimer.unref()
+  }
+
+  private scheduleIdleStop(): void {
+    this.idleTimer = undefined
+    const live = this.live
+    /* v8 ignore next -- Timer cancellation clears idleTimer before a new request or dispose starts. */
+    if (this.inFlight > 0 || this.disposal !== undefined || live === undefined) return
+    this.tail = this.tail.then(async () => {
+      /* v8 ignore next -- Re-checked after queued work in case a request or dispose arrived before stop ran. */
+      if (this.inFlight > 0 || this.disposal !== undefined || this.live !== live) return
+      try {
+        await this.stop(live)
+      } catch (cleanupError) {
+        // stop() marks this.unusable so the next request or dispose() reports DEVICE_CLEANUP_FAILED.
+        void cleanupError
+      }
+    })
   }
 
   private fail(live: WorkerProcess, error: DeviceControlError): void {
@@ -139,20 +189,34 @@ export class Win32Worker implements Win32WorkerPort {
 
   private receive(live: LiveWorker, chunk: Buffer | string): void {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8')
-    if (live.buffer.length + bytes.length > this.maxResultBytes) {
+    if (live.bufferedBytes + bytes.length > this.maxResultBytes) {
       this.fail(live, new DeviceControlError('Win32 worker output exceeded maxResultBytes.', 'DEVICE_OUTPUT_LIMIT'))
       live.process.terminate()
       return
     }
-    live.buffer = Buffer.concat([live.buffer, bytes])
+    // Every chunk already in `live.chunks` contains no newline, so scan only `bytes`
+    // and concatenate at most once per complete NDJSON line.
+    let offset = 0
     for (;;) {
-      const end = live.buffer.indexOf(10)
-      if (end < 0) return
-      const frame = live.buffer.subarray(0, end)
-      live.buffer = live.buffer.subarray(end + 1)
+      const newline = bytes.indexOf(10, offset)
+      if (newline < 0) {
+        if (offset < bytes.length) {
+          const remainder = bytes.subarray(offset)
+          live.chunks.push(remainder)
+          live.bufferedBytes += remainder.length
+        }
+        return
+      }
+      const tail = bytes.subarray(offset, newline)
+      const frame = live.chunks.length === 0
+        ? tail
+        : Buffer.concat([...live.chunks, tail], live.bufferedBytes + tail.length)
+      live.chunks.length = 0
+      live.bufferedBytes = 0
+      offset = newline + 1
       let value: unknown
       try {
-        const line = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(frame)
+        const line = UTF8_FATAL_DECODER.decode(frame)
         value = JSON.parse(line)
       } catch (cause) {
         this.fail(live, new DeviceControlError('Invalid Win32 worker JSON.', 'DEVICE_PROTOCOL_ERROR', { cause }))
@@ -163,7 +227,7 @@ export class Win32Worker implements Win32WorkerPort {
         continue
       }
       const pending = live.pending
-      if (pending === undefined || live.buffer.length > 0) {
+      if (pending === undefined || offset < bytes.length) {
         this.fail(live, new DeviceControlError('Unexpected Win32 worker output.', 'DEVICE_PROTOCOL_ERROR'))
         live.process.terminate()
         return
@@ -250,7 +314,8 @@ export class Win32Worker implements Win32WorkerPort {
     })
     const owned: WorkerProcess = {
       process: proc,
-      buffer: Buffer.alloc(0),
+      chunks: [],
+      bufferedBytes: 0,
       pending: undefined,
       interruptId: undefined,
       fault: undefined,
@@ -407,6 +472,7 @@ export class Win32Worker implements Win32WorkerPort {
    */
   dispose(): Promise<void> {
     this.disposal ??= (async () => {
+      this.clearIdleTimer()
       this.lifecycle.abort(new DeviceControlError('The Win32 worker was disposed.', 'DEVICE_DISPOSED'))
       await this.tail
       if (this.live !== undefined) await this.stop(this.live)

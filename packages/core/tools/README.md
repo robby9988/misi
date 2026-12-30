@@ -27,6 +27,8 @@ Use `dsh-tools` to expose typed capabilities to models, validate calls, enforce 
 
 The optional `discovery` field of `defineTool` accepts `ToolDiscovery`. Supply a `summary` and optionally group search terms by `action` (verbs), `object` (targets) and `outcome` (desired results). Use `keywords` for aliases. `defineTool` supplies an empty array for omitted `keywords`. Include that array when constructing a `ToolDefinition` directly.
 
+The host can query scoped choices through `listMembers(agent, signal)`. Providers filter names and descriptions by visibility. After asynchronous discovery the caller rechecks the tool identity.
+
 Optional `discovery.task` describes an expected `result` and any `requires` conditions beyond required arguments. Use `provides` for domain-qualified facts, `inputs` to map declared argument names to facts, and `verify` for the fact needed to confirm an outcome. `defineTool` rejects unknown input names. For example, a job listing can provide `jobs:owned-id` for `job_id`. Facts describe possible information flow. Actual values, authorization and outcomes come from execution.
 
 `toolDiscoverySummary` prefers the summary, then the loading policy and then the first description line. Only the host matches search terms. Input and output schemas define the arguments and actual return values.
@@ -165,6 +167,8 @@ Use `traceToolBindings(step)` from the pipeline entry with a `using` declaration
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
+
+`ToolStep.available(resolve)` rechecks direct definitions and the exact entries advertised in the loader's host-only `loadingCatalog`. A missing or replaced loader contributes no candidates. Pass the current lookup for the same Agent. Approval and execution checks still run at dispatch.
 
 <details>
 <summary>Implementation internals — click to expand</summary>

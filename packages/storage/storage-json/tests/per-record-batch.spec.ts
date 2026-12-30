@@ -2,13 +2,14 @@ import { chmod, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/
 import { platform, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { JsonStorageBackend } from '../src/index.ts'
+import { Config, JsonStorageBackend } from '../src/index.ts'
 
 /** Rename hook installed by a case; returning true means the case handled the call. */
 const gates = vi.hoisted(() => ({
   renameOverride: null as ((from: string, to: string) => Promise<boolean>) | null,
   syncOverride: null as ((path: string) => Promise<boolean>) | null,
   inspect: null as ((path: string, phase: 'before' | 'after') => Promise<void>) | null,
+  readHook: null as ((path: string, run: () => Promise<string | Buffer>) => Promise<string | Buffer>) | null,
 }))
 
 vi.mock('node:os', async (importOriginal) => {
@@ -26,6 +27,21 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       await gates.inspect?.(String(args[0]), 'after')
       return info
     },
+    readFile: (async (...args: Parameters<typeof actual.readFile>) => {
+      const hook = gates.readHook
+      if (hook !== null) {
+        const first = args[0]
+        const target = typeof first === 'string'
+          ? first
+          : first instanceof URL
+            ? first.href
+            : Buffer.isBuffer(first)
+              ? first.toString('utf8')
+              : ''
+        return await hook(target, () => actual.readFile(...args))
+      }
+      return await actual.readFile(...args)
+    }) as typeof actual.readFile,
     rename: async (
       from: Parameters<typeof actual.rename>[0],
       to: Parameters<typeof actual.rename>[1],
@@ -62,6 +78,7 @@ afterEach(async () => {
   gates.renameOverride = null
   gates.syncOverride = null
   gates.inspect = null
+  gates.readHook = null
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
@@ -313,4 +330,47 @@ it('rejects with unknown-state when a failed batch cannot restore its staged doc
   expect(await reopened.loadAll()).toEqual({ tables: { t: { b: { v: 2 } } }, global: null })
   await reopened.close()
   await backend.close()
+})
+
+it('bounds concurrent per-record file reads during loadAll and validates readConcurrency config', async () => {
+  expect(Config({ root: '/tmp/store' })).toEqual({ root: '/tmp/store', readConcurrency: 32 })
+  expect(Config({ root: '/tmp/store', readConcurrency: 4 })).toEqual({ root: '/tmp/store', readConcurrency: 4 })
+  expect(() => Config({ root: '/tmp/store', readConcurrency: 0 })).toThrow()
+
+  const root = await freshRoot()
+  const seed = new JsonStorageBackend(root)
+  onTestFinished(() => seed.close())
+  const seeded = await seed.kv.open(DESCRIPTOR)
+  const total = 15
+  for (let index = 0; index < total; index += 1) {
+    await seeded.putRecord('t', `rec_${String(index).padStart(2, '0')}`, { index })
+  }
+  await seeded.close()
+
+  const limit = 3
+  let active = 0
+  let peak = 0
+  let readCount = 0
+  gates.readHook = async (path, run) => {
+    if (!path.endsWith('.json')) return await run()
+    active += 1
+    readCount += 1
+    peak = Math.max(peak, active)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    try {
+      return await run()
+    } finally {
+      active -= 1
+    }
+  }
+
+  const bounded = new JsonStorageBackend(root, limit)
+  onTestFinished(() => bounded.close())
+  const unit = await bounded.kv.open(DESCRIPTOR)
+  const loaded = await unit.loadAll()
+  expect(readCount).toBe(total)
+  expect(peak).toBe(limit)
+  expect(Object.keys(loaded.tables['t'] ?? {})).toHaveLength(total)
+  expect(loaded.tables['t']?.['rec_00']).toEqual({ index: 0 })
+  expect(loaded.tables['t']?.['rec_14']).toEqual({ index: 14 })
 })

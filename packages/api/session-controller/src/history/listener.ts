@@ -8,6 +8,9 @@ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { entryFor } from '../history.ts'
 import type { SessionProjectionChange, SessionEventEntry } from '../types.ts'
 
+/** Default maximum queued listener notifications retained for one slow subscriber before disconnecting it to resync. */
+export const DEFAULT_LISTENER_BUFFER_MAX_ITEMS = 4096
+
 /** Raw history notifications buffered before an opening cut is known. */
 export type EventItem =
   | { readonly type: 'event'; readonly session: Session; readonly event: SessionEvent }
@@ -25,11 +28,13 @@ export class EventListener implements Disposable {
    * @param sessionId - Session whose notifications are emitted.
    * @param signal - cancellation that wakes consumers.
    * @param queue - optional caller-owned buffer; only an internally created buffer is disposed here.
+   * @param maxItems - maximum buffered notifications when creating an internal buffer.
    */
   constructor(ctx: Context, sessionId: SessionId, signal: AbortSignal,
-    queue?: Pick<ListenerBuffer<SessionEventEntry>, 'createInput' | 'capture'>) {
+    queue?: Pick<ListenerBuffer<SessionEventEntry>, 'createInput' | 'capture'>,
+    maxItems = DEFAULT_LISTENER_BUFFER_MAX_ITEMS) {
     signal.throwIfAborted()
-    const buffer = queue ?? new ListenerBuffer(ctx, signal)
+    const buffer = queue ?? new ListenerBuffer(ctx, signal, maxItems)
     this.buffer = queue === undefined ? buffer as ListenerBuffer<SessionEventEntry> : undefined
     const input = buffer.createInput<EventItem>(item => this.transform(item))
     const target = sessionId
@@ -135,9 +140,10 @@ export class ProjectionListener implements Disposable {
    * @param ctx - context owning projection notifications.
    * @param sessionId - Session whose notifications are emitted.
    * @param signal - cancellation that removes registrations and wakes consumers.
+   * @param maxItems - maximum buffered projection notifications before failing the lagging consumer.
    */
-  constructor(ctx: Context, sessionId: SessionId, signal: AbortSignal) {
-    this.buffer = new ListenerBuffer(ctx, signal)
+  constructor(ctx: Context, sessionId: SessionId, signal: AbortSignal, maxItems = DEFAULT_LISTENER_BUFFER_MAX_ITEMS) {
+    this.buffer = new ListenerBuffer(ctx, signal, maxItems)
     const input = this.buffer.createInput<{ session: Session; change: SessionProjectionChange }>(item => [item])
     const target = sessionId
     try {
@@ -178,12 +184,22 @@ export class ListenerBuffer<T> implements Disposable {
   private readonly transformIds = new Deque<number>()
   private readonly transforms: ((value: unknown) => Iterable<T>)[] = []
   private readonly cleanup: (() => void)[] = []
+  private readonly maxItems: number
   private wake: (() => void) | undefined
   private closed = false
   private failure: { readonly error: unknown } | undefined
   private consumed = false
 
-  constructor(ctx: Context, signal: AbortSignal) {
+  /**
+   * @param ctx - context owning the subscription lifetime.
+   * @param signal - cancellation that closes this buffer.
+   * @param maxItems - maximum queued items retained before failing the slow subscriber cleanly.
+   */
+  constructor(ctx: Context, signal: AbortSignal, maxItems = DEFAULT_LISTENER_BUFFER_MAX_ITEMS) {
+    if (!Number.isSafeInteger(maxItems) || maxItems < 1) {
+      throw new RangeError(`session-controller: listenerBufferMaxItems must be a positive safe integer, got ${String(maxItems)}`)
+    }
+    this.maxItems = maxItems
     signal.throwIfAborted()
     const close = (): void => { this[Symbol.dispose]() }
     signal.addEventListener('abort', close, { once: true })
@@ -215,8 +231,7 @@ export class ListenerBuffer<T> implements Disposable {
     try {
       action()
     } catch (error: unknown) {
-      this.failure = { error }
-      this[Symbol.dispose]()
+      this.fail(error)
     }
   }
 
@@ -231,20 +246,38 @@ export class ListenerBuffer<T> implements Disposable {
     const transformId = this.transforms.length
     // Only this typed input can enqueue values with its private transform id.
     this.transforms.push(value => transform(value as Input))
+    const enqueue = (insert: () => void): void => {
+      if (this.closed) return
+      if (this.values.size >= this.maxItems) {
+        this.fail(new RemoteError(
+          'gateway/internal',
+          `Session listener buffer exceeded maximum capacity (${String(this.maxItems)} items); reconnect to resynchronize`,
+          {},
+        ))
+        return
+      }
+      insert()
+      this.notify()
+    }
     return {
       append: (item) => {
-        if (this.closed) return
-        this.values.pushBack(item)
-        this.transformIds.pushBack(transformId)
-        this.notify()
+        enqueue(() => {
+          this.values.pushBack(item)
+          this.transformIds.pushBack(transformId)
+        })
       },
       prepend: (item) => {
-        if (this.closed) return
-        this.values.pushFront(item)
-        this.transformIds.pushFront(transformId)
-        this.notify()
+        enqueue(() => {
+          this.values.pushFront(item)
+          this.transformIds.pushFront(transformId)
+        })
       },
     }
+  }
+
+  private fail(error: unknown): void {
+    this.failure = { error }
+    this[Symbol.dispose]()
   }
 
   /**

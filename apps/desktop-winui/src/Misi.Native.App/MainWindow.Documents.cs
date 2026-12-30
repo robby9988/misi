@@ -129,8 +129,16 @@ public sealed partial class MainWindow : Window
         _documentSave.Content = DocumentDirty ? "保存副本 *" : "保存副本";
         _documentReview.Content = _proposal == null ? "修订" : "修订 (1)";
         _documentRead.Content = _documentReading && _proposal == null ? "编辑" : "阅读";
-        _documentRead.Background = (_proposal == null ? _documentReading : !_documentReading) ? _surfaceBrush : _clearBrush;
-        _documentReview.Background = _proposal == null || !_documentReading ? _clearBrush : _surfaceBrush;
+        var readActive = _proposal == null ? _documentReading : !_documentReading;
+        var reviewActive = _proposal != null && _documentReading;
+        if (readActive) NativeStyles.ApplySelectedPill(_documentRead);
+        else NativeStyles.ApplyGhost(_documentRead);
+        if (reviewActive) NativeStyles.ApplySelectedPill(_documentReview);
+        else NativeStyles.ApplyGhost(_documentReview);
+        _documentRead.Height = _documentReview.Height = 24;
+        _documentRead.MinHeight = _documentReview.MinHeight = 24;
+        _documentRead.CornerRadius = _documentReview.CornerRadius = new CornerRadius(6);
+        _documentRead.Padding = _documentReview.Padding = new Thickness(10, 0, 10, 0);
     }
 
     private string? LastDocumentReply() => _messages.LastOrDefault(message =>

@@ -4,13 +4,27 @@
  * @module @deepseek-ai/dsh-session-query-sqlite
  */
 
-import { createHash, randomUUID } from 'node:crypto'
-import { SESSION_FORMAT_VERSION, SessionSeq } from '@deepseek-ai/dsh-session/types'
-import type { DatabaseSync } from 'node:sqlite'
+import { createHash, randomUUID, type Hash } from 'node:crypto'
+import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session/types'
+import type { DatabaseSync, SQLOutputValue, StatementSync } from 'node:sqlite'
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import {
+  parseMemoryTier,
+  readHostMemoryInput,
+  resolveMemoryProfile,
+  type MemoryTier,
+} from '@deepseek-ai/dsh-memory-profile'
 import z from '@deepseek-ai/schemastery'
-import type { Session, SessionHeader, SessionId, SessionLogOffset, SessionOrigin } from '@deepseek-ai/dsh-session'
+import {
+  isAppendSurfaceEvent,
+  type Session,
+  type SessionEvent,
+  type SessionHeader,
+  type SessionId,
+  type SessionLogOffset as SessionLogOffsetType,
+  type SessionOrigin,
+} from '@deepseek-ai/dsh-session'
 import type SessionPersistence from '@deepseek-ai/dsh-session-persistence'
 import type {
   SessionPersistenceRevision,
@@ -23,6 +37,8 @@ import SessionQueryEngine, {
   SessionQueryError,
   assertSessionHeadersCompatible,
   buildSessionEventSearchDocuments,
+  defaultPreparedSessionCacheMaxBytes,
+  extractSessionEventText,
   readColdSessionLog,
 } from '@deepseek-ai/dsh-session-query'
 import type {
@@ -64,6 +80,7 @@ export {
   SESSION_QUERY_SQLITE_APPLICATION_ID,
   SESSION_QUERY_SQLITE_SCHEMA_VERSION,
   type JournalMode,
+  type SearchDatabaseOptions,
 } from './schema.ts'
 
 /** Boot-context slot for a launcher-owned absolute path to this process's derived query index. */
@@ -82,6 +99,16 @@ export const SESSION_QUERY_SQLITE_DEFAULT_LIMIT = 20
 export const SESSION_QUERY_SQLITE_MAX_LIMIT = 100
 /** Default maximum snippet length in Unicode code points. */
 export const SESSION_QUERY_SQLITE_SNIPPET_CHARS = 240
+
+// Default number of persisted sessions committed per streaming SQLite batch transaction.
+const DEFAULT_INDEX_BATCH_SIZE = 16
+// Largest accepted `PRAGMA cache_size = -N` KiB setting (1 GiB).
+const MAX_SQLITE_CACHE_SIZE_KIB = 1_048_576
+const SQLITE_CACHE_SIZE_KIB_BY_TIER: Readonly<Record<MemoryTier, number>> = {
+  low: 8_000,
+  balanced: 16_000,
+  high: 32_000,
+}
 
 // One transient source change gets a retry; repeated churn fails rather than monopolizing the queue.
 const STABLE_OBSERVATION_ATTEMPTS = 2
@@ -113,10 +140,22 @@ export interface Config extends SessionQueryConfig {
   maxLimit?: number
   /** Maximum snippet length in Unicode code points. Defaults to 240. */
   snippetChars?: number
-  /** Maximum concurrent persisted-log reads in one inherited batch read. Defaults to 4. */
+  /** Maximum concurrent persisted-log reads during reconciliation and inherited batch reads. Defaults to 4. */
   persistedReadConcurrency?: number
+  /** Maximum persisted sessions committed per streaming SQLite batch transaction. Defaults to 16. */
+  indexBatchSize?: number
+  /**
+   * Optional SQLite page cache ceiling in KiB (`PRAGMA cache_size = -N`).
+   * Defaults to a host memory-profile budget (`low`: 8000, `balanced`: 16000, `high`: 32000).
+   */
+  sqliteCacheSizeKib?: number
   /** Maximum cold prepared-Session observations the inherited reader retains for reuse. Defaults to 5. */
   preparedSessionCacheSize?: number
+  /**
+   * Maximum estimated retained bytes across cold prepared-Session observations
+   * held for reuse (`0` disables retaining unpinned entries).
+   */
+  preparedSessionCacheMaxBytes?: number
 }
 
 interface ResolvedConfig {
@@ -128,23 +167,53 @@ interface ResolvedConfig {
   snippetChars: number
   readWindowMax: number
   persistedReadConcurrency: number
+  indexBatchSize: number
+  sqliteCacheSizeKib: number
   preparedSessionCacheSize: number
+  preparedSessionCacheMaxBytes: number
 }
 
 interface ObservedPersistedContent {
   header: SessionHeader
-  inheritedEventCount: SessionLogOffset
+  inheritedEventCount: SessionLogOffsetType
   documents: SessionEventSearchDocument[]
 }
 
-interface ObservedSession extends ObservedPersistedContent {
-  fingerprint: string
+interface PendingPersistedEntry {
+  readonly content: ObservedPersistedContent
+  readonly revision: SessionPersistenceRevision
 }
 
 interface ObservedPersistedSession {
   header: SessionHeader
   revision: SessionPersistenceRevision
-  loaded?: ObservedPersistedContent
+}
+
+interface LiveSessionCache {
+  seq: SessionLogOffsetType
+  readonly inheritedEventCount: SessionLogOffsetType
+  contentGeneration: number
+  readonly hash: Hash
+  fingerprint: string
+  deltaFromSeq: SessionLogOffsetType
+  deltaDocuments: SessionEventSearchDocument[]
+}
+
+interface ObservedLiveSession {
+  readonly session: Session
+  readonly header: SessionHeader
+  readonly inheritedEventCount: SessionLogOffsetType
+  readonly seq: SessionLogOffsetType
+  readonly contentGeneration: number
+  readonly fingerprint: string
+  readonly deltaFromSeq: SessionLogOffsetType
+  readonly deltaDocuments: SessionEventSearchDocument[]
+}
+
+interface IndexedLiveState {
+  readonly session: Session
+  readonly seq: SessionLogOffsetType
+  readonly contentGeneration: number
 }
 
 interface PersistenceBinding {
@@ -155,7 +224,8 @@ interface PersistenceBinding {
 interface Observation {
   persistenceBinding: PersistenceBinding
   persisted: Map<SessionId, ObservedPersistedSession>
-  live: Map<SessionId, ObservedSession>
+  pendingPersisted: PendingPersistedEntry[]
+  live: Map<SessionId, ObservedLiveSession>
 }
 
 interface IndexedPersistedRow {
@@ -183,14 +253,14 @@ interface SessionHeaderRow {
   agent_preset: string | null
 }
 
-interface SearchRow extends SessionHeaderRow {
+interface RankedRow extends SessionHeaderRow {
+  doc_rowid: number
   live: number
   persisted: number
   seq: number
   type: string
   time: number
   surface: string
-  marked_text: string
   match_count: number
   document_length: number
 }
@@ -203,6 +273,28 @@ interface CursorPayload {
   generation: string
   offset: number
 }
+
+interface PreparedStatements {
+  readonly selectGlobalGeneration: StatementSync
+  readonly updateGlobalGeneration: StatementSync
+  readonly selectPersistedSessions: StatementSync
+  readonly selectLiveSessions: StatementSync
+  readonly deletePersistedDocs: StatementSync
+  readonly deletePersistedSession: StatementSync
+  readonly insertPersistedSession: StatementSync
+  readonly insertPersistedDoc: StatementSync
+  readonly deleteLiveDocs: StatementSync
+  readonly deleteLiveSession: StatementSync
+  readonly insertLiveSession: StatementSync
+  readonly updateLiveSessionMeta: StatementSync
+  readonly insertLiveDoc: StatementSync
+  readonly selectLiveTarget: StatementSync
+  readonly selectPersistedTarget: StatementSync
+  readonly highlightPersistedDoc: StatementSync
+  readonly highlightLiveDoc: StatementSync
+}
+
+type SqlRow = Record<string, SQLOutputValue>
 
 /** Concrete SQLite owner of the combined `ctx.sessionQuery` service. */
 export class SqliteSessionQueryEngine extends SessionQueryEngine {
@@ -221,26 +313,38 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       .min(1)
       .max(Number.MAX_SAFE_INTEGER)
       .default(SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY),
+    indexBatchSize: z.number()
+      .step(1)
+      .min(1)
+      .max(Number.MAX_SAFE_INTEGER)
+      .default(DEFAULT_INDEX_BATCH_SIZE),
+    sqliteCacheSizeKib: z.number()
+      .step(1)
+      .min(1)
+      .max(MAX_SQLITE_CACHE_SIZE_KIB),
     preparedSessionCacheSize: z.number()
       .step(1)
       .min(1)
       .max(Number.MAX_SAFE_INTEGER)
       .default(SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE),
+    preparedSessionCacheMaxBytes: z.number()
+      .step(1)
+      .min(0)
+      .max(Number.MAX_SAFE_INTEGER),
   })
 
   /** Validated and defaulted backend configuration. */
   readonly config: ResolvedConfig
 
   private readonly _instance = randomUUID()
-  private readonly _liveObservations = new WeakMap<Session, {
-    seq: SessionLogOffset
-    inheritedEventCount: SessionLogOffset
-    observed: ObservedSession
-  }>()
+  private readonly _liveObservations = new WeakMap<Session, LiveSessionCache>()
+  private readonly _indexedLiveState = new Map<SessionId, IndexedLiveState>()
   private _ready: Promise<void> | undefined
   private _db: DatabaseSync | undefined
+  private _stmts: PreparedStatements | undefined
   private _persistenceBinding: PersistenceBinding = { identity: Symbol() }
   private _lastPersistenceIdentity: symbol | undefined
+  private _indexedPersistenceIdentity: symbol | undefined
   private _persistenceEpoch = 0
   private _globalGeneration = 0
   private _localGeneration = 0
@@ -292,8 +396,9 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       const offset = normalized.cursor === undefined
         ? 0
         : decodeCursor(normalized.cursor, this._instance, 'sessions', fingerprint, generation)
-      const rows = this._querySessions(normalized, offset, persistenceBinding)
-      return page(rows, normalized.limit, row => this._sessionHit(row), cursorOffset => encodeCursor({
+      const ftsExpression = quoteFtsData(normalized.query)
+      const rows = this._querySessions(normalized, offset, ftsExpression, persistenceBinding)
+      return page(rows, normalized.limit, row => this._sessionHit(row, ftsExpression), cursorOffset => encodeCursor({
         version: 1,
         instance: this._instance,
         scope: 'sessions',
@@ -320,10 +425,11 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       const offset = normalized.cursor === undefined
         ? 0
         : decodeCursor(normalized.cursor, this._instance, 'events', fingerprint, target.generation)
-      const rows = this._queryEvents(normalized, offset, persistenceBinding)
+      const ftsExpression = quoteFtsData(normalized.query)
+      const rows = this._queryEvents(normalized, offset, ftsExpression, target.source, persistenceBinding)
       return {
         session: target.header,
-        ...page(rows, normalized.limit, row => this._eventHit(row), cursorOffset => encodeCursor({
+        ...page(rows, normalized.limit, row => this._eventHit(row, ftsExpression), cursorOffset => encodeCursor({
           version: 1,
           instance: this._instance,
           scope: 'events',
@@ -364,15 +470,19 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         // Opening already closed a partially-created handle; disposal only waits.
       }
     }
+    this._stmts = undefined
+    this._indexedLiveState.clear()
     this._db?.close()
     this._db = undefined
   }
 
   private async _open(): Promise<void> {
-    this._db = await openSearchDatabase(this.config.path, this.config.journalMode)
-    const state = this._db.prepare(
-      'SELECT global_generation FROM search_state WHERE singleton = 1',
-    ).get() as { global_generation: number }
+    const db = await openSearchDatabase(this.config.path, this.config.journalMode, {
+      cacheSizeKib: this.config.sqliteCacheSizeKib,
+    })
+    this._db = db
+    this._stmts = prepareStatements(db)
+    const state = this._stmts.selectGlobalGeneration.get() as { global_generation: number }
     this._globalGeneration = state.global_generation
     this._localGeneration = state.global_generation
   }
@@ -418,19 +528,36 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   private async _reconcile(signal: AbortSignal | undefined): Promise<PersistenceBinding> {
     assertNotAborted(signal)
     const db = this._requireDb()
-    const persistedRows = db.prepare(
-      'SELECT id, revision, generation FROM persisted_sessions',
-    ).all() as unknown as IndexedPersistedRow[]
-    const liveRows = db.prepare(
-      'SELECT id, fingerprint, persisted, generation FROM temp.live_sessions',
-    ).all() as unknown as IndexedLiveRow[]
-    const persistedById = new Map(persistedRows.map(row => [row.id as SessionId, row]))
-    const liveById = new Map(liveRows.map(row => [row.id as SessionId, row]))
-    const observation = await this._observeStable(persistedById, signal)
+    const stmts = this._requireStmts()
+    const persistedMainGeneration = this._mainGeneration() + 1
+    const batchState = { committedCount: 0, bumpedGlobalGeneration: false }
+
+    const commitPersistedBatch = (
+      batch: readonly PendingPersistedEntry[],
+      persistenceIdentity: symbol,
+    ): void => {
+      this._runTransaction(db, () => {
+        for (const { content, revision } of batch) {
+          this._replacePersistedSession(content, revision, persistedMainGeneration)
+        }
+        stmts.updateGlobalGeneration.run(persistedMainGeneration)
+      })
+      this._indexedPersistenceIdentity = persistenceIdentity
+      batchState.committedCount += batch.length
+      if (!batchState.bumpedGlobalGeneration) {
+        this._globalGeneration += 1
+        batchState.bumpedGlobalGeneration = true
+      }
+    }
+
+    const observation = await this._observeStable(signal, commitPersistedBatch)
     assertNotAborted(signal)
+    const persistedRows = readIndexedPersistedRows(stmts.selectPersistedSessions)
+    const liveRows = readIndexedLiveRows(stmts.selectLiveSessions)
+    const liveById = new Map(liveRows.map(row => [row.id as SessionId, row]))
     const persistentChanges = observation.persistenceBinding.service === undefined
       ? []
-      : [...observation.persisted.values()].filter(entry => entry.loaded !== undefined)
+      : observation.pendingPersisted
     const persistentDeletes = observation.persistenceBinding.service === undefined
       ? []
       : persistedRows.filter(row => !observation.persisted.has(row.id as SessionId))
@@ -442,14 +569,16 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     const liveDeletes = liveRows.filter(row => !observation.live.has(row.id as SessionId))
     const pointerChanged = this._lastPersistenceIdentity !== undefined
       && this._lastPersistenceIdentity !== observation.persistenceBinding.identity
-    const hasWrites = persistentChanges.length > 0
+    const hasFinalWrites = persistentChanges.length > 0
       || persistentDeletes.length > 0
       || liveChanges.length > 0
       || liveDeletes.length > 0
+    const persistedTouched = batchState.committedCount > 0
+      || persistentChanges.length > 0
+      || persistentDeletes.length > 0
 
-    let nextMainGeneration = this._mainGeneration()
+    const nextMainGeneration = persistedTouched ? persistedMainGeneration : this._mainGeneration()
     let nextLocalGeneration = this._localGeneration
-    if (persistentChanges.length > 0 || persistentDeletes.length > 0) nextMainGeneration += 1
     const liveReplacements = liveChanges.map((entry) => {
       nextLocalGeneration = Math.max(nextLocalGeneration, nextMainGeneration) + 1
       return {
@@ -459,68 +588,107 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       }
     })
 
-    if (hasWrites) {
-      let began = false
-      try {
-        db.exec('BEGIN IMMEDIATE')
-        began = true
+    if (hasFinalWrites) {
+      this._runTransaction(db, () => {
         for (const row of persistentDeletes) this._deleteSession('persisted', row.id as SessionId)
-        for (const entry of persistentChanges) {
-          /* v8 ignore next -- observation loads every entry whose revision differs */
-          if (entry.loaded === undefined) throw new Error(`missing loaded revision for session "${entry.header.id}"`)
-          this._replacePersistedSession(entry.loaded, entry.revision, nextMainGeneration)
+        for (const { content, revision } of persistentChanges) {
+          this._replacePersistedSession(content, revision, nextMainGeneration)
         }
         if (persistentChanges.length > 0 || persistentDeletes.length > 0) {
-          db.prepare('UPDATE search_state SET global_generation = ? WHERE singleton = 1').run(nextMainGeneration)
+          stmts.updateGlobalGeneration.run(nextMainGeneration)
         }
         for (const row of liveDeletes) this._deleteSession('live', row.id as SessionId)
         for (const { entry, generation, persisted } of liveReplacements) {
-          this._replaceLiveSession(entry, generation, persisted)
+          this._applyLiveSessionUpdate(entry, generation, persisted)
         }
-        db.exec('COMMIT')
-      } catch (error: unknown) {
-        /* v8 ignore next -- a BEGIN failure has no transaction to roll back; the common wrapper still reports it. */
-        if (began) {
-          /* v8 ignore next 5 -- ROLLBACK failure requires a SQLite double fault; the original failure remains actionable. */
-          try {
-            db.exec('ROLLBACK')
-          } catch (_rollbackFailed) {
-            // The original SQLite failure remains the actionable cause.
-          }
+      })
+      for (const row of liveDeletes) this._indexedLiveState.delete(row.id as SessionId)
+      for (const { entry } of liveReplacements) {
+        this._indexedLiveState.set(entry.header.id, {
+          session: entry.session,
+          seq: entry.seq,
+          contentGeneration: entry.contentGeneration,
+        })
+        const cached = this._liveObservations.get(entry.session)
+        /* v8 ignore else -- _observeLive populates the cache for every observed live Session */
+        if (cached !== undefined) {
+          cached.deltaFromSeq = entry.seq
+          cached.deltaDocuments = []
         }
-        throw new SessionQueryError(
-          `session-search reconciliation failed: ${errorMessage(error)}`,
-          'SESSION_QUERY_INDEX_FAILED',
-          { cause: error },
-        )
       }
+      batchState.committedCount += persistentChanges.length
     }
 
-    if (hasWrites || pointerChanged) this._globalGeneration += 1
+    if (batchState.committedCount >= this.config.indexBatchSize) {
+      db.exec('PRAGMA shrink_memory')
+    }
+    if ((hasFinalWrites || pointerChanged || batchState.committedCount > 0) && !batchState.bumpedGlobalGeneration) {
+      this._globalGeneration += 1
+    }
     if (pointerChanged) this._persistenceEpoch += 1
     this._localGeneration = nextLocalGeneration
     this._lastPersistenceIdentity = observation.persistenceBinding.identity
+    if (observation.persistenceBinding.service !== undefined) {
+      this._indexedPersistenceIdentity = observation.persistenceBinding.identity
+    }
     return observation.persistenceBinding
   }
 
+  private _runTransaction(db: DatabaseSync, work: () => void): void {
+    let began = false
+    try {
+      db.exec('BEGIN IMMEDIATE')
+      began = true
+      work()
+      db.exec('COMMIT')
+    } catch (error: unknown) {
+      /* v8 ignore next -- a BEGIN failure has no transaction to roll back; the common wrapper still reports it. */
+      if (began) {
+        /* v8 ignore next 5 -- ROLLBACK failure requires a SQLite double fault; the original failure remains actionable. */
+        try {
+          db.exec('ROLLBACK')
+        } catch (_rollbackFailed) {
+          // The original SQLite failure remains the actionable cause.
+        }
+      }
+      throw new SessionQueryError(
+        `session-search reconciliation failed: ${errorMessage(error)}`,
+        'SESSION_QUERY_INDEX_FAILED',
+        { cause: error },
+      )
+    }
+  }
+
   private async _observeStable(
-    indexed: ReadonlyMap<SessionId, IndexedPersistedRow>,
     signal: AbortSignal | undefined,
+    commitPersistedBatch: (batch: readonly PendingPersistedEntry[], persistenceIdentity: symbol) => void,
   ): Promise<Observation> {
+    const stmts = this._requireStmts()
     for (let attempt = 0; attempt < STABLE_OBSERVATION_ATTEMPTS; attempt += 1) {
       assertNotAborted(signal)
       const persistenceBinding = this._persistenceBinding
       const persistence = persistenceBinding.service
       const initiallyLive = new Set(this.ctx.sessions.list().map(session => session.id))
       let persisted = new Map<SessionId, ObservedPersistedSession>()
+      const pendingPersisted: PendingPersistedEntry[] = []
       if (persistence !== undefined) {
         try {
-          const canReuseIndexed = this._lastPersistenceIdentity === undefined
+          const indexed = new Map(
+            readIndexedPersistedRows(stmts.selectPersistedSessions).map(row => [row.id as SessionId, row]),
+          )
+          const canReuseIndexed = (
+            this._lastPersistenceIdentity === undefined
             || this._lastPersistenceIdentity === persistenceBinding.identity
+          ) && (
+            this._indexedPersistenceIdentity === undefined
+            || this._indexedPersistenceIdentity === persistenceBinding.identity
+          )
           const listOptions = signal === undefined ? undefined : { signal }
           const before = await persistence.list(listOptions)
           assertNotAborted(signal)
           persisted = materializePersistenceSnapshots(before)
+          const hasRemovals = [...indexed.keys()].some(id => !persisted.has(id))
+          const toRead: ObservedPersistedSession[] = []
           for (const entry of persisted.values()) {
             if (canReuseIndexed && indexed.get(entry.header.id)?.revision === entry.revision) continue
             // Skip work already shadowed by a live owner. The cold read is
@@ -529,22 +697,30 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
             // the live-membership retry below makes the returned observation
             // live-preferred.
             if (initiallyLive.has(entry.header.id) || this.ctx.sessions.get(entry.header.id) !== undefined) continue
-            assertNotAborted(signal)
-            const loaded = await readColdSessionLog(persistence, entry.header.id, signal)
-            assertNotAborted(signal)
-            assertSessionHeadersCompatible(entry.header, loaded.header)
-            entry.loaded = {
-              header: structuredClone(loaded.header),
-              inheritedEventCount: loaded.inheritedEventCount,
-              documents: buildSessionEventSearchDocuments(loaded.header.id, loaded.events),
-            }
+            toRead.push(entry)
+          }
+          if (toRead.length > 0) {
+            await this._readPersistedBatchStream(
+              persistence,
+              persistenceBinding,
+              toRead,
+              initiallyLive,
+              pendingPersisted,
+              commitPersistedBatch,
+              signal,
+            )
           }
           assertNotAborted(signal)
-          const afterSnapshots = await persistence.list(listOptions)
-          assertNotAborted(signal)
-          const after = materializePersistenceSnapshots(afterSnapshots)
-          if (!samePersistenceSnapshots(persisted, after)) continue
           if (this._persistenceBinding !== persistenceBinding) continue
+          // Only re-list persistence when async log reads or persisted removals occurred;
+          // when nothing changed between `before` and now, `before` is already the latest snapshot.
+          if (toRead.length > 0 || hasRemovals) {
+            const afterSnapshots = await persistence.list(listOptions)
+            assertNotAborted(signal)
+            const after = materializePersistenceSnapshots(afterSnapshots)
+            if (!samePersistenceSnapshots(persisted, after)) continue
+            if (this._persistenceBinding !== persistenceBinding) continue
+          }
         } catch (error: unknown) {
           if (isAbort(error) || signal?.aborted) {
             throw new SessionQueryError('session-search aborted', 'SESSION_QUERY_ABORTED', {
@@ -560,7 +736,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
           )
         }
       }
-      const live = new Map<SessionId, ObservedSession>()
+      const live = new Map<SessionId, ObservedLiveSession>()
       for (const session of this.ctx.sessions.list()) {
         const observed = this._observeLive(session)
         const durable = persisted.get(session.id)
@@ -568,7 +744,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         live.set(session.id, observed)
       }
       if (!sameSessionIds(initiallyLive, live)) continue
-      return { persistenceBinding, persisted, live }
+      return { persistenceBinding, persisted, pendingPersisted, live }
     }
     throw new SessionQueryError(
       'session-search persistence observation did not stabilize after one retry',
@@ -576,41 +752,176 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     )
   }
 
-  private _observeLive(session: Session): ObservedSession {
-    const { seq, inheritedEventCount, header } = session
-    const cached = this._liveObservations.get(session)
-    if (cached?.seq === seq && cached.inheritedEventCount === inheritedEventCount) return cached.observed
+  private async _readPersistedBatchStream(
+    persistence: SessionPersistence,
+    persistenceBinding: PersistenceBinding,
+    toRead: readonly ObservedPersistedSession[],
+    initiallyLive: ReadonlySet<SessionId>,
+    pendingPersisted: PendingPersistedEntry[],
+    commitPersistedBatch: (batch: readonly PendingPersistedEntry[], persistenceIdentity: symbol) => void,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
+    const streamState: { cursor: number; failed: boolean; firstError: unknown } = {
+      cursor: 0,
+      failed: false,
+      firstError: undefined,
+    }
+    const hasFailed = (): boolean => streamState.failed
+    const batchSize = this.config.indexBatchSize
+    const worker = async (): Promise<void> => {
+      for (;;) {
+        if (
+          hasFailed()
+          || signal?.aborted
+          || (streamState.cursor > 0 && this._persistenceBinding !== persistenceBinding)
+        ) return
+        const index = streamState.cursor
+        if (index >= toRead.length) return
+        streamState.cursor += 1
+        const entry = toRead[index] as ObservedPersistedSession
+        if (initiallyLive.has(entry.header.id) || this.ctx.sessions.get(entry.header.id) !== undefined) continue
+        try {
+          assertNotAborted(signal)
+          const loaded = await readColdSessionLog(persistence, entry.header.id, signal)
+          assertNotAborted(signal)
+          if (hasFailed() || this._persistenceBinding !== persistenceBinding) return
+          if (this.ctx.sessions.get(entry.header.id) !== undefined) continue
+          assertSessionHeadersCompatible(entry.header, loaded.header)
+          pendingPersisted.push({
+            content: {
+              header: structuredClone(loaded.header),
+              inheritedEventCount: loaded.inheritedEventCount,
+              documents: buildSessionEventSearchDocuments(loaded.header.id, loaded.events),
+            },
+            revision: entry.revision,
+          })
+          if (pendingPersisted.length >= batchSize) {
+            const batch = pendingPersisted.splice(0)
+            commitPersistedBatch(batch, persistenceBinding.identity)
+          }
+        } catch (error: unknown) {
+          if (!hasFailed()) {
+            streamState.failed = true
+            streamState.firstError = error
+          }
+          return
+        }
+      }
+    }
+    const workerCount = Math.min(this.config.persistedReadConcurrency, toRead.length)
+    await Promise.all(Array.from({ length: workerCount }, () => worker()))
+    if (hasFailed()) {
+      pendingPersisted.length = 0
+      throw streamState.firstError
+    }
+  }
 
+  private _observeLive(session: Session): ObservedLiveSession {
+    const { seq, inheritedEventCount, header } = session
+    const contentGeneration = session.surface.contentGeneration
+    const cached = this._liveObservations.get(session)
+    if (
+      cached !== undefined
+      && cached.seq === seq
+      && cached.inheritedEventCount === inheritedEventCount
+      && cached.contentGeneration === contentGeneration
+    ) {
+      return {
+        session,
+        header,
+        inheritedEventCount,
+        seq,
+        contentGeneration,
+        fingerprint: cached.fingerprint,
+        deltaFromSeq: cached.deltaFromSeq,
+        deltaDocuments: cached.deltaDocuments,
+      }
+    }
+
+    if (
+      cached !== undefined
+      && cached.inheritedEventCount === inheritedEventCount
+      && cached.contentGeneration === contentGeneration
+      && seq > cached.seq
+    ) {
+      // Pure tail append: hash and extract only newly appended events `[prevSeq, seq)`.
+      const prevSeq = cached.seq
+      // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
+      const appended = session.snapshotEvents(prevSeq, seq)
+      for (const event of appended) cached.hash.update(JSON.stringify(event)).update('\n')
+      const fingerprint = cached.hash.copy().digest('base64url')
+      const appendedDocs = buildAppendedLiveDocuments(header.id, appended)
+      const indexed = this._indexedLiveState.get(header.id)
+      let deltaFromSeq: SessionLogOffsetType = prevSeq
+      let deltaDocuments: SessionEventSearchDocument[] = appendedDocs
+      if (
+        indexed?.session === session
+        && indexed.contentGeneration === contentGeneration
+        && cached.deltaFromSeq === indexed.seq
+        && prevSeq > indexed.seq
+      ) {
+        deltaFromSeq = cached.deltaFromSeq
+        deltaDocuments = [...cached.deltaDocuments, ...appendedDocs]
+      }
+      cached.seq = seq
+      cached.fingerprint = fingerprint
+      cached.deltaFromSeq = deltaFromSeq
+      cached.deltaDocuments = deltaDocuments
+      return {
+        session,
+        header,
+        inheritedEventCount,
+        seq,
+        contentGeneration,
+        fingerprint,
+        deltaFromSeq,
+        deltaDocuments,
+      }
+    }
+
+    // First observation or surface rewrite (`contentGeneration` changed): full fold and hash.
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
     const events = session.snapshotEvents()
     const hash = createHash('sha256').update(JSON.stringify(header)).update('\n')
       .update(JSON.stringify(inheritedEventCount)).update('\n')
     for (const event of events) hash.update(JSON.stringify(event)).update('\n')
-    const observed = {
+    const fingerprint = hash.copy().digest('base64url')
+    const documents = buildSessionEventSearchDocuments(header.id, events)
+    const entry: LiveSessionCache = {
+      seq,
+      inheritedEventCount,
+      contentGeneration,
+      hash,
+      fingerprint,
+      deltaFromSeq: SessionLogOffset(0),
+      deltaDocuments: documents,
+    }
+    this._liveObservations.set(session, entry)
+    return {
+      session,
       header,
       inheritedEventCount,
-      documents: buildSessionEventSearchDocuments(header.id, events),
-      fingerprint: hash.digest('base64url'),
+      seq,
+      contentGeneration,
+      fingerprint,
+      deltaFromSeq: entry.deltaFromSeq,
+      deltaDocuments: documents,
     }
-    this._liveObservations.set(session, { seq, inheritedEventCount, observed })
-    return observed
   }
 
   private _mainGeneration(): number {
-    const row = this._requireDb().prepare(
-      'SELECT global_generation FROM search_state WHERE singleton = 1',
-    ).get() as { global_generation: number }
+    const row = this._requireStmts().selectGlobalGeneration.get() as { global_generation: number }
     return row.global_generation
   }
 
   private _deleteSession(source: 'persisted' | 'live', id: SessionId): void {
-    const db = this._requireDb()
+    const stmts = this._requireStmts()
     if (source === 'persisted') {
-      db.prepare('DELETE FROM persisted_docs WHERE session_id = ?').run(id)
-      db.prepare('DELETE FROM persisted_sessions WHERE id = ?').run(id)
+      stmts.deletePersistedDocs.run(id)
+      stmts.deletePersistedSession.run(id)
     } else {
-      db.prepare('DELETE FROM temp.live_docs WHERE session_id = ?').run(id)
-      db.prepare('DELETE FROM temp.live_sessions WHERE id = ?').run(id)
+      stmts.deleteLiveDocs.run(id)
+      stmts.deleteLiveSession.run(id)
     }
   }
 
@@ -620,84 +931,83 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     generation: number,
   ): void {
     this._deleteSession('persisted', entry.header.id)
-    const db = this._requireDb()
-    db.prepare(`
-      INSERT INTO persisted_sessions
-        (id, version, created_at, cwd, parent_session, seed_length, origin, delegation_depth, agent_preset, revision, generation)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+    const stmts = this._requireStmts()
+    stmts.insertPersistedSession.run(
       ...headerBindings(entry.header, entry.inheritedEventCount),
       revision,
       generation,
     )
-    const insert = db.prepare(`
-      INSERT INTO persisted_docs (text, session_id, seq, type, time, surface, codepoint_length)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `)
-    for (const document of entry.documents) {
-      const text = sanitizeFtsText(document.text)
-      insert.run(
-        text,
-        document.sessionId,
-        document.seq,
-        document.type,
-        document.time,
-        document.surface,
-        countCodePoints(text),
-      )
-    }
+    insertDocuments(stmts.insertPersistedDoc, entry.documents)
   }
 
-  private _replaceLiveSession(entry: ObservedSession, generation: number, persisted: boolean): void {
+  private _applyLiveSessionUpdate(entry: ObservedLiveSession, generation: number, persisted: boolean): void {
+    const stmts = this._requireStmts()
+    const prev = this._indexedLiveState.get(entry.header.id)
+    if (
+      prev !== undefined
+      && prev.session === entry.session
+      && prev.contentGeneration === entry.contentGeneration
+      && entry.seq >= prev.seq
+    ) {
+      if (entry.seq > prev.seq) {
+        const docs = entry.deltaFromSeq === prev.seq
+          ? entry.deltaDocuments
+          // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
+          : buildAppendedLiveDocuments(entry.header.id, entry.session.snapshotEvents(prev.seq, entry.seq))
+        insertDocuments(stmts.insertLiveDoc, docs)
+      }
+      stmts.updateLiveSessionMeta.run(
+        entry.fingerprint,
+        persisted ? 1 : 0,
+        generation,
+        entry.header.id,
+      )
+      return
+    }
+    const docs = entry.deltaFromSeq === 0
+      ? entry.deltaDocuments
+      // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
+      : buildSessionEventSearchDocuments(entry.header.id, entry.session.snapshotEvents())
+    this._replaceLiveSession(entry, docs, generation, persisted)
+  }
+
+  private _replaceLiveSession(
+    entry: ObservedLiveSession,
+    documents: readonly SessionEventSearchDocument[],
+    generation: number,
+    persisted: boolean,
+  ): void {
     this._deleteSession('live', entry.header.id)
-    const db = this._requireDb()
-    db.prepare(`
-      INSERT INTO temp.live_sessions
-        (id, version, created_at, cwd, parent_session, seed_length, origin, delegation_depth, agent_preset, fingerprint, persisted, generation)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
+    const stmts = this._requireStmts()
+    stmts.insertLiveSession.run(
       ...headerBindings(entry.header, entry.inheritedEventCount),
       entry.fingerprint,
       persisted ? 1 : 0,
       generation,
     )
-    const insert = db.prepare(`
-      INSERT INTO temp.live_docs (text, session_id, seq, type, time, surface, codepoint_length)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `)
-    for (const document of entry.documents) {
-      const text = sanitizeFtsText(document.text)
-      insert.run(
-        text,
-        document.sessionId,
-        document.seq,
-        document.type,
-        document.time,
-        document.surface,
-        countCodePoints(text),
-      )
-    }
+    insertDocuments(stmts.insertLiveDoc, documents)
   }
 
   private _querySessions(
     request: NormalizedSessionRequest,
     offset: number,
+    ftsExpression: string,
     persistenceBinding: PersistenceBinding,
-  ): SearchRow[] {
+  ): RankedRow[] {
     const selected = selectedDocumentsSql()
     const sessionWhere = buildSessionWhere(request.sessionFilters)
     const eventWhere = buildEventWhere(request.eventFilters)
     assertFts5OuterPredicateCount(sessionWhere.predicateCount + eventWhere.predicateCount)
     const where = [sessionWhere.sql, eventWhere.sql].filter(Boolean).join(' AND ')
     const bindings = [
-      ...selectedDocumentsParams(request.query, persistenceBinding.service !== undefined),
+      ...selectedDocumentsParams(ftsExpression, persistenceBinding.service !== undefined),
       ...sessionWhere.params,
       ...eventWhere.params,
       request.limit + 1,
       offset,
     ]
     assertPortableBindingCount(bindings.length)
-    return this._requireDb().prepare(`
+    const raw = this._requireDb().prepare(`
       ${selected.sql},
       filtered AS (
         SELECT * FROM matched ${where.length === 0 ? '' : `WHERE ${where}`}
@@ -713,60 +1023,108 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       WHERE event_rank = 1
       ORDER BY match_count DESC, document_length ASC, time DESC, session_id ASC, seq DESC
       LIMIT ? OFFSET ?
-    `).all(...bindings) as unknown as SearchRow[]
+    `).all(...bindings) as SqlRow[]
+    return readRankedRows(raw)
   }
 
   private _queryEvents(
     request: NormalizedEventRequest,
     offset: number,
+    ftsExpression: string,
+    targetSource: 'live' | 'persisted',
     persistenceBinding: PersistenceBinding,
-  ): SearchRow[] {
-    const selected = selectedDocumentsSql()
+  ): RankedRow[] {
     const eventWhere = buildEventWhere(request.filters)
     assertFts5OuterPredicateCount(1 + eventWhere.predicateCount)
-    const where = ['session_id = ?', eventWhere.sql].filter(Boolean).join(' AND ')
+    const where = eventWhere.sql.length === 0 ? '' : `WHERE ${eventWhere.sql}`
+    const visible = persistenceBinding.service !== undefined ? 1 : 0
+    const matchedSql = targetSource === 'live'
+      ? `WITH matched AS (
+          SELECT
+            ld.rowid AS doc_rowid,
+            ld.session_id AS session_id,
+            ls.version AS version,
+            ls.created_at AS created_at,
+            ls.cwd AS cwd,
+            ls.parent_session AS parent_session,
+            ls.seed_length AS seed_length,
+            ls.origin AS origin,
+            ls.delegation_depth AS delegation_depth,
+            ls.agent_preset AS agent_preset,
+            1 AS live,
+            CASE WHEN ? = 1 THEN ls.persisted ELSE 0 END AS persisted,
+            CAST(ld.seq AS INTEGER) AS seq,
+            ld.type AS type,
+            CAST(ld.time AS INTEGER) AS time,
+            ld.surface AS surface,
+            CAST(ld.codepoint_length AS INTEGER) AS document_length,
+            length(highlight(live_docs, 0, ?, '')) - CAST(ld.codepoint_length AS INTEGER) AS match_count
+          FROM temp.live_docs AS ld
+          JOIN temp.live_sessions AS ls ON ls.id = ld.session_id
+          WHERE live_docs MATCH ?
+            AND ld.session_id = ?
+        )`
+      : `WITH matched AS (
+          SELECT
+            pd.rowid AS doc_rowid,
+            pd.session_id AS session_id,
+            ps.version AS version,
+            ps.created_at AS created_at,
+            ps.cwd AS cwd,
+            ps.parent_session AS parent_session,
+            ps.seed_length AS seed_length,
+            ps.origin AS origin,
+            ps.delegation_depth AS delegation_depth,
+            ps.agent_preset AS agent_preset,
+            0 AS live,
+            1 AS persisted,
+            CAST(pd.seq AS INTEGER) AS seq,
+            pd.type AS type,
+            CAST(pd.time AS INTEGER) AS time,
+            pd.surface AS surface,
+            CAST(pd.codepoint_length AS INTEGER) AS document_length,
+            length(highlight(persisted_docs, 0, ?, '')) - CAST(pd.codepoint_length AS INTEGER) AS match_count
+          FROM persisted_docs AS pd
+          JOIN persisted_sessions AS ps ON ps.id = pd.session_id
+          WHERE persisted_docs MATCH ?
+            AND pd.session_id = ?
+        )`
+    const baseParams: Array<string | number> = targetSource === 'live'
+      ? [visible, FTS_HIGHLIGHT_START, ftsExpression, request.sessionId]
+      : [FTS_HIGHLIGHT_START, ftsExpression, request.sessionId]
     const bindings = [
-      ...selectedDocumentsParams(request.query, persistenceBinding.service !== undefined),
-      request.sessionId,
+      ...baseParams,
       ...eventWhere.params,
       request.limit + 1,
       offset,
     ]
     assertPortableBindingCount(bindings.length)
-    return this._requireDb().prepare(`
-      ${selected.sql}
+    const raw = this._requireDb().prepare(`
+      ${matchedSql}
       SELECT * FROM matched
-      WHERE ${where}
+      ${where}
       ORDER BY match_count DESC, document_length ASC, time DESC, seq DESC
       LIMIT ? OFFSET ?
-    `).all(...bindings) as unknown as SearchRow[]
+    `).all(...bindings) as SqlRow[]
+    return readRankedRows(raw)
   }
 
   private _targetObservation(
     sessionId: SessionId,
     persistenceBinding: PersistenceBinding,
-  ): { header: SessionHeader; generation: string } {
-    const db = this._requireDb()
-    const live = db.prepare(
-      `SELECT
-        id AS session_id, version, created_at, cwd, parent_session, seed_length, origin, delegation_depth, agent_preset, generation
-      FROM temp.live_sessions
-      WHERE id = ?`,
-    ).get(sessionId) as (SessionHeaderRow & { generation: number }) | undefined
+  ): { header: SessionHeader; generation: string; source: 'live' | 'persisted' } {
+    const stmts = this._requireStmts()
+    const live = stmts.selectLiveTarget.get(sessionId) as (SessionHeaderRow & { generation: number }) | undefined
     if (live !== undefined) {
-      return { header: rowHeader(live), generation: `live:${live.generation}` }
+      return { header: rowHeader(live), generation: `live:${live.generation}`, source: 'live' }
     }
     if (persistenceBinding.service !== undefined) {
-      const persisted = db.prepare(
-        `SELECT
-          id AS session_id, version, created_at, cwd, parent_session, seed_length, origin, delegation_depth, agent_preset, generation
-        FROM persisted_sessions
-        WHERE id = ?`,
-      ).get(sessionId) as (SessionHeaderRow & { generation: number }) | undefined
+      const persisted = stmts.selectPersistedTarget.get(sessionId) as (SessionHeaderRow & { generation: number }) | undefined
       if (persisted !== undefined) {
         return {
           header: rowHeader(persisted),
           generation: `persisted:${this._persistenceEpoch}:${persisted.generation}`,
+          source: 'persisted',
         }
       }
     }
@@ -776,24 +1134,43 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     )
   }
 
-  private _sessionHit(row: SearchRow): SessionSearchHit {
+  private _sessionHit(row: RankedRow, ftsExpression: string): SessionSearchHit {
     return {
       header: rowHeader(row),
       live: row.live === 1,
       persisted: row.persisted === 1,
-      bestMatch: this._eventHit(row),
+      bestMatch: this._eventHit(row, ftsExpression),
     }
   }
 
-  private _eventHit(row: SearchRow): SessionEventSearchHit {
+  private _eventHit(row: RankedRow, ftsExpression: string): SessionEventSearchHit {
     return {
       sessionId: row.session_id as SessionId,
       seq: SessionSeq(row.seq),
       type: row.type as SessionEventSearchHit['type'],
       time: row.time,
       surface: row.surface as SessionEventSearchHit['surface'],
-      snippet: makeSnippet(row.marked_text, this.config.snippetChars),
+      snippet: makeSnippet(this._markedText(row, ftsExpression), this.config.snippetChars),
     }
+  }
+
+  /** Fetch highlighted text only for the final Top-K page rows. */
+  private _markedText(row: RankedRow, ftsExpression: string): string {
+    const stmts = this._requireStmts()
+    const stmt = row.live === 1 ? stmts.highlightLiveDoc : stmts.highlightPersistedDoc
+    // Use `rowid >= ? AND rowid <= ?` instead of `rowid = ?`: SQLite FTS5
+    // plans `>= / <=` with native docid range seek (`M><`), whereas `rowid = ?`
+    // combined with `MATCH` can ignore the rowid filter in SQLite 3.54.
+    const result = stmt.get(
+      FTS_HIGHLIGHT_START,
+      FTS_HIGHLIGHT_END,
+      ftsExpression,
+      row.doc_rowid,
+      row.doc_rowid,
+    ) as { marked_text: string } | undefined
+    /* v8 ignore next -- rowid came from the same serialized SQLite snapshot */
+    if (result === undefined) throw new Error(`missing FTS document rowid ${row.doc_rowid}`)
+    return result.marked_text
   }
 
   private _requireDb(): DatabaseSync {
@@ -802,9 +1179,155 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     return this._db
   }
 
+  private _requireStmts(): PreparedStatements {
+    /* v8 ignore next -- `_stmts` is created alongside `_db` in `_open()` */
+    if (this._stmts === undefined) throw indexClosed()
+    return this._stmts
+  }
+
   private _isClosed(): boolean {
     return this._closed
   }
+}
+
+function defaultSqliteCacheSizeKib(env: NodeJS.ProcessEnv = process.env): number {
+  let tierOverride: MemoryTier | undefined
+  try {
+    tierOverride = parseMemoryTier(env.DSH_MEMORY_TIER)
+  } catch (_invalidMemoryTier) {
+    // Ignore malformed environment overrides so SQLite cache sizing falls back to host RAM.
+  }
+  const { tier } = resolveMemoryProfile({ ...readHostMemoryInput(), tierOverride })
+  return SQLITE_CACHE_SIZE_KIB_BY_TIER[tier]
+}
+
+function prepareStatements(db: DatabaseSync): PreparedStatements {
+  return {
+    selectGlobalGeneration: db.prepare('SELECT global_generation FROM search_state WHERE singleton = 1'),
+    updateGlobalGeneration: db.prepare('UPDATE search_state SET global_generation = ? WHERE singleton = 1'),
+    selectPersistedSessions: db.prepare('SELECT id, revision, generation FROM persisted_sessions'),
+    selectLiveSessions: db.prepare('SELECT id, fingerprint, persisted, generation FROM temp.live_sessions'),
+    deletePersistedDocs: db.prepare('DELETE FROM persisted_docs WHERE session_id = ?'),
+    deletePersistedSession: db.prepare('DELETE FROM persisted_sessions WHERE id = ?'),
+    insertPersistedSession: db.prepare(`
+      INSERT INTO persisted_sessions
+        (id, version, created_at, cwd, parent_session, seed_length, origin, delegation_depth, agent_preset, revision, generation)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `),
+    insertPersistedDoc: db.prepare(`
+      INSERT INTO persisted_docs (text, session_id, seq, type, time, surface, codepoint_length)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `),
+    deleteLiveDocs: db.prepare('DELETE FROM temp.live_docs WHERE session_id = ?'),
+    deleteLiveSession: db.prepare('DELETE FROM temp.live_sessions WHERE id = ?'),
+    insertLiveSession: db.prepare(`
+      INSERT INTO temp.live_sessions
+        (id, version, created_at, cwd, parent_session, seed_length, origin, delegation_depth, agent_preset, fingerprint, persisted, generation)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `),
+    updateLiveSessionMeta: db.prepare(`
+      UPDATE temp.live_sessions
+      SET fingerprint = ?, persisted = ?, generation = ?
+      WHERE id = ?
+    `),
+    insertLiveDoc: db.prepare(`
+      INSERT INTO temp.live_docs (text, session_id, seq, type, time, surface, codepoint_length)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `),
+    selectLiveTarget: db.prepare(`
+      SELECT
+        id AS session_id, version, created_at, cwd, parent_session, seed_length, origin, delegation_depth, agent_preset, generation
+      FROM temp.live_sessions
+      WHERE id = ?
+    `),
+    selectPersistedTarget: db.prepare(`
+      SELECT
+        id AS session_id, version, created_at, cwd, parent_session, seed_length, origin, delegation_depth, agent_preset, generation
+      FROM persisted_sessions
+      WHERE id = ?
+    `),
+    highlightPersistedDoc: db.prepare(
+      'SELECT highlight(persisted_docs, 0, ?, ?) AS marked_text FROM persisted_docs WHERE persisted_docs MATCH ? AND rowid >= ? AND rowid <= ?',
+    ),
+    highlightLiveDoc: db.prepare(
+      'SELECT highlight(live_docs, 0, ?, ?) AS marked_text FROM temp.live_docs WHERE live_docs MATCH ? AND rowid >= ? AND rowid <= ?',
+    ),
+  }
+}
+
+function insertDocuments(stmt: StatementSync, documents: readonly SessionEventSearchDocument[]): void {
+  for (const document of documents) {
+    const text = sanitizeFtsText(document.text)
+    stmt.run(
+      text,
+      document.sessionId,
+      document.seq,
+      document.type,
+      document.time,
+      document.surface,
+      countCodePoints(text),
+    )
+  }
+}
+
+function buildAppendedLiveDocuments(
+  sessionId: SessionId,
+  events: readonly SessionEvent[],
+): SessionEventSearchDocument[] {
+  const documents: SessionEventSearchDocument[] = []
+  for (const event of events) {
+    const text = extractSessionEventText(event)
+    if (text.length === 0) continue
+    documents.push({
+      sessionId,
+      seq: event.seq,
+      type: event.type,
+      time: event.time,
+      surface: isAppendSurfaceEvent(event) ? 'current' : 'log-only',
+      text,
+    })
+  }
+  return documents
+}
+
+function readIndexedPersistedRows(stmt: StatementSync): IndexedPersistedRow[] {
+  return (stmt.all() as SqlRow[]).map(row => ({
+    id: row.id as string,
+    revision: row.revision as string,
+    generation: row.generation as number,
+  }))
+}
+
+function readIndexedLiveRows(stmt: StatementSync): IndexedLiveRow[] {
+  return (stmt.all() as SqlRow[]).map(row => ({
+    id: row.id as string,
+    fingerprint: row.fingerprint as string,
+    persisted: row.persisted as number,
+    generation: row.generation as number,
+  }))
+}
+
+function readRankedRows(rows: readonly SqlRow[]): RankedRow[] {
+  return rows.map(row => ({
+    doc_rowid: row.doc_rowid as number,
+    session_id: row.session_id as string,
+    version: row.version as number,
+    created_at: row.created_at as number,
+    cwd: row.cwd as string | null,
+    parent_session: row.parent_session as string | null,
+    seed_length: row.seed_length as number | null,
+    origin: row.origin as SessionOrigin | null,
+    delegation_depth: row.delegation_depth as number | null,
+    agent_preset: row.agent_preset as string | null,
+    live: row.live as number,
+    persisted: row.persisted as number,
+    seq: row.seq as number,
+    type: row.type as string,
+    time: row.time as number,
+    surface: row.surface as string,
+    match_count: row.match_count as number,
+    document_length: row.document_length as number,
+  }))
 }
 
 /**
@@ -815,7 +1338,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
  */
 function headerBindings(
   header: SessionHeader,
-  inheritedEventCount: SessionLogOffset,
+  inheritedEventCount: SessionLogOffsetType,
 ): (string | number | null)[] {
   return [
     header.id,
@@ -830,11 +1353,16 @@ function headerBindings(
   ]
 }
 
-/** Each highlighted span adds exactly one pair of reserved markers to the original UTF-8 bytes. */
+/**
+ * Rank matches using exact FTS5 highlighted-span counts without carrying full
+ * highlighted text through `UNION ALL`, `ROW_NUMBER()`, or `ORDER BY` buffers.
+ * Full `highlight()` excerpts are fetched afterward only for the Top-K rows.
+ */
 function selectedDocumentsSql(): { sql: string } {
   return {
-    sql: `WITH candidates AS (
+    sql: `WITH matched AS (
       SELECT
+        pd.rowid AS doc_rowid,
         pd.session_id AS session_id,
         ps.version AS version,
         ps.created_at AS created_at,
@@ -850,9 +1378,8 @@ function selectedDocumentsSql(): { sql: string } {
         pd.type AS type,
         CAST(pd.time AS INTEGER) AS time,
         pd.surface AS surface,
-        length(CAST(pd.text AS BLOB)) AS text_bytes,
-        highlight(persisted_docs, 0, ?, ?) AS marked_text,
-        CAST(pd.codepoint_length AS INTEGER) AS document_length
+        CAST(pd.codepoint_length AS INTEGER) AS document_length,
+        length(highlight(persisted_docs, 0, ?, '')) - CAST(pd.codepoint_length AS INTEGER) AS match_count
       FROM persisted_docs AS pd
       JOIN persisted_sessions AS ps ON ps.id = pd.session_id
       WHERE persisted_docs MATCH ?
@@ -860,6 +1387,7 @@ function selectedDocumentsSql(): { sql: string } {
         AND NOT EXISTS (SELECT 1 FROM temp.live_sessions AS ls WHERE ls.id = pd.session_id)
       UNION ALL
       SELECT
+        ld.rowid AS doc_rowid,
         ld.session_id AS session_id,
         ls.version AS version,
         ls.created_at AS created_at,
@@ -875,34 +1403,24 @@ function selectedDocumentsSql(): { sql: string } {
         ld.type AS type,
         CAST(ld.time AS INTEGER) AS time,
         ld.surface AS surface,
-        length(CAST(ld.text AS BLOB)) AS text_bytes,
-        highlight(live_docs, 0, ?, ?) AS marked_text,
-        CAST(ld.codepoint_length AS INTEGER) AS document_length
+        CAST(ld.codepoint_length AS INTEGER) AS document_length,
+        length(highlight(live_docs, 0, ?, '')) - CAST(ld.codepoint_length AS INTEGER) AS match_count
       FROM temp.live_docs AS ld
       JOIN temp.live_sessions AS ls ON ls.id = ld.session_id
       WHERE live_docs MATCH ?
-    ), matched AS (
-      SELECT *,
-        (length(CAST(marked_text AS BLOB)) - text_bytes) / (? + ?) AS match_count
-      FROM candidates
     )`,
   }
 }
 
-function selectedDocumentsParams(query: string, persistenceVisible: boolean): Array<string | number> {
-  const expression = quoteFtsData(query)
+function selectedDocumentsParams(ftsExpression: string, persistenceVisible: boolean): Array<string | number> {
   const visible = persistenceVisible ? 1 : 0
   return [
     FTS_HIGHLIGHT_START,
-    FTS_HIGHLIGHT_END,
-    expression,
+    ftsExpression,
     visible,
     visible,
     FTS_HIGHLIGHT_START,
-    FTS_HIGHLIGHT_END,
-    expression,
-    Buffer.byteLength(FTS_HIGHLIGHT_START, 'utf8'),
-    Buffer.byteLength(FTS_HIGHLIGHT_END, 'utf8'),
+    ftsExpression,
   ]
 }
 
@@ -942,7 +1460,7 @@ function samePersistenceSnapshots(
 
 function sameSessionIds(
   before: ReadonlySet<SessionId>,
-  after: ReadonlyMap<SessionId, ObservedSession>,
+  after: ReadonlyMap<SessionId, ObservedLiveSession>,
 ): boolean {
   if (before.size !== after.size) return false
   for (const id of before) {
@@ -1046,8 +1564,12 @@ function resolveConfig(config: Config): ResolvedConfig {
     readWindowMax: config.readWindowMax ?? SESSION_QUERY_READ_WINDOW_MAX,
     persistedReadConcurrency: config.persistedReadConcurrency
       ?? SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY,
+    indexBatchSize: config.indexBatchSize ?? DEFAULT_INDEX_BATCH_SIZE,
+    sqliteCacheSizeKib: config.sqliteCacheSizeKib ?? defaultSqliteCacheSizeKib(),
     preparedSessionCacheSize: config.preparedSessionCacheSize
       ?? SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
+    preparedSessionCacheMaxBytes: config.preparedSessionCacheMaxBytes
+      ?? defaultPreparedSessionCacheMaxBytes(),
   }
   if (typeof resolved.path !== 'string' || resolved.path.trim().length === 0) {
     throw invalidConfig('path must not be blank')
@@ -1067,10 +1589,29 @@ function resolveConfig(config: Config): ResolvedConfig {
     throw invalidConfig('persistedReadConcurrency must be a positive safe integer')
   }
   if (
+    !Number.isSafeInteger(resolved.indexBatchSize)
+    || resolved.indexBatchSize < 1
+  ) {
+    throw invalidConfig('indexBatchSize must be a positive safe integer')
+  }
+  if (
+    !Number.isSafeInteger(resolved.sqliteCacheSizeKib)
+    || resolved.sqliteCacheSizeKib < 1
+    || resolved.sqliteCacheSizeKib > MAX_SQLITE_CACHE_SIZE_KIB
+  ) {
+    throw invalidConfig(`sqliteCacheSizeKib must be a safe integer between 1 and ${MAX_SQLITE_CACHE_SIZE_KIB}`)
+  }
+  if (
     !Number.isSafeInteger(resolved.preparedSessionCacheSize)
     || resolved.preparedSessionCacheSize < 1
   ) {
     throw invalidConfig('preparedSessionCacheSize must be a positive safe integer')
+  }
+  if (
+    !Number.isSafeInteger(resolved.preparedSessionCacheMaxBytes)
+    || resolved.preparedSessionCacheMaxBytes < 0
+  ) {
+    throw invalidConfig('preparedSessionCacheMaxBytes must be a non-negative safe integer')
   }
   if (resolved.defaultLimit > resolved.maxLimit) {
     throw invalidConfig('defaultLimit must be less than or equal to maxLimit')

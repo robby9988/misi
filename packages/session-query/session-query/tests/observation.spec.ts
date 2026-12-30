@@ -20,8 +20,10 @@ import type {
   SessionPersistenceStatOptions,
 } from '@deepseek-ai/dsh-session-persistence'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import { GIB } from '@deepseek-ai/dsh-memory-profile'
 import { describe, expect, it, vi } from 'vitest'
-import { SessionObservationReader } from '../src/observation.ts'
+import { defaultPreparedSessionCacheMaxBytes } from '../src/config.ts'
+import { estimatePreparedSessionBytes, SessionObservationReader } from '../src/observation.ts'
 
 function header(id: string): SessionHeader {
   return { version: SESSION_FORMAT_VERSION, id: brandString<SessionId>(id), createdAt: 1, isSeeded: false, cwd: '/workspace' }
@@ -519,6 +521,99 @@ describe('SessionObservationReader cold path', () => {
     await readOnce(b.id)
     expect(counters.read).toBe(4)
     await ctx.fiber.dispose()
+  })
+
+  it('evicts LRU unpinned entries when the byte budget is exceeded while preserving pinned leases', async () => {
+    const ctx = await readerContext()
+    const payload = 'x'.repeat(2048)
+    const a = header('bytes-a')
+    const b = header('bytes-b')
+    const c = header('bytes-c')
+    const eventsA = [messageEvent(0, payload)]
+    const eventsB = [messageEvent(0, payload)]
+    const eventsC = [messageEvent(0, payload)]
+    const singleBytes = estimatePreparedSessionBytes(eventsA)
+    const store = new Map([
+      [a.id, { header: a, events: eventsA, revision: 'ra' }],
+      [b.id, { header: b, events: eventsB, revision: 'rb' }],
+      [c.id, { header: c, events: eventsC, revision: 'rc' }],
+    ])
+    const counters = { stat: 0, open: 0, read: 0 }
+    ctx.provide('sessionPersistence', stubPersistence(store, counters))
+    // High entry count capacity (10), tight byte ceiling fitting two entries.
+    const reader = new SessionObservationReader(ctx, 10, singleBytes * 2 + 64)
+    const readOnce = async (id: SessionIdType): Promise<void> => {
+      using observed = await reader.read(id, { projectionMode: 'none' })
+      void observed
+    }
+
+    await readOnce(a.id)
+    await readOnce(b.id)
+    await readOnce(a.id) // hit; promotes A above B
+    expect(counters.read).toBe(2)
+    await readOnce(c.id) // 3 entries exceed byte budget -> evicts LRU B, keeps A and C
+    expect(counters.read).toBe(3)
+    await readOnce(a.id)
+    expect(counters.read).toBe(3)
+    await readOnce(c.id)
+    expect(counters.read).toBe(3)
+    await readOnce(b.id) // B was evicted by byte budget -> re-reads and evicts A
+    expect(counters.read).toBe(4)
+
+    // Pinned entries survive byte-budget eviction until released.
+    const pinnedB = await reader.read(b.id, { projectionMode: 'none' })
+    const pinnedC = await reader.read(c.id, { projectionMode: 'none' })
+    const pinnedA = await reader.read(a.id, { projectionMode: 'none' })
+    expect(counters.read).toBe(5)
+    using hitA = await reader.read(a.id, { projectionMode: 'none' })
+    expect(hitA.events).toBe(pinnedA.events)
+    expect(counters.read).toBe(5)
+    pinnedB[Symbol.dispose]()
+    pinnedC[Symbol.dispose]()
+    pinnedA[Symbol.dispose]()
+    await ctx.fiber.dispose()
+  })
+
+  it('disables retaining unpinned cold observations when cacheMaxBytes is 0', async () => {
+    const ctx = await readerContext()
+    const a = header('zero-budget-a')
+    const store = new Map([[a.id, { header: a, events: [messageEvent(0, 'no-cache')], revision: 'ra' }]])
+    const counters = { stat: 0, open: 0, read: 0 }
+    ctx.provide('sessionPersistence', stubPersistence(store, counters))
+    const reader = new SessionObservationReader(ctx, 5, 0)
+
+    {
+      using first = await reader.read(a.id, { projectionMode: 'none' })
+      // Concurrent lease while pinned reuses the live preparation.
+      using concurrent = await reader.read(a.id, { projectionMode: 'none' })
+      expect(concurrent.events).toBe(first.events)
+      expect(counters.read).toBe(1)
+    }
+    // Once all leases release, 0 byte budget evicts the entry immediately.
+    {
+      using afterRelease = await reader.read(a.id, { projectionMode: 'none' })
+      void afterRelease
+      expect(counters.read).toBe(2)
+    }
+    await ctx.fiber.dispose()
+  })
+
+  it('scales default preparedSessionCacheMaxBytes by host memory profile tier and ignores malformed overrides', () => {
+    const mib = 1024 * 1024
+    expect(defaultPreparedSessionCacheMaxBytes({}, { totalMemoryBytes: 8 * GIB, availableParallelism: 4 }))
+      .toBe(32 * mib)
+    expect(defaultPreparedSessionCacheMaxBytes({}, { totalMemoryBytes: 16 * GIB, availableParallelism: 8 }))
+      .toBe(64 * mib)
+    expect(defaultPreparedSessionCacheMaxBytes({}, { totalMemoryBytes: 32 * GIB, availableParallelism: 16 }))
+      .toBe(128 * mib)
+    expect(defaultPreparedSessionCacheMaxBytes(
+      { DSH_MEMORY_TIER: 'low' },
+      { totalMemoryBytes: 32 * GIB, availableParallelism: 16 },
+    )).toBe(32 * mib)
+    expect(defaultPreparedSessionCacheMaxBytes(
+      { DSH_MEMORY_TIER: 'invalid' },
+      { totalMemoryBytes: 16 * GIB, availableParallelism: 8 },
+    )).toBe(64 * mib)
   })
 
   it('prefers a live Session that attaches while the cold log is read', async () => {

@@ -98,6 +98,17 @@ describe('local filesystem watch', () => {
     expect(h.watch).not.toHaveBeenCalled()
   })
 
+  it('does not acquire a watcher when cancelled while chokidar is loading', async () => {
+    const h = await setup()
+    const pending = h.fs.watch(h.target, h.changed, h.controller.signal)
+    const rejected = expect(pending).rejects.toThrow()
+    // Abort after stat resolves (on the microtask between stat and dynamic import resolution).
+    await Promise.resolve()
+    h.controller.abort()
+    await rejected
+    expect(h.watch).not.toHaveBeenCalled()
+  })
+
   it('rejects an already-cancelled initialization without acquiring a watcher', async () => {
     const h = await setup()
     h.controller.abort()

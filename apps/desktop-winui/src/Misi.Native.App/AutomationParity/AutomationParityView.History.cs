@@ -176,7 +176,7 @@ internal sealed partial class AutomationParityView
         if (_historyError is not null)
         {
             var retryPanel = new StackPanel { Spacing = 8 };
-            retryPanel.Children.Add(Label(_historyError, 13, Accent));
+            retryPanel.Children.Add(Label(_historyError, 13, Danger));
             var retry = ActionButton(_historyNextBefore is not null ? "重试加载更早记录" : "刷新历史", () =>
             {
                 if (_historyNextBefore is not null) _ = LoadMoreHistoryAsync();
@@ -237,7 +237,7 @@ internal sealed partial class AutomationParityView
         var heading = record.DeliveredAt is not null
             ? $"发送于 {AutomationFormat.FormatUtc(record.DeliveredAt)}"
             : $"计划时间 {AutomationFormat.FormatUtc(record.ScheduledAt)}（尚无送达时间）";
-        panel.Children.Add(Label(heading, 13, heading: true));
+        panel.Children.Add(Label(heading, 15, heading: true));
         panel.Children.Add(Label($"目标会话 {AutomationFormat.ShortId(record.TargetSessionId)} · 消息 {AutomationFormat.ShortId(record.MessageId)} · 计划 {AutomationFormat.FormatUtc(record.ScheduledAt)}", 12, Secondary));
         if (!string.IsNullOrEmpty(record.Prompt))
         {
@@ -247,7 +247,7 @@ internal sealed partial class AutomationParityView
         return new Border
         {
             Background = Card, BorderBrush = Stroke, BorderThickness = new(1), CornerRadius = new(10),
-            Padding = new(12), Child = panel,
+            Padding = new(16), Child = panel,
         };
     }
 }

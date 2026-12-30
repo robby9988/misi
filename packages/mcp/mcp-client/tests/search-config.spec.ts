@@ -34,7 +34,14 @@ describe.each(transports)('tool discovery configuration for $transport', (transp
   it.each([
     { toolMetadataCacheTtlMs: -1 }, { toolMetadataCacheTtlMs: 0.5 }, { toolMetadataCacheTtlMs: 2_147_483_648 },
     { toolMetadataCacheMaxBytes: 0 }, { toolMetadataCacheMaxBytes: 1.5 }, { toolMetadataCacheMaxBytes: Infinity },
-  ])('rejects an invalid metadata cache budget %j', (budget) => {
+    { idleDisconnectMs: -1 }, { idleDisconnectMs: 0.5 }, { idleDisconnectMs: 2_147_483_648 },
+  ])('rejects an invalid metadata cache or idle disconnect budget %j', (budget) => {
     expect(() => Config({ ...transport, ...budget })).toThrow()
+  })
+
+  it('accepts optional idleDisconnectMs overrides including 0', () => {
+    expect(Config(transport).idleDisconnectMs).toBeUndefined()
+    expect(Config({ ...transport, idleDisconnectMs: 0 }).idleDisconnectMs).toBe(0)
+    expect(Config({ ...transport, idleDisconnectMs: 120_000 }).idleDisconnectMs).toBe(120_000)
   })
 })

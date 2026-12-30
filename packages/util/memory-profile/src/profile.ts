@@ -1,4 +1,7 @@
-/** Hardware safety ceilings for Desktop processes and PTC workers. */
+/** Hardware safety ceilings for Desktop processes, PTC workers, and Host runtimes. */
+
+/** Number of bytes in one mebibyte. */
+export const MIB = 1024 ** 2
 
 /** Number of bytes in one gibibyte. */
 export const GIB = 1024 ** 3
@@ -94,4 +97,56 @@ export function resolveMemoryProfile(input: MemoryProfileInput): MemoryProfile {
     ...ceilings,
     ptcMaxWorkers: Math.min(ceilings.ptcMaxWorkers, Math.max(1, availableParallelism - 1)),
   }
+}
+
+/** Tiered cache and pool budgets shared across Host runtime subsystems. */
+export interface RuntimeMemoryBudgets {
+  /** Effective tier that selected these budgets. */
+  readonly tier: MemoryTier
+  /** Default retained UTF-16 text byte ceiling for local filesystem read caching. */
+  readonly fsReadCacheMaxBytes: number
+  /** Default maximum concurrent language-server instances per stdio LSP provider. */
+  readonly lspMaxInstances: number
+  /** Default maximum retained output bytes in the Office conversion cache. */
+  readonly officeKitCacheMaxBytes: number
+  /** Default window surface allocation budget for frame forwarding in `auto` mode. */
+  readonly frameForwardingMaxBytes: number
+  /** Default cumulative byte ceiling across local spill directories. */
+  readonly spillMaxTotalBytes: number
+}
+
+const RUNTIME_BUDGETS: Record<MemoryTier, Omit<RuntimeMemoryBudgets, 'tier'>> = {
+  low: {
+    fsReadCacheMaxBytes: 16 * MIB,
+    lspMaxInstances: 1,
+    officeKitCacheMaxBytes: 32 * MIB,
+    frameForwardingMaxBytes: 256 * MIB,
+    spillMaxTotalBytes: 256 * MIB,
+  },
+  balanced: {
+    fsReadCacheMaxBytes: 32 * MIB,
+    lspMaxInstances: 2,
+    officeKitCacheMaxBytes: 64 * MIB,
+    frameForwardingMaxBytes: 512 * MIB,
+    spillMaxTotalBytes: 512 * MIB,
+  },
+  high: {
+    fsReadCacheMaxBytes: 64 * MIB,
+    lspMaxInstances: 4,
+    officeKitCacheMaxBytes: 128 * MIB,
+    frameForwardingMaxBytes: 1024 * MIB,
+    spillMaxTotalBytes: 1024 * MIB,
+  },
+}
+
+/**
+ * Resolve tiered runtime cache and pool budgets from a memory profile or tier name.
+ * @param source - A resolved {@link MemoryProfile} (or any object carrying `tier`) or an explicit {@link MemoryTier}.
+ * @returns Fresh runtime budgets for the selected tier.
+ */
+export function resolveRuntimeMemoryBudgets(
+  source: MemoryTier | Pick<MemoryProfile, 'tier'>,
+): RuntimeMemoryBudgets {
+  const tier = typeof source === 'string' ? source : source.tier
+  return { tier, ...RUNTIME_BUDGETS[tier] }
 }

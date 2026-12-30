@@ -971,6 +971,7 @@ describe('FileSystemSkillProvider', () => {
 
     await expect(ctx.plugin(SkillFileSystem, { watchMaxProjects: 0 })).rejects.toThrow('watchMaxProjects')
     await expect(ctx.plugin(SkillFileSystem, { watchPollIntervalMs: 1.5 })).rejects.toThrow('watchPollIntervalMs')
+    await expect(ctx.plugin(SkillFileSystem, { watchMissingPollIntervalMs: 0 })).rejects.toThrow('watchMissingPollIntervalMs')
     await expect(ctx.plugin(SkillFileSystem, { watchStabilityThresholdMs: 0 })).rejects.toThrow('watchStabilityThresholdMs')
   })
 

@@ -163,17 +163,22 @@ describe('LocalPtySession readiness and output', () => {
     const terminal = new FakeTerminal()
     const session = new LocalPtySession(terminal, config())
     const snapshot = vi.spyOn(session['scrollback'], 'snapshot')
+    const readLines = vi.spyOn(session['scrollback'], 'readLines')
     try {
       const pending = session.initialize()
       await vi.advanceTimersByTimeAsync(20)
       expect(snapshot).not.toHaveBeenCalled()
+      expect(readLines).not.toHaveBeenCalled()
       terminal.emitData('x'.repeat(200) + '\x1b]133;D;0\x07dsh> ')
       await vi.advanceTimersByTimeAsync(20)
       await pending
       expect(snapshot).not.toHaveBeenCalled()
+      expect(readLines).not.toHaveBeenCalled()
       expect(session.read({})).toMatchObject({ text: 'x'.repeat(59) + 'dsh> ', truncated: true })
-      expect(snapshot).toHaveBeenCalledTimes(1)
+      expect(snapshot).not.toHaveBeenCalled()
+      expect(readLines).toHaveBeenCalledTimes(1)
     } finally {
+      readLines.mockRestore()
       snapshot.mockRestore()
       await session.close('status check cleanup')
     }

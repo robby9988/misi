@@ -33,14 +33,14 @@ internal sealed partial class ManagementPage
         Token.ThrowIfCancellationRequested();
         _reviewContent.Children.Clear();
         _reviewContent.Children.Add(page);
-        Scroller.ChangeView(null, 0, null);
+        StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0 });
     }
 
     private TextBlock ReviewText(string text, bool code = false)
     {
-        var block = Label(text);
+        var block = Label(text, code ? 12 : 13.5, Primary);
         block.IsTextSelectionEnabled = true;
-        if (code) block.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas");
+        if (code) block.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Code, Consolas, Courier New");
         return block;
     }
 
@@ -54,21 +54,20 @@ internal sealed partial class ManagementPage
     {
         var page = new StackPanel { Spacing = 10 };
         var direct = ReviewInput(AppStrings.Current[AppStringKeys.NativeChangeRequestUrl]);
-        page.Children.Add(direct);
-        page.Children.Add(Command(AppStrings.Current[AppStringKeys.NativeOpenReview], async () =>
+        var openDirect = Command(AppStrings.Current[AppStringKeys.NativeOpenReview], async () =>
         {
             if (string.IsNullOrWhiteSpace(direct.Text)) { Notice(AppStrings.Current[AppStringKeys.NativeEnterAChangeRequestUrl]); return; }
             await ReviewDetail(direct.Text.Trim(), false);
-        }));
+        }, primary: true);
+        page.Children.Add(SectionTray("直达代码审查", "输入完整 PR / MR 链接直接加载差异与讨论串",
+            SurfaceCard(new StackPanel { Spacing = 10, Children = { direct, ActionBar(openDirect) } })));
+
         var repository = ReviewInput(AppStrings.Current[AppStringKeys.NativeRepositoryHostOwnerRepositoryBlankForAll]);
         repository.Text = _reviewRepository;
         var search = ReviewInput(AppStrings.Current[AppStringKeys.NativeSearchLoadedTitlesAuthorsOrUrls]);
         search.Text = _reviewSearch;
         var filter = new ComboBox { Header = AppStrings.Current[AppStringKeys.NativeReviewScope], ItemsSource = new[] { AppStrings.Current[AppStringKeys.NativeRequestedFromMe], AppStrings.Current[AppStringKeys.NativeCreatedByMe], AppStrings.Current[AppStringKeys.NativeInvolvingMe] },
             SelectedIndex = _reviewFilter, HorizontalAlignment = HorizontalAlignment.Stretch };
-        page.Children.Add(repository);
-        page.Children.Add(filter);
-        page.Children.Add(search);
         var results = new StackPanel { Spacing = 10 };
         ReviewInbox? inbox = null;
         void Render()
@@ -78,21 +77,29 @@ internal sealed partial class ManagementPage
             _reviewSearch = search.Text.Trim();
             string key = _reviewFilter switch { 0 => "review-requested", 1 => "authored", _ => "involved" };
             results.Children.Clear();
-            if (inbox.Count is int count) results.Children.Add(Label(AppStrings.Current.Format(AppStringKeys.NativeAwaitingMyReviewAcrossRepositories, count), 16, heading: true));
+            if (inbox.Count is int count) results.Children.Add(MetricStrip(("待我审查", count.ToString(), "\uE8A1")));
             var hosts = inbox.Lists.Rows("hosts");
-            if (!hosts.Any()) results.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeNoProviderAvailableCheckRepositoryAndExtension]));
+            if (!hosts.Any())
+            {
+                results.Children.Add(EmptyCard("\uE8A1", AppStrings.Current[AppStringKeys.NativeNoProviderAvailableCheckRepositoryAndExtension], "请在扩展中心确认代码审查提供方已启用并登录。", "打开办公扩展", () => _owner.OpenExtensionsFromManagement()));
+                return;
+            }
             foreach (var host in hosts)
             {
                 var list = host.Part("lists").Part(key);
-                results.Children.Add(Label($"{host.TextOf("host")}   {host.TextOf("viewer")}", 15, heading: true));
-                if (list.ValueKind != JsonValueKind.Object) { results.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeFilterUnsupportedByThisHost])); continue; }
+                var hostCards = new StackPanel { Spacing = 8 };
+                if (list.ValueKind != JsonValueKind.Object)
+                {
+                    hostCards.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeFilterUnsupportedByThisHost], 13, MutedText));
+                    results.Children.Add(SectionTray($"{host.TextOf("host")} · {host.TextOf("viewer")}", null, hostCards));
+                    continue;
+                }
                 if (list.Part("failure").ValueKind == JsonValueKind.Object)
-                    results.Children.Add(ReviewText(AppStrings.Current.Format(AppStringKeys.NativeLoadFailedResultsMayBeStale, list.Part("failure").TextOf("code"), host.TextOf("signIn"))));
+                    hostCards.Children.Add(ReviewText(AppStrings.Current.Format(AppStringKeys.NativeLoadFailedResultsMayBeStale, list.Part("failure").TextOf("code"), host.TextOf("signIn"))));
                 if (list.Part("items").ValueKind != JsonValueKind.Array) continue;
                 var matches = list.Rows("items").Where(item =>
                     $"{item.TextOf("title")} {item.Part("author").TextOf("login")} {item.TextOf("url")}"
                         .Contains(_reviewSearch, StringComparison.OrdinalIgnoreCase)).ToArray();
-                results.Children.Add(Label(AppStrings.Current.Format(AppStringKeys.NativeMatchesLoaded, matches.Length, list.Part("items").GetArrayLength(), list.TextOf("total")), 13, Secondary));
                 foreach (var item in matches)
                 {
                     var url = item.GetProperty("url").GetString()!;
@@ -100,9 +107,15 @@ internal sealed partial class ManagementPage
                     var repo = reference.Part("repository");
                     var subtitle = $"{repo.TextOf("owner")}/{repo.TextOf("name")} #{reference.TextOf("number")} · {item.Part("author").TextOf("login")}\n" +
                         $"{item.TextOf("reviewDecision")} · {item.TextOf("checksRollup")} · {item.TextOf("updatedAt")}";
-                    results.Children.Add(Feature("\uE8A5", (item.Flag("draft") ? AppStrings.Current[AppStringKeys.NativeDraft] : "") + item.TextOf("title"),
-                        subtitle, Command(AppStrings.Current[AppStringKeys.NativeView], () => ReviewDetail(url, false))));
+                    hostCards.Children.Add(Feature("\uE8A5", (item.Flag("draft") ? AppStrings.Current[AppStringKeys.NativeDraft] : "") + item.TextOf("title"),
+                        subtitle, Command(AppStrings.Current[AppStringKeys.NativeView], () => ReviewDetail(url, false), primary: true)));
                 }
+                if (matches.Length == 0)
+                    hostCards.Children.Add(EmptyCard("\uE721", "当前筛选暂无审查条目", "可清空关键字或切换其他审查范围。", _reviewSearch.Length > 0 ? "清除搜索" : null, _reviewSearch.Length > 0 ? () => { search.Text = ""; } : null));
+                results.Children.Add(SectionTray(
+                    $"{host.TextOf("host")} · {host.TextOf("viewer")}",
+                    AppStrings.Current.Format(AppStringKeys.NativeMatchesLoaded, matches.Length, list.Part("items").GetArrayLength(), list.TextOf("total")),
+                    hostCards));
             }
         }
         async Task Fetch(bool force)
@@ -116,7 +129,11 @@ internal sealed partial class ManagementPage
         }
         filter.SelectionChanged += (_, _) => Render();
         search.TextChanged += (_, _) => Render();
-        page.Children.Add(Command(AppStrings.Current[AppStringKeys.NativeRefreshRepositories], () => Fetch(true), true));
+        page.Children.Add(SectionTray("审查收件箱筛选", null, SurfaceCard(new StackPanel
+        {
+            Spacing = 10,
+            Children = { repository, filter, search, ActionBar(Command(AppStrings.Current[AppStringKeys.NativeRefreshRepositories], () => Fetch(true), primary: true)) },
+        })));
         page.Children.Add(results);
         _reviewUrl = null;
         ReviewShow(page);

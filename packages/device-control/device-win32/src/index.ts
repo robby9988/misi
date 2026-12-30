@@ -47,7 +47,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     createWorker: kind => new Win32Worker(ctx.subprocess, resolved, kind, () => ctx.deviceControl.config.feedback.maxTextChars),
   })
   ctx.effect(() => () => provider.dispose(), 'device-win32.provider')
-  await provider.probe(lifecycle.signal)
   lifecycle.signal.throwIfAborted()
   ctx.deviceControl.registerProvider(provider)
   if (resolved.desktopDrive) {

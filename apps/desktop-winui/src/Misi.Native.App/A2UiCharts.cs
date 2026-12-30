@@ -3,7 +3,9 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using Misi.Native.Core.Rendering;
+using Windows.Foundation;
 
 namespace Misi.Native.App;
 
@@ -139,19 +141,21 @@ internal sealed partial class A2UiView
                     8, 8, brush, 3);
                 continue;
             }
-            for (var i = 0; i < count - 1; i++)
+            var polyline = new Polyline
             {
-                var x0 = ChartLeft + width * i / (count - 1);
-                var x1 = ChartLeft + width * (i + 1) / (count - 1);
-                var y0 = MapY(model, model.Points[i].Values[s]);
-                var y1 = MapY(model, model.Points[i + 1].Values[s]);
-                var steps = Math.Max(1, (int)((x1 - x0) / 3));
-                for (var k = 0; k <= steps; k++)
-                {
-                    var t = (double)k / steps;
-                    AddCell(canvas, x0 + (x1 - x0) * t - 2, y0 + (y1 - y0) * t - 2, 4, 4, brush, 1);
-                }
+                Stroke = brush,
+                StrokeThickness = 2.5,
+                StrokeLineJoin = PenLineJoin.Round,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+            };
+            for (var i = 0; i < count; i++)
+            {
+                var x = ChartLeft + width * i / (count - 1);
+                var y = MapY(model, model.Points[i].Values[s]);
+                polyline.Points.Add(new Point(x, y));
             }
+            canvas.Children.Add(polyline);
             for (var i = 0; i < count; i++)
             {
                 var x = ChartLeft + width * i / (count - 1);

@@ -142,9 +142,15 @@ describe('EmulatorBuffer', () => {
       })
       vi.stubEnv('FAST_ANYTHING_DISABLE', mode === 'disabled' ? '1' : undefined)
       vi.resetModules()
-      vi.doMock('@deepseek-ai/dsh-lazy-require', () => ({ createLazyRequire: () => load }))
+      const createLazyRequire = vi.fn(() => load)
+      vi.doMock('node:fs', () => ({ existsSync: () => mode === 'native' }))
+      vi.doMock('@deepseek-ai/dsh-lazy-require', () => ({ createLazyRequire }))
       try {
         const { EmulatorBuffer: Queue } = await import('../src/emulator-buffer.ts')
+        expect(createLazyRequire).toHaveBeenCalledExactlyOnceWith(
+          mode === 'native' ? '../../../../native/kernel/lib/win32-x64/dsh_kernel_napi.node' : '../native/dsh_terminal_native.node',
+          expect.any(String),
+        )
         const buffer = new Queue(12, 6)
         buffer.append('plain!')
         buffer.append('\x1b]abc\x07')
@@ -157,6 +163,7 @@ describe('EmulatorBuffer', () => {
         expect(canEvictPrefix).toHaveBeenCalledTimes(mode === 'native' ? 2 : 0)
       } finally {
         vi.doUnmock('@deepseek-ai/dsh-lazy-require')
+        vi.doUnmock('node:fs')
         vi.unstubAllEnvs()
         vi.resetModules()
       }

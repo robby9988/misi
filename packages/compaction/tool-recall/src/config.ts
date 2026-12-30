@@ -8,6 +8,12 @@ import { RecallError } from './errors.ts'
 
 /** Optional budgets governing `history_read` pagination and `history_search` snippets. */
 export interface ToolRecallConfig {
+  /** Expose recorded tools, skills, memory and workspace instructions to the current Session's context controls. */
+  manageContext?: boolean
+  /** Minimum text length in UTF-16 units for inline result references. Zero disables hints. */
+  referenceThreshold?: number
+  /** Preview successful read results at or above this UTF-16 length. Zero disables previews. */
+  previewReadThreshold?: number
   /** Maximum characters returned per `history_read` page. Safe integer `>= 256`; defaults to `8000`. */
   maxReadChars?: number
   /** Default hit limit for `history_search`. Safe integer `>= 1`; defaults to `10`. */
@@ -32,6 +38,9 @@ const DEFAULT_MAX_SEARCH_LIMIT = 50
 const DEFAULT_SNIPPET_CONTEXT_CHARS = 160
 
 const ALLOWED_KEYS: ReadonlySet<string> = new Set([
+  'manageContext',
+  'referenceThreshold',
+  'previewReadThreshold',
   'maxReadChars',
   'defaultSearchLimit',
   'maxSearchLimit',
@@ -48,6 +57,14 @@ export function resolveToolRecallConfig(config: ToolRecallConfig = {}): Resolved
     if (!ALLOWED_KEYS.has(key)) {
       throw new RecallError(`ToolRecallConfig: unknown key "${key}"`, 'RECALL_INVALID_ARGS')
     }
+  }
+  if (config.manageContext !== undefined && typeof config.manageContext !== 'boolean') {
+    throw new RecallError('ToolRecallConfig.manageContext must be a boolean.', 'RECALL_INVALID_ARGS')
+  }
+  if (config.referenceThreshold !== undefined) assertSafeIntAtLeast('ToolRecallConfig.referenceThreshold', config.referenceThreshold, 0)
+  if (config.previewReadThreshold !== undefined) assertSafeIntAtLeast('ToolRecallConfig.previewReadThreshold', config.previewReadThreshold, 0)
+  if (config.previewReadThreshold && !config.manageContext) {
+    throw new RecallError('previewReadThreshold requires manageContext.', 'RECALL_INVALID_ARGS')
   }
   const maxReadChars = config.maxReadChars ?? DEFAULT_MAX_READ_CHARS
   const defaultSearchLimit = config.defaultSearchLimit ?? DEFAULT_SEARCH_LIMIT

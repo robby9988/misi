@@ -24,9 +24,10 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import { deepFreeze, snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import {
-  defineTool, parameterSchemaSpecToJsonSchema, projectToolSchema, RUN_CODE_NAME, TOOL_ABORTED, ToolArgsError,
+  defineTool, parameterSchemaSpecToJsonSchema, RUN_CODE_NAME, TOOL_ABORTED, ToolArgsError,
   ToolContextUnavailableError,
 } from '@deepseek-ai/dsh-tools'
+import type { ParameterJsonSchema } from '@deepseek-ai/dsh-tools'
 import type { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import { toolErrorMessage } from '@deepseek-ai/dsh-tools/pipeline'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
@@ -273,6 +274,38 @@ export function createRunCodeTransport(
     return image
   }
   const stateOwners = new WeakMap<object, WeakSet<PtcRuntime>>()
+  const projectedBindings = new WeakMap<ToolDefinition, {
+    readonly name: string
+    readonly description: string
+    readonly parameters: Record<string, unknown>
+    readonly deferLoading: true | undefined
+    readonly schema: ToolSchema
+  }>()
+  const projectFrozenBinding = (definition: ToolDefinition): ToolSchema => {
+    const { name, description, parameters, deferLoading } = definition
+    const cached = projectedBindings.get(definition)
+    if (
+      cached !== undefined
+      && cached.name === name
+      && cached.description === description
+      && cached.parameters === parameters
+      && cached.deferLoading === deferLoading
+    ) {
+      return cached.schema
+    }
+    const detached = snapshotJsonValue(parameters)
+    if (detached === undefined) {
+      throw new Error(`tool "${name}" parameters must be lossless JSON before schema projection`)
+    }
+    const schema = deepFreeze({
+      name,
+      description,
+      parameters: detached,
+      ...deferLoading === true ? { deferLoading } : {},
+    })
+    projectedBindings.set(definition, { name, description, parameters, deferLoading, schema })
+    return schema
+  }
   const definition = defineTool({
     name: toolName,
     // Getters below project the current program format; argument validation uses this static spec.
@@ -669,9 +702,9 @@ export function createRunCodeTransport(
         // binding names as own properties only.
         const functions: Record<string, PtcBindingFunction> = Object.create(null) as Record<string, PtcBindingFunction>
         // Bindings come from the owning registry, pinned to the call's model step when it has one.
-        const schemas = entry.bindings(exec).map(definition => projectToolSchema(definition, true))
-        for (const schema of schemas) {
-          Object.defineProperty(functions, schema.name, { enumerable: true, value: binding(deepFreeze(schema)) })
+        for (const bindingDefinition of entry.bindings(exec)) {
+          const schema = projectFrozenBinding(bindingDefinition)
+          Object.defineProperty(functions, schema.name, { enumerable: true, value: binding(schema) })
         }
 
         try {
@@ -804,17 +837,25 @@ export function createRunCodeTransport(
         + escalationGuidance(runtime.sandboxMode)
     },
   })
+  let cachedRunCodeParameters: {
+    readonly key: string
+    readonly schema: ParameterJsonSchema
+  } | undefined
   Object.defineProperty(definition, 'parameters', {
     enumerable: true,
     // Recompile through the same spec→schema projection defineTool used, so
     // the emitted schema always matches the validated specification.
     get: () => {
       const runtime = getRuntime()
-      return parameterSchemaSpecToJsonSchema({
+      const key = `${runtime.programFormat}|${String(runtime.timeout?.defaultMs)}|${String(runtime.timeout?.maxMs)}|${String(runtime.sandboxMode)}`
+      if (cachedRunCodeParameters?.key === key) return cachedRunCodeParameters.schema
+      const schema = deepFreeze(parameterSchemaSpecToJsonSchema({
         code: { type: 'string', required: true, description: resolveFlavor(runtime).codeDescription },
         description: { type: 'string', required: true, description: RUN_CODE_DESCRIPTION_PARAM_DESCRIPTION },
         ...controlParameters(runtime),
-      })
+      }))
+      cachedRunCodeParameters = { key, schema }
+      return schema
     },
   })
   return definition

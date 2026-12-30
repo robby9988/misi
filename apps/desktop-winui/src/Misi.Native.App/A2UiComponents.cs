@@ -27,7 +27,9 @@ internal sealed partial class A2UiView
             if (component.ContainsKey("visible"))
             {
                 var visible = Truth(expressions.Evaluate(component["visible"]));
-                _structure.Add(() => visible == Truth(new A2UiExpressions(_model, scope).Evaluate(component["visible"])));
+                var visiblePaths = A2UiExpressions.CollectReferencedPaths(component["visible"], scope);
+                _structure.Add(new StructuralBinding(visiblePaths, CapturesModelNode: false,
+                    () => visible == Truth(new A2UiExpressions(_model, scope).Evaluate(component["visible"]))));
                 if (!visible) return new Border { Visibility = Visibility.Collapsed };
             }
             var content = Component(id, scope, component, expressions);
@@ -121,10 +123,9 @@ internal sealed partial class A2UiView
                     };
                     stack.Children.Add(selector);
                 }
-                for (var i = 0; i < children.Length; i++)
+                if (selected >= 0 && selected < children.Length)
                 {
-                    var child = Node(children[i], scope);
-                    if (i == selected) stack.Children.Add(child);
+                    stack.Children.Add(Node(children[selected], scope));
                 }
                 return stack;
             case "Modal":
@@ -193,7 +194,7 @@ internal sealed partial class A2UiView
                 if (variant == "mono") text.FontFamily = new FontFamily("Cascadia Mono, Consolas");
                 _bindings.Add(() => text.Text = Text(new A2UiExpressions(_model, scope).Evaluate(props[type == "Text" ? "text" : "label"])));
                 if (type != "Badge") return text;
-                return new Border { CornerRadius = new CornerRadius(14), Background = colors.Tint, Child = text,
+                return new Border { CornerRadius = new CornerRadius(6), Background = colors.Tint, Child = text,
                     Padding = new Thickness(8, 2, 8, 2), HorizontalAlignment = HorizontalAlignment.Left };
             case "Metric":
                 stack.Children.Add(Label(label, 12, colors.Secondary));
@@ -213,7 +214,8 @@ internal sealed partial class A2UiView
                 var rowsPath = inlineRows == null ? expressions.Bind(Get("rowsPath")) : null;
                 var records = inlineRows ?? A2UiData.Read(_model, rowsPath) as JsonArray;
                 if (rowsPath != null)
-                    _structure.Add(() => JsonNode.DeepEquals(records, A2UiData.Read(_model, rowsPath)));
+                    _structure.Add(new StructuralBinding([rowsPath], CapturesModelNode: true,
+                        () => JsonNode.DeepEquals(records, A2UiData.Read(_model, rowsPath))));
                 return Table(Prop("columns") as JsonArray, records, Truth(Prop("searchable")), stateKey, rowsPath);
             case "Chart": return Chart(title, Get("chartType"), Prop("series") as JsonArray,
                 Prop("data") as JsonArray, Number(Prop("limit")));
@@ -227,7 +229,7 @@ internal sealed partial class A2UiView
             case "Diff":
                 var diff = "-" + Get("oldText").Replace("\n", "\n-") + "\n+" + Get("newText").Replace("\n", "\n+");
                 stack.Children.Add(renderer.RenderBlock(TranscriptParser.ParseUnifiedDiff(Get("path"), diff), 14));
-                var compare = new Button { Content = "在文档中审阅" };
+                var compare = NativeStyles.ApplySecondary(new Button { Content = "在文档中审阅", CornerRadius = new CornerRadius(8) });
                 compare.Click += (_, _) => review(Get("oldText"), Get("newText"));
                 stack.Children.Add(compare);
                 return stack;
@@ -242,9 +244,12 @@ internal sealed partial class A2UiView
                     Padding = new Thickness(12, 5, 12, 5), MinHeight = 32 };
                 if (Get("variant") == "primary")
                 {
-                    button.Background = colors.Accent;
+                    NativeStyles.ApplyPrimary(button);
                     button.HorizontalAlignment = HorizontalAlignment.Right;
-                    button.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+                }
+                else
+                {
+                    NativeStyles.ApplySecondary(button);
                 }
                 var generation = _generation;
                 _actions.Add(() =>

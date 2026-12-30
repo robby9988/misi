@@ -757,6 +757,16 @@ describe('raw output acquisition', () => {
     expect(text(result)).toContain('narrow pattern, path, or include')
   })
 
+  it('accepts untruncated ASCII stdout whose UTF-16 worst-case exceeds rawOutputMaxBytes when UTF-8 fits', async () => {
+    const { ctx, subprocess } = await setup({ config: { rawOutputMaxBytes: 16 } })
+    // 10 ASCII bytes: 10 * 3 > 16 triggers exact Buffer.byteLength check, which passes (10 <= 16).
+    subprocess.handler = () => runResult('a.ts\n\nb.ts\n')
+    const result = await call(ctx, 'glob', { pattern: '*.ts' })
+    expect(result.isError).toBe(false)
+    if (result.isError) throw new Error('expected glob success')
+    expect(result.value).toEqual({ root: '.', paths: ['a.ts', 'b.ts'] })
+  })
+
   it('fails with SEARCH_RAW_OUTPUT_OVERFLOW when truncated stdout has no spill path', async () => {
     const { ctx, subprocess } = await setup()
     subprocess.handler = () => runResult('', { stdout: { text: 'partial', lossy: true } })
@@ -1094,6 +1104,24 @@ describe('grep results', () => {
     const record = JSON.stringify({ type: 'match', data: { path: { text: 'bin.dat' }, lines: { bytes: 'AAECww==' }, line_number: 4 } })
     subprocess.handler = () => runResult(`${record}\n`)
     expect(text(await call(ctx, 'grep', { pattern: 'x' }))).toContain('Line 4: (line is not valid UTF-8)')
+  })
+
+  it('skips standard begin/end ripgrep frames without JSON.parse across LF and CRLF', () => {
+    const spy = vi.spyOn(JSON, 'parse')
+    try {
+      const stdout = [
+        JSON.stringify({ type: 'begin', data: { path: { text: 'a.ts' } } }),
+        matchLine('a.ts', 1, 'hit\n'),
+        JSON.stringify({ type: 'end', data: { path: { text: 'a.ts' } } }),
+        JSON.stringify({ type: 'summary', data: {} }),
+      ].join('\r\n') + '\r\n'
+      const matches = parseGrepMatches(stdout)
+      expect(matches).toEqual([{ path: 'a.ts', lineNumber: 1, line: 'hit' }])
+      // Only the match and summary records reach JSON.parse; begin/end frames are skipped directly.
+      expect(spy).toHaveBeenCalledTimes(2)
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('strips a CRLF terminator from the matched line text', () => {

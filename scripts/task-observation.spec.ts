@@ -2,6 +2,20 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import SessionStore, { type SessionId } from '@deepseek-ai/dsh-session'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import ToolRuntime from '@deepseek-ai/dsh-tools'
+import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { MockAdapter, textResponse, toolCallResponse } from '../packages/core/agent-loop/tests/mock-adapter.ts'
+import { feedbackLine, taskFeedback } from './task-feedback.ts'
+import { inputLines, taskInputs } from './task-inputs.ts'
 import { parseSessionHeader, parseSessionLog } from '@deepseek-ai/dsh-llm-replay'
 import { observeTasks } from './task-observation.ts'
 import { contributionGraph } from './contribution-model.ts'
@@ -16,6 +30,159 @@ function recording(path: string): string {
 const ptc = recording('session/ptc-turn/session')
 const events = parseSessionLog(ptc)
 const { id } = parseSessionHeader(ptc)
+
+describe('recorded model inputs', () => {
+  function inspect(path: string) {
+    const text = recording(path)
+    return taskInputs(parseSessionLog(text), parseSessionHeader(text).inheritedEventCount)
+  }
+
+  it('compares each environment entry without disclosing its text or inventing a missing tool list', () => {
+    const rows = inspect('sdk/command-identity/session')
+    expect(rows[1]).toMatchObject({
+      seq: 38, previous: 16, tools: { status: 'unknown', items: [] },
+      runtime: { seq: 36, previous: 9 },
+    })
+    expect(rows[1]!.runtime.items.map(item => [item.name, item.change])).toEqual([
+      ['working-directory:current', 'retained'], ['sandbox:policy', 'changed'],
+      ['approval:policy', 'changed'], ['subagent:identity', 'retained'],
+    ])
+    expect(inputLines(rows[1]!)).toContain('changed "sandbox:policy" @36')
+    expect(JSON.stringify(rows)).not.toMatch(/"text":|"value":|"parameters":|\{\{cwd\}\}/)
+  })
+
+  it('uses the inherited request for comparison without recounting it', () => {
+    const rows = inspect('sdk/subagent-fork-in-process/session.1')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ inheritedBaseline: true, previous: 14, seq: 30 })
+    expect(rows[0]!.runtime.items).toContainEqual({ name: 'subagent:identity', change: 'changed', origin: 28 })
+    expect(inputLines(rows[0]!)).toContain('inherited 14')
+  })
+
+  it('tracks section retirement and tool name changes independently', () => {
+    const rows = inspect('session/advanced-toolchain-scoped/session')
+    expect(rows[1]!.tools.items).toContainEqual({ name: 'run_code', change: 'added', origin: 19 })
+    expect(rows[2]!.system.items).toContainEqual({ name: 'tools:sdk', change: 'removed', origin: 18 })
+    expect(rows[2]!.tools.items).toContainEqual({ name: 'run_code', change: 'removed', origin: 19 })
+    expect(inspect('session/office-render-tools-ptc/session')[0]!.system.status).toBe('unknown')
+  })
+
+  it('distinguishes explicit clearing from an unstructured context and compares attempts in the same step', () => {
+    const retry = inspect('sdk/inline-image-prompt/session')
+    expect(retry[1]).toMatchObject({ seq: 17, previous: 14, step: retry[0]!.step, turn: retry[0]!.turn })
+    const log = parseSessionLog(recording('sdk/command-identity/session'))
+    const changed = log[36]!
+    if (changed.type !== 'user/message' || changed.data.source.kind !== 'runtime-context') throw new Error('Expected runtime context')
+    const source = changed.data.source
+    if (source.form !== 'snapshot') throw new Error('Expected named sections')
+    const cleared = log.map(event => event === changed
+      ? { ...changed, data: { ...changed.data, source: { ...source, sections: [] } } } : event)
+    const runtime = taskInputs(cleared, 0)[1]!.runtime
+    expect(runtime.status).toBe('empty')
+    expect(runtime.items.map(item => item.change)).toEqual(['removed', 'removed', 'removed', 'removed'])
+    const opaque = log.map(event => event === changed
+      ? { ...changed, data: { ...changed.data, source: { kind: 'runtime-context' as const } } } : event)
+    expect(taskInputs(opaque, 0)[1]!.runtime).toMatchObject({ status: 'unknown', items: [] })
+  })
+})
+
+describe('tool feedback in the next recorded request', () => {
+  it('links file edits and reports only the hunk count, including after the final request is cut off', () => {
+    const log = parseSessionLog(recording('session/fs-edit/session'))
+    const row = taskFeedback(log, 0).find(item => item.name === 'edit')!
+    expect(row).toMatchObject({
+      request: 18, call: 19, result: 20, error: false, reported: { kind: 'edit', reportedHunks: 1 },
+      next: { seq: 23 }, feedback: 'in-history',
+    })
+    expect(feedbackLine(row)).toContain('input @#23')
+    expect(JSON.stringify(row)).not.toMatch(/oldText|newText|file_path|arguments/)
+    expect(taskFeedback(log.slice(0, 21), 0).at(-1)).toMatchObject({ feedback: 'no-next-request', next: null })
+    expect(taskFeedback(log.slice(0, 20), 0).at(-1)).toMatchObject({ gap: 'missing-result' })
+    expect(taskFeedback(log, log.length)).toEqual([])
+  })
+
+  it('retains a recovered error without a call record, and separates later compaction from first delivery', () => {
+    const recovery = taskFeedback(parseSessionLog(recording('sdk/tool-scheduler-recovery/session')), 0)
+    expect(recovery.find(row => row.callId === 'scheduler-unstarted')).toMatchObject({
+      call: null, result: 20, error: true, next: { seq: 28 }, feedback: 'in-history',
+    })
+    const compacted = taskFeedback(parseSessionLog(recording('session/model-switch-compaction/session')), 0)
+    expect(compacted).toHaveLength(2)
+    expect(compacted[0]).toMatchObject({ result: 18, next: { seq: 22 }, feedback: 'in-history', replacements: [30, 33] })
+  })
+
+  it('refuses repeated, mismatched and out-of-order call evidence', () => {
+    const log = parseSessionLog(recording('session/fs-edit/session'))
+    const call = log[19]!
+    if (call.type !== 'tool/call') throw new Error('Expected edit call')
+    const duplicate = log.map(event => event.seq === 14 ? { ...call, seq: event.seq } : event)
+    expect(taskFeedback(duplicate, 0).at(-1)).toMatchObject({ gap: 'ambiguous' })
+    const wrong = log.map(event => event === call ? { ...call, data: { ...call.data, name: 'other' } } : event)
+    expect(taskFeedback(wrong, 0).at(-1)).toMatchObject({ gap: 'conflicting-call' })
+    const late = log.map(event => event.seq === 19 ? { ...log[21]!, seq: event.seq }
+      : event.seq === 21 ? { ...call, seq: event.seq } : event)
+    expect(taskFeedback(late, 0).at(-1)).toMatchObject({ gap: 'conflicting-result' })
+  })
+
+  it('compares declarations for ordinary and temporary selections in the native registry', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(SystemPrompt)
+      await ctx.plugin(ToolRuntime)
+      await ctx.plugin(NativeToolRegistry, { onDemand: true })
+      await ctx.plugin(AgentRegistry)
+      await ctx.plugin(AgentLoop, { agents: [] })
+      const selection = { tools: ['other'], releaseTools: ['lookup'], ttlSeconds: 300 }
+      ctx.llm.registerAdapter(['mock'], new MockAdapter([
+        toolCallResponse('first', 'load_tools', { tools: ['lookup'] }),
+        toolCallResponse('repeat', 'load_tools', { tools: ['lookup'] }),
+        toolCallResponse('preview', 'load_tools', { action: 'preview', ...selection }),
+        toolCallResponse('apply', 'load_tools', { action: 'apply', ...selection }),
+        toolCallResponse('verify', 'load_tools', { action: 'verify' }),
+        toolCallResponse('rollback', 'load_tools', { action: 'rollback' }),
+        toolCallResponse('release', 'load_tools', { tools: ['lookup'], action: 'release' }),
+        toolCallResponse('late', 'lookup', {}),
+        textResponse('done'),
+      ]))
+      const agent = await ctx.agentLoop.create(brandString<SessionId>('feedback'), { provider: 'mock', model: 'mock' })
+      for (const name of ['lookup', 'other']) ctx.tools.register({
+        ...defineContentToolFixture({
+          name, description: 'Look up a value', parameters: {},
+          execute: async () => [{ type: 'text', text: 'unused' }],
+        }),
+        loading: { mode: 'on-demand', summary: 'Look up a value' },
+      })
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'start' }] }))
+      await agent.whenIdle()
+      const rows = taskFeedback(agent.session.snapshotEvents(), 0)
+      const inputs = taskInputs(agent.session.snapshotEvents(), 0)
+      expect(inputs.map(row => row.tools.items.find(item => item.name === 'lookup')?.change))
+        .toEqual([undefined, 'added', 'retained', 'retained', 'removed', undefined, 'added', 'removed', undefined])
+      expect(rows.map(row => 'gap' in row ? row.gap : row.reported)).toEqual([
+        { kind: 'load_tools', action: 'load', tools: [{ name: 'lookup', before: false, after: true }] },
+        { kind: 'load_tools', action: 'load', tools: [] },
+        { kind: 'load_tools', action: 'preview', tools: [] },
+        { kind: 'load_tools', action: 'apply', tools: [
+          { name: 'other', change: 'load', before: false, after: true },
+          { name: 'lookup', change: 'release', before: true, after: false },
+        ] },
+        { kind: 'load_tools', action: 'verify', tools: [] },
+        { kind: 'load_tools', action: 'rollback', tools: [
+          { name: 'lookup', change: 'load', before: false, after: true },
+          { name: 'other', change: 'release', before: true, after: false },
+        ] },
+        { kind: 'load_tools', action: 'release', tools: [{ name: 'lookup', before: true, after: false }] },
+        undefined,
+      ])
+      expect(rows.at(-1)).toMatchObject({ feedback: 'in-history', code: 'UNKNOWN_TOOL', error: true })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})
 
 describe('offline task bindings', () => {
   const pin = bindingPins()
@@ -278,8 +445,14 @@ describe('task observation', () => {
   })
 
   it('reports incompatible retired recordings separately and covers the v4 research baseline', () => {
-    const audit = auditTaskCorpus()
-    expect(audit.scanned).toBeGreaterThanOrEqual(319)
+    let observed = 0
+    const audit = auditTaskCorpus((_path, graph, log) => {
+      for (const row of taskFeedback(log, graph.inheritedEventCount)) {
+        if ('feedback' in row && row.feedback === 'in-history') observed++
+      }
+    })
+    expect(audit.scanned).toBeGreaterThanOrEqual(316)
+    expect(observed).toBeGreaterThanOrEqual(667)
     expect(audit.rejected.filter(row => !row.retired)).toEqual([])
     expect(audit.totals['settled']).toBeGreaterThanOrEqual(76)
     expect(audit.totals['roots']).toBeGreaterThanOrEqual(68)

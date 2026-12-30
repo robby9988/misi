@@ -37,10 +37,32 @@ internal sealed class SnapOverlayWindow : Window
     private readonly Grid _root = new();
     private readonly Image _frozenImage = new() { Stretch = Stretch.Fill, IsHitTestVisible = false };
     private readonly Canvas _canvas = new() { Background = new SolidColorBrush(Colors.Transparent) };
+    private readonly Canvas _committedLayer = new() { IsHitTestVisible = false };
     private readonly TextBlock _hintText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _undoButton = new() { Content = "撤销", FontSize = 12 };
     private readonly Button _redoButton = new() { Content = "重做", FontSize = 12 };
     private readonly Dictionary<SnapToolKind, Button> _toolButtons = new();
+
+    // Cached brushes reused across all 60-120Hz pointer moves and redraws.
+    private readonly SolidColorBrush _dimMaskBrush = new(Color.FromArgb(110, 0, 0, 0));
+    private readonly SolidColorBrush _selectionBorderBrush = new();
+    private readonly SolidColorBrush _mosaicFillBrush = new(Color.FromArgb(145, 24, 24, 27));
+    private readonly SolidColorBrush _mosaicStrokeBrush = new(Color.FromArgb(200, 161, 161, 170));
+    private readonly SolidColorBrush _toolActiveBrush = new();
+    private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
+    private readonly Dictionary<SnapColor, SolidColorBrush> _annotationBrushes = new();
+
+    // Persistent selection mask and active-drag shapes updated in place during PointerMoved.
+    private readonly Rectangle _maskTop;
+    private readonly Rectangle _maskBottom;
+    private readonly Rectangle _maskLeft;
+    private readonly Rectangle _maskRight;
+    private readonly Rectangle _selectionBorder;
+    private readonly Rectangle _activeRect = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private readonly Line _activeArrowShaft = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private readonly Line _activeArrowLeft = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private readonly Line _activeArrowRight = new() { IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private readonly Polyline _activePen = new() { StrokeLineJoin = PenLineJoin.Round, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
 
     private SnapToolKind _activeTool = SnapToolKind.Select;
     private bool _dragging;
@@ -82,10 +104,33 @@ internal sealed class SnapOverlayWindow : Window
         }
         _frozenImage.Source = bitmap;
 
+        _maskTop = new Rectangle { Fill = _dimMaskBrush, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+        _maskBottom = new Rectangle { Fill = _dimMaskBrush, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+        _maskLeft = new Rectangle { Fill = _dimMaskBrush, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+        _maskRight = new Rectangle { Fill = _dimMaskBrush, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+        _selectionBorder = new Rectangle
+        {
+            Stroke = _selectionBorderBrush,
+            StrokeThickness = 2,
+            IsHitTestVisible = false,
+            Visibility = Visibility.Collapsed,
+        };
+        _canvas.Children.Add(_maskTop);
+        _canvas.Children.Add(_maskBottom);
+        _canvas.Children.Add(_maskLeft);
+        _canvas.Children.Add(_maskRight);
+        _canvas.Children.Add(_selectionBorder);
+        _canvas.Children.Add(_committedLayer);
+        _canvas.Children.Add(_activeRect);
+        _canvas.Children.Add(_activeArrowShaft);
+        _canvas.Children.Add(_activeArrowLeft);
+        _canvas.Children.Add(_activeArrowRight);
+        _canvas.Children.Add(_activePen);
+
         _canvas.PointerPressed += OnCanvasPointerPressed;
         _canvas.PointerMoved += OnCanvasPointerMoved;
         _canvas.PointerReleased += OnCanvasPointerReleased;
-        _canvas.SizeChanged += (_, _) => RedrawOverlay();
+        _canvas.SizeChanged += (_, _) => RedrawAll();
 
         _root.RequestedTheme = theme;
         _root.KeyDown += OnRootKeyDown;
@@ -120,7 +165,7 @@ internal sealed class SnapOverlayWindow : Window
                 _mapper.VirtualHeight,
                 Win32MultimodalInterop.SWP_SHOWWINDOW | Win32MultimodalInterop.SWP_FRAMECHANGED);
         }
-        RedrawOverlay();
+        RedrawAll();
     }
 
     internal void CloseSafely()
@@ -160,7 +205,8 @@ internal sealed class SnapOverlayWindow : Window
 
     private Border BuildToolbar(ElementTheme theme)
     {
-        bool dark = theme == ElementTheme.Dark;
+        var palette = Misi.Native.Core.Experience.NativeThemePalette.For(theme == ElementTheme.Dark);
+        _selectionBorderBrush.Color = _toolActiveBrush.Color = NativeMotion.FromRgb(palette.FocusVisual);
         var panel = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -175,28 +221,22 @@ internal sealed class SnapOverlayWindow : Window
         AddToolButton(panel, SnapToolKind.Highlight, "高亮");
         AddToolButton(panel, SnapToolKind.Mosaic, "马赛克");
 
-        _undoButton.Click += (_, _) => { if (_session.Undo()) { UpdateHistoryButtons(); RedrawOverlay(); } };
-        _redoButton.Click += (_, _) => { if (_session.Redo()) { UpdateHistoryButtons(); RedrawOverlay(); } };
+        _undoButton.Click += (_, _) => { if (_session.Undo()) { UpdateHistoryButtons(); RebuildCommittedAnnotations(); } };
+        _redoButton.Click += (_, _) => { if (_session.Redo()) { UpdateHistoryButtons(); RebuildCommittedAnnotations(); } };
         var resetButton = new Button { Content = "重置", FontSize = 12 };
         resetButton.Click += (_, _) =>
         {
             _session.ClearAnnotations();
             _session.ResetSelection();
             UpdateHistoryButtons();
-            RedrawOverlay();
+            RedrawAll();
         };
 
         var copyButton = new Button { Content = "复制", FontSize = 12 };
         copyButton.Click += (_, _) => _ = CopyToClipboardAsync();
         _copyButton = copyButton;
 
-        var attachButton = new Button
-        {
-            Content = "附加到输入框",
-            FontSize = 12,
-            Background = new SolidColorBrush(Color.FromArgb(255, 37, 99, 235)),
-            Foreground = new SolidColorBrush(Colors.White),
-        };
+        var attachButton = NativeStyles.ApplyPrimary(new Button { Content = "附加到输入框", FontSize = 13 });
         attachButton.Click += (_, _) => _ = CommitAttachToComposerAsync();
         _attachButton = attachButton;
 
@@ -204,9 +244,7 @@ internal sealed class SnapOverlayWindow : Window
         cancelButton.Click += (_, _) => CloseSafely();
 
         _hintText.Text = "拖拽框选或标注 · Enter 附加 · Esc 取消";
-        _hintText.Foreground = new SolidColorBrush(dark
-            ? Color.FromArgb(255, 180, 180, 190)
-            : Color.FromArgb(255, 82, 82, 91));
+        _hintText.Foreground = new SolidColorBrush(NativeMotion.FromRgb(palette.Secondary));
 
         panel.Children.Add(_undoButton);
         panel.Children.Add(_redoButton);
@@ -222,15 +260,16 @@ internal sealed class SnapOverlayWindow : Window
             VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 18, 0, 0),
             Padding = new Thickness(12, 8, 12, 8),
-            CornerRadius = new CornerRadius(14),
+            CornerRadius = new CornerRadius(12),
             BorderThickness = new Thickness(1),
-            Background = new SolidColorBrush(dark
-                ? Color.FromArgb(242, 24, 24, 27)
-                : Color.FromArgb(246, 255, 255, 255)),
-            BorderBrush = new SolidColorBrush(dark
-                ? Color.FromArgb(255, 63, 63, 70)
-                : Color.FromArgb(255, 212, 212, 216)),
-            Child = panel,
+            Background = new SolidColorBrush(NativeMotion.FromRgb(palette.Card, 248)),
+            BorderBrush = new SolidColorBrush(NativeMotion.FromRgb(palette.Outline)),
+            Child = new ScrollViewer
+            {
+                Content = panel, HorizontalScrollMode = ScrollMode.Enabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            },
         };
     }
 
@@ -249,9 +288,7 @@ internal sealed class SnapOverlayWindow : Window
         {
             bool active = tool == kind;
             button.BorderThickness = new Thickness(active ? 2 : 1);
-            button.BorderBrush = active
-                ? new SolidColorBrush(Color.FromArgb(255, 37, 99, 235))
-                : new SolidColorBrush(Colors.Transparent);
+            button.BorderBrush = active ? _toolActiveBrush : _transparentBrush;
         }
     }
 
@@ -282,12 +319,12 @@ internal sealed class SnapOverlayWindow : Window
         if (ctrl && e.Key == VirtualKey.Z)
         {
             e.Handled = true;
-            if (_session.Undo()) { UpdateHistoryButtons(); RedrawOverlay(); }
+            if (_session.Undo()) { UpdateHistoryButtons(); RebuildCommittedAnnotations(); }
         }
         else if (ctrl && e.Key == VirtualKey.Y)
         {
             e.Handled = true;
-            if (_session.Redo()) { UpdateHistoryButtons(); RedrawOverlay(); }
+            if (_session.Redo()) { UpdateHistoryButtons(); RebuildCommittedAnnotations(); }
         }
         else if (ctrl && e.Key == VirtualKey.C)
         {
@@ -306,7 +343,15 @@ internal sealed class SnapOverlayWindow : Window
         _dragStart = DipToImagePoint(point.Position);
         _dragPoints.Clear();
         _dragPoints.Add(_dragStart);
-        RedrawOverlay();
+        HideActivePreview();
+        if (_activeTool == SnapToolKind.Pen)
+        {
+            _activePen.Points.Clear();
+            _activePen.Stroke = GetAnnotationBrush(SnapColor.Red);
+            _activePen.StrokeThickness = 3;
+            _activePen.Points.Add(ImageToDipPoint(_dragStart));
+            _activePen.Visibility = Visibility.Visible;
+        }
     }
 
     private void OnCanvasPointerMoved(object sender, PointerRoutedEventArgs e)
@@ -318,14 +363,23 @@ internal sealed class SnapOverlayWindow : Window
             if (_dragPoints.Count == 0 || _dragPoints[^1] != current)
             {
                 _dragPoints.Add(current);
+                _activePen.Points.Add(ImageToDipPoint(current));
             }
+            return;
+        }
+
+        if (_dragPoints.Count == 1) _dragPoints.Add(current);
+        else _dragPoints[^1] = current;
+
+        if (_activeTool == SnapToolKind.Select)
+        {
+            var activeSelection = SnapRect.FromPoints(_dragStart, current).ClampTo(_buffer.Width, _buffer.Height);
+            UpdateSelectionMask(activeSelection);
         }
         else
         {
-            if (_dragPoints.Count == 1) _dragPoints.Add(current);
-            else _dragPoints[^1] = current;
+            UpdateActiveAnnotationPreview();
         }
-        RedrawOverlay();
     }
 
     private void OnCanvasPointerReleased(object sender, PointerRoutedEventArgs e)
@@ -333,11 +387,13 @@ internal sealed class SnapOverlayWindow : Window
         if (!_dragging) return;
         _dragging = false;
         _canvas.ReleasePointerCapture(e.Pointer);
+        HideActivePreview();
 
         var end = DipToImagePoint(e.GetCurrentPoint(_canvas).Position);
         if (_activeTool == SnapToolKind.Select)
         {
             _session.SetSelection(_dragStart, end);
+            UpdateSelectionMask(_session.Selection);
         }
         else
         {
@@ -348,10 +404,10 @@ internal sealed class SnapOverlayWindow : Window
             int thickness = _activeTool == SnapToolKind.Mosaic ? 5 : 3;
             _session.AddAnnotation(new SnapAnnotation(_activeTool, color, thickness, _dragPoints.ToArray()));
             UpdateHistoryButtons();
+            RebuildCommittedAnnotations();
         }
 
         _dragPoints.Clear();
-        RedrawOverlay();
     }
 
     private bool TryBeginExport()
@@ -463,33 +519,51 @@ internal sealed class SnapOverlayWindow : Window
         return new Point(pt.X * cw / _buffer.Width, pt.Y * ch / _buffer.Height);
     }
 
-    private void RedrawOverlay()
+    private SolidColorBrush GetAnnotationBrush(SnapColor color)
+    {
+        if (_annotationBrushes.TryGetValue(color, out var cached)) return cached;
+        var brush = new SolidColorBrush(Color.FromArgb(color.A, color.R, color.G, color.B));
+        _annotationBrushes[color] = brush;
+        return brush;
+    }
+
+    private void RedrawAll()
     {
         if (_canvas.ActualWidth <= 0 || _canvas.ActualHeight <= 0) return;
-        _canvas.Children.Clear();
 
         var activeSelection = _dragging && _activeTool == SnapToolKind.Select && _dragPoints.Count >= 2
             ? SnapRect.FromPoints(_dragStart, _dragPoints[^1]).ClampTo(_buffer.Width, _buffer.Height)
             : _session.Selection;
 
-        DrawSelectionMask(activeSelection);
-
-        foreach (var item in _session.Annotations)
-        {
-            DrawAnnotationPreview(item);
-        }
+        UpdateSelectionMask(activeSelection);
+        RebuildCommittedAnnotations();
 
         if (_dragging && _activeTool != SnapToolKind.Select && _dragPoints.Count >= 2)
         {
-            var previewColor = _activeTool == SnapToolKind.Highlight ? SnapColor.HighlightYellow : SnapColor.Red;
-            DrawAnnotationPreview(new SnapAnnotation(_activeTool, previewColor, 3, _dragPoints));
+            UpdateActiveAnnotationPreview();
+        }
+        else
+        {
+            HideActivePreview();
         }
     }
 
-    private void DrawSelectionMask(SnapRect selection)
+    private void HideActivePreview()
+    {
+        _activeRect.Visibility = Visibility.Collapsed;
+        _activeArrowShaft.Visibility = Visibility.Collapsed;
+        _activeArrowLeft.Visibility = Visibility.Collapsed;
+        _activeArrowRight.Visibility = Visibility.Collapsed;
+        _activePen.Visibility = Visibility.Collapsed;
+        _activePen.Points.Clear();
+    }
+
+    private void UpdateSelectionMask(SnapRect selection)
     {
         double cw = _canvas.ActualWidth;
         double ch = _canvas.ActualHeight;
+        if (cw <= 0 || ch <= 0) return;
+
         var topLeft = ImageToDipPoint(new SnapPoint(selection.X, selection.Y));
         var bottomRight = ImageToDipPoint(new SnapPoint(selection.Right, selection.Bottom));
         double sx = topLeft.X;
@@ -497,38 +571,130 @@ internal sealed class SnapOverlayWindow : Window
         double sw = Math.Max(0, bottomRight.X - topLeft.X);
         double sh = Math.Max(0, bottomRight.Y - topLeft.Y);
 
-        var dim = new SolidColorBrush(Color.FromArgb(110, 0, 0, 0));
-        AddMaskRect(0, 0, cw, sy, dim);
-        AddMaskRect(0, sy + sh, cw, Math.Max(0, ch - (sy + sh)), dim);
-        AddMaskRect(0, sy, sx, sh, dim);
-        AddMaskRect(sx + sw, sy, Math.Max(0, cw - (sx + sw)), sh, dim);
+        UpdateMaskRect(_maskTop, 0, 0, cw, sy);
+        UpdateMaskRect(_maskBottom, 0, sy + sh, cw, Math.Max(0, ch - (sy + sh)));
+        UpdateMaskRect(_maskLeft, 0, sy, sx, sh);
+        UpdateMaskRect(_maskRight, sx + sw, sy, Math.Max(0, cw - (sx + sw)), sh);
 
-        var border = new Rectangle
-        {
-            Width = sw,
-            Height = sh,
-            Stroke = new SolidColorBrush(Color.FromArgb(255, 59, 130, 246)),
-            StrokeThickness = 2,
-            IsHitTestVisible = false,
-        };
-        Canvas.SetLeft(border, sx);
-        Canvas.SetTop(border, sy);
-        _canvas.Children.Add(border);
+        _selectionBorder.Width = sw;
+        _selectionBorder.Height = sh;
+        Canvas.SetLeft(_selectionBorder, sx);
+        Canvas.SetTop(_selectionBorder, sy);
+        _selectionBorder.Visibility = Visibility.Visible;
     }
 
-    private void AddMaskRect(double x, double y, double w, double h, Brush fill)
+    private static void UpdateMaskRect(Rectangle rect, double x, double y, double w, double h)
     {
-        if (w <= 0 || h <= 0) return;
-        var rect = new Rectangle { Width = w, Height = h, Fill = fill, IsHitTestVisible = false };
+        if (w <= 0 || h <= 0)
+        {
+            rect.Visibility = Visibility.Collapsed;
+            return;
+        }
+        rect.Width = w;
+        rect.Height = h;
         Canvas.SetLeft(rect, x);
         Canvas.SetTop(rect, y);
-        _canvas.Children.Add(rect);
+        rect.Visibility = Visibility.Visible;
     }
 
-    private void DrawAnnotationPreview(SnapAnnotation item)
+    private void UpdateActiveAnnotationPreview()
+    {
+        if (_dragPoints.Count < 2 || _canvas.ActualWidth <= 0 || _canvas.ActualHeight <= 0) return;
+
+        var previewColor = _activeTool == SnapToolKind.Highlight ? SnapColor.HighlightYellow : SnapColor.Red;
+        var strokeBrush = GetAnnotationBrush(previewColor);
+
+        switch (_activeTool)
+        {
+            case SnapToolKind.Rectangle:
+            case SnapToolKind.Highlight:
+            case SnapToolKind.Mosaic:
+            {
+                var p1 = ImageToDipPoint(_dragPoints[0]);
+                var p2 = ImageToDipPoint(_dragPoints[^1]);
+                double x = Math.Min(p1.X, p2.X);
+                double y = Math.Min(p1.Y, p2.Y);
+                double w = Math.Abs(p2.X - p1.X);
+                double h = Math.Abs(p2.Y - p1.Y);
+
+                _activeRect.Width = w;
+                _activeRect.Height = h;
+                if (_activeTool == SnapToolKind.Rectangle)
+                {
+                    _activeRect.Fill = null;
+                    _activeRect.Stroke = strokeBrush;
+                    _activeRect.StrokeThickness = 3;
+                }
+                else if (_activeTool == SnapToolKind.Highlight)
+                {
+                    _activeRect.Stroke = null;
+                    _activeRect.StrokeThickness = 0;
+                    _activeRect.Fill = strokeBrush;
+                }
+                else
+                {
+                    _activeRect.Fill = _mosaicFillBrush;
+                    _activeRect.Stroke = _mosaicStrokeBrush;
+                    _activeRect.StrokeThickness = 1;
+                }
+                Canvas.SetLeft(_activeRect, x);
+                Canvas.SetTop(_activeRect, y);
+                _activeRect.Visibility = Visibility.Visible;
+                break;
+            }
+            case SnapToolKind.Arrow:
+            {
+                var p1 = ImageToDipPoint(_dragPoints[0]);
+                var p2 = ImageToDipPoint(_dragPoints[^1]);
+                UpdateLine(_activeArrowShaft, p1, p2, strokeBrush, 3);
+
+                double angle = Math.Atan2(p2.Y - p1.Y, p2.X - p1.X);
+                const double head = 14;
+                const double spread = Math.PI / 6.0;
+                var left = new Point(p2.X - head * Math.Cos(angle - spread), p2.Y - head * Math.Sin(angle - spread));
+                var right = new Point(p2.X - head * Math.Cos(angle + spread), p2.Y - head * Math.Sin(angle + spread));
+                UpdateLine(_activeArrowLeft, p2, left, strokeBrush, 3);
+                UpdateLine(_activeArrowRight, p2, right, strokeBrush, 3);
+                break;
+            }
+            case SnapToolKind.Pen:
+            {
+                _activePen.Points.Clear();
+                _activePen.Stroke = strokeBrush;
+                _activePen.StrokeThickness = 3;
+                foreach (var pt in _dragPoints) _activePen.Points.Add(ImageToDipPoint(pt));
+                _activePen.Visibility = Visibility.Visible;
+                break;
+            }
+        }
+    }
+
+    private static void UpdateLine(Line line, Point a, Point b, Brush brush, double thickness)
+    {
+        line.X1 = a.X;
+        line.Y1 = a.Y;
+        line.X2 = b.X;
+        line.Y2 = b.Y;
+        line.Stroke = brush;
+        line.StrokeThickness = thickness;
+        line.Visibility = Visibility.Visible;
+    }
+
+    private void RebuildCommittedAnnotations()
+    {
+        _committedLayer.Children.Clear();
+        if (_canvas.ActualWidth <= 0 || _canvas.ActualHeight <= 0) return;
+
+        foreach (var item in _session.Annotations)
+        {
+            DrawCommittedAnnotation(item);
+        }
+    }
+
+    private void DrawCommittedAnnotation(SnapAnnotation item)
     {
         if (item.Points.Count < 2) return;
-        var strokeBrush = new SolidColorBrush(Color.FromArgb(item.Color.A, item.Color.R, item.Color.G, item.Color.B));
+        var strokeBrush = GetAnnotationBrush(item.Color);
 
         switch (item.Kind)
         {
@@ -560,28 +726,28 @@ internal sealed class SnapOverlayWindow : Window
                 }
                 else
                 {
-                    rect.Fill = new SolidColorBrush(Color.FromArgb(145, 24, 24, 27));
-                    rect.Stroke = new SolidColorBrush(Color.FromArgb(200, 161, 161, 170));
+                    rect.Fill = _mosaicFillBrush;
+                    rect.Stroke = _mosaicStrokeBrush;
                     rect.StrokeThickness = 1;
                 }
                 Canvas.SetLeft(rect, x);
                 Canvas.SetTop(rect, y);
-                _canvas.Children.Add(rect);
+                _committedLayer.Children.Add(rect);
                 break;
             }
             case SnapToolKind.Arrow:
             {
                 var p1 = ImageToDipPoint(item.Points[0]);
                 var p2 = ImageToDipPoint(item.Points[^1]);
-                AddPreviewLine(p1, p2, strokeBrush, Math.Max(2, item.Thickness));
+                AddCommittedLine(p1, p2, strokeBrush, Math.Max(2, item.Thickness));
 
                 double angle = Math.Atan2(p2.Y - p1.Y, p2.X - p1.X);
                 const double head = 14;
                 const double spread = Math.PI / 6.0;
                 var left = new Point(p2.X - head * Math.Cos(angle - spread), p2.Y - head * Math.Sin(angle - spread));
                 var right = new Point(p2.X - head * Math.Cos(angle + spread), p2.Y - head * Math.Sin(angle + spread));
-                AddPreviewLine(p2, left, strokeBrush, Math.Max(2, item.Thickness));
-                AddPreviewLine(p2, right, strokeBrush, Math.Max(2, item.Thickness));
+                AddCommittedLine(p2, left, strokeBrush, Math.Max(2, item.Thickness));
+                AddCommittedLine(p2, right, strokeBrush, Math.Max(2, item.Thickness));
                 break;
             }
             case SnapToolKind.Pen:
@@ -597,15 +763,15 @@ internal sealed class SnapOverlayWindow : Window
                 {
                     poly.Points.Add(ImageToDipPoint(pt));
                 }
-                _canvas.Children.Add(poly);
+                _committedLayer.Children.Add(poly);
                 break;
             }
         }
     }
 
-    private void AddPreviewLine(Point a, Point b, Brush brush, double thickness)
+    private void AddCommittedLine(Point a, Point b, Brush brush, double thickness)
     {
-        _canvas.Children.Add(new Line
+        _committedLayer.Children.Add(new Line
         {
             X1 = a.X,
             Y1 = a.Y,

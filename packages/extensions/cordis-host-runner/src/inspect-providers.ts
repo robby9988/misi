@@ -7,6 +7,7 @@ import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { EventApiEntry } from './api-catalog.ts'
 import { queryLiveConfig } from './inspect-config.ts'
 import { agentOverview } from './agent-overview.ts'
+import { contributionInput, contributions } from './contributions.ts'
 import { searchTools } from './tool-search.ts'
 import { InspectError, type HostCordisInspectProviderRegistration, type HostCordisInspectQueryContext } from './inspect-registry.ts'
 
@@ -49,16 +50,16 @@ function loadApiCatalog(): Promise<{ readonly module: ApiCatalogModule; readonly
 }
 
 /**
- * Construct Host providers over generated Catalogs, evaluator declarations, and live Tool scope.
+ * Construct Host providers over generated catalogs and scoped declarations. Standalone listings use the next declarations.
  * @param ctx - Host context used for live Loader Config and Agent-scoped Tool queries.
  * @returns registrations for static catalogs and live Host capabilities.
  */
 export function hostInspectProviders(ctx: Context): HostCordisInspectProviderRegistration[] {
-  function directEntries({ agent, toolStep }: HostCordisInspectQueryContext) {
+  function stepTools({ agent, toolStep }: HostCordisInspectQueryContext) {
     if (toolStep && (toolStep.agent !== agent || (toolStep.observationKey && toolStep.observationKey !== ctx.tools.observationKey))) {
       throw new InspectError('The supplied tool step belongs to another Agent or registry', 'INSPECT_INVALID_INPUT')
     }
-    return toolStep?.remaining(name => ctx.tools.get(name, agent))
+    return toolStep?.available(name => ctx.tools.get(name, agent))
   }
 
   return [
@@ -120,10 +121,10 @@ export function hostInspectProviders(ctx: Context): HostCordisInspectProviderReg
         }],
       },
       query(method, input, context) {
-        if (method === 'searchTools') return Promise.resolve(searchTools(context.agent, directEntries(context), input))
+        if (method === 'searchTools') return Promise.resolve(searchTools(stepTools(context), input))
         if (method !== 'listTools') throw new InspectError(`unknown Tool inspect method "${method}"`, 'INSPECT_METHOD_NOT_FOUND')
         const { agent, toolStep } = context
-        const entries = directEntries(context) ?? ctx.tools.getAll(agent)
+        const entries = stepTools(context)?.direct ?? ctx.tools.getDeclarations(agent)
         const directory = { basis: toolStep ? 'step' : 'registry', names: entries.map(tool => tool.name) }
         if (input && typeof input === 'object' && !Array.isArray(input) && input.namesOnly === true) {
           return Promise.resolve(directory)
@@ -144,11 +145,17 @@ export function hostInspectProviders(ctx: Context): HostCordisInspectProviderReg
           description: 'Read preset, model routes, tool counts, delegation options, context and activity. Null means unknown. Use Tool.listTools for direct names.',
           inputSchema: EMPTY_INPUT,
           outputSchema: ANY_OUTPUT,
+        }, {
+          name: 'contributions',
+          description: 'Inspect scoped tools (default), effects or selected model. For skill descriptions use kind member and name skill. Follow nextOffset.',
+          inputSchema: contributionInput,
+          outputSchema: ANY_OUTPUT,
         }],
       },
-      query(method, _input, context) {
+      query(method, input, context) {
+        if (method === 'contributions') return contributions(context, stepTools(context), input)
         if (method !== 'overview') throw new InspectError(`unknown Agent inspect method "${method}"`, 'INSPECT_METHOD_NOT_FOUND')
-        return Promise.resolve(agentOverview(context.agent, directEntries(context)))
+        return Promise.resolve(agentOverview(context.agent, stepTools(context)))
       },
     },
   ]

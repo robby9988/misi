@@ -23,6 +23,7 @@ import {
 } from './encoding.ts'
 import { detectImage, encodedAlphaIsCompatible, probeImage } from './image.ts'
 import { requireSharp } from './sharp.ts'
+import { probedImageMetadataOf } from './store.ts'
 
 /** Transform version included in every cache and upload-index identity. */
 export const REQUEST_IMAGE_TRANSFORM_VERSION = 'request-image-v7'
@@ -227,7 +228,7 @@ export async function readRequestImageFile(
 ): Promise<RequestImageAttachment> {
   signal?.throwIfAborted()
   validateTarget(target)
-  const source = await probeImage(attachment.data)
+  const source = probedImageMetadataOf(attachment.data) ?? await probeImage(attachment.data)
   const variantId = requestImageVariantId(attachment.ref, target, policy)
   const hash = String(variantId).slice('sha256:'.length)
   const path = cachePath(root, hash)

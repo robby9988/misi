@@ -337,4 +337,77 @@ describe('LocalPtySession incremental output compatibility', () => {
     while (callbacks.length > 0) callbacks.shift()!()
     expect(resume).toHaveBeenCalledOnce()
   })
+
+  it('serves paginated reads across chunk splits, CRLF, eviction, and large scrollback without snapshot()', () => {
+    const { producer, session } = fixture({
+      scrollbackLines: 10_000,
+      scrollbackMaxBytes: 4 * 1024 * 1024,
+      maxReadBytes: 256 * 1024,
+    })
+    const snapshot = vi.spyOn(session['scrollback'], 'snapshot')
+    try {
+      const totalLines = 3_500
+      const expectedLines: string[] = []
+      // Emit lines with CRLF, multibyte text, and splits across chunk boundaries.
+      for (let index = 0; index < totalLines; index += 1) {
+        const line = `line-${index}-中文`
+        expectedLines.push(line)
+        const payload = `${line}\r\n`
+        if (index % 3 === 0) {
+          producer.emit(payload.slice(0, 6))
+          producer.emit(payload.slice(6))
+        } else {
+          producer.emit(payload)
+        }
+      }
+      // Trailing newline produces one final empty logical line.
+      expectedLines.push('')
+
+      // Paginate backwards in 1000-line slices, mirroring tool-bash-persistent / tool-pwsh-persistent.
+      const pages: string[] = []
+      let offset = 0
+      while (offset < expectedLines.length) {
+        const page = session.read({ offset, count: 1_000 })
+        expect(page.totalLines).toBe(expectedLines.length)
+        expect(page.lineBegin).toBe(offset)
+        expect(page.truncated).toBe(false)
+        pages.unshift(page.text)
+        offset = page.lineEnd
+      }
+      expect(pages.join('\n')).toBe(expectedLines.join('\n'))
+      expect(snapshot).not.toHaveBeenCalled()
+
+      // Trigger line-count eviction beyond scrollbackLines and verify exact tail parity.
+      const small = fixture({ scrollbackLines: 5, scrollbackMaxBytes: 1024, maxReadBytes: 1024 })
+      const smallSnapshot = vi.spyOn(small.session['scrollback'], 'snapshot')
+      for (let index = 0; index < 12; index += 1) small.producer.emit(`row-${index}\r\n`)
+      expect(small.session.read({ offset: 0, count: 5 })).toEqual({
+        text: 'row-8\nrow-9\nrow-10\nrow-11\n',
+        totalLines: 5,
+        lineBegin: 0,
+        lineEnd: 5,
+        truncated: true,
+      })
+      expect(small.session.read({ offset: 2, count: 2 })).toEqual({
+        text: 'row-9\nrow-10',
+        totalLines: 5,
+        lineBegin: 2,
+        lineEnd: 4,
+        truncated: true,
+      })
+      expect(smallSnapshot).not.toHaveBeenCalled()
+    } finally {
+      snapshot.mockRestore()
+    }
+  })
+
+  it('detaches small slices from large decoded OSC chunks without breaking large plain chunks', () => {
+    const { producer, session } = fixture({ scrollbackMaxBytes: 64 * 1024, maxReadBytes: 64 * 1024 })
+    // Mostly stripped OSC title followed by a short payload exercises the detachLargeSlice path.
+    producer.emit(`\x1b]0;${'t'.repeat(4096)}\x07short\n`)
+    // Mostly kept chunk with minor CRLF normalization avoids unnecessary UTF-16LE round-trips.
+    const kept = `${'k'.repeat(1024)}\r\n`
+    producer.emit(kept)
+    expect(session.read({}).text).toBe(`short\n${'k'.repeat(1024)}\n`)
+  })
 })

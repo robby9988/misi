@@ -1,6 +1,6 @@
 /** pi-ai model helpers assembled from public narrow entry points. */
 
-import { builtinModels } from '@earendil-works/pi-ai/providers/all'
+import { createModels as createPiModels } from '@earendil-works/pi-ai/models'
 import type {
   Api,
   CreateModelsOptions,
@@ -30,9 +30,7 @@ interface StaticProviderOptions {
  * @returns a mutable collection with no registered providers.
  */
 export function createModels(options?: CreateModelsOptions): MutableModels {
-  const models = builtinModels(options)
-  models.clearProviders()
-  return models
+  return createPiModels(options)
 }
 
 /**

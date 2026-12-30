@@ -14,12 +14,37 @@ import type { WorkspaceFileWatchFrame } from './types.ts'
 /** One target invalidation, optionally carrying its instrumented observation. */
 type Observed = readonly [target: FsTarget, observation?: FsObservation]
 
+/** Default burst coalescing window for change-feed invalidations. */
+export const DEFAULT_COALESCE_WINDOW_MS = 50
+
+/** Default maximum queued invalidations retained per change stream before collapsing into a refresh. */
+export const DEFAULT_MAX_PENDING_CHANGES = 4096
+
+/** Coalescing and queue-bounding options for {@link WorkspaceChangeFeed}. */
+export interface WorkspaceChangeFeedOptions {
+  /** Coalescing window in milliseconds for burst invalidations; `0` disables coalescing. */
+  readonly coalesceWindowMs: number
+  /** Maximum queued invalidations retained per change stream before collapsing excess into one refresh. */
+  readonly maxPendingChanges: number
+}
+
 /** Owns target watches, instrumented observations, and every open `changes` generation. */
 export class WorkspaceChangeFeed {
   private readonly followers = new Set<ChangeFollower>()
+  private readonly options: WorkspaceChangeFeedOptions
 
-  /** @param ctx - Host context carrying the filesystem the observations come from. */
-  constructor(private readonly ctx: Context) {
+  /**
+   * @param ctx - Host context carrying the filesystem the observations come from.
+   * @param options - burst coalescing window and per-stream pending queue cap.
+   */
+  constructor(
+    private readonly ctx: Context,
+    options: WorkspaceChangeFeedOptions = {
+      coalesceWindowMs: DEFAULT_COALESCE_WINDOW_MS,
+      maxPendingChanges: DEFAULT_MAX_PENDING_CHANGES,
+    },
+  ) {
+    this.options = options
     ctx.on('fs/observed', (target, observation) => {
       for (const follower of this.followers) follower.push([target, observation])
     })
@@ -41,7 +66,7 @@ export class WorkspaceChangeFeed {
   async *follow(workspaceRoot: string, path: string, signal: AbortSignal): AsyncIterable<WorkspaceFileWatchFrame> {
     signal.throwIfAborted()
     // Instrumented observations remain queued while the target resolves.
-    const follower = new ChangeFollower(() => {
+    const follower = new ChangeFollower(this.options, () => {
       signal.removeEventListener('abort', cancel)
       this.followers.delete(follower)
     })
@@ -65,6 +90,7 @@ export class WorkspaceChangeFeed {
         throw error
       })
       if (target === undefined || aborted()) return
+      follower.bind(target)
       const stat = async () => {
         const info = await this.ctx.fs.stat(target, signal).catch((error: unknown) => {
           if (aborted()) return undefined
@@ -92,8 +118,7 @@ export class WorkspaceChangeFeed {
       follower.initialized.resolve(unwatch)
       if (aborted()) return
       yield { kind: 'ready' }
-      for await (const [observed] of follower.read()) {
-        if (observed.targetKey !== target.targetKey) continue
+      for await (const _observed of follower.read()) {
         const info = await stat()
         if (aborted()) return
         const absolutePath = this.ctx.fs.processPath(target)
@@ -111,32 +136,96 @@ export class WorkspaceChangeFeed {
   }
 }
 
-/** One generation's queue: observations wait here until its consumer pulls them. */
+/** One generation's bounded, optionally coalescing invalidation queue. */
 class ChangeFollower {
   readonly controller = new AbortController()
   readonly initialized = Promise.withResolvers<(() => Promise<void>) | undefined>()
   error: Error | undefined
   private readonly queue = new Deque<Observed>()
+  private readonly pendingByKey = new Map<string, Observed>()
+  private boundTarget: FsTarget | undefined
+  private pendingBound: Observed | undefined
+  private flushReady = false
+  private flushTimer: NodeJS.Timeout | undefined
+  private overflowed = false
   private wake: (() => void) | undefined
   private closed = false
   private closing: Promise<void> | undefined
 
-  constructor(private readonly release: () => void) {}
+  constructor(
+    private readonly options: WorkspaceChangeFeedOptions,
+    private readonly release: () => void,
+  ) {}
 
   /** Whether this generation has stopped accepting invalidations. */
   get isClosed(): boolean {
     return this.closed
   }
 
+  /** Lock this follower to its resolved target, dropping unrelated pre-resolution observations. */
+  bind(target: FsTarget): void {
+    this.boundTarget = target
+    const key = target.targetKey
+    if (this.options.coalesceWindowMs > 0) {
+      const matched = this.pendingByKey.get(key)
+      this.pendingByKey.clear()
+      if (matched !== undefined || this.overflowed) {
+        this.overflowed = false
+        this.pendingBound = matched ?? [target]
+        this.flushReady = true
+      }
+      return
+    }
+    const retained: Observed[] = []
+    for (let entry = this.queue.popFront(); entry !== undefined; entry = this.queue.popFront()) {
+      if (entry[0].targetKey === key) retained.push(entry)
+    }
+    for (const entry of retained) this.queue.pushBack(entry)
+  }
+
   push(observed: Observed): void {
     if (this.closed) return
-    this.queue.pushBack(observed)
+    const key = observed[0].targetKey
+    if (this.boundTarget !== undefined && key !== this.boundTarget.targetKey) return
+    if (this.options.coalesceWindowMs > 0) {
+      if (this.boundTarget === undefined) {
+        if (this.pendingByKey.has(key) || this.pendingByKey.size < this.options.maxPendingChanges) {
+          this.pendingByKey.set(key, observed)
+        } else {
+          this.overflowed = true
+        }
+        return
+      }
+      this.pendingBound = observed
+      if (!this.flushReady && this.flushTimer === undefined) {
+        this.flushTimer = setTimeout(() => {
+          this.flushTimer = undefined
+          this.flushReady = true
+          this.wake?.()
+        }, this.options.coalesceWindowMs)
+      }
+      return
+    }
+    if (this.queue.size < this.options.maxPendingChanges) {
+      this.queue.pushBack(observed)
+    } else {
+      this.overflowed = true
+    }
     this.wake?.()
   }
 
   close(): Promise<void> {
     if (this.closing !== undefined) return this.closing
     this.closed = true
+    if (this.flushTimer !== undefined) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = undefined
+    }
+    this.pendingByKey.clear()
+    this.pendingBound = undefined
+    this.flushReady = false
+    this.queue.clear()
+    this.overflowed = false
     this.closing = this.initialized.promise.then(unwatch => unwatch?.()).finally(this.release)
     this.controller.abort()
     this.wake?.()
@@ -151,10 +240,25 @@ class ChangeFollower {
   /** Drain until closed or aborted; anything still queued then is dropped with the generation. */
   async *read(): AsyncIterable<Observed> {
     while (!this.closed) {
-      const observed = this.queue.popFront()
-      if (observed !== undefined) {
-        yield observed
-        continue
+      if (this.options.coalesceWindowMs > 0) {
+        if (this.flushReady && this.pendingBound !== undefined) {
+          const observed = this.pendingBound
+          this.pendingBound = undefined
+          this.flushReady = false
+          yield observed
+          continue
+        }
+      } else {
+        const observed = this.queue.popFront()
+        if (observed !== undefined) {
+          yield observed
+          continue
+        }
+        if (this.overflowed && this.boundTarget !== undefined) {
+          this.overflowed = false
+          yield [this.boundTarget]
+          continue
+        }
       }
       await new Promise<void>((resolve) => { this.wake = resolve })
       this.wake = undefined

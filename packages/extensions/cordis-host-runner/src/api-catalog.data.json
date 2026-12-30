@@ -12608,7 +12608,7 @@
     {
       "name": "agent/pre-step",
       "mode": "waterfall",
-      "signature": "'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal; modelSelection: Readonly<ModelSelection> }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>",
+      "signature": "'agent/pre-step'(this: Scoped<Agent>, payload: PreStepInput, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>",
       "summary": "Reject a proposed step or replace the messages that enter it.",
       "description": "Reject a proposed step or replace the messages that enter it. Calling `next()` preserves the current messages.",
       "parameters": [
@@ -17246,6 +17246,10 @@
       "declaration": "export type PreStepDecision = {\n    kind: 'reject';\n} | {\n    kind: 'enter';\n    messages: UserMessage[];\n    startsRequestSeries?: true;\n};"
     },
     {
+      "name": "PreStepInput",
+      "declaration": "export interface PreStepInput {\n    agent: Agent;\n    messages: UserMessage[];\n    turn: number;\n    step: number;\n    signal: AbortSignal;\n    modelSelection: Readonly<ModelSelection>;\n}"
+    },
+    {
       "name": "PreToolDecision",
       "declaration": "export type PreToolDecision = {\n    kind: 'allow';\n} | {\n    kind: 'deny';\n    reason: string;\n    info?: ToolErrorInfo;\n} | {\n    kind: 'cancel';\n} | {\n    kind: 'ask';\n    reason?: string;\n    displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n};"
     },
@@ -19038,6 +19042,10 @@
       "declaration": "export type SteeringEpoch = number;"
     },
     {
+      "name": "StepTools",
+      "declaration": "export interface StepTools {\n    readonly direct: readonly ToolDefinition[];\n    readonly catalog?: ToolDefinition['loadingCatalog'];\n}"
+    },
+    {
       "name": "StopShareRequest",
       "declaration": "export interface StopShareRequest {\n    readonly shareId: string;\n}"
     },
@@ -19559,7 +19567,7 @@
     },
     {
       "name": "ToolDefinition",
-      "declaration": "export interface ToolDefinition extends ToolSchema {\n    readonly discovery?: ToolDiscovery & {\n        readonly keywords: readonly string[];\n    };\n    readonly loading?: ToolLoading;\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    prepareRead?(args: unknown, exec: ToolRunContext): Promise<PreparedToolRead | undefined>;\n    prefetch?(args: unknown, signal: AbortSignal): Promise<void>;\n    projectContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly guidance?: ToolGuidance;\n    readonly accessMode?: 'read' | 'write';\n    lockKeys?(args: unknown): readonly string[];\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}"
+      "declaration": "export interface ToolDefinition extends ToolSchema {\n    readonly discovery?: ToolDiscovery & {\n        readonly keywords: readonly string[];\n    };\n    readonly loading?: ToolLoading;\n    readonly loadingCatalog?: {\n        readonly entries: readonly ToolDefinition[];\n        readonly release: boolean;\n    };\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    prepareRead?(args: unknown, exec: ToolRunContext): Promise<PreparedToolRead | undefined>;\n    prefetch?(args: unknown, signal: AbortSignal): Promise<void>;\n    projectContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly guidance?: ToolGuidance;\n    readonly accessMode?: 'read' | 'write';\n    lockKeys?(args: unknown): readonly string[];\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}"
     },
     {
       "name": "ToolDiscovery",
@@ -19687,7 +19695,7 @@
     },
     {
       "name": "ToolStep",
-      "declaration": "export class ToolStep {\n    readonly observation: ObservationContext;\n    static capture(tools: Pick<ToolRegistry, 'getAll' | 'getDeclarations' | 'observationKey'>, agent: Agent): ToolStep;\n    get declarations(): readonly ToolDefinition[];\n    remaining(resolve: (name: string) => ToolDefinition | undefined): readonly ToolDefinition[];\n    declares(definition: ToolDefinition): boolean;\n}"
+      "declaration": "export class ToolStep {\n    readonly observation: ObservationContext;\n    static capture(tools: Pick<ToolRegistry, 'getAll' | 'getDeclarations' | 'observationKey'>, agent: Agent): ToolStep;\n    get declarations(): readonly ToolDefinition[];\n    remaining(resolve: (name: string) => ToolDefinition | undefined): readonly ToolDefinition[];\n    available(resolve: (name: string) => ToolDefinition | undefined): StepTools;\n    declares(definition: ToolDefinition): boolean;\n}"
     },
     {
       "name": "ToolTask",

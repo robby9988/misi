@@ -2762,3 +2762,18 @@ it('expands a cited installed bundle into model context before the step', async 
     patchPath: join(dir, 'cordis.patch.yml'),
   })
 })
+
+it('reuses startup bundle patches during construction without re-reading bundle manifests while keeping protection', async () => {
+  const spy = vi.spyOn(operations, 'bundleManifest')
+  onTestFinished(() => { spy.mockRestore() })
+  const { manager, dir } = await fixture('startup')
+  // Construction consumed the parsed patches from loadProfileDirectory instead of re-reading bundle manifests/YAML.
+  expect(spy).not.toHaveBeenCalled()
+  // Removing the management bundle files afterwards still preserves its startup-captured protection.
+  rmSync(join(dir, 'node_modules', 'core'), { recursive: true })
+  expect(await manager.setBundleEnabled('core', false)).toMatchObject({
+    changed: false,
+    application: 'failed',
+    error: { code: 'management-required' },
+  })
+})

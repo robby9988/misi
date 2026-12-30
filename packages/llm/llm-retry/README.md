@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Mount `@deepseek-ai/dsh-llm-retry` to retry failed model requests at durable agent-step boundaries. Provider `retryPolicy` settings choose bounded normal-mode retries or unlimited always-mode retries; scheduled attempts reach the session log before backoff, and cancellation leaves consistent history. Retries re-run the failed step in the same open turn, while direct `ctx.llm.stream()` calls remain single-attempt. Each retry is another billed provider request, and always mode continues until success, cancellation, or disposal.
+Mount `@deepseek-ai/dsh-llm-retry` to retry failed model requests within the same step. Provider `retryPolicy` selects bounded normal mode or unlimited always mode. The plugin records `llm/retry` before backoff. If cancellation or disposal reaches the plugin before it resumes, even after timer expiry, the scheduled retry stays in the log without a matching `llm/retry-started`. Direct `ctx.llm.stream()` calls remain single-attempt.
 
 ## Table of Contents
 
@@ -117,7 +117,7 @@ No retry event, delay, provider error, or failed partial output is model-visible
 
 #### Token effect
 
-Each retry is a new provider request and may repeat input-token billing. Normal mode has a finite budget; always mode can consume unbounded requests until success or cancellation. `llm/retry` itself contributes no tokens.
+Each request may incur input-token charges. For one provider and policy in one step, normal mode defaults to one initial attempt plus up to five retries. Always mode has no attempt limit. This plugin sets no combined budget across steps, parent and child agents, or other recovery listeners. `llm/retry` itself contributes no tokens.
 
 #### KV Cache effect
 

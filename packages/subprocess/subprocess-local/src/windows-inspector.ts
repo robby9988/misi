@@ -9,6 +9,7 @@
  * @module dsh-subprocess-local/windows-inspector
  */
 
+import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import type { SubprocessTerminalSignal } from '@deepseek-ai/dsh-subprocess'
 import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
@@ -111,16 +112,30 @@ export class WindowsProcessInspector implements ProcessInspector {
     // Enumerated on the first question that reads the table. Liveness never
     // does — wait state is a per-handle question here — so the Windows
     // teardown poll, which asks only for liveness, pays no Toolhelp32 walk.
+    // Within one snapshot, processState is memoized per PID so a tree walk
+    // followed by survivor filtering does not open each handle twice.
     let entries: ProcessEntry[] | undefined
+    const states = new Map<number, WindowsProcessState | undefined>()
+    const stateOf = (pid: number): WindowsProcessState | undefined => {
+      if (states.has(pid)) return states.get(pid)
+      const state = this.internals.processState(pid)
+      states.set(pid, state)
+      return state
+    }
     return {
       tree: rootPid => windowsProcessTree(
         entries ??= this.internals.snapshot(),
         rootPid,
-        pid => this.internals.processState(pid)?.started,
+        pid => stateOf(pid)?.started,
       ),
       // Windows has no POSIX sessions; the shell pid stands in as a pseudo group.
       session: () => [],
-      alive: identity => this.isAlive(identity),
+      alive: (identity) => {
+        const state = stateOf(identity.pid)
+        return state?.active === true && state.started === identity.started
+      },
+      foregroundPgid: shellPid => shellPid,
+      isStdinWaiting: () => false,
     }
   }
 
@@ -174,27 +189,42 @@ export function isInvalidHandle(value: NativePtr | null | undefined): boolean {
 /** The lazy koffi binding table: every Win32 call the Windows inspector uses. */
 interface Win32Bindings {
   createToolhelp32Snapshot(flags: number, processId: number): NativePtr
-  process32FirstW(snapshot: NativePtr, entry: NativePtr): number
-  process32NextW(snapshot: NativePtr, entry: NativePtr): number
+  process32FirstW(snapshot: NativePtr, entry: Buffer): number
+  process32NextW(snapshot: NativePtr, entry: Buffer): number
   openProcess(desiredAccess: number, inheritHandle: number, pid: number): NativePtr
   getProcessTimes(
     process: NativePtr,
-    creation: NativePtr,
-    exit: NativePtr,
-    kernel: NativePtr,
-    user: NativePtr,
+    creation: Buffer,
+    exit: Buffer,
+    kernel: Buffer,
+    user: Buffer,
   ): number
   waitForSingleObject(handle: NativePtr, milliseconds: number): number
   closeHandle(handle: NativePtr): number
 }
 
+interface Win32Structs {
+  PVOID: KoffiType
+  PROCESSENTRY32W: ReturnType<Koffi['struct']>
+  FILETIME: ReturnType<Koffi['struct']>
+  pidOffset: number
+  parentPidOffset: number
+  /** Preallocated synchronous scratch buffer reused across Toolhelp32 scans. */
+  processEntry: Buffer
+  /** Preallocated synchronous scratch buffers reused across GetProcessTimes calls. */
+  creationTime: Buffer
+  exitTime: Buffer
+  kernelTime: Buffer
+  userTime: Buffer
+}
+
 /**
- * Resolve the koffi Win32 struct types once. Registration is lazy and cached
- * because koffi's type registry is global per process: test runners that
- * re-evaluate this module (a hoisted `vi.mock` re-imports the graph) must not
- * re-register the names.
+ * Resolve the koffi Win32 struct types and reusable scratch buffers once.
+ * Registration is lazy and cached because koffi's type registry is global per
+ * process: test runners that re-evaluate this module (a hoisted `vi.mock`
+ * re-imports the graph) must not re-register the names.
  */
-function win32Structs(): { PVOID: KoffiType; PROCESSENTRY32W: ReturnType<Koffi['struct']>; FILETIME: ReturnType<Koffi['struct']> } {
+function win32Structs(): Win32Structs {
   if (cachedStructs !== undefined) return cachedStructs
   const koffi = requireKoffi()
   const PVOID = koffi.pointer('void')
@@ -221,11 +251,26 @@ function win32Structs(): { PVOID: KoffiType; PROCESSENTRY32W: ReturnType<Koffi['
     throw new Error(`PROCESSENTRY32W layout mismatch: koffi computed ${PROCESSENTRY32W.size}, Windows headers say 568`)
   }
   /* v8 ignore stop */
-  cachedStructs = { PVOID, PROCESSENTRY32W, FILETIME }
+  const pidOffset = PROCESSENTRY32W.members?.th32ProcessID?.offset ?? 8
+  const parentPidOffset = PROCESSENTRY32W.members?.th32ParentProcessID?.offset ?? 32
+  const processEntry = Buffer.alloc(PROCESSENTRY32W.size)
+  const filetimes = Buffer.alloc(FILETIME.size * 4)
+  cachedStructs = {
+    PVOID,
+    PROCESSENTRY32W,
+    FILETIME,
+    pidOffset,
+    parentPidOffset,
+    processEntry,
+    creationTime: filetimes.subarray(0, FILETIME.size),
+    exitTime: filetimes.subarray(FILETIME.size, FILETIME.size * 2),
+    kernelTime: filetimes.subarray(FILETIME.size * 2, FILETIME.size * 3),
+    userTime: filetimes.subarray(FILETIME.size * 3, FILETIME.size * 4),
+  }
   return cachedStructs
 }
 
-let cachedStructs: ReturnType<typeof win32Structs> | undefined
+let cachedStructs: Win32Structs | undefined
 
 const TH32CS_SNAPPROCESS = 0x2
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -267,70 +312,44 @@ function win32Bindings(): Win32Bindings {
   return cachedBindings
 }
 
-/**
- * Allocate koffi memory and retain its pointer for observation-local cleanup.
- * @param type - the koffi type to allocate.
- * @param count - element count.
- * @param allocations - pointers released when the observation finishes.
- * @returns the branded allocation pointer.
- */
-function allocNative(type: Parameters<Koffi['alloc']>[0], count: number, allocations: NativePtr[]): NativePtr {
-  const koffi = requireKoffi()
-  const value: unknown = koffi.alloc(type, count)
-  const pointer = value as NativePtr
-  allocations.push(pointer)
-  return pointer
-}
-
-/** Enumerate the current process table through Toolhelp32. */
+/** Enumerate the current process table through Toolhelp32 using a single reused scratch buffer. */
 function snapshotWindowsProcesses(bindings: Win32Bindings): ProcessEntry[] {
-  const koffi = requireKoffi()
-  const { PROCESSENTRY32W } = win32Structs()
+  const { PROCESSENTRY32W, pidOffset, parentPidOffset, processEntry } = win32Structs()
   const snapshot = bindings.createToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
   if (isInvalidHandle(snapshot)) return []
   const entries: ProcessEntry[] = []
-  const allocations: NativePtr[] = []
   try {
-    const entry = allocNative(PROCESSENTRY32W, 1, allocations)
-    koffi.encode(entry, 'uint32', PROCESSENTRY32W.size)
-    let ok = bindings.process32FirstW(snapshot, entry)
+    processEntry.writeUInt32LE(PROCESSENTRY32W.size, 0)
+    let ok = bindings.process32FirstW(snapshot, processEntry)
     while (ok !== 0) {
-      const record = koffi.decode(entry, PROCESSENTRY32W) as {
-        th32ProcessID: number
-        th32ParentProcessID: number
-      }
-      entries.push({ pid: record.th32ProcessID, parentPid: record.th32ParentProcessID })
-      ok = bindings.process32NextW(snapshot, entry)
+      entries.push({
+        pid: processEntry.readUInt32LE(pidOffset),
+        parentPid: processEntry.readUInt32LE(parentPidOffset),
+      })
+      ok = bindings.process32NextW(snapshot, processEntry)
     }
   } finally {
-    for (const pointer of allocations) koffi.free(pointer)
     bindings.closeHandle(snapshot)
   }
   return entries
 }
 
-/** Read one process's creation identity and current wait state. */
+/** Read one process's creation identity and current wait state using reused FILETIME buffers. */
 function windowsProcessState(bindings: Win32Bindings, pid: number): WindowsProcessState | undefined {
-  const koffi = requireKoffi()
-  const { FILETIME } = win32Structs()
+  const { creationTime, exitTime, kernelTime, userTime } = win32Structs()
   const handle = bindings.openProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid)
   if (isInvalidHandle(handle)) return undefined
-  const allocations: NativePtr[] = []
   try {
-    const creation = allocNative(FILETIME, 1, allocations)
-    const exit = allocNative(FILETIME, 1, allocations)
-    const kernel = allocNative(FILETIME, 1, allocations)
-    const user = allocNative(FILETIME, 1, allocations)
-    if (bindings.getProcessTimes(handle, creation, exit, kernel, user) === 0) return undefined
-    const record = koffi.decode(creation, FILETIME) as { dwLowDateTime: number; dwHighDateTime: number }
+    if (bindings.getProcessTimes(handle, creationTime, exitTime, kernelTime, userTime) === 0) return undefined
+    const low = creationTime.readUInt32LE(0)
+    const high = creationTime.readUInt32LE(4)
     const wait = bindings.waitForSingleObject(handle, 0)
     if (wait !== WAIT_OBJECT_0 && wait !== WAIT_TIMEOUT) return undefined
     return {
-      started: `${record.dwHighDateTime}:${record.dwLowDateTime}`,
+      started: `${high}:${low}`,
       active: wait === WAIT_TIMEOUT,
     }
   } finally {
-    for (const pointer of allocations) koffi.free(pointer)
     bindings.closeHandle(handle)
   }
 }

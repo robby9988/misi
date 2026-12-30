@@ -18,7 +18,7 @@
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
-import { resolveReconnectPolicy, startConnection } from './connection.ts'
+import { resolveIdleDisconnectMs, resolveReconnectPolicy, startConnection } from './connection.ts'
 import type { ReconnectConfig } from './connection.ts'
 import { hasOAuthWithAuthorizationHeader, StdioSchema, StreamableHttpSchema } from './config.ts'
 import type { ConfigInput } from './config.ts'
@@ -106,6 +106,11 @@ export interface StdioConfig {
   toolMetadataCacheTtlMs: number
   /** Maximum UTF-8 bytes of serialized tool metadata retained for reconnects (default 1048576). */
   toolMetadataCacheMaxBytes: number
+  /**
+   * Milliseconds an idle connection stays open before graceful disconnect; 0 disables.
+   * Defaults to 600000 in on-demand mode and 0 in eager mode.
+   */
+  idleDisconnectMs?: number
 }
 
 /** Config for connecting to an MCP server over Streamable HTTP (SSE). */
@@ -152,6 +157,11 @@ export interface StreamableHttpConfig {
   toolMetadataCacheTtlMs: number
   /** Maximum UTF-8 bytes of serialized tool metadata retained for reconnects (default 1048576). */
   toolMetadataCacheMaxBytes: number
+  /**
+   * Milliseconds an idle connection stays open before graceful disconnect; 0 disables.
+   * Defaults to 600000 in on-demand mode and 0 in eager mode.
+   */
+  idleDisconnectMs?: number
 }
 
 /** Configuration for one stdio or Streamable HTTP MCP server. */
@@ -181,6 +191,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // construction that bypassed Schemastery) rejects THIS instance before any
   // effect registers.
   const reconnect = resolveReconnectPolicy(config.reconnect, `mcp-client(${config.serverName}): reconnect`)
+  resolveIdleDisconnectMs(config, `mcp-client(${config.serverName}): idleDisconnectMs`)
 
   // Namespace reservations are scope-local; status belongs to the actual
   // Fiber and survives its reloads and final disposal.

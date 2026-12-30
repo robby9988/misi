@@ -79,8 +79,9 @@ describe('sessionStats projection unit (registry drive)', () => {
     session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
     // Boundary events that carry no figure change (turn/start, empty-prune
     // turn/end, user input) fold to the same reference and stay silent;
-    // step/start opens a boundary (internal state) and step/end commits the
-    // counts, so each closed step notifies twice with the step/end value last.
+    // internal-only state transitions (step/start after the first observed
+    // baseline, assistant/attempt, tool/call) preserve view identity so
+    // step/start does not fire spurious publications.
     const counted = changes.filter(change => (change.value as SessionStatsProjection).steps > 0
       || change.seq === firstSeq)
     expect(changes.every(change => change.key === 'sessionStats')).toBe(true)
@@ -135,6 +136,61 @@ describe('sessionStats projection unit (registry drive)', () => {
     await ctx.plugin(SessionStatsPlugin)
     expect(ctx.sessionProjections.snapshot(session).values.sessionStats)
       .toMatchObject({ turns: 1, steps: 2 })
+  })
+
+  it('preserves Object.is view identity across internal-only transitions and suppresses spurious notifications', async () => {
+    const { ctx, session } = await harness(true)
+    const changes: { seq: number; value: unknown }[] = []
+    ctx.sessionProjections.onChanged((_session, key, value, seq) => {
+      if (key === 'sessionStats') changes.push({ seq, value })
+    })
+
+    // First observed state change publishes the initial baseline once; subsequent
+    // internal-only events in the same step (attempt, tool/call) must stay silent.
+    session.append('step/start', { turn: 1, step: 1 })
+    expect(changes).toHaveLength(1)
+    session.append('assistant/attempt', {
+      turn: 1,
+      step: 1,
+      stream: [{ type: 'chunk', time: 100, chunk: { type: 'text-delta', index: 0, text: 'hi' } }],
+    })
+    session.append('tool/call', { turn: 1, step: 1, callId: brandString<ToolCallId>('call-silent'), name: 'read', arguments: '{}' })
+    expect(changes).toHaveLength(1)
+
+    // step/end increments totals -> publishes once; next step/start and leftover
+    // turn/end prune keep the exact same totals -> zero additional notifications.
+    const endSeq = session.append('step/end', { turn: 1, step: 1 }).seq
+    expect(changes).toHaveLength(2)
+    expect(changes[1]?.seq).toBe(endSeq)
+
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    session.append('step/start', { turn: 2, step: 1 })
+    session.append('tool/call', { turn: 2, step: 1, callId: brandString<ToolCallId>('call-silent-2'), name: 'read', arguments: '{}' })
+    expect(changes).toHaveLength(2)
+
+    // Pure definition view identity: zero-delta assistant/message and tool/result
+    // also reuse the exact same frozen view reference.
+    const def = sessionStatsProjectionDefinition
+    let state: ReturnType<typeof def.apply> = def.init()
+    const v0 = def.wire.view(state)
+    expect(Object.isFrozen(v0)).toBe(true)
+    state = def.apply(state, at(2_000, 'step/start', { turn: 1, step: 1 }))
+    expect(Object.is(def.wire.view(state), v0)).toBe(true)
+    state = def.apply(state, at(1_000, 'assistant/message', {
+      turn: 1,
+      step: 1,
+      stream: [],
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'zero-delta' }],
+        source: { kind: 'model', provider: 'mock', model: 'mock' },
+      }),
+    }))
+    expect(Object.is(def.wire.view(state), v0)).toBe(true)
+    state = def.apply(state, at(2_000, 'tool/call', { turn: 1, step: 1, callId: 'zero-tool', name: 'read', arguments: '{}' }))
+    expect(Object.is(def.wire.view(state), v0)).toBe(true)
+    state = def.apply(state, at(1_000, 'tool/result', { turn: 1, step: 1, message: { source: { kind: 'tool', callId: 'zero-tool' } } }))
+    expect(Object.is(def.wire.view(state), v0)).toBe(true)
   })
 
   it('has no sessionStats key without the plugin, and drops it when the plugin unloads (HMR safety)', async () => {

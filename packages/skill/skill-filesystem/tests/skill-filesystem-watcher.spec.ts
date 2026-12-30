@@ -16,7 +16,16 @@ interface FakeWatcherControl {
 
 interface FakeWatchFileControl {
   path: string
+  options: Record<string, unknown>
   listener(current: Stats, previous: Stats): void
+}
+
+interface FakeFsWatchControl {
+  path: string
+  options: Record<string, unknown>
+  emitter: EventEmitter & { close(): void }
+  listener(eventType: string, filename: string | Buffer | null): void
+  closeCalls: number
 }
 
 interface FakeStatGate {
@@ -30,6 +39,8 @@ const watcherHarness = vi.hoisted(() => ({
   closeErrors: 0,
   deferredReady: 0,
   watchFiles: [] as FakeWatchFileControl[],
+  fsWatchers: [] as FakeFsWatchControl[],
+  fsWatchErrors: [] as Error[],
   statGates: [] as FakeStatGate[],
 }))
 
@@ -37,8 +48,21 @@ vi.mock('node:fs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs')>()
   return {
     ...actual,
-    watchFile(path: string, _options: unknown, listener: FakeWatchFileControl['listener']) {
-      watcherHarness.watchFiles.push({ path, listener })
+    watch(path: string, options: Record<string, unknown>, listener: FakeFsWatchControl['listener']) {
+      const syncError = watcherHarness.fsWatchErrors.shift()
+      if (syncError !== undefined) throw syncError
+      const emitter = new EventEmitter() as EventEmitter & { close(): void }
+      const control: FakeFsWatchControl = { path, options, emitter, listener, closeCalls: 0 }
+      emitter.close = () => {
+        control.closeCalls += 1
+        const index = watcherHarness.fsWatchers.indexOf(control)
+        if (index !== -1) watcherHarness.fsWatchers.splice(index, 1)
+      }
+      watcherHarness.fsWatchers.push(control)
+      return emitter
+    },
+    watchFile(path: string, options: Record<string, unknown>, listener: FakeWatchFileControl['listener']) {
+      watcherHarness.watchFiles.push({ path, options, listener })
     },
     unwatchFile(path: string, listener: FakeWatchFileControl['listener']) {
       const index = watcherHarness.watchFiles.findIndex(control => control.path === path && control.listener === listener)
@@ -119,6 +143,8 @@ beforeEach(() => {
   watcherHarness.closeErrors = 0
   watcherHarness.deferredReady = 0
   watcherHarness.watchFiles.length = 0
+  watcherHarness.fsWatchers.length = 0
+  watcherHarness.fsWatchErrors.length = 0
   watcherHarness.statGates.length = 0
 })
 
@@ -170,7 +196,7 @@ describe('skill-filesystem watcher failures', () => {
     }
   })
 
-  it('ignores missing-path probes until the observed path actually changes', async () => {
+  it('watches nearest existing ancestor via fs.watch instead of watchFile polling and ignores unrelated or unchanged events', async () => {
     const home = await tempDir('skill-watch-missing-stable')
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
@@ -181,18 +207,81 @@ describe('skill-filesystem watcher failures', () => {
       watchPollIntervalMs: 10,
     })
     expect(await ctx.skills.snapshot()).toEqual({ skills: [], complete: true })
-    expect(watcherHarness.watchFiles).toHaveLength(2)
+    expect(watcherHarness.watchFiles).toHaveLength(0)
+    expect(watcherHarness.fsWatchers).toHaveLength(2)
+    const realHome = await realpath(home)
+    expect(watcherHarness.fsWatchers.every(control => control.path === realHome && control.options.persistent === false)).toBe(true)
     let invalidations = 0
     ctx.on('skills/change', () => { invalidations += 1 })
 
-    for (const control of watcherHarness.watchFiles) {
-      control.listener({} as Stats, {} as Stats)
+    for (const control of [...watcherHarness.fsWatchers]) {
+      control.listener('rename', 'unrelated-sibling')
+      control.listener('rename', '.dsh')
+      control.listener('rename', null)
     }
     await settle()
 
     expect(invalidations).toBe(0)
-    expect(watcherHarness.watchFiles).toHaveLength(2)
+    expect(watcherHarness.fsWatchers).toHaveLength(2)
+    expect(watcherHarness.watchFiles).toHaveLength(0)
     await fiber.dispose()
+    expect(watcherHarness.fsWatchers).toHaveLength(0)
+  })
+
+  it('falls back to slower watchMissingPollIntervalMs watchFile polling when fs.watch throws or errors', async () => {
+    const home = await tempDir('skill-watch-missing-fallback')
+    watcherHarness.fsWatchErrors.push(new Error('ENOSPC'))
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const fiber = await ctx.plugin(SkillFileSystem, {
+      dshHome: join(home, '.dsh'),
+      agentsHome: join(home, '.agents'),
+      watch: true,
+      watchMissingPollIntervalMs: 4_500,
+    })
+    expect(await ctx.skills.snapshot()).toEqual({ skills: [], complete: true })
+    expect(watcherHarness.watchFiles).toHaveLength(1)
+    expect(watcherHarness.watchFiles[0]?.options).toEqual({ persistent: false, interval: 4_500 })
+    expect(watcherHarness.fsWatchers).toHaveLength(1)
+
+    // Runtime error on the remaining fs.watch closes it and activates fallback polling cleanly.
+    const native = watcherHarness.fsWatchers[0]!
+    native.emitter.emit('error', new Error('EMFILE'))
+    await settle()
+    expect(native.closeCalls).toBe(1)
+    expect(watcherHarness.watchFiles).toHaveLength(2)
+    expect(watcherHarness.watchFiles[1]?.options).toEqual({ persistent: false, interval: 4_500 })
+
+    // Polling callback triggers re-probe once the path appears.
+    await writeSkill(join(home, '.dsh/skills'), 'polled-skill')
+    const dshPoller = watcherHarness.watchFiles.find(entry => entry.path.endsWith('.dsh'))
+    expect(dshPoller).toBeDefined()
+    dshPoller!.listener({} as Stats, {} as Stats)
+    await vi.waitFor(() => { expect(watcherHarness.watchers).toHaveLength(1) })
+
+    await fiber.dispose()
+    expect(watcherHarness.watchFiles).toHaveLength(0)
+    // Late error after close is ignored.
+    native.emitter.emit('error', new Error('late error'))
+    expect(watcherHarness.watchFiles).toHaveLength(0)
+  })
+
+  it('uses watchMissingPollIntervalMs polling directly when watchUsePolling is enabled', async () => {
+    const home = await tempDir('skill-watch-missing-use-polling')
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const fiber = await ctx.plugin(SkillFileSystem, {
+      dshHome: join(home, '.dsh'),
+      agentsHome: join(home, '.agents'),
+      watch: true,
+      watchUsePolling: true,
+    })
+    expect(await ctx.skills.snapshot()).toEqual({ skills: [], complete: true })
+    expect(watcherHarness.fsWatchers).toHaveLength(0)
+    expect(watcherHarness.watchFiles).toHaveLength(2)
+    expect(watcherHarness.watchFiles.every(control => control.options.interval === 5_000)).toBe(true)
+    await fiber.dispose()
+    expect(watcherHarness.watchFiles).toHaveLength(0)
   })
 
   it('keeps skills loadable across persistent watcher startup failures without caching them', async () => {
@@ -310,9 +399,11 @@ describe('skill-filesystem watcher failures', () => {
     await rm(root, { recursive: true })
     original.emitter.emit('unlinkDir', original.path)
     await vi.waitFor(() => { expect(original.closeCalls).toBeGreaterThan(0) })
+    const parentAnchor = await realpath(join(home, '.dsh'))
     await vi.waitFor(() => {
-      expect(watcherHarness.watchFiles.some(control => control.path === original.path)).toBe(true)
+      expect(watcherHarness.fsWatchers.some(control => control.path === parentAnchor)).toBe(true)
     })
+    expect(watcherHarness.watchFiles).toHaveLength(0)
 
     await fiber.dispose()
   })
@@ -340,10 +431,11 @@ describe('skill-filesystem watcher failures', () => {
     await settle()
     expect(await ctx.skills.snapshot()).toEqual({ skills: [], complete: true })
 
-    const missingRoot = watcherHarness.watchFiles.find(control => control.path === original.path)
+    const parentAnchor = await realpath(join(home, '.dsh'))
+    const missingRoot = watcherHarness.fsWatchers.find(control => control.path === parentAnchor)
     expect(missingRoot).toBeDefined()
     await writeSkill(root, 'recreated-skill')
-    missingRoot!.listener({} as Stats, {} as Stats)
+    missingRoot!.listener('rename', 'skills')
     await vi.waitFor(() => { expect(watcherHarness.watchers).toHaveLength(2) })
     await settle()
 

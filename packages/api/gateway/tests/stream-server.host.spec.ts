@@ -371,6 +371,44 @@ describe('Remote stream mux server carrier lifecycle', () => {
     await expect(entry.mux.close()).rejects.toThrow()
     await closeHttp(entry.http)
   })
+
+  it('starts the heartbeat timer only when clients are active and clears it as soon as 0 clients remain', async () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval')
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval')
+    try {
+      const entry = await startMux(async (_endpoint, _payload, _uplink, _peer, control) => waitForAbort(control.signal), 25)
+      expect(setIntervalSpy).not.toHaveBeenCalled()
+
+      const first = await connect(entry.url)
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1)
+      const second = await connect(entry.url)
+      expect(setIntervalSpy).toHaveBeenCalledTimes(1)
+
+      const firstClosed = once(first, 'close')
+      first.close()
+      await firstClosed
+      // Heartbeat stays armed while the second client remains active.
+      await once(second, 'ping')
+      expect(clearIntervalSpy).not.toHaveBeenCalled()
+
+      const secondClosed = once(second, 'close')
+      second.close()
+      await secondClosed
+      await vi.waitFor(() => { expect(clearIntervalSpy).toHaveBeenCalledTimes(1) })
+
+      // A later client re-arms the heartbeat cleanly.
+      const third = await connect(entry.url)
+      expect(setIntervalSpy).toHaveBeenCalledTimes(2)
+      await once(third, 'ping')
+      const thirdClosed = once(third, 'close')
+      third.close()
+      await thirdClosed
+      await vi.waitFor(() => { expect(clearIntervalSpy).toHaveBeenCalledTimes(2) })
+    } finally {
+      setIntervalSpy.mockRestore()
+      clearIntervalSpy.mockRestore()
+    }
+  })
 })
 
 describe('Remote stream mux server downlink order', () => {
@@ -574,11 +612,81 @@ describe('Remote stream mux server Peer binding', () => {
 })
 
 describe('Remote stream mux server compression', () => {
-  it('negotiates permessage-deflate by default and round-trips frames above the threshold both ways', async () => {
+  it('negotiates permessage-deflate with noContextTakeover when compressLoopback is enabled and round-trips frames above the threshold both ways', async () => {
     const entry = await startMux(async (_endpoint, _payload, uplink) => echoUplink(uplink))
-    const client = await connect(entry.url)
+    const client = new WebSocket(entry.url)
+    const upgradeResponse = once(client, 'upgrade')
+    await once(client, 'open')
+    const [upgradeRes] = await upgradeResponse as [{ headers: Record<string, string | undefined> }]
     expect(client.extensions).toContain('permessage-deflate')
+    expect(upgradeRes.headers['sec-websocket-extensions']).toContain('server_no_context_takeover')
+    expect(upgradeRes.headers['sec-websocket-extensions']).toContain('client_no_context_takeover')
     await roundTrip(client, 'compressed', 'x'.repeat(2_048))
+  })
+
+  it('skips permessage-deflate on loopback when compressLoopback is false while preserving it for non-loopback peers', async () => {
+    const loopback = await startMux(
+      async (_endpoint, _payload, uplink) => echoUplink(uplink),
+      2_000, 262_144, true, undefined, 1_048_576, false,
+    )
+    const client = await connect(loopback.url)
+    expect(client.extensions).toBe('')
+    await roundTrip(client, 'loopback-plain', 'x'.repeat(2_048))
+
+    // Exercise non-loopback and additional loopback address forms through handleUpgrade.
+    const spyServer = Reflect.get(loopback.mux, 'server') as {
+      handleUpgrade: (...args: unknown[]) => void
+    }
+    const seenHeaders: Array<Record<string, unknown>> = []
+    const upgradeSpy = vi.spyOn(spyServer, 'handleUpgrade').mockImplementation((req) => {
+      seenHeaders.push((req as { headers: Record<string, unknown> }).headers)
+    })
+    try {
+      const peer = await fixturePeer()
+      const fakeSocket = {} as never
+      const head = Buffer.alloc(0)
+      for (const remoteAddress of ['127.0.0.1', '::1', '::ffff:127.0.0.1', '127.0.0.2', '::ffff:127.0.0.2', '10.1.2.3', undefined]) {
+        loopback.mux.handleUpgrade(
+          {
+            headers: { 'sec-websocket-extensions': 'permessage-deflate' },
+            socket: { remoteAddress },
+          } as never,
+          fakeSocket,
+          head,
+          peer,
+        )
+      }
+      // First 5 are loopback -> sec-websocket-extensions stripped; last 2 are non-loopback/absent -> preserved.
+      for (let i = 0; i < 5; i++) expect(seenHeaders[i]?.['sec-websocket-extensions']).toBeUndefined()
+      expect(seenHeaders[5]?.['sec-websocket-extensions']).toBe('permessage-deflate')
+      expect(seenHeaders[6]?.['sec-websocket-extensions']).toBe('permessage-deflate')
+      await peer.dispose()
+    } finally {
+      upgradeSpy.mockRestore()
+    }
+  })
+
+  it('uses pre-encoded JSON from encodeSharedItem without re-serializing per frame', async () => {
+    const sharedPayload = { kind: 'notice', text: 'hello 界' }
+    const sharedJson = JSON.stringify(sharedPayload)
+    const encoded = { json: sharedJson, bytes: Buffer.byteLength(sharedJson, 'utf8') }
+    const encodeSharedItem = vi.fn((value: unknown) => value === sharedPayload ? encoded : undefined)
+    const entry = await startMux(
+      async () => (async function* () { yield sharedPayload })(),
+      2_000, 262_144, false, undefined, 1_048_576, false, encodeSharedItem,
+    )
+    const client = await connect(entry.url)
+    const frames = collectFrames(client)
+    client.send(openFrame('shared-1'))
+    await vi.waitFor(() => {
+      expect(frames).toEqual([
+        { type: 'item', streamId: 'shared-1', value: sharedPayload },
+        { type: 'end', streamId: 'shared-1' },
+      ])
+    })
+    expect(encodeSharedItem).toHaveBeenCalledWith(sharedPayload)
+    client.close()
+    await once(client, 'close')
   })
 
   it('negotiates no extension and still exchanges frames when compression is disabled', async () => {
@@ -854,6 +962,8 @@ async function startMux(
   compression = true,
   peer?: PeerScope,
   streamOutboxBytes = 1_048_576,
+  compressLoopback = true,
+  encodeSharedItem?: (value: unknown) => { readonly json: string; readonly bytes: number } | undefined,
 ): Promise<RunningMux> {
   const admitted = peer ?? await fixturePeer()
   const mux = new RemoteStreamMuxServer(open, mapFailure, {
@@ -861,6 +971,8 @@ async function startMux(
     streamInboxBytes,
     streamOutboxBytes,
     compression,
+    compressLoopback,
+    ...(encodeSharedItem === undefined ? {} : { encodeSharedItem }),
   })
   const http = createServer()
   http.on('upgrade', (request, socket, head) => { mux.handleUpgrade(request, socket, head, admitted) })

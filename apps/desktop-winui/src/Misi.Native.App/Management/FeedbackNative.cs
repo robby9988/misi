@@ -33,7 +33,7 @@ internal sealed partial class ManagementPage
                     }
                 }
                 catch (FeedbackFailure error) { Notice(error.Message, true); }
-            })));
+            }, primary: true)));
 
         var history = await client.HistoryAsync(Token);
         var ratings = new Dictionary<string, MessageRating>();
@@ -47,8 +47,9 @@ internal sealed partial class ManagementPage
 
         void RenderPage(FeedbackHistory page)
         {
+            var items = new StackPanel { Spacing = 8 };
             foreach (var remark in page.Remarks.AsEnumerable().Reverse())
-                Body.Children.Add(Feature("\uE8BD", AppStrings.Current.Format(AppStringKeys.NativeTaskFeedbackText, remark.Seq, CategoryName(remark.Category)),
+                items.Children.Add(Feature("\uE8BD", AppStrings.Current.Format(AppStringKeys.NativeTaskFeedbackText, remark.Seq, CategoryName(remark.Category)),
                     remark.Text ?? AppStrings.Current[AppStringKeys.NativeRequestTaskReview]));
             if (available)
             {
@@ -81,17 +82,26 @@ internal sealed partial class ManagementPage
                         slot.Children.Add(Feature("\uE8F2", title, preview, edit, current != null));
                     }
                     RenderRating();
-                    Body.Children.Add(slot);
+                    items.Children.Add(slot);
                 }
             }
-            if (page.Messages.Count == 0) Line(AppStrings.Current[AppStringKeys.NativeNoAssistantMessagesToRateOnThis]);
+            if (items.Children.Count > 0) Body.Children.Add(SectionTray("消息评价与反馈记录", null, items));
+            if (page.Messages.Count == 0 && page.Remarks.Count == 0)
+                Body.Children.Add(EmptyCard("\uE939", AppStrings.Current[AppStringKeys.NativeNoAssistantMessagesToRateOnThis], "完成一轮对话后，可在此对每条助手回复评分或提交任务反馈。", "返回工作区", _close));
             if (page.Tools.Count > 0)
             {
                 var tools = new ComboBox { Header = AppStrings.Current[AppStringKeys.NativeToolResults], HorizontalAlignment = HorizontalAlignment.Stretch,
                     ItemsSource = page.Tools.AsEnumerable().Reverse().Select(t => $"#{t.Seq} · {t.Name}").ToArray(),
                     SelectedIndex = 0 };
-                Body.Children.Add(tools);
-                ActionButton(AppStrings.Current[AppStringKeys.NativeViewLiveResult], () => InspectResult(page.Tools[page.Tools.Count - 1 - tools.SelectedIndex]));
+                Body.Children.Add(SurfaceCard(new StackPanel
+                {
+                    Spacing = 10,
+                    Children =
+                    {
+                        tools,
+                        ActionBar(Command(AppStrings.Current[AppStringKeys.NativeViewLiveResult], () => InspectResult(page.Tools[page.Tools.Count - 1 - tools.SelectedIndex]), primary: true)),
+                    },
+                }));
             }
             if (page.BeforeSeq is long before)
             {

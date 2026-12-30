@@ -5,9 +5,11 @@ import { Context } from '@deepseek-ai/cordis'
 import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as encoding from '../src/encoding.ts'
+import * as imageModule from '../src/image.ts'
 import { readRequestImageFile } from '../src/request-image.ts'
 import { CompressionLimiter } from '../src/compression-limiter.ts'
-import LocalAttachmentStore from '../src/index.ts'
+import LocalAttachmentStore, { resolveRequestImageCacheMaxBytes } from '../src/index.ts'
+import { MIB } from '@deepseek-ai/dsh-memory-profile'
 
 const homes: string[] = []
 
@@ -271,7 +273,8 @@ describe('local request-image cache', () => {
     const oversized = Buffer.concat([initial.data, Buffer.alloc(target.maxImageBytes)])
     await expect(sharp(oversized).metadata()).resolves.toMatchObject({ width: 22, height: 11 })
     await writeFile(path, oversized)
-    const rebuilt = await attachments.readImageRequest(attachment, target)
+    const uncached = new LocalAttachmentStore(new Context(), { dshHome, requestImageCacheMaxBytes: 0 })
+    const rebuilt = await uncached.readImageRequest(attachment, target)
     expect(rebuilt.bytes).toBeLessThanOrEqual(target.maxImageBytes)
     expect(rebuilt.data).toEqual(initial.data)
   })
@@ -319,6 +322,7 @@ describe('local request-image cache', () => {
       create: { width: 16, height: 8, channels: 4, background: { r: 1, g: 2, b: 3, alpha: 0.5 } },
     }).png().toBuffer())
 
+    const uncached = new LocalAttachmentStore(new Context(), { dshHome, requestImageCacheMaxBytes: 0 })
     for (const invalid of [
       oversized,
       depth16,
@@ -328,7 +332,7 @@ describe('local request-image cache', () => {
       Uint8Array.of(1, 2, 3),
     ]) {
       await writeFile(path, invalid)
-      const regenerated = await attachments.readImageRequest(attachment, policy)
+      const regenerated = await uncached.readImageRequest(attachment, policy)
       expect(regenerated.data).toEqual(initial.data)
     }
   })
@@ -547,6 +551,127 @@ describe('local request-image cache', () => {
     })
     await expect(replacement).resolves.toMatchObject({ width: 1130, height: 565 })
     expect(calls).toBe(2)
+  })
+
+  it('serves repeated readImageRequest calls from the in-memory LRU without extra disk reads or sharp probes', async () => {
+    const dshHome = await home()
+    const ctx = new Context()
+    const attachments = new LocalAttachmentStore(ctx, { dshHome })
+    const attachment = await attachments.saveImage({ data: await image(64, 32), mediaType: 'image/png', name: 'first.png' })
+    const policy = { width: 22, height: 11, maxImageBytes: 4_096, imageTargetBytes: 4_096 }
+
+    const readSpy = vi.spyOn(attachments, 'readImage')
+    const probeSpy = vi.spyOn(imageModule, 'probeImage')
+    try {
+      const first = await attachments.readImageRequest(attachment, policy)
+      expect(readSpy).toHaveBeenCalledTimes(1)
+      // readImageFile probed attachment.data once, and readRequestImageFile reused that metadata without a second probeImage on the source.
+      expect(probeSpy).toHaveBeenCalledTimes(1)
+
+      readSpy.mockClear()
+      probeSpy.mockClear()
+
+      const second = await attachments.readImageRequest(attachment, policy)
+      const renamed = { ...attachment, name: 'renamed.png' }
+      const third = await attachments.readImageRequest(renamed, policy)
+      expect(second).toBe(first)
+      expect(third.data).toBe(first.data)
+      expect(third.attachment).toBe(renamed)
+      expect(readSpy).not.toHaveBeenCalled()
+      expect(probeSpy).not.toHaveBeenCalled()
+
+      // A fresh store hitting the disk cache probes the source once (in readImageFile)
+      // and the cached variant once (in readCached), skipping a duplicate source probe.
+      const reopened = new LocalAttachmentStore(new Context(), { dshHome })
+      const reopenedRead = vi.spyOn(reopened, 'readImage')
+      const fromDisk = await reopened.readImageRequest(attachment, policy)
+      expect(fromDisk.data).toEqual(first.data)
+      expect(reopenedRead).toHaveBeenCalledTimes(1)
+      expect(probeSpy).toHaveBeenCalledTimes(2)
+
+      // Direct readRequestImageFile with an unprobed buffer falls back to probing the source buffer.
+      probeSpy.mockClear()
+      const detachedSource = { ref: attachment, data: new Uint8Array((await reopened.readImage(attachment)).data) }
+      probeSpy.mockClear()
+      const direct = await readRequestImageFile(join(dshHome, 'cache', 'attachments'), detachedSource, policy, {
+        minShrinkFactor: 1.1, byteHeadroom: 0.95,
+      })
+      expect(direct.data).toEqual(first.data)
+      expect(probeSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      readSpy.mockRestore()
+      probeSpy.mockRestore()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('evicts least-recently-used variants by byte budget, invalidates on save and dispose, and scales defaults by memory tier', async () => {
+    expect(resolveRequestImageCacheMaxBytes({ DSH_MEMORY_TIER: 'low' })).toBe(16 * MIB)
+    expect(resolveRequestImageCacheMaxBytes({ DSH_MEMORY_TIER: 'balanced' })).toBe(32 * MIB)
+    expect(resolveRequestImageCacheMaxBytes({ DSH_MEMORY_TIER: 'high' })).toBe(64 * MIB)
+    expect(resolveRequestImageCacheMaxBytes({ DSH_MEMORY_TIER: 'not-a-tier' })).toBeGreaterThanOrEqual(16 * MIB)
+    expect(() => LocalAttachmentStore.Config({ requestImageCacheMaxBytes: -1 })).toThrow()
+    expect(() => new LocalAttachmentStore(new Context(), { requestImageCacheMaxBytes: -1 }))
+      .toThrow(/requestImageCacheMaxBytes/)
+    expect(() => new LocalAttachmentStore(new Context(), { requestImageCacheMaxBytes: 1.5 }))
+      .toThrow(/requestImageCacheMaxBytes/)
+
+    const dshHome = await home()
+    const ctx = new Context()
+    const rawA = await image(64, 32)
+    const rawB = await image(48, 32)
+    const rawC = await image(32, 32)
+    const bootstrap = new LocalAttachmentStore(new Context(), { dshHome, requestImageCacheMaxBytes: 0 })
+    const saved = await bootstrap.saveImages([
+      { data: rawA, mediaType: 'image/png' },
+      { data: rawB, mediaType: 'image/png' },
+      { data: rawC, mediaType: 'image/png' },
+    ])
+    const [refA, refB, refC] = [saved[0]!, saved[1]!, saved[2]!]
+    const policy = { width: 20, height: 20, maxImageBytes: 4_096, imageTargetBytes: 4_096 }
+    const sampleA = await bootstrap.readImageRequest(refA, policy)
+    const sampleB = await bootstrap.readImageRequest(refB, policy)
+    const sampleC = await bootstrap.readImageRequest(refC, policy)
+    const budget = Math.max(sampleA.bytes + sampleB.bytes, sampleA.bytes + sampleC.bytes)
+
+    const attachments = new LocalAttachmentStore(ctx, { dshHome, requestImageCacheMaxBytes: budget })
+    const readSpy = vi.spyOn(attachments, 'readImage')
+    try {
+      await attachments.readImageRequest(refA, policy)
+      await attachments.readImageRequest(refB, policy)
+      expect(readSpy).toHaveBeenCalledTimes(2)
+      // Touch A so B becomes least recently used.
+      await attachments.readImageRequest(refA, policy)
+      expect(readSpy).toHaveBeenCalledTimes(2)
+      // Insert C: exceeds budget for A+B+C, so B is evicted while A stays warm.
+      await attachments.readImageRequest(refC, policy)
+      expect(readSpy).toHaveBeenCalledTimes(3)
+      await attachments.readImageRequest(refA, policy)
+      expect(readSpy).toHaveBeenCalledTimes(3)
+      await attachments.readImageRequest(refB, policy)
+      expect(readSpy).toHaveBeenCalledTimes(4)
+
+      // Oversized variant (> requestImageCacheMaxBytes) is not retained.
+      const tiny = new LocalAttachmentStore(new Context(), { dshHome, requestImageCacheMaxBytes: 1 })
+      const tinyRead = vi.spyOn(tiny, 'readImage')
+      await tiny.readImageRequest(refA, policy)
+      await tiny.readImageRequest(refA, policy)
+      expect(tinyRead).toHaveBeenCalledTimes(2)
+
+      // Re-saving an attachment invalidates its cached request variants.
+      await attachments.saveImage({ data: rawB, mediaType: 'image/png' })
+      await attachments.readImageRequest(refB, policy)
+      expect(readSpy).toHaveBeenCalledTimes(5)
+
+      // Disposing the service context clears cached variants and prevents repopulation.
+      await ctx.fiber.dispose()
+      await attachments.readImageRequest(refB, policy)
+      expect(readSpy).toHaveBeenCalledTimes(6)
+      await attachments.readImageRequest(refB, policy)
+      expect(readSpy).toHaveBeenCalledTimes(7)
+    } finally {
+      readSpy.mockRestore()
+    }
   })
 
 })

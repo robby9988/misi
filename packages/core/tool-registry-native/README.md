@@ -39,12 +39,18 @@ Set `onDemand: true` to offer `load_tools` for visible definitions with `auto` o
 
 Use `load_tools` with `{"action":"release","tools":["grep"]}` to drop active catalog entries from this Agent’s next step. Omit `action` or specify `load` to restore them. The captured step retains its declarations. An invalid name rejects the entire batch. Repeating a release succeeds with an empty change list. Eager tools stay active. A new matching user message can reactivate an automatic tool. Release affects declarations only. Registrations, permission checks and running jobs have independent lifetimes.
 
+Preview a temporary selection with `{"action":"preview","tools":["grep"],"releaseTools":["find"],"ttlSeconds":300}`. Send the same arguments with `"action":"apply"` to apply the batch to the current Agent. Supply a positive whole number of seconds and at least one name across the two disjoint lists. Each Agent can have one selection at a time. Use `{"action":"verify"}` to inspect it or `{"action":"rollback"}` to undo it. The registry checks expiry before each declaration lookup. Later loads, releases and automatic matches take precedence for the tools they touch and survive rollback.
+
+These four actions return `scope` (`agent`), `action`, `active`, the Unix millisecond deadline `expiresAt` (or `null`), and the visible catalog names in `activeTools`. Preview reports the proposed deadline and declarations with `active: false`. `loadedTools` and `releasedTools` describe the difference from ordinary declarations for preview, apply and verify, and the changes made by rollback.
+
 An `auto` tool can also match user text synchronously on `agent/inbox/claimed` and join that step. Loaded definitions belong to the live Agent. Resumed and child Agents start fresh. Withdrawal, replacement and scope filters apply on every lookup. Scopes that exclude the loader receive allowed tools directly.
 
 -----
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
+
+The native loader uses the same scoped definitions for its `loadingCatalog`, model schema and execution. A replacement invalidates the old catalog for the current step.
 
 `load_tools` has a fixed contribution ID. Path inspection matches the loader projected for the Agent against the captured step.
 

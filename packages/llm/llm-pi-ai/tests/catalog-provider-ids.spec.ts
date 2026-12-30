@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 // The installed catalog is fixed, so the three provider postures the
 // configurable-provider directory distinguishes are replaced at the pi-ai
@@ -16,9 +16,13 @@ vi.mock('@earendil-works/pi-ai/providers/all', async importOriginal => ({
   },
 }))
 
-import { catalogModels, catalogProvider, catalogProviderIds } from '../src/catalog.ts'
+import { catalogModels, catalogProvider, catalogProviderIds, loadPiAiProvidersAll } from '../src/catalog.ts'
 
 describe('catalog provider ids', () => {
+  beforeAll(async () => {
+    await loadPiAiProvidersAll()
+  })
+
   it('drops a provider that lists only non-chat models and keeps one that lists none', () => {
     expect(catalogProviderIds()).toEqual(['chat-provider', 'uncataloged-provider'])
   })

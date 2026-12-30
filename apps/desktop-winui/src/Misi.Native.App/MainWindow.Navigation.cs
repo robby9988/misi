@@ -13,7 +13,7 @@ namespace Misi.Native.App;
 public sealed partial class MainWindow
 {
     private readonly StackPanel _railItems = new() { Spacing = 4 };
-    private readonly StackPanel _folderItems = new() { Spacing = 2 };
+    private readonly StackPanel _folderItems = new() { Spacing = 4 };
     private readonly Button _back = new();
     private readonly Button _forward = new();
     private readonly Stack<string?> _previousSessions = new();
@@ -21,12 +21,12 @@ public sealed partial class MainWindow
     private readonly Dictionary<string, string> _railGlyphs = new()
     {
         ["首页"] = "\uE80F", ["定时任务"] = "\uE823", ["待我确认"] = "\uE715", ["扩展"] = "\uECA5",
-        ["文档工作区"] = "\uE8A5", ["电脑协助"] = "\uE7F4", ["个人资料库"] = "\uE8F1", ["快捷便签"] = "\uE70B",
+        ["工具中心"] = "\uE80A", ["文档工作区"] = "\uE8A5", ["电脑协助"] = "\uE7F4", ["个人资料库"] = "\uE8E5", ["快捷便签"] = "\uE70B",
         ["模型与权限"] = "\uE72E",
         ["工作区与文件"] = "\uE8B7",
         ["插件与 MCP"] = "\uE74C", ["用量与记忆"] = "\uE9D2", ["终端与分享"] = "\uE756",
         ["任务目标"] = "\uE7C1", ["技能市场"] = "\uE8F1",
-        ["代码与审查"] = "\uE943", ["文件与语音"] = "\uE8B7", ["任务记录"] = "\uE81C",
+        ["代码与审查"] = "\uE943", ["文件与语音"] = "\uE720", ["任务记录"] = "\uE81C",
     };
     private List<string> _pins = ["首页", "定时任务", "待我确认", "扩展"];
     private string _pageSelection = "";
@@ -74,19 +74,24 @@ public sealed partial class MainWindow
         commands.Items.Add(onboarding);
         menu.Flyout = commands;
         row.Children.Add(menu);
-        foreach (Button button in row.Children) button.Width = button.Height = 28;
+        foreach (Button button in row.Children)
+        {
+            button.Width = button.Height = 28;
+            button.CornerRadius = new CornerRadius(6);
+        }
         return row;
     }
 
     private void RefreshHistoryButtons()
     {
-        _back.IsEnabled = _previousSessions.Count > 0 || _pageHost.Content != null || _documentVisible;
+        _back.IsEnabled = _previousSessions.Count > 0 || _pageHost.Content != null || _documentVisible || _taskDrawer.IsPaneOpen;
         _forward.IsEnabled = _nextSessions.Count > 0;
     }
 
     private void BrowseHistory(Stack<string?> source, Stack<string?> target)
     {
         if (_pageHost.Content != null) { CloseWorkspacePage(); return; }
+        if (_taskDrawer.IsPaneOpen) { CloseTaskDrawer(); return; }
         if (_documentVisible) { CloseDocument(); return; }
         if (!source.TryPop(out var id)) return;
         target.Push(_activeSessionId);
@@ -119,21 +124,15 @@ public sealed partial class MainWindow
     {
         try
         {
-            if (File.Exists(PinPath) && JsonSerializer.Deserialize<string[]>(File.ReadAllText(PinPath)) is { } pins)
+            if (File.Exists(PinPath) && JsonSerializer.Deserialize(File.ReadAllText(PinPath), MisiJsonContext.Default.StringArray) is { } pins)
                 _pins = pins.Where(_railGlyphs.ContainsKey).Distinct().ToList();
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException)
         {
             LocalizedShellNotice(AppStringKeys.NavigationLoadFailed);
         }
-        Border Capsule(StackPanel items) => new()
-        {
-            Width = 44, Padding = new Thickness(5, 8, 5, 8), Child = items,
-            BorderThickness = new Thickness(1), BorderBrush = _lineBrush,
-            Background = _railBrush, CornerRadius = new CornerRadius(22),
-        };
         BuildPinnedRail();
-        var bottom = new StackPanel { Spacing = 4 };
+        var bottom = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
         RememberLocalized(ShellButton("\uE706", T(AppStringKeys.NavTheme), () => _ = ToggleThemeAsync(), target: _themeButton), AppStringKeys.NavTheme);
         _themeIcon.FontSize = 16;
         _themeButton.Content = _themeIcon;
@@ -143,17 +142,13 @@ public sealed partial class MainWindow
         account.Background = _washBrush;
         account.CornerRadius = new CornerRadius(16);
         bottom.Children.Add(account);
-        var rail = new Grid { Margin = new Thickness(10, 0, 0, 4), RowSpacing = 12 };
+        var rail = new Grid { Margin = new Thickness(8, 8, 8, 8), RowSpacing = 12 };
         rail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         rail.RowDefinitions.Add(new RowDefinition());
         rail.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        rail.Children.Add(Capsule(_railItems));
-        var rule = new Border { Width = 1, Background = _outlineBrush, Opacity = .55 };
-        Grid.SetRow(rule, 1);
-        rail.Children.Add(rule);
-        var lower = Capsule(bottom);
-        Grid.SetRow(lower, 2);
-        rail.Children.Add(lower);
+        rail.Children.Add(_railItems);
+        Grid.SetRow(bottom, 2);
+        rail.Children.Add(bottom);
         return new ScrollViewer
         {
             Content = rail, VerticalContentAlignment = VerticalAlignment.Stretch,
@@ -168,28 +163,47 @@ public sealed partial class MainWindow
         {
             var item = ShellButton(_railGlyphs[name], name, () => NavigateRail(name));
             item.Tag = name;
-            item.CornerRadius = new CornerRadius(16);
             _railItems.Children.Add(item);
         }
         ApplyRailLanguage();
         var more = RememberLocalized(ShellButton("\uE712", T(AppStringKeys.NavMore)), AppStringKeys.NavMore);
-        var content = new StackPanel { Width = 174, Spacing = 2 };
+        var content = new StackPanel { Spacing = 4 };
+        var search = new TextBox { PlaceholderText = T(AppStringKeys.MoreSearch) };
+        var list = new ScrollViewer { Content = content, MaxHeight = 440 };
+        var menu = new Grid { Width = 242, RowSpacing = 4 };
+        menu.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        menu.RowDefinitions.Add(new());
+        menu.Children.Add(search);
+        Grid.SetRow(list, 1);
+        menu.Children.Add(list);
         var flyout = new Flyout
         {
             Placement = FlyoutPlacementMode.RightEdgeAlignedTop,
-            Content = new ScrollViewer { Content = content, MaxHeight = 440 },
+            Content = menu,
             FlyoutPresenterStyle = new Style(typeof(FlyoutPresenter))
             {
                 Setters =
                 {
-                    new Setter(Control.PaddingProperty, new Thickness(10)),
+                    new Setter(Control.PaddingProperty, new Thickness(8)),
                     new Setter(Control.BackgroundProperty, _railBrush),
                     new Setter(Control.CornerRadiusProperty, new CornerRadius(12)),
                     new Setter(FrameworkElement.MinWidthProperty, 196d),
                 },
             },
         };
-        flyout.Opening += (_, _) => PopulatePinMenu(content, flyout);
+        void FilterMenu()
+        {
+            PopulatePinMenu(content, flyout, search.Text.Trim());
+            list.ChangeView(null, 0, null);
+        }
+        search.TextChanged += (_, _) => FilterMenu();
+        flyout.Opening += (_, _) =>
+        {
+            search.PlaceholderText = T(AppStringKeys.MoreSearch);
+            AutomationProperties.SetName(search, search.PlaceholderText);
+            search.Text = "";
+            FilterMenu();
+        };
         _moreMenuContent = content;
         _moreMenuFlyout = flyout;
         more.Flyout = flyout;
@@ -202,14 +216,23 @@ public sealed partial class MainWindow
         var active = _pageHost.Content != null ? _pageSelection : _documentVisible ? "文档工作区" : "首页";
         foreach (Button item in _railItems.Children)
         {
-            var selected = item.Tag is string name && name == active;
-            item.Background = selected ? _tintBrush : _clearBrush;
-            item.Foreground = selected ? _accentBrush : _secondaryBrush;
+            if (item.Tag is not string name)
+            {
+                NativeStyles.ApplyMicroButton(item);
+                item.Width = item.Height = 36;
+                continue;
+            }
+            if (name == active) NativeStyles.ApplyRailSelected(item);
+            else NativeStyles.ApplyGhost(item);
+            item.Foreground = ShellTone(_railGlyphs[name]);
+            item.Width = item.Height = 36;
+            item.Padding = new Thickness(0);
+            item.CornerRadius = new CornerRadius(10);
         }
         RefreshHistoryButtons();
     }
 
-    private void PopulatePinMenu(StackPanel panel, Flyout flyout)
+    private void PopulatePinMenu(StackPanel panel, Flyout flyout, string query = "")
     {
         panel.Children.Clear();
         void Save(List<string> next)
@@ -218,7 +241,7 @@ public sealed partial class MainWindow
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(PinPath)!);
-                File.WriteAllText(temp, JsonSerializer.Serialize(next));
+                File.WriteAllText(temp, JsonSerializer.Serialize(next, MisiJsonContext.Default.ListString));
                 File.Move(temp, PinPath, true);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -230,18 +253,39 @@ public sealed partial class MainWindow
             flyout.Hide();
             BuildPinnedRail();
         }
-        panel.Children.Add(ShellCaption(T(AppStringKeys.MoreDragHint)));
+        if (query.Length == 0) panel.Children.Add(ShellCaption(T(AppStringKeys.MoreDragHint)));
+        else
+        {
+            foreach (var tab in ManagementPage.Destinations)
+            {
+                if (_railGlyphs.ContainsKey(tab.Title) || !tab.Title.Contains(query, StringComparison.OrdinalIgnoreCase)) continue;
+                var direct = ShellButton(tab.Glyph, tab.Title, () =>
+                {
+                    flyout.Hide();
+                    _ = OpenSurfaceAsync(tab.Group, requestedTab: tab.Title);
+                }, true);
+                direct.HorizontalAlignment = HorizontalAlignment.Stretch;
+                direct.HorizontalContentAlignment = HorizontalAlignment.Left;
+                panel.Children.Add(direct);
+            }
+        }
         foreach (bool pinned in new[] { true, false })
         {
+            var names = pinned ? _pins.AsEnumerable() : _railGlyphs.Keys.Except(_pins);
+            var matches = names.Where(name => (pinned || query.Length > 0 || name == "工具中心" || !ToolCenter.Handles(name))
+                && LocalizedRailName(name).Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (matches.Length == 0) continue;
             var heading = ShellCaption(T(pinned ? AppStringKeys.MorePinned : AppStringKeys.MoreAvailable));
-            if (pinned) heading.Foreground = _accentBrush;
+            heading.Foreground = pinned ? _primaryActionBrush : _mutedBrush;
+            heading.FontWeight = Microsoft.UI.Text.FontWeights.Medium;
             panel.Children.Add(heading);
-            foreach (var name in pinned ? _pins.AsEnumerable() : _railGlyphs.Keys.Except(_pins))
+            var groupList = new StackPanel { Spacing = 4 };
+            foreach (var name in matches)
             {
-                var row = new Grid { Height = 29, CanDrag = pinned, AllowDrop = pinned };
+                var row = new Grid { Height = 30, CanDrag = pinned, AllowDrop = pinned };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
                 row.ColumnDefinitions.Add(new ColumnDefinition());
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
                 if (pinned)
                 {
                     row.Children.Add(new FontIcon { Glyph = "\uE700", Foreground = _mutedBrush, FontSize = 10 });
@@ -272,18 +316,38 @@ public sealed partial class MainWindow
                 open.HorizontalAlignment = HorizontalAlignment.Stretch;
                 open.HorizontalContentAlignment = HorizontalAlignment.Left;
                 open.Height = 28;
+                open.Foreground = _inkBrush;
                 Grid.SetColumn(open, 1);
                 row.Children.Add(open);
                 var pin = ShellButton(pinned ? "\uE77A" : "\uE718", _strings.Format(pinned ? AppStringKeys.MoreUnpin : AppStringKeys.MorePin, displayName),
                     () => Save(pinned ? _pins.Except([name]).ToList() : [.. _pins, name]));
+                pin.Width = 28;
                 pin.Height = 28;
-                pin.Foreground = pinned ? _accentBrush : _secondaryBrush;
+                pin.Foreground = pinned ? _primaryActionBrush : _mutedBrush;
                 Grid.SetColumn(pin, 2);
                 row.Children.Add(pin);
-                panel.Children.Add(row);
+                groupList.Children.Add(row);
             }
+            panel.Children.Add(new Border
+            {
+                Background = _trayBrush,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(4),
+                Child = groupList,
+            });
         }
+        if (panel.Children.Count == 0) panel.Children.Add(ShellCaption(T(AppStringKeys.MoreEmpty)));
     }
+
+    internal void StartNewSessionFromManagement()
+    {
+        CloseWorkspacePage();
+        _ = CreateAndSelectSessionAsync();
+    }
+
+    internal void OpenAutomationFromManagement() => _ = OpenAutomationParityAsync();
+    internal void OpenExtensionsFromManagement() => _ = OpenExtensionsAsync();
+    internal void OpenPreferencesFromManagement(bool account = false) => _ = ShowSettingsAsync(account);
 
     private void NavigateRail(string name)
     {
@@ -292,13 +356,14 @@ public sealed partial class MainWindow
             case "首页": GoHome(); break;
             case "定时任务": _ = OpenAutomationParityAsync(); break;
             case "待我确认":
+                CloseTaskDrawer();
                 CloseWorkspacePage();
                 if (_documentVisible) CloseDocument();
                 if (_pendingApprovalEventId == null) LocalizedShellNotice(AppStringKeys.NavigationNoPending);
                 else _approvalBar.StartBringIntoView();
                 break;
             case "扩展": _ = OpenExtensionsAsync(); break;
-            case "任务目标" or "技能市场" or "模型与权限":
+            case "工具中心" or "任务目标" or "技能市场" or "模型与权限":
             case "代码与审查" or "文件与语音" or "任务记录": _ = OpenSurfaceAsync(name); break;
             case "工作区与文件": _ = OpenSurfaceAsync(name); break;
             case "文档工作区": CloseWorkspacePage(); _ = OpenDocumentAsync(); break;
@@ -315,36 +380,36 @@ public sealed partial class MainWindow
 
     private FrameworkElement BuildSidebar()
     {
-        var panel = new Grid { Padding = new Thickness(8, 4, 8, 8), RowSpacing = 4 };
+        var panel = new Grid { Padding = new Thickness(8, 0, 8, 8), RowSpacing = 4 };
         panel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         panel.RowDefinitions.Add(new RowDefinition());
         var actions = new StackPanel { Spacing = 4 };
-        var brand = new Grid { Padding = new Thickness(8, 0, 0, 4) };
-        brand.Children.Add(new StackPanel
-        {
-            Orientation = Orientation.Horizontal, Spacing = 8,
-            Children =
-            {
-                new FontIcon { Glyph = "\uE8A9", Foreground = _mutedBrush, FontSize = 16 },
-                new TextBlock { Text = "Misi", FontSize = 16, Foreground = _inkBrush,
-                    FontWeight = Microsoft.UI.Text.FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center }
-            }
-        });
-        var collapse = ShellButton("\uE76B", "收起侧边栏", ToggleSidebar);
+        var brand = new Grid { Height = 44, Padding = new Thickness(8, 0, 0, 0) };
+        brand.Children.Add(ShellBrand.Create(compact: true));
+        var collapse = NativeMotion.StyleMicroButton(
+            ShellButton("\uE76B", "收起侧边栏", ToggleSidebar),
+            _cardBrush, _lineBrush, _secondaryBrush);
         collapse.HorizontalAlignment = HorizontalAlignment.Right;
+        collapse.VerticalAlignment = VerticalAlignment.Center;
         brand.Children.Add(collapse);
         actions.Children.Add(brand);
-        void AddRow(string glyph, string label, Action action)
+        Button AddRow(string glyph, string label, Action action)
         {
             var button = ShellButton(glyph, label, action, true);
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
-            button.Foreground = _inkBrush;
+            button.Foreground = _secondaryBrush;
             actions.Children.Add(button);
+            return button;
         }
-        AddRow("\uE710", "新任务", () => _ = CreateAndSelectSessionAsync());
+        var newTask = AddRow("\uE710", "新任务", () => _ = CreateAndSelectSessionAsync());
+        newTask.Background = _tintBrush;
+        newTask.Foreground = _inkBrush;
+        newTask.Height = 38;
+        newTask.Margin = new Thickness(0, 4, 0, 6);
         AddRow("\uE787", "定时任务", () => NavigateRail("定时任务"));
         AddRow("\uE8B7", "工作区与文件", () => NavigateRail("工作区与文件"));
+        RememberLocalized(AddRow("\uE80A", T(AppStringKeys.ToolCenter), () => NavigateRail("工具中心")), AppStringKeys.ToolCenter);
         AddRow("\uE721", "搜索", () =>
         {
             bool opening = _sessionSearchBox.Visibility == Visibility.Collapsed;
@@ -353,6 +418,7 @@ public sealed partial class MainWindow
             else _sessionSearchBox.Text = "";
         });
         _sessionSearchBox.PlaceholderText = "搜索任务";
+        _sessionSearchBox.CornerRadius = new CornerRadius(8);
         LabelShellControl(_sessionSearchBox, "搜索任务");
         _sessionSearchBox.Visibility = Visibility.Collapsed;
         _sessionSearchBox.TextChanged += (_, _) => RefreshFilteredSessionList();
@@ -364,11 +430,13 @@ public sealed partial class MainWindow
             toggle.HorizontalContentAlignment = HorizontalAlignment.Left;
             var icon = (FontIcon)((StackPanel)toggle.Content).Children[0];
             icon.FontSize = 12;
+            icon.Foreground = _mutedBrush;
             toggle.Click += (_, _) =>
             {
                 var expanded = content.Visibility == Visibility.Collapsed;
                 content.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
                 icon.Glyph = expanded ? "\uE70D" : "\uE76C";
+                if (expanded) NativeMotion.AnimateEnter(content, 6f);
             };
             return toggle;
         }
@@ -391,13 +459,15 @@ public sealed partial class MainWindow
         _sessionListView.ItemsSource = _sessions;
         _sessionListView.ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-                <Grid Height="36" ColumnSpacing="8">
+                <Grid Height="40" ColumnSpacing="8" Padding="8,0,0,0">
                     <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="16" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Grid.Column="1" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="2" FontSize="12" VerticalAlignment="Center" />
+                    <FontIcon Glyph="&#xE8BD;" FontSize="12" />
                 </Grid>
             </DataTemplate>
             """);
@@ -405,13 +475,16 @@ public sealed partial class MainWindow
         {
             if (e.InRecycleQueue || e.Item is not SessionSummaryItem item ||
                 e.ItemContainer.ContentTemplateRoot is not Grid line) return;
+            line.BorderBrush = _outlineBrush;
+            ((FontIcon)line.Children[2]).Foreground = _blueIcon;
             var title = (TextBlock)line.Children[0];
             title.Text = SessionLabel(item);
-            title.Foreground = _inkBrush;
+            title.Foreground = _secondaryBrush;
             var stamp = (TextBlock)line.Children[1];
             stamp.Text = item.Running ? "运行中" : HistoryTime(item.UpdatedAt);
-            stamp.Foreground = _secondaryBrush;
-            e.ItemContainer.Padding = new Thickness(8, 0, 8, 0);
+            stamp.Foreground = item.Running ? _greenIcon : _mutedBrush;
+            Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(stamp, FontNumeralAlignment.Tabular);
+            e.ItemContainer.Padding = new Thickness(12, 0, 8, 0);
             e.ItemContainer.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             LabelShellControl(e.ItemContainer, SessionLabel(item));
             e.Handled = true;
@@ -424,6 +497,7 @@ public sealed partial class MainWindow
         };
         _sessionListView.SelectionChanged += (_, _) =>
         {
+            if (_updatingSessions) return;
             if (_sessionListView.SelectedItem is SessionSummaryItem selected && selected.SessionId != _activeSessionId)
                 _ = SelectSessionAsync(selected.SessionId);
         };
@@ -484,7 +558,7 @@ public sealed partial class MainWindow
         var local = DateTimeOffset.FromUnixTimeMilliseconds(timestamp).LocalDateTime;
         return (DateTime.Today - local.Date).Days switch
         {
-            0 => local.ToString("HH:mm"), 1 => "昨天", _ => local.ToString("M/d"),
+            0 => local.ToString("HH:mm"), 1 => "昨天", _ => local.ToString(local.Year == DateTime.Today.Year ? "MM/dd" : "yyyy/MM/dd"),
         };
     }
 }

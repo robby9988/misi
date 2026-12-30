@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.Core.Experience;
 
@@ -37,12 +38,6 @@ public sealed record UiPreferences
 /// <summary>Atomic JSON reader/writer for <see cref="UiPreferences"/> (<c>ui-preferences.json</c>).</summary>
 public static class UiPreferencesStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true,
-    };
-
     public static string GetFilePath(string profileDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(profileDirectory);
@@ -57,7 +52,8 @@ public static class UiPreferencesStore
         {
             var path = GetFilePath(profileDirectory);
             if (!File.Exists(path)) return UiPreferences.Default;
-            var parsed = JsonSerializer.Deserialize<UiPreferences>(File.ReadAllText(path), JsonOptions);
+            using var stream = File.OpenRead(path);
+            var parsed = JsonSerializer.Deserialize(stream, MisiIndentedJsonContext.Default.UiPreferences);
             return parsed is null ? UiPreferences.Default : parsed.Sanitize();
         }
         catch (Exception)
@@ -76,7 +72,7 @@ public static class UiPreferencesStore
             Directory.CreateDirectory(profileDirectory);
             var path = GetFilePath(profileDirectory);
             temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(preferences.Sanitize(), JsonOptions) + Environment.NewLine);
+            File.WriteAllText(temp, JsonSerializer.Serialize(preferences.Sanitize(), MisiIndentedJsonContext.Default.UiPreferences) + Environment.NewLine);
             File.Move(temp, path, overwrite: true);
             return true;
         }

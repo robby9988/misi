@@ -1,0 +1,13 @@
+[package]
+name = "dsh-kernel-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+dsh-agent-loop = { path = "../../../agent-loop" }
+windows-sys = { version = "=0.61.2", features = ["Win32_Globalization", "Win32_Networking_WinHttp", "Win32_System_Threading", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Time"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+memchr = "=2.8.4"
+serde_json.workspace = true
+zstd-safe = { version = "=7.2.4", default-features = false, features = ["std"] }

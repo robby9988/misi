@@ -11,6 +11,12 @@
 /core/task-observation:
   en: 9bf3ef4ab7ae6017
   zh: d06443370700d432
+/core/task-observation/request-inputs:
+  en: 745cb8077c441791
+  zh: bf5a7003fbfbf12a
+/core/task-observation/tool-feedback:
+  en: 24ed6d682d4f92d6
+  zh: 5e9bd8389f88c4f9
 /core/task-observation/task-lifecycle:
   en: 50bff1215c89c5ba
   zh: 43cc954f1bae4417
@@ -24,8 +30,8 @@
   en: 68616c4a98609fe3
   zh: b1764f22f3edce01
 /core/contribution-definitions-and-relations/verify-contribution-architecture:
-  en: fb7e03198a756677
-  zh: 71d8b0adb27de3db
+  en: b5c566ecf75b52c1
+  zh: 4aed72ea955265b6
 /core/contribution-definitions-and-relations/trace-contributions:
   en: 3c9aa58d280fa107
   zh: 3f8624710e1949a7
@@ -51,8 +57,8 @@
   en: 6c8c47ac78de2dde
   zh: c9d527a25a85d1d9
 /core/interception-decisions:
-  en: 6fccceb0a5f1cad9
-  zh: f43c30c2386d8cc8
+  en: be0c12d5b6590d52
+  zh: 1a94c4e19c7fd30e
 /core/sessions:
   en: 9a38f693a00fa80d
   zh: d0f66664ac85ae64

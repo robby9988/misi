@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-挂载 `@deepseek-ai/dsh-llm-retry`，可在持久 agent 步骤边界重试失败的模型请求。提供方的 `retryPolicy` 设置可选择有界的 normal mode 重试或无上限的 always mode 重试；计划的尝试会在退避前写入会话日志，取消后历史仍保持一致。重试会在同一个打开的轮次内重跑失败步骤，而直接 `ctx.llm.stream()` 调用仍只尝试一次。每次重试都会产生另一次提供方请求计费，always mode 会持续到成功、取消或释放。
+挂载 `@deepseek-ai/dsh-llm-retry`，可在同一步骤内重试失败的模型请求。提供方的 `retryPolicy` 可选择有上限的 normal mode 或无上限的 always mode。插件在退避前记录 `llm/retry`。即使计时器已到期，只要插件在恢复执行前收到取消或释放信号，日志就只保留该次重试计划，不会写入对应的 `llm/retry-started`。直接调用 `ctx.llm.stream()` 仍只尝试一次。
 
 ## 目录
 
@@ -117,7 +117,7 @@ kind: "package-reference"
 
 #### Token 影响
 
-每次重试都是一次新的提供方请求，可能重复输入 token 计费。normal mode 有有界预算；always mode 在成功或取消前可能消耗无上限请求。`llm/retry` 本身不贡献任何 token。
+每次请求都可能产生输入 token 费用。同一步骤内，对同一提供方和策略，normal mode 默认在首次尝试后最多重试五次。always mode 没有尝试次数上限。本插件不对多个步骤、父子 agent 或其他恢复监听器设置合计预算。`llm/retry` 本身不贡献任何 token。
 
 #### KV Cache 影响
 

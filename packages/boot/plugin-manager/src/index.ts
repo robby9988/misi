@@ -18,7 +18,7 @@ import type {} from '@deepseek-ai/dsh-host-connection'
 import { readBundleDocument, readBundleImage, type BundleDetailOptions } from './bundle-detail.ts'
 import { pluginEntryId, readPluginInventory } from '@deepseek-ai/dsh-host-plugin-inventory'
 import {
-  readPluginMeta, readProfileManifest, resolveBundleDir, loadOverlayPatches, composeEntries,
+  readPluginMeta, readProfileManifest, resolveBundleDir, loadOverlayPatches, composeEntries, consumeLoadedBundlePatches,
   readProfilePatches, bundlePatchPaths,
   evaluatePluginCompatibility, readProfileCompatibility, readProfileVersionExemptions,
   setProfileVersionExemption, validatePluginVersionExemption, PROFILE_COMPATIBILITY_FILENAME,
@@ -381,7 +381,17 @@ export class PluginManager extends TypertRemoteService {
     this.ownerEntryId = ctx.fiber.entry?.id
     this.ownerContext = ctx
     this.profile = ctx.profileContext
-    for (const name of this.profile.startedBundles) this.protectsManager(name)
+    const loadedBundles = consumeLoadedBundlePatches(this.profile.dir, this.profile.installAnchor)
+    for (const name of this.profile.startedBundles) {
+      const patches = loadedBundles?.get(name)
+      if (patches !== undefined) {
+        if (this.rowsProtectManager(flatten(composeEntries([structuredClone([...patches])])))) {
+          this.managementBundles.add(name)
+        }
+      } else {
+        this.protectsManager(name)
+      }
+    }
     this.outputBytes = (config as Required<Config>).outputBytes
     this.lockWaitMs = (config as Required<Config>).lockWaitMs
     this.inspectTimeoutMs = (config as Required<Config>).inspectTimeoutMs
@@ -1373,6 +1383,10 @@ export class PluginManager extends TypertRemoteService {
     return flatten(composeEntries([bundlePatchPaths(dir, info.dsh.bundle).flatMap(file => loadOverlayPatches('dsh', file))]))
   }
 
+  private rowsProtectManager(rows: readonly EntryOptions[]): boolean {
+    return rows.some(row => PROTECTED_PLUGINS.has(row.name) || `include:${row.id}` === this.ownerEntryId)
+  }
+
   private protectsManager(name: string): boolean {
     if (this.managementBundles.has(name)) return true
     let rows: EntryOptions[]
@@ -1380,7 +1394,7 @@ export class PluginManager extends TypertRemoteService {
       // Unreadable bundles contribute no new rows; listBundles reports their diagnostics.
       return false
     }
-    const protectedBundle = rows.some(row => PROTECTED_PLUGINS.has(row.name) || `include:${row.id}` === this.ownerEntryId)
+    const protectedBundle = this.rowsProtectManager(rows)
     if (protectedBundle) this.managementBundles.add(name)
     return protectedBundle
   }

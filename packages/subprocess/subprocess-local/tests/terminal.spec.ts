@@ -893,6 +893,66 @@ describe('process-table read amplification', () => {
     expect(await tableReadsForOnePoll(2)).toBe(1)
     expect(await tableReadsForOnePoll(10)).toBe(1)
   })
+
+  it('answers macOS foreground inspection with a single /bin/ps call when tpgid is included in the table', async () => {
+    const execCalls: string[] = []
+    const unreachable = (): never => { throw new Error('darwin inspection uses exec and kill only') }
+    const internals: ProcessInspectorInternals = {
+      readFile: unreachable,
+      readDir: unreachable,
+      readLink: unreachable,
+      stat: unreachable,
+      open: unreachable,
+      read: unreachable,
+      close: unreachable,
+      exec(_file, args) {
+        execCalls.push(args.join(' '))
+        return ' 123 1 456 Mon Jul 21 10:00:00 2026\n 124 123 456 Mon Jul 21 10:00:01 2026\n'
+      },
+      kill() {},
+    }
+    const inspector = createProcessInspector('darwin', 'arm64', internals)
+    const handle = new LocalTerminalHandle(new FakePty().asPty(), inspector, 10, 'darwin')
+    execCalls.length = 0
+    expect(await handle.inspectForeground()).toEqual({ processGroupId: 456, inputWaiting: false })
+    expect(execCalls).toHaveLength(1)
+  })
+
+  it('answers Linux foreground inspection with a single /proc directory enumeration', async () => {
+    let procDirReads = 0
+    const files = new Map<string, string>([
+      ['/proc/123/stat', '123 (bash) S 1 123 123 99 456 0 0 0 0 0 0 0 0 0 0 0 0 0 500'],
+      ['/proc/456/stat', '456 (cat) S 123 456 123 99 456 0 0 0 0 0 0 0 0 0 0 0 0 0 501'],
+      ['/proc/456/task/456/syscall', '0 0x0 0x0 0x0 0x0 0x0 0x0'],
+    ])
+    const internals: ProcessInspectorInternals = {
+      readFile(path) {
+        const value = files.get(path)
+        if (value === undefined) throw new Error(`missing ${path}`)
+        return value
+      },
+      readDir(path) {
+        if (path === '/proc') {
+          procDirReads += 1
+          return ['123', '456']
+        }
+        if (path === '/proc/456/task') return ['456']
+        throw new Error(`missing ${path}`)
+      },
+      readLink: () => '/dev/pts/1',
+      stat: () => ({ rdev: 99, isCharacterDevice: () => true }),
+      open: () => { throw new Error('unused') },
+      read: () => { throw new Error('unused') },
+      close() {},
+      exec: () => { throw new Error('unused') },
+      kill() {},
+    }
+    const inspector = createProcessInspector('linux', 'x64', internals)
+    const handle = new LocalTerminalHandle(new FakePty().asPty(), inspector, 10, 'linux')
+    procDirReads = 0
+    expect(await handle.inspectForeground()).toEqual({ processGroupId: 456, inputWaiting: true })
+    expect(procDirReads).toBe(1)
+  })
 })
 
 it('requires matching shell identity, complete process observations, and an idle foreground before reporting idle', async () => {

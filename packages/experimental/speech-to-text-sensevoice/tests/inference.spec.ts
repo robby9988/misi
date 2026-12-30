@@ -1,7 +1,7 @@
 /** Native inference preserves language hints, bounded segments, and Electron-safe buffers. */
 import { expect, it, vi } from 'vitest'
 import { Config } from '../src/config.ts'
-import { createTranscriber } from '../src/inference.ts'
+import { createTranscriber, decodePcm16Le } from '../src/inference.ts'
 
 const native = vi.hoisted(() => ({
   speech: true,
@@ -16,12 +16,24 @@ const native = vi.hoisted(() => ({
   streamOptions: [] as Array<[string, string]>,
   probeText: 'hello world',
   recognizerBuilds: 0,
+  lifecycle: [] as string[],
+  failNextBuild: false,
 }))
 vi.mock('node:module', () => {
   return { createRequire: () => () => ({
     readWave: () => ({ samples: new Float32Array(160), sampleRate: 16000 }),
     OfflineRecognizer: class {
-      constructor(config: object) { native.recognizerBuilds++; native.configs.push(structuredClone(config)) }
+      readonly id: number
+      constructor(config: object) {
+        if (native.failNextBuild) {
+          native.failNextBuild = false
+          throw new Error('simulated build failure')
+        }
+        this.id = ++native.recognizerBuilds
+        native.lifecycle.push(`build:${String(this.id)}`)
+        native.configs.push(structuredClone(config))
+      }
+      free() { native.lifecycle.push(`free:${String(this.id)}`) }
       setConfig(config: object) { native.configs.push(structuredClone(config)) }
       createStream() {
         return {
@@ -184,4 +196,54 @@ it('skips funasr-nano startup probe when not requested', () => {
   ))
   expect(native.configs[0]).toMatchObject({ sileroVad: { maxSpeechDuration: 10 } })
   expect(native.recognizerBuilds).toBe(1)
+})
+
+it('releases the prior funasr-nano recognizer before rebuilding and recovers if a rebuild fails', () => {
+  native.recognizerBuilds = 0
+  native.lifecycle.length = 0
+  native.configs.length = 0
+  native.texts = []
+  native.probeText = ''
+  expect(() => createTranscriber(Object.assign(
+    Config({ dataRoot: '/cache', modelFamily: 'funasr-nano', segmentSeconds: 20 }),
+    { encoderAdaptor: '/ea', llm: '/llm', embedding: '/emb', tokenizerDir: '/tok', probeAudio: '/probe.wav', vad: '/vad', runCpuProbe: true },
+  ))).toThrow('empty output')
+  expect(native.lifecycle).toEqual(['build:1', 'free:1'])
+
+  native.recognizerBuilds = 0
+  native.lifecycle.length = 0
+  native.speech = true
+  const transcribe = createTranscriber(Object.assign(
+    Config({ dataRoot: '/cache', modelFamily: 'funasr-nano', segmentSeconds: 20 }),
+    { encoderAdaptor: '/ea', llm: '/llm', embedding: '/emb', tokenizerDir: '/tok', vad: '/vad' },
+  ))
+  native.texts = ['ok', '']
+  expect(transcribe(wave(), 'zh').text).toBe('ok')
+  // free:1 MUST occur strictly before build:2 so two ~1 GB models are never resident together.
+  expect(native.lifecycle).toEqual(['build:1', 'free:1', 'build:2'])
+
+  // If rebuilding throws after freeing the previous recognizer, a subsequent call safely rebuilds.
+  native.failNextBuild = true
+  expect(() => transcribe(wave(), 'en')).toThrow('simulated build failure')
+  expect(native.lifecycle).toEqual(['build:1', 'free:1', 'build:2', 'free:2'])
+
+  native.texts = ['recovered', '']
+  expect(transcribe(wave(), 'en').text).toBe('recovered')
+  expect(native.lifecycle).toEqual(['build:1', 'free:1', 'build:2', 'free:2', 'build:3'])
+})
+
+it('decodePcm16Le matches exact float32 scaling including negative min -32768 and odd byteOffset', () => {
+  const input = [-32768, -1, 0, 1, 16384, 32767]
+  const backing = new ArrayBuffer(1 + 44 + input.length * 2)
+  // Odd byteOffset exercises unaligned Uint8Array views.
+  const oddView = new Uint8Array(backing, 1, 44 + input.length * 2)
+  const writer = new DataView(oddView.buffer, oddView.byteOffset + 44, input.length * 2)
+  for (const [i, value] of input.entries()) writer.setInt16(i * 2, value, true)
+  const decoded = decodePcm16Le(oddView)
+  expect(decoded).toBeInstanceOf(Float32Array)
+  expect(decoded.length).toBe(input.length)
+  for (const [i, value] of input.entries()) {
+    expect(decoded[i]).toBe(Math.fround(value / 32768))
+  }
+  expect(decoded[0]).toBe(-1)
 })

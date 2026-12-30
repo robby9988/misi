@@ -11,6 +11,13 @@ import type { RequestFiles } from './request-files.ts'
 
 export { deepSeekImageRequestPricing as imagePricing } from '../request-pricing.ts'
 
+/**
+ * Internal scheduling bound, not deployment configuration: overlap per-request
+ * attachment reads without flooding the attachment store, which owns native
+ * image-compression concurrency.
+ */
+const PREPARE_IMAGE_CONCURRENCY = 4
+
 /** Require durable offload under the budget of this Messages transport attempt. */
 function assertImagesFit(
   messages: readonly RequestMessage[], versions: ReadonlyMap<ImageAttachmentRef['attachmentId'], RequestImageAttachment>,
@@ -56,8 +63,32 @@ export async function prepareImages(
   if (messages.some(message => message.role !== 'user' && message.role !== 'tool' && contentHasImage(message.content))) {
     throw new LlmError('DeepSeek Messages supports images only in user messages and tool results', 'UNSUPPORTED_CONTENT')
   }
-  for (const ref of refs) {
-    versions.set(ref.attachmentId, await attachments.readImageRequest(ref, resolveRequestImageTarget(model, ref), signal))
+  const results = new Array<RequestImageAttachment>(refs.length)
+  const batch = new AbortController()
+  const readSignal = AbortSignal.any([signal, batch.signal])
+  let nextIndex = 0
+  let firstError: { readonly error: unknown } | undefined
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      if (readSignal.aborted) return
+      const index = nextIndex++
+      if (index >= refs.length) return
+      const ref = refs[index] as ImageAttachmentRef
+      try {
+        results[index] = await attachments.readImageRequest(ref, resolveRequestImageTarget(model, ref), readSignal)
+      } catch (error: unknown) {
+        if (firstError === undefined) firstError = { error }
+        batch.abort(error)
+        return
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(refs.length, PREPARE_IMAGE_CONCURRENCY) }, worker))
+  signal.throwIfAborted()
+  if (firstError !== undefined) throw firstError.error
+  for (let index = 0; index < refs.length; index += 1) {
+    const ref = refs[index] as ImageAttachmentRef
+    versions.set(ref.attachmentId, results[index] as RequestImageAttachment)
   }
   assertImagesFit(messages, versions, connection, 'raw')
   return { messages, versions }

@@ -40,6 +40,7 @@ function loadNativePatch(): NativePatch | undefined {
     return undefined
   }
   for (const candidate of [
+    '../../../../native/kernel/lib/win32-x64/dsh_kernel_napi.node',
     '../native/dsh_fs_patch_native.node',
     '../../../../.fast/lib/fa_packages_fs_fs_patch_lib_index_applyhunks.node',
   ]) {

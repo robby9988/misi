@@ -27,7 +27,7 @@ The [agent loop](core/agent-loop/README.md#model-io) coordinates model requests 
 
 [Plugin scope and lifetime](../docs/agent-lifecycle.md#composition) · [Contribution graph](../docs/subsystems/core.md#contributions) · [Architecture checks](../docs/subsystems/core.md#contribution-checks)
 
-For plugins handling both directions, start at `index.ts` for wiring. Plugin instances or sessions own shared state.
+Wire both directions in `index.ts`. Plugins or sessions own state. [Inspect live declarations](extensions/cordis-host-runner/src/inspect-providers.ts) · [Compare inputs](../scripts/agent-eval/README.md).
 
 | Responsibility | Input | Output and feedback |
 |---|---|---|

@@ -15,7 +15,7 @@ import AgentRegistry, { type Agent, type AgentHandle } from '@deepseek-ai/dsh-ag
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies, unsupportedInbox, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { MockAdapter, maxTokensResponse, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
 import SessionStore, { Session, type SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
@@ -249,6 +249,41 @@ describe('HarnessSdkJsonRpcServer', () => {
       await server.shutdown()
       await ctx.fiber.dispose()
       await rm(storageDir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports a failed tool and the follow-up reply before closing a continued max-tokens turn', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-sdk-feedback-'))
+    const ctx = await makeHarness(join(root, 'sessions'), true)
+    const adapter = new MockAdapter([
+      maxTokensResponse('partial'),
+      toolCallResponse('lookup-1', 'missing_lookup', {}),
+      textResponse('lookup unavailable'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    ctx.on('agent/turn-stopping', ({ agent }) => {
+      if (adapter.requests.length === 1) {
+        agent.steer(createUserMessage({ content: [{ type: 'text', text: 'continue' }], source: { kind: 'user' } }))
+      }
+    })
+    const transport = new FakeTransport()
+    const server = new HarnessSdkJsonRpcServer(ctx, transport)
+    try {
+      await server.initialize({ cwd: root, provider: 'mock', model: 'mock' })
+      await server.prompt({ sessionId: 'main', contentBlocks: [{ type: 'text', text: 'start' }] })
+      await server.wait({ sessionId: 'main' })
+      const events = transport.notifications
+        .filter(item => item.method === 'session.event' && item.params?.sessionId === 'main')
+        .map(item => item.params?.event as SessionEvent)
+      expect(events.flatMap((event) => {
+        if (event.type === 'turn/end') return [event.data.reason.kind]
+        if (event.type === 'tool/result') return [event.data.message.isError ? 'tool-error' : 'tool-success']
+        return event.type === 'assistant/message' ? ['reply'] : []
+      })).toEqual(['reply', 'reply', 'tool-error', 'reply', 'max-tokens'])
+    } finally {
+      await server.shutdown()
+      await ctx.fiber.dispose()
+      await rm(root, { recursive: true, force: true })
     }
   })
 

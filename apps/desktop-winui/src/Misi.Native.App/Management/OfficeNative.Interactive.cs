@@ -56,7 +56,7 @@ internal sealed partial class ManagementPage
             return new(0, 0, width, height, Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale)));
         }
 
-        void Picture(byte[] bytes)
+        void Picture(ReadOnlySpan<byte> bytes)
         {
             ct.ThrowIfCancellationRequested();
             var bitmap = image.Source as WriteableBitmap;
@@ -161,7 +161,10 @@ internal sealed partial class ManagementPage
         {
             try
             {
-                await foreach (var frame in view.StreamFrames()) Picture(frame.Bgra);
+                await foreach (var frame in view.StreamFrames())
+                {
+                    using (frame) Picture(frame.Pixels.Span);
+                }
             }
             catch (Exception) when (ct.IsCancellationRequested) { return; }
             catch (Exception)
@@ -184,7 +187,10 @@ internal sealed partial class ManagementPage
                 channel.Text = AppStrings.Current[AppStringKeys.NativeWaitingForSlides];
                 try
                 {
-                    Picture((await view.StartStream(area)).Bgra);
+                    using (var first = await view.StartStream(area))
+                    {
+                        Picture(first.Pixels.Span);
+                    }
                     streaming = true;
                     channel.Text = AppStrings.Current[AppStringKeys.NativeShowingSharedFrames];
                     _ = ShowFrames();

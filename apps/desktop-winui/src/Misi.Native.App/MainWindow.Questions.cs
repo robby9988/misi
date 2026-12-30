@@ -66,20 +66,6 @@ public sealed partial class MainWindow
         catch (Exception) { ShellNotice("提问等待连接中断，请重新打开任务查看待答问题。"); }
     }
 
-    private async Task ObserveQuestionsAsync(string sessionId, CancellationToken token)
-    {
-        try
-        {
-            await foreach (var projection in _questions!.ObserveAsync(sessionId, token))
-            {
-                token.ThrowIfCancellationRequested();
-                ApplyQuestions(sessionId, projection);
-            }
-        }
-        catch (Exception) when (token.IsCancellationRequested) { }
-        catch (Exception) { ShellNotice("待答问题同步中断，请重新打开任务。"); }
-    }
-
     private void ResetQuestionProjection()
     {
         _questionSequence = -1;
@@ -116,22 +102,40 @@ public sealed partial class MainWindow
 
     internal FrameworkElement QuestionCard(string sessionId, UserQuestion[] questions, Func<QuestionAnswers, Task> submit)
     {
-        var panel = new StackPanel { Spacing = 12, Margin = new Thickness(16, 8, 16, 8) };
+        var panel = new StackPanel { Spacing = 12 };
         var owner = _allSessions.FirstOrDefault(s => s.SessionId == sessionId);
-        panel.Children.Add(WrappedText(owner?.Title ?? sessionId));
+        var head = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                NativeMotion.CreateDuotoneIconTile("\uE897", _blueIcon, _blueTint, null, 24, 12, 6),
+                new TextBlock
+                {
+                    Text = owner?.Title ?? sessionId,
+                    FontSize = 13.5,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+                    Foreground = _inkBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                },
+            },
+        };
+        panel.Children.Add(head);
         var inputs = new List<Func<QuestionAnswer>>();
         foreach (var question in questions)
         {
-            var group = new StackPanel { Spacing = 4 };
-            if (question.Header is { Length: > 0 } header) group.Children.Add(WrappedText(header));
-            group.Children.Add(WrappedText(question.Question));
-            if (question.Detail is { Length: > 0 } detail) group.Children.Add(WrappedText(detail));
+            var group = new StackPanel { Spacing = 8, Padding = new Thickness(12), Background = _trayBrush, CornerRadius = new CornerRadius(10) };
+            if (question.Header is { Length: > 0 } header) group.Children.Add(WrappedText(header, _secondaryBrush));
+            group.Children.Add(WrappedText(question.Question, _inkBrush));
+            if (question.Detail is { Length: > 0 } detail) group.Children.Add(WrappedText(detail, _mutedBrush));
             var choices = new List<(ToggleButton Control, string Label)>();
             foreach (var option in question.Options ?? [])
             {
                 ToggleButton choice = question.MultiSelect ? new CheckBox() : new RadioButton();
                 choice.Content = WrappedText(option.Description is { Length: > 0 }
-                    ? $"{option.Label}\n{option.Description}" : option.Label);
+                    ? $"{option.Label}\n{option.Description}" : option.Label, _inkBrush);
                 choices.Add((choice, option.Label));
                 group.Children.Add(choice);
             }
@@ -158,10 +162,15 @@ public sealed partial class MainWindow
                 .Select(c => c.Label).ToArray(), custom?.Text));
             panel.Children.Add(group);
         }
-        var error = WrappedText("");
+        var error = WrappedText("", _dangerBrush);
         error.Visibility = Visibility.Collapsed;
         panel.Children.Add(error);
-        var send = new Button { Content = "提交回答" };
+        var send = NativeStyles.ApplyPrimary(new Button
+        {
+            Content = "提交回答",
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 6, 14, 6),
+        });
         send.Click += async (_, _) =>
         {
             send.IsEnabled = false;
@@ -176,8 +185,25 @@ public sealed partial class MainWindow
             finally { send.IsEnabled = true; }
         };
         panel.Children.Add(send);
-        return panel;
+        var card = new Border
+        {
+            Margin = new Thickness(16, 6, 16, 8),
+            Padding = new Thickness(16, 14, 16, 14),
+            CornerRadius = new CornerRadius(16),
+            Background = _cardBrush,
+            BorderBrush = _lineBrush,
+            BorderThickness = new Thickness(1),
+            Child = panel,
+        };
+        NativeMotion.AnimateEnter(card, 8f);
+        return card;
 
-        static TextBlock WrappedText(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap };
+        static TextBlock WrappedText(string text, Microsoft.UI.Xaml.Media.Brush foreground) => new()
+        {
+            Text = text,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = foreground,
+            IsTextSelectionEnabled = true,
+        };
     }
 }

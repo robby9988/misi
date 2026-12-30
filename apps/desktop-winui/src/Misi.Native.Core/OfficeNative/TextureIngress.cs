@@ -1,4 +1,5 @@
 using Misi.Native.Core.Experience;
+using Misi.Native.Core.Protocol;
 using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
@@ -21,15 +22,20 @@ internal sealed class TextureIngress : IAsyncDisposable
     private readonly NamedPipeServerStream pipe;
     private readonly Task pump;
     private readonly TaskCompletionSource<int> host = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    public object Options { get; }
+    public TextureIngressOptions Options { get; }
+    public string Endpoint { get; }
+    public string DirectoryPath { get; }
+    public string? AdapterLuid => reader.AdapterLuid;
 
     public TextureIngress(string directory, Action<string> diagnostic)
     {
         this.diagnostic = diagnostic;
+        DirectoryPath = directory;
         var name = "dsh-shared-texture-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        Endpoint = @"\\.\pipe\" + name;
         try
         {
-            Options = new { endpoint = @"\\.\pipe\" + name, pid = Environment.ProcessId, directory, adapter = reader.AdapterLuid };
+            Options = new TextureIngressOptions(Endpoint, Environment.ProcessId, directory, reader.AdapterLuid);
             pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Message,
                 PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 65536, 65536);
         }
@@ -118,8 +124,9 @@ internal sealed class TextureIngress : IAsyncDisposable
             throw new InvalidDataException();
 
         var rx = data.GetProperty("rx").GetString()!;
-        var receive = TextureFrames.Receiver(rx);
-        if (receive == null) return; // The view closed while its producer was painting.
+        var receiver = TextureFrames.ReceiverInfo(rx);
+        if (receiver is null) return; // The view closed while its producer was painting.
+        var (receive, acceptsPooled) = receiver.Value;
         var connection = data.GetProperty("connectionId").GetInt64().ToString(System.Globalization.CultureInfo.InvariantCulture);
         var request = data.GetProperty("requestId").GetString()!;
         long frame = data.GetProperty("frameId").GetInt64();
@@ -127,15 +134,39 @@ internal sealed class TextureIngress : IAsyncDisposable
         long revision = data.GetProperty("revision").GetInt64();
         if (!DuplicateHandle(process, source, new IntPtr(-1), out var copy, 0, false, 2))
             throw new IOException(AppStrings.Current[AppStringKeys.NativeInvalidSharedHandle]);
-        byte[] pixels;
-        using (copy)
+        if (acceptsPooled)
         {
-            // A buffered message can outlive its sender. Check after duplication, before import.
-            if (NtQueryInformationFile(pipe.SafePipeHandle, out _, out var info, 40, 24) != 0 || info.State != 3)
-                throw new IOException(AppStrings.Current[AppStringKeys.NativeSharedChannelClosed]);
-            pixels = reader.Read(copy.DangerousGetHandle(), width, height, header[32] == 1);
+            PooledFramePixels pooled;
+            using (copy)
+            {
+                // A buffered message can outlive its sender. Check after duplication, before import.
+                if (NtQueryInformationFile(pipe.SafePipeHandle, out _, out var info, 40, 24) != 0 || info.State != 3)
+                    throw new IOException(AppStrings.Current[AppStringKeys.NativeSharedChannelClosed]);
+                pooled = reader.ReadPooled(copy.DangerousGetHandle(), width, height, header[32] == 1);
+            }
+            var textureFrame = TextureFrame.FromPooled(rx, connection, request, frame, generation, revision, width, height, pooled);
+            try
+            {
+                receive(textureFrame);
+            }
+            catch
+            {
+                textureFrame.Dispose();
+                throw;
+            }
         }
-        receive(new TextureFrame(rx, connection, request, frame, generation, revision, width, height, pixels));
+        else
+        {
+            byte[] pixels;
+            using (copy)
+            {
+                // A buffered message can outlive its sender. Check after duplication, before import.
+                if (NtQueryInformationFile(pipe.SafePipeHandle, out _, out var info, 40, 24) != 0 || info.State != 3)
+                    throw new IOException(AppStrings.Current[AppStringKeys.NativeSharedChannelClosed]);
+                pixels = reader.Read(copy.DangerousGetHandle(), width, height, header[32] == 1);
+            }
+            receive(new TextureFrame(rx, connection, request, frame, generation, revision, width, height, pixels));
+        }
     }
 
     private async Task ReplyAsync(long id, uint kind, CancellationToken token)

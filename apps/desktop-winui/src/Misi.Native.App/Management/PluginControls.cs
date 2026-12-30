@@ -38,20 +38,25 @@ internal sealed partial class ManagementPage
         var state = await client.ExemptionsAsync(Token);
         foreach (var warning in state.GetProperty("warnings").EnumerateArray()) Line(warning.GetString()!);
         var exemptions = state.GetProperty("exemptions");
-        if (!exemptions.EnumerateObject().Any()) Line("当前没有版本豁免");
+        var list = new StackPanel { Spacing = 8 };
         foreach (var pair in exemptions.EnumerateObject())
         foreach (var runtime in pair.Value.EnumerateArray())
         {
             var version = runtime.GetString()!;
             var revoke = ConfirmButton("撤销豁免", $"撤销 {pair.Name} 在 Misi {version} 上的豁免？插件可能停用。",
-                () => ChangePlugin(client.SetExemptionAsync(pair.Name, version, false, Token)));
-            Body.Children.Add(Feature("\uEA18", pair.Name, $"Misi {version}", revoke));
+                () => ChangePlugin(client.SetExemptionAsync(pair.Name, version, false, Token)), destructive: true);
+            list.Children.Add(Feature("\uEA18", pair.Name, $"Misi {version}", revoke));
         }
+        if (list.Children.Count == 0)
+            Body.Children.Add(EmptyCard("\uEA18", "当前没有版本豁免", "所有已启用插件均符合当前宿主版本要求，无需跳过兼容检查。"));
+        else Body.Children.Add(SectionTray($"已生效豁免 · {list.Children.Count} 项", null, list));
         var package = new TextBox { Header = "插件包名和精确版本", PlaceholderText = "@scope/name@1.2.3" };
         var host = new TextBox { Header = "当前 Misi 版本" };
-        Body.Children.Add(package);
-        Body.Children.Add(host);
-        ActionButton("添加豁免", () => GrantPluginExemption(client, package.Text.Trim(), host.Text.Trim()));
+        Body.Children.Add(SectionTray("添加版本豁免", "仅在明确了解兼容性风险时手动添加", SurfaceCard(new StackPanel
+        {
+            Spacing = 10,
+            Children = { package, host, ActionBar(Command("添加豁免", () => GrantPluginExemption(client, package.Text.Trim(), host.Text.Trim()))) },
+        })));
     }
 
     private async Task GrantPluginExemption(PluginControlClient client, string package, string runtime)
@@ -73,8 +78,7 @@ internal sealed partial class ManagementPage
         var urls = indexes.Select(index => Required(index, "url")).ToArray();
         var edit = new TextBox { Header = "市场索引地址（每行一个）", Text = string.Join("\r", urls), AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap, MaxHeight = 160 };
-        Body.Children.Add(edit);
-        Confirm("保存索引", "用上方地址替换当前索引列表？清空后将移除全部索引。", async () =>
+        var saveIndexes = ConfirmButton("保存索引", "用上方地址替换当前索引列表？清空后将移除全部索引。", async () =>
         {
             var rawLines = edit.Text.Split(['\r', '\n'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
             var normalized = new List<string>(rawLines.Length);
@@ -95,19 +99,26 @@ internal sealed partial class ManagementPage
                 return;
             }
             await LoadAsync();
-        });
+        }, primary: true);
+        Body.Children.Add(SectionTray("市场索引源", "配置用于检索远程插件包的索引清单", SurfaceCard(new StackPanel
+        {
+            Spacing = 10,
+            Children = { edit, ActionBar(saveIndexes) },
+        })));
         if (urls.Length == 0) return;
         var source = new ComboBox { Header = "搜索来源", ItemsSource = urls, SelectedIndex = 0,
             HorizontalAlignment = HorizontalAlignment.Stretch };
-        Body.Children.Add(source);
-        foreach (var index in indexes.Where(index => index.TryGetProperty("error", out _)))
-            Line($"{Required(index, "url")} · 索引不可用，请检查地址或重试");
-        var search = new TextBox { Header = "插件名称或关键字" };
-        var results = new StackPanel { Spacing = 12 };
+        var search = new TextBox { Header = "插件名称或关键字", PlaceholderText = "输入关键字搜索索引" };
+        var results = new StackPanel { Spacing = 10 };
         source.SelectionChanged += (_, _) => results.Children.Clear();
         search.TextChanged += (_, _) => results.Children.Clear();
-        Body.Children.Add(search);
-        ActionButton("搜索插件", () => SearchPlugins(client, results, urls[source.SelectedIndex], search.Text.Trim(), 0, null));
+        var searchPanel = new StackPanel { Spacing = 10 };
+        searchPanel.Children.Add(source);
+        foreach (var index in indexes.Where(index => index.TryGetProperty("error", out _)))
+            searchPanel.Children.Add(Label($"{Required(index, "url")} · 索引不可用，请检查地址或重试", 12.5, Amber));
+        searchPanel.Children.Add(search);
+        searchPanel.Children.Add(ActionBar(Command("搜索插件", () => SearchPlugins(client, results, urls[source.SelectedIndex], search.Text.Trim(), 0, null), primary: true)));
+        Body.Children.Add(SurfaceCard(searchPanel));
         Body.Children.Add(results);
     }
 

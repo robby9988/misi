@@ -89,13 +89,13 @@ import type {} from '@deepseek-ai/dsh-fs'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import { PiAiAdapter } from './adapter.ts'
 import { authContextFrom, credentialStoreFrom } from './auth.ts'
-import { catalogProvider, catalogProviderIds } from './catalog.ts'
+import { catalogProvider, catalogProviderIds, isPiAiCatalogLoaded } from './catalog.ts'
 import { assertServiceable, Config, resolveProfiles } from './config.ts'
 import type { ResolvedPiAiProviderProfile } from './config.ts'
 import { discoverModels } from './discovery.ts'
 import type { StoredModelDiscoveryProfile } from './discovery.ts'
 import { registerPiAiFlows } from './login.ts'
-import { providerDefaultsOf } from './provider-data.ts'
+import { providerDefaultsOf, staticCatalogProviderIds, staticProviderDefaultsOf } from './provider-data.ts'
 import { PiAiProviderRegistry, routesInEffect } from './registry.ts'
 import type { PiAiRowRoutes } from './registry.ts'
 import type { PiAiRequestHeaderContext } from './types.ts'
@@ -182,6 +182,16 @@ function directoryEntries(
   rows: ReadonlyMap<string, string>,
   settingsNs: string,
 ): LlmConfigurableProvider[] {
+  if (profiles.size === 0 && !isPiAiCatalogLoaded()) {
+    return staticCatalogProviderIds().map(provider => ({
+      provider,
+      displayName: provider,
+      settingsNs,
+      settingsPath: ['providers', provider],
+      declared: false,
+      ...staticProviderDefaultsOf(provider),
+    }))
+  }
   const entries = new Map<string, LlmConfigurableProvider>()
   const declare = (provider: string, displayName: string, error?: string): void => {
     const installed = catalogProvider(provider)

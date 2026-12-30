@@ -5,10 +5,11 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { FsError } from '@deepseek-ai/dsh-fs'
 import { ToolArgsError, defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ReadResultView, ToolResult } from '@deepseek-ai/dsh-tools'
-import type {} from '@deepseek-ai/dsh-fs'
-import { buildWindow, formatReadOutput, langFromPath, readMetaFromMeta } from './read-render.ts'
+import { buildWindow, buildWindowFromBytes, formatReadOutput, langFromPath, readMetaFromMeta } from './read-render.ts'
+import type { WindowResult } from './read-render.ts'
 import { resolveRegularReadTarget } from './read-target.ts'
 
 /** Default and maximum number of lines returned by one `read` call (the `readLimit` config). */
@@ -20,8 +21,16 @@ export const READ_LIMIT = 2000
  */
 export const STREAM_MIN_SIZE = 10 * 1024 * 1024
 
+/**
+ * Minimum file size for UTF-8 byte-level windowing below `streamMinSize`, avoiding full-file
+ * UTF-16 decoding for multi-megabyte files while keeping smaller files on `readText` (and its cache).
+ */
+export const BYTE_WINDOW_MIN_SIZE = 1024 * 1024
+
 /** Resolved read-tool caps — plugin config after defaulting (see `Config` in index.ts). */
 export interface ReadToolCaps {
+  /** Advertise the optional result selection parameters. */
+  query?: boolean
   /** Default and maximum number of lines returned by one call. */
   limit: number
   /** Maximum characters returned for a single line. */
@@ -84,11 +93,17 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
       text: 'Use the read tool — not shell commands like cat, sed, head, or tail — to inspect text files. Use offset and limit to read a line range or continue a large file.',
       retirement: 'The read tool is no longer available. Its guidance no longer applies.',
     },
-    description: 'Read a UTF-8 text file and return line-numbered content.',
+    description: caps.query
+      ? 'Read a UTF-8 file. Use query to return matching lines from the selected window in the next model input. The original window remains available for context_read.'
+      : 'Read a UTF-8 text file and return line-numbered content.',
     parameters: {
       file_path: { type: 'string', required: true, description: 'Path to read, resolved by the filesystem backend.' },
       offset: { type: 'number', description: '1-based first line to return. Defaults to 1.' },
       limit: { type: 'number', description: `Maximum number of lines to return. Defaults to ${caps.limit}.` },
+      ...caps.query ? {
+        query: { type: 'string' as const, description: 'Case-insensitive literal on one line. Only searches the recorded window.' },
+        contextLines: { type: 'integer' as const, description: 'Nearby lines on either side of each hit, subject to the excerpt budget. Requires query.' },
+      } : {},
     },
     output: {
       schema: {
@@ -129,10 +144,11 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
       // Project the structured window into persisted `meta` so a UI's read card
       // survives replay: the raw canonical output object is not on the wire, only
       // the model-facing text, from which the line/lang data cannot be recovered.
-      presentationMeta: (_args, value) => {
+      presentationMeta: (args, value) => {
         const lang = langFromPath(value.path)
         return {
           path: value.path,
+          ...args.query === undefined ? {} : { readQuery: args.query, contextLines: args.contextLines ?? 0 },
           offset: value.offset,
           lines: value.lines.map(({ number, text }) => ({ number, text })),
           totalLines: value.totalLines,
@@ -144,20 +160,37 @@ export function applyReadTool(ctx: Context, caps: ReadToolCaps): void {
     isConcurrencySafe: () => true,
     async execute(args, exec) {
       const input = parseReadArgs(args, caps.limit)
+      if (args.query !== undefined && (!args.query.trim() || /[\r\n]/u.test(args.query))) {
+        throw new ToolArgsError(['query must be a nonblank single line'])
+      }
+      if (args.contextLines !== undefined
+        && (args.query === undefined || !Number.isSafeInteger(args.contextLines) || args.contextLines < 0)) {
+        throw new ToolArgsError(['contextLines requires query and a nonnegative integer'])
+      }
       // One stat: absence observation OR type check + size routing + present version.
       // A concurrent write can only make a later guarded mutation fail stale and require reread.
       const { target, info } = await resolveRegularReadTarget(ctx, exec, input.filePath)
 
+      const request = { offset: input.offset, limit: input.limit, maxLineLength: caps.maxLineLength, maxBytes: caps.maxBytes }
+      let window: WindowResult
       // Stream when the file is large OR size is unknown, so a size-less backend
       // never buffers an arbitrarily large file.
-      const chunks = info.size === undefined || info.size >= caps.streamMinSize
-        ? await ctx.fs.streamText(target, exec.signal)
-        : [await ctx.fs.readText(target, exec.signal)]
-      const window = await buildWindow(
-        chunks,
-        { offset: input.offset, limit: input.limit, maxLineLength: caps.maxLineLength, maxBytes: caps.maxBytes },
-        target.displayPath,
-      )
+      if (info.size === undefined || info.size >= caps.streamMinSize) {
+        window = await buildWindow(await ctx.fs.streamText(target, exec.signal), request, target.displayPath)
+      } else if (info.size >= BYTE_WINDOW_MIN_SIZE) {
+        let raw: Uint8Array | undefined
+        try {
+          raw = await ctx.fs.readBytes(target, exec.signal, caps.streamMinSize - 1)
+        } catch (error: unknown) {
+          // If the file grew past streamMinSize after stat, fall back to streaming cleanly.
+          if (!(error instanceof FsError && error.code === 'FS_TOO_LARGE')) throw error
+        }
+        window = raw !== undefined
+          ? buildWindowFromBytes(raw, request, target.displayPath)
+          : await buildWindow(await ctx.fs.streamText(target, exec.signal), request, target.displayPath)
+      } else {
+        window = await buildWindow([await ctx.fs.readText(target, exec.signal)], request, target.displayPath)
+      }
 
       const outcome = {
         path: ctx.fs.processPath(target),

@@ -11,6 +11,7 @@ import type { GenerateOptions, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { Session, type SessionId, SessionLogOffset, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
 import * as values from '@deepseek-ai/dsh-util-values'
 import { inboxProjectionDefinition } from '../src/input/inbox.ts'
+import { RequestHistory } from '../src/input/request-history.ts'
 import { ReactLoopAgent } from '../src/agent.ts'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -46,6 +47,47 @@ function expectFrozen(value: unknown): void {
 }
 
 describe('loop-owned request freezing', () => {
+  it('skips the frozen message prefix across independent reads and revisits it after replacement', () => {
+    const session = Session.create(brandString<SessionId>('freeze-prefix'))
+    const history = new RequestHistory(session)
+    const build = () => history.build({ provider: 'mock', model: 'mock' }, undefined, [],
+      { turn: 1, step: 1 }, false, new AbortController().signal)
+    const user = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+    const head = session.append('user/message', user('head'), { surfaceOp: 'append' })
+    const first = build()
+    session.append('assistant/message', {
+      turn: 1, step: 1,
+      message: createAssistantMessage({ content: [], source: { provider: 'mock', model: 'mock' } }),
+      stream: [],
+    }, { surfaceOp: 'append' })
+    session.append('user/message', user('tail'), { surfaceOp: 'append' })
+    const snapshot = session.deriveMessages()
+    const reads: string[] = []
+    vi.spyOn(session, 'deriveMessages').mockReturnValueOnce(new Proxy(snapshot, {
+      get(target, key, receiver): unknown {
+        if (key === '0' || key === '1') reads.push(key)
+        return Reflect.get(target, key, receiver)
+      },
+    }))
+    const second = build()
+    expect(reads).toEqual(['1'])
+    expectFrozen(second.messages)
+    const replacement = session.append('user/message', user('replacement'), {
+      surfaceOp: { op: 'replace', startSeq: head.seq, endSeq: head.seq },
+      sourceEventSeqs: [head.seq],
+    })
+    const realFreeze = values.deepFreeze
+    let attempts = 0
+    vi.spyOn(values, 'deepFreeze').mockImplementation((value) => {
+      if (value === replacement.data && ++attempts === 1) throw new Error('replacement freeze failed')
+      return realFreeze(value)
+    })
+    expect(build).toThrow('replacement freeze failed')
+    expect(build().messages).toEqual([replacement.data, second.messages[1]])
+    expect(attempts).toBe(2)
+    expect(first.messages).toEqual([head.data])
+  })
+
   it('adopts restored identities, freezes nested messages at dispatch, and leaves event wrappers mutable', async () => {
     const { ctx, loopCtx } = await harness(new MockAdapter([textResponse('one'), textResponse('two'), textResponse('three'), textResponse('four')]))
     const id = brandString<SessionId>('restored-freeze')
@@ -210,6 +252,48 @@ describe('loop-owned request freezing', () => {
     expect(agent.session.snapshotEvents().filter(event => event.type === 'request/header')).toHaveLength(1)
     expect(agent.session.requestHeader()!.tools).not.toBe(requests[0]!.tools)
     expect(agent.session.requestHeader()!.config.stop).not.toBe(requests[0]!.stop)
+  })
+
+  it('short-circuits unchanged frozen tool schemas without JSON.stringify and invalidates when tools change', () => {
+    const session = Session.create(brandString<SessionId>('schema-short-circuit'))
+    const history = new RequestHistory(session)
+    const paramsA = values.deepFreeze({
+      type: 'object',
+      properties: { value: { type: 'string', description: 'A' } },
+    })
+    const paramsB = values.deepFreeze({
+      type: 'object',
+      properties: { value: { type: 'number', description: 'B' } },
+    })
+    const build = (tools: ToolSchema[]) => history.build(
+      { provider: 'mock', model: 'mock' },
+      undefined,
+      tools,
+      { turn: 1, step: 1 },
+      false,
+      new AbortController().signal,
+    )
+    const first = build([{ name: 'alpha', description: 'first', parameters: paramsA }])
+    const stringifySpy = vi.spyOn(JSON, 'stringify')
+    try {
+      // Unchanged frozen schema reference: skips headerEquals JSON.stringify and reuses frozen tools array.
+      const second = build([{ name: 'alpha', description: 'first', parameters: paramsA }])
+      expect(second.tools).toBe(first.tools)
+      expect(stringifySpy).not.toHaveBeenCalled()
+      expect(session.snapshotEvents().filter(event => event.type === 'request/header')).toHaveLength(1)
+
+      // Changing tool schema or adding a tool invalidates the short-circuit and commits a 'change' header.
+      const third = build([
+        { name: 'alpha', description: 'first', parameters: paramsB },
+        { name: 'beta', description: 'added', parameters: paramsA },
+      ])
+      expect(third.tools).not.toBe(first.tools)
+      expect(third.tools?.map(tool => tool.name)).toEqual(['alpha', 'beta'])
+      expect(session.snapshotEvents().filter(event => event.type === 'request/header')).toHaveLength(2)
+      expect(session.snapshotEvents().filter(event => event.type === 'developer/message')).toHaveLength(1)
+    } finally {
+      stringifySpy.mockRestore()
+    }
   })
 
   it('keeps the live request signal mutable and observes cancellation after dispatch', async () => {

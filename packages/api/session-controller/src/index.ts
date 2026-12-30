@@ -10,6 +10,12 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { errorChain, type ReasoningEffortId, type MessageSource } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-host-file-upload'
 import { canOpenNativePath, nativeFileManager, nativeFileApplications, openNativeFileApplication, openNativeAssociatedPath, revealNativePath } from '@deepseek-ai/dsh-native-command'
+import {
+  parseMemoryTier,
+  readHostMemoryInput,
+  resolveMemoryProfile,
+  type MemoryTier,
+} from '@deepseek-ai/dsh-memory-profile'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
@@ -24,8 +30,9 @@ import {
 } from './agent.ts'
 import { SessionCommandController, hasPromptContent } from './commands.ts'
 import { resolveSessionResource } from './session-resource.ts'
-import { SessionControlController } from './control.ts'
+import { DEFAULT_CONTROL_QUEUE_MAX_ITEMS, SessionControlController } from './control.ts'
 import { HistoryController } from './history/controller.ts'
+import { DEFAULT_LISTENER_BUFFER_MAX_ITEMS } from './history/listener.ts'
 import { StateController } from './state/controller.ts'
 import { WebController } from './web/controller.ts'
 import { SessionFileReferences } from './file-references.ts'
@@ -80,21 +87,77 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+const RESIDENCY_DEFAULTS_BY_TIER: Record<MemoryTier, {
+  readonly maxResidentSessions: number
+  readonly idleReleaseMs: number
+}> = {
+  low: { maxResidentSessions: 2, idleReleaseMs: 5 * 60_000 },
+  balanced: { maxResidentSessions: 5, idleReleaseMs: 15 * 60_000 },
+  high: { maxResidentSessions: 10, idleReleaseMs: 15 * 60_000 },
+}
+
+/**
+ * Resolve tier-scaled residency defaults (`maxResidentSessions` and
+ * `idleReleaseMs`) from host memory or `DSH_MEMORY_TIER`.
+ * @param env - Environment checked for `DSH_MEMORY_TIER`.
+ * @returns Default resident session count cap and idle release delay in milliseconds.
+ */
+export function resolveResidencyDefaults(env: NodeJS.ProcessEnv = process.env): {
+  readonly maxResidentSessions: number
+  readonly idleReleaseMs: number
+} {
+  let tierOverride: MemoryTier | undefined
+  try {
+    tierOverride = parseMemoryTier(env.DSH_MEMORY_TIER)
+  } catch (_invalidEnvTier) {
+    // Ignore malformed environment overrides so SessionController still boots.
+  }
+  const profile = resolveMemoryProfile({ ...readHostMemoryInput(), tierOverride })
+  return RESIDENCY_DEFAULTS_BY_TIER[profile.tier]
+}
+
 /** Session Controller deployment policy. */
 export interface Config {
   /** Override platform desktop-opener detection. */
   readonly nativeOpen?: boolean
   /** Positive integral milliseconds of list work before yielding between complete rows. */
   readonly listWorkSliceMs?: number
-  /** Minimum idle time in milliseconds before releasing a persisted Web Agent. Zero disables release. */
+  /**
+   * Minimum idle time in milliseconds before releasing a persisted Web Agent.
+   * Zero disables idle release; omitted scales by host memory tier (5 min low, 15 min balanced/high).
+   */
   readonly idleReleaseMs?: number
+  /**
+   * Maximum tracked resident Web Agents before evicting the least-recently-used eligible idle Session.
+   * Zero disables the count cap; omitted scales by host memory tier (2 low, 5 balanced, 10 high).
+   */
+  readonly maxResidentSessions?: number
   /** Interval in milliseconds between idle Web Agent sweeps, at least one second. */
   readonly residencySweepMs?: number
   /** Minimum interval in milliseconds between Client focus heartbeats for one Session. Zero disables throttling. */
   readonly touchThrottleMs?: number
+  /** Milliseconds to reuse persisted search-visibility listings across `list()` and `search()`. Zero disables caching. */
+  readonly searchVisibilityCacheTtlMs?: number
+  /** Maximum buffered live frames per `session.control` subscriber before disconnecting it to resynchronize. */
+  readonly controlQueueMaxItems?: number
+  /**
+   * Maximum buffered live notifications per `follow`/`observeEvent`/`observeProjections`
+   * subscriber before disconnecting it to resynchronize.
+   */
+  readonly listenerBufferMaxItems?: number
 }
 
-/** Deployment policy after schema defaults have been applied. */
+/** Validated policy directly emitted by Schemastery before host memory-tier defaults apply. */
+type ParsedConfig = Config & Required<Pick<Config,
+  | 'listWorkSliceMs'
+  | 'residencySweepMs'
+  | 'touchThrottleMs'
+  | 'searchVisibilityCacheTtlMs'
+  | 'controlQueueMaxItems'
+  | 'listenerBufferMaxItems'
+>>
+
+/** Deployment policy after schema and memory-tier defaults have been applied. */
 type ResolvedConfig = Config & Required<Omit<Config, 'nativeOpen'>>
 
 /** Host integrations replaceable by direct unit tests. */
@@ -129,12 +192,16 @@ export class SessionController extends TypertRemoteService {
     'workspaceRegistry',
   ]
 
-  static Config: z<Config, ResolvedConfig> = z.object({
+  static Config: z<Config, ParsedConfig> = z.object({
     nativeOpen: z.boolean(),
     listWorkSliceMs: z.natural().min(1).default(16),
-    idleReleaseMs: z.natural().max(MAX_TIMER_DELAY_MS).default(15 * 60_000),
+    idleReleaseMs: z.natural().max(MAX_TIMER_DELAY_MS),
+    maxResidentSessions: z.natural(),
     residencySweepMs: z.natural().min(1000).max(MAX_TIMER_DELAY_MS).default(60_000),
     touchThrottleMs: z.natural().default(30_000),
+    searchVisibilityCacheTtlMs: z.natural().max(MAX_TIMER_DELAY_MS).default(5_000),
+    controlQueueMaxItems: z.natural().min(1).default(DEFAULT_CONTROL_QUEUE_MAX_ITEMS),
+    listenerBufferMaxItems: z.natural().min(1).default(DEFAULT_LISTENER_BUFFER_MAX_ITEMS),
   })
 
   private historyController!: HistoryController
@@ -160,7 +227,13 @@ export class SessionController extends TypertRemoteService {
    */
   constructor(ctx: Context, config: Config, internals: SessionControllerInternals = {}) {
     super(ctx, 'sessionController', { namespace: 'session' })
-    this.policy = SessionController.Config(config)
+    const parsed = SessionController.Config(config)
+    const residencyDefaults = resolveResidencyDefaults()
+    this.policy = {
+      ...parsed,
+      idleReleaseMs: parsed.idleReleaseMs ?? residencyDefaults.idleReleaseMs,
+      maxResidentSessions: parsed.maxResidentSessions ?? residencyDefaults.maxResidentSessions,
+    }
     this.fileApplications = internals.fileApplications ?? nativeFileApplications
     this.openFileApplication = internals.openFileApplication ?? openNativeFileApplication
     this.openPath = internals.openPath ?? openNativeAssociatedPath
@@ -180,7 +253,7 @@ export class SessionController extends TypertRemoteService {
       if ('error' in result) throw result.error
       return result.agent
     }), 'session-controller: file-upload Agent resolver')
-    this.controlState = new SessionControlController(ctx)
+    this.controlState = new SessionControlController(ctx, this.policy.controlQueueMaxItems)
     // Registered before history so reverse-order teardown closes every
     // follower before waiting for already-admitted promotions.
     ctx.effect(() => async () => {
@@ -188,10 +261,19 @@ export class SessionController extends TypertRemoteService {
     }, 'session-controller.promotions')
     // Assistant-stream observation must be live before the list read yields: an Agent's
     // opening frame arriving during that await would otherwise have no listener.
-    this.historyController = new HistoryController(ctx)
+    this.historyController = new HistoryController(ctx, this.policy.listenerBufferMaxItems)
     this.stateController = new StateController(ctx, this.historyController)
-    this.webController = new WebController(ctx, this.historyController, (observation) => { this.promote(observation) })
-    this.listState = new ApiSessionList(ctx, this.policy.listWorkSliceMs)
+    this.webController = new WebController(
+      ctx,
+      this.historyController,
+      (observation) => { this.promote(observation) },
+      this.policy.listenerBufferMaxItems,
+    )
+    this.listState = new ApiSessionList(
+      ctx,
+      this.policy.listWorkSliceMs,
+      this.policy.searchVisibilityCacheTtlMs,
+    )
     await this.commands.initialize()
     ctx.fiber.assertActive()
     await this.listState.initialize()
@@ -230,7 +312,11 @@ export class SessionController extends TypertRemoteService {
       if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
       ctx.emit('api-session/activity', session.id, event.time)
     })
-    this.agents.residency.start(this.policy.idleReleaseMs, this.policy.residencySweepMs)
+    this.agents.residency.start(
+      this.policy.idleReleaseMs,
+      this.policy.residencySweepMs,
+      this.policy.maxResidentSessions,
+    )
   }
 
   /**

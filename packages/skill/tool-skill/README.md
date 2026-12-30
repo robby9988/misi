@@ -35,7 +35,7 @@ Use it when agents should discover and load skills during a session. Skip it whe
 
 ### Mount and configure
 
-Load the plugin together with the skill registry and at least one provider. The only configuration caps the normalized description length rendered in the catalog.
+Load the plugin with the skill registry and at least one provider. The catalog preserves all eligible names. When the step declares `skill`, query `Agent.contributions` with `kind: "member"` and `name: "skill"` to search full descriptions in the same scope.
 
 ```yaml
 - name: '@deepseek-ai/dsh-skill'
@@ -46,6 +46,7 @@ Load the plugin together with the skill registry and at least one provider. The 
 | Field | Default | Meaning |
 |---|---|---|
 | `catalogDescriptionMaxLength` | `500` | Maximum normalized description length rendered in the session catalog; minimum 3 |
+| `catalogDescriptionBudget` | omitted | Shared UTF-16 allowance divided equally among descriptions, with at least three units per entry and the individual cap still in force. Names, markup and escaping cost extra. |
 | `excludedSkills` | `[]` | Exact skill names this tool omits from the session catalog, named loads and user `/name` invocations |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-skill) is the exhaustive source for every accepted field.

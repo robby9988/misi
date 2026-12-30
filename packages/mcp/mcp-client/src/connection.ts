@@ -62,6 +62,31 @@ export const RECONNECT_DEFAULTS: Required<ReconnectConfig> = Object.freeze({
 /** Default UTF-8 byte limit for attributed server instructions. */
 export const DEFAULT_MAX_INSTRUCTION_BYTES = 32_768
 
+/** Default idle disconnect timeout in milliseconds for `on-demand` servers (10 minutes). */
+export const DEFAULT_ON_DEMAND_IDLE_DISCONNECT_MS = 600_000
+
+/**
+ * Resolve the idle disconnect timeout for one MCP server connection.
+ * `on-demand` servers default to {@link DEFAULT_ON_DEMAND_IDLE_DISCONNECT_MS} (10 minutes),
+ * while `eager` servers stay connected (`0`) unless explicitly configured.
+ * @param config - Connection mode and optional `idleDisconnectMs` override.
+ * @param path - Diagnostic prefix naming the config location in thrown messages.
+ * @returns Idle disconnect timeout in milliseconds (`0` disables idle disconnect).
+ */
+export function resolveIdleDisconnectMs(
+  config: Pick<Config, 'connectionMode' | 'idleDisconnectMs'>,
+  path: string,
+): number {
+  if (config.idleDisconnectMs === undefined) {
+    return config.connectionMode === 'on-demand' ? DEFAULT_ON_DEMAND_IDLE_DISCONNECT_MS : 0
+  }
+  const value = config.idleDisconnectMs
+  if (!Number.isInteger(value) || value < 0 || value > MAX_TIMER_DELAY_MS) {
+    throw new Error(`${path} must be a non-negative integer no greater than ${MAX_TIMER_DELAY_MS}`)
+  }
+  return value
+}
+
 /**
  * What requests still awaiting an answer report when the client closes a connection whose session the server no
  * longer knows. A request the server had refused by then reports {@link McpSessionRefused} instead.
@@ -146,6 +171,7 @@ export function startConnection(
   ctx: Context, config: Config, policy: ResolvedReconnectPolicy, status: McpStatusCell, oauth?: McpOAuthCredentials,
 ): ConnectionHandle {
   const label = `mcp-client(${config.serverName})`
+  const idleDisconnectMs = resolveIdleDisconnectMs(config, `${label}: idleDisconnectMs`)
   const binding = new McpTemplateBinding(ctx, config)
   const diagnostic = (error: unknown, operation: string): string => binding.diagnostic(error, operation)
   const lifetime = new AbortController()
@@ -185,6 +211,10 @@ export function startConnection(
   let syncChain: Promise<void> = Promise.resolve()
   let settling: Promise<void> = Promise.resolve()
   let reconnectTimer: NodeJS.Timeout | undefined
+  let idleTimer: NodeJS.Timeout | undefined
+  let inFlight = 0
+  let idleDisconnected = false
+  let idleReconnecting: Promise<void> | undefined
   let failedAttempts = 0
   let closureFailure: McpCloseResult | undefined
   let checkingCredentials: Promise<void> | undefined
@@ -217,6 +247,51 @@ export function startConnection(
   function stopTimers(): void {
     clearTimeout(reconnectTimer)
     reconnectTimer = undefined
+    clearTimeout(idleTimer)
+    idleTimer = undefined
+  }
+
+  function clearIdleTimer(): void {
+    clearTimeout(idleTimer)
+    idleTimer = undefined
+  }
+
+  function armIdleTimer(record: Generation): void {
+    if (idleDisconnectMs === 0 || !isCurrent(record) || record.connectedAt === undefined
+      || record.expired !== undefined || inFlight > 0) {
+      return
+    }
+    clearIdleTimer()
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined
+      void disconnectIdle(record)
+    }, idleDisconnectMs)
+    idleTimer.unref()
+  }
+
+  async function trackCall<T>(record: Generation, work: () => Promise<T>): Promise<T> {
+    clearIdleTimer()
+    inFlight++
+    try {
+      return await work()
+    } finally {
+      inFlight--
+      if (inFlight === 0 && isCurrent(record)) armIdleTimer(record)
+    }
+  }
+
+  async function disconnectIdle(record: Generation): Promise<void> {
+    if (!isCurrent(record) || inFlight > 0 || record.connectedAt === undefined || record.expired !== undefined) return
+    current = undefined
+    idleDisconnected = true
+    stopTimers()
+    const closing = close(record).then((confirmed) => {
+      if (confirmed && !isStopped() && idleDisconnected && current === undefined) {
+        status.update({ state: 'idle' })
+      }
+    })
+    settling = closing
+    await closing
   }
 
   function clearTools(): void {
@@ -259,7 +334,16 @@ export function startConnection(
           refreshMetadata,
           toolCallTimeoutMs: config.toolCallTimeoutMs,
           signal,
-          recovery: { refusal: error => refusal(record, error), publish: (next) => { sends = next } },
+          recovery: {
+            refusal: error => refusal(record, error),
+            publish: (next) => { sends = next },
+            trackCall: work => trackCall(record, work),
+            reconnectIfIdle: async (callSignal) => {
+              if (!idleDisconnected && idleReconnecting === undefined) return undefined
+              await waitForConnected(callSignal)
+              return current?.connectedAt !== undefined ? sends : undefined
+            },
+          },
           ...binding.redacting ? { redact: (text: string) => binding.redact(text) } : {},
           ...loader === undefined ? {} : { loader },
           registrar: status,
@@ -360,6 +444,11 @@ export function startConnection(
 
   function requestCredentialRefresh(): void {
     if (isStopped() || !started) return
+    if (idleDisconnected && current === undefined && idleReconnecting === undefined) {
+      metadataCache?.clear()
+      bindingValue = undefined
+      return
+    }
     credentialsDirty = true
     checkingCredentials ??= (async () => {
       while (credentialsDirty && !isStopped()) {
@@ -502,7 +591,9 @@ export function startConnection(
       record.wire.assertOpen()
       serverInstructions = instructions
       record.connectedAt = Date.now()
+      idleDisconnected = false
       status.update({ state: 'connected', toolCount: loader?.size ?? disposers.size, connectedAt: record.connectedAt })
+      armIdleTimer(record)
       readiness.resolve({})
       if (failedAttempts > 0) ctx.logger.info(`${label}: reconnected and re-synced tools (attempt ${failedAttempts}/${policy.maxAttempts})`)
     } catch (error) {
@@ -533,9 +624,41 @@ export function startConnection(
   function startInitialConnection(): Promise<void> {
     if (!started) {
       started = true
+      idleDisconnected = false
       settling = Promise.resolve().then(connectGeneration)
+      return settling
+    }
+    if (idleDisconnected && current === undefined) {
+      idleReconnecting ??= settling.then(() => {
+        if (isStopped() || !idleDisconnected) return
+        idleDisconnected = false
+        failedAttempts = 0
+        return connectGeneration()
+      }).finally(() => {
+        idleReconnecting = undefined
+      })
+      settling = idleReconnecting
+      return idleReconnecting
+    }
+    if (current?.connectedAt !== undefined) {
+      armIdleTimer(current)
+      return Promise.resolve()
     }
     return settling
+  }
+
+  async function waitForConnected(signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted()
+    const cancelled = Promise.withResolvers<void>()
+    const abort = (): void => { cancelled.reject(signal.reason) }
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      // The supervisor owns connection work through disposal; each caller owns only its wait.
+      await Promise.race([startInitialConnection(), cancelled.promise])
+      signal.throwIfAborted()
+    } finally {
+      signal.removeEventListener('abort', abort)
+    }
   }
 
   if (config.connectionMode === 'on-demand') {
@@ -548,17 +671,7 @@ export function startConnection(
         render: (_args, value) => [{ type: 'text', text: value }],
       },
       execute: async (_args, exec) => {
-        exec.signal.throwIfAborted()
-        const cancelled = Promise.withResolvers<void>()
-        const abort = (): void => { cancelled.reject(exec.signal.reason) }
-        exec.signal.addEventListener('abort', abort, { once: true })
-        try {
-          // The supervisor owns connection work through disposal; each caller owns only its wait.
-          await Promise.race([startInitialConnection(), cancelled.promise])
-          exec.signal.throwIfAborted()
-        } finally {
-          exec.signal.removeEventListener('abort', abort)
-        }
+        await waitForConnected(exec.signal)
         const state = status.current()
         if (state.state !== 'connected') {
           const detail = 'lastError' in state ? state.lastError : state.state
@@ -582,10 +695,13 @@ export function startConnection(
     instructions: () => serverInstructions,
     resources: {
       async request(request, exec): Promise<JsonValue> {
+        if (current?.connectedAt === undefined && (idleDisconnected || idleReconnecting !== undefined)) {
+          await waitForConnected(exec.signal)
+        }
         const record = current
         if (record?.connectedAt === undefined) throw new McpToolError(`${label}: server is disconnected`, 'MCP_SERVER_UNAVAILABLE')
         try {
-          return await record.wire.run(async (signal) => {
+          return await trackCall(record, () => record.wire.run(async (signal) => {
             const options = { signal: AbortSignal.any([signal, exec.signal]), timeout: config.toolCallTimeoutMs }
             const generation = record.wire.client
             // The SDK answers an unadvertised capability with the same empty page, but
@@ -608,7 +724,7 @@ export function startConnection(
               /* v8 ignore next -- exhaustive over the closed resource request union */
               default: return assertNever(request)
             }
-          })
+          }))
         } catch (error) {
           exec.signal.throwIfAborted()
           throw refusal(record, error)
@@ -618,6 +734,7 @@ export function startConnection(
     },
     async dispose(): Promise<void> {
       disposed = true
+      idleDisconnected = false
       metadataCache?.clear()
       metadataServer = undefined
       readiness.resolve({ error: new Error('MCP client disposed') })

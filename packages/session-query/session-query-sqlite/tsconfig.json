@@ -12,6 +12,9 @@
       "path": "../../util/brand"
     },
     {
+      "path": "../../util/memory-profile"
+    },
+    {
       "path": "../../../vendor/cosmokit"
     },
     {

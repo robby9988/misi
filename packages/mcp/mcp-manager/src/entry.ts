@@ -55,6 +55,11 @@ export interface McpManagedServerEntry {
   toolMetadataCacheTtlMs?: number
   /** Serialized metadata UTF-8 byte limit; omission uses the MCP client default of 1048576. */
   toolMetadataCacheMaxBytes?: number
+  /**
+   * Milliseconds an idle connection stays open before graceful disconnect; `0` disables.
+   * Omission inherits manager default in `on-demand` mode and `0` in `eager` mode.
+   */
+  idleDisconnectMs?: number
 }
 
 /** Entry fields the schema defaults. */
@@ -89,4 +94,5 @@ export const ServerEntrySchema = z.object({
   toolSearchMaxBytes: z.natural().min(256).max(1_048_576),
   toolMetadataCacheTtlMs: z.natural().max(MAX_TIMER_DELAY_MS),
   toolMetadataCacheMaxBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER),
+  idleDisconnectMs: z.natural().max(MAX_TIMER_DELAY_MS),
 }) as z<EntryInput, McpManagedServerEntry>

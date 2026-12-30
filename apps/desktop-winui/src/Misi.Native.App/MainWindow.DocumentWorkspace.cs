@@ -11,12 +11,14 @@ namespace Misi.Native.App;
 
 public sealed partial class MainWindow : Window
 {
+    private static readonly FontFamily EditorialFont = new("Noto Serif SC, Source Han Serif SC, Georgia, SimSun");
+
     private void RefreshDocumentColors()
     {
-        var dark = _rootGrid.ActualTheme == ElementTheme.Dark;
-        _paperCanvas.Color = dark ? Color.FromArgb(255, 33, 36, 43) : Color.FromArgb(255, 253, 251, 247);
-        _paperAccent.Color = dark ? Color.FromArgb(255, 242, 91, 87) : Color.FromArgb(255, 12, 102, 184);
-        _paperAccentBorder.Color = dark ? Color.FromArgb(255, 99, 43, 46) : Color.FromArgb(255, 189, 224, 252);
+        var palette = Misi.Native.Core.Experience.NativeThemePalette.For(_rootGrid.ActualTheme == ElementTheme.Dark);
+        _paperCanvas.Color = NativeMotion.FromRgb(palette.PaperCanvas);
+        _paperAccent.Color = NativeMotion.FromRgb(palette.PaperAccent);
+        _paperAccentBorder.Color = NativeMotion.FromRgb(palette.PaperAccentBorder);
     }
 
     private static Task DocumentCommand(Action action)
@@ -34,16 +36,14 @@ public sealed partial class MainWindow : Window
 
     private Button PaperButton(string label, Func<Task> action, Button? button = null)
     {
-        button ??= new Button();
+        button = NativeStyles.ApplySecondary(button ?? new Button());
         button.Content = label;
-        button.Height = 32;
+        button.Height = 30;
+        button.MinHeight = 30;
         button.MinWidth = 0;
         button.FontSize = 12;
         button.CornerRadius = new CornerRadius(8);
         button.Padding = new Thickness(10, 0, 10, 0);
-        button.Background = _surfaceBrush;
-        button.Foreground = _inkBrush;
-        button.BorderBrush = _outlineBrush;
         button.Click += async (_, _) => await DocumentActionAsync(action);
         return button;
     }
@@ -55,7 +55,7 @@ public sealed partial class MainWindow : Window
         DocumentHost.BorderThickness = new Thickness(1, 0, 0, 0);
         DocumentHost.BorderBrush = _lineBrush;
         DocumentHost.Background = _paperCanvas;
-        DocumentHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(48) });
+        DocumentHost.RowDefinitions.Add(new RowDefinition { Height = new GridLength(52) });
         DocumentHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         DocumentHost.RowDefinitions.Add(new RowDefinition());
         var bar = new Grid
@@ -67,7 +67,7 @@ public sealed partial class MainWindow : Window
         bar.ColumnDefinitions.Add(new ColumnDefinition());
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var open = ShellButton("\uE8A5", "文档菜单");
-        open.Foreground = _accentBrush;
+        open.Foreground = _blueIcon;
         open.Flyout = new MenuFlyout
         {
             Items =
@@ -93,20 +93,16 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(actions, 2);
         bar.Children.Add(actions);
         PaperButton("保存副本", SaveDocumentTextAsync, _documentSave);
-        _documentSave.CornerRadius = new CornerRadius(16);
-        _documentSave.Foreground = _secondaryBrush;
-        _documentSave.Background = _paperCanvas;
-        _documentSave.BorderBrush = _lineBrush;
-        _documentSave.Height = 28;
-        _documentSave.MinHeight = 0;
+        _documentSave.CornerRadius = new CornerRadius(8);
+        _documentSave.Height = 30;
+        _documentSave.MinHeight = 30;
         actions.Children.Add(_documentSave);
         PaperButton("阅读", () => DocumentCommand(() => ShowDocument(_proposal == null && !_documentReading)), _documentRead);
         PaperButton("修订", () => DocumentCommand(ReviewDocument), _documentReview);
-        _documentRead.BorderThickness = _documentReview.BorderThickness = new Thickness(0);
         actions.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(8), Background = _washBrush, Padding = new Thickness(3),
-            Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { _documentRead, _documentReview } }
+            Height = 30, CornerRadius = new CornerRadius(8), Background = _washBrush, Padding = new Thickness(3),
+            Child = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Children = { _documentRead, _documentReview } }
         });
         var outline = ShellButton("\uE8FD", "文档大纲");
         outline.Click += (_, _) => ShowDocumentOutline(outline);
@@ -127,8 +123,8 @@ public sealed partial class MainWindow : Window
         DocumentHost.Children.Add(_documentNotice);
         var paper = new Border
         {
-            MaxWidth = 760, Background = _surfaceBrush, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(12), BorderBrush = _lineBrush, Child = _documentPage
+            MaxWidth = 800, Background = _surfaceBrush, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(6), BorderBrush = _lineBrush, Child = _documentPage
         };
         _documentScroll.Content = paper;
         _documentScroll.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -142,11 +138,12 @@ public sealed partial class MainWindow : Window
             word.Visibility = pdf.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
             _documentSave.Visibility = width < 400 ? Visibility.Collapsed : Visibility.Visible;
             _documentScroll.Padding = new Thickness(narrow ? 10 : 28, 16, narrow ? 10 : 28, 16);
-            paper.Padding = new Thickness(narrow ? 14 : 32, 20, narrow ? 14 : 32, 20);
-            paper.MinHeight = Math.Max(0, e.NewSize.Height - 80 - _documentNotice.ActualHeight);
+            paper.Padding = new Thickness(narrow ? 16 : 44, 32, narrow ? 16 : 44, 32);
+            paper.MinHeight = Math.Max(0, e.NewSize.Height - 84 - _documentNotice.ActualHeight);
         };
+        NativeStyles.ApplyBorderlessTextBox(_documentEditor);
         _documentEditor.Foreground = _inkBrush;
-        _documentEditor.Background = _clearBrush;
+        _documentEditor.PlaceholderForeground = _mutedBrush;
         LabelShellControl(_documentEditor, "文档正文");
         _documentEditor.TextChanged += (_, _) => UpdateDocumentStatus();
         ShowDocument(false);
@@ -178,10 +175,11 @@ public sealed partial class MainWindow : Window
         else menu.ShowAt(anchor);
     }
 
-    private TextBlock PaperText(string text, double size = 14) => new()
+    private TextBlock PaperText(string text, double size = 14.5, bool mono = false) => new()
     {
-        Text = text, FontSize = size, LineHeight = size == 20 ? 28 : 22,
-        Foreground = _inkBrush, FontWeight = size > 14 ? FontWeights.Medium : FontWeights.Normal,
+        Text = text, FontSize = size, LineHeight = size >= 20 ? 30 : 26,
+        FontFamily = mono ? MonoFont : EditorialFont,
+        Foreground = _inkBrush, FontWeight = size > 15 ? FontWeights.Medium : FontWeights.Normal,
         TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
     };
 
@@ -199,6 +197,7 @@ public sealed partial class MainWindow : Window
         else if (read) RenderDocumentText(_documentEditor.Text);
         else _documentPage.Children.Add(_documentEditor);
         UpdateDocumentStatus();
+        NativeMotion.AnimateEnter(_documentPage, 6f);
         _documentScroll.ChangeView(null, 0, null, true);
     }
 
@@ -216,16 +215,16 @@ public sealed partial class MainWindow : Window
             switch (block)
             {
                 case HeadingBlock heading:
-                    _documentPage.Children.Add(PaperText(heading.Text, heading.Level == 1 ? 20 : 15));
+                    _documentPage.Children.Add(PaperText(heading.Text, heading.Level == 1 ? 21 : 16));
                     break;
                 case ParagraphBlock paragraph:
                     _documentPage.Children.Add(PaperTable(paragraph.Text) ?? PaperText(paragraph.Text));
                     break;
                 case CodeBlock code:
-                    _documentPage.Children.Add(PaperText(code.Code));
+                    _documentPage.Children.Add(PaperText(code.Code, 12.5, mono: true));
                     break;
                 case DiffBlock diff:
-                    _documentPage.Children.Add(PaperText(string.Join("\n", diff.Lines.Select(line => line.Text))));
+                    _documentPage.Children.Add(PaperText(string.Join("\n", diff.Lines.Select(line => line.Text)), 12.5, mono: true));
                     break;
             }
         }
@@ -253,7 +252,7 @@ public sealed partial class MainWindow : Window
                 if (index == 0) value.Foreground = _secondaryBrush;
                 var cell = new Border
                 {
-                    Background = index == 0 ? _paperCanvas : _surfaceBrush, Padding = new Thickness(8, 5, 8, 5),
+                    Background = index == 0 ? _tintBrush : _surfaceBrush, Padding = new Thickness(8, 5, 8, 5),
                     BorderThickness = new Thickness(0, index == 0 ? 0 : 1, 0, 0), BorderBrush = _lineBrush, Child = value
                 };
                 Grid.SetRow(cell, index);
@@ -300,11 +299,15 @@ public sealed partial class MainWindow : Window
             _proposal = null;
             ShowDocument(false);
         }));
-        accept.Background = _accentBrush;
-        accept.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+        NativeStyles.ApplyPrimary(accept);
+        accept.Height = 30;
+        accept.MinHeight = 30;
+        accept.FontSize = 12;
+        accept.CornerRadius = new CornerRadius(8);
+        accept.Padding = new Thickness(12, 0, 12, 0);
         var stack = new StackPanel
         {
-            BorderBrush = _accentBrush, BorderThickness = new Thickness(4, 0, 0, 0),
+            BorderBrush = _paperAccent, BorderThickness = new Thickness(3, 0, 0, 0),
             Padding = new Thickness(12, 0, 0, 0), Spacing = 8,
             Children =
             {
@@ -319,7 +322,7 @@ public sealed partial class MainWindow : Window
         return new Border
         {
             Background = _tintBrush, BorderBrush = _paperAccentBorder, BorderThickness = new Thickness(1),
-            Padding = new Thickness(12), CornerRadius = new CornerRadius(8), Child = stack
+            Padding = new Thickness(12), CornerRadius = new CornerRadius(10), Child = stack
         };
     }
 }

@@ -24,7 +24,7 @@ import { ReactLoopInbox, type InboxProjectionState } from './input/inbox.ts'
 import { ModelInput, type StepInput } from './input/index.ts'
 import { ModelOutput } from './output/index.ts'
 import { trackToolCalls } from './output/tool-calls.ts'
-import type { StepEndReason } from './step.ts'
+import type { StepOutcome } from './step.ts'
 
 /** Projected facts consumed by this driver; registration stays with the factory. */
 interface LoopProjections {
@@ -253,6 +253,7 @@ export class ReactLoopAgent implements Agent {
     }
     phase.turn = turn
     let turnEnds: TurnEndReason | null = null
+    let previousStep: StepOutcome | undefined
     let target: InboxTarget = 'next-turn'
     try {
       while (true) {
@@ -264,7 +265,7 @@ export class ReactLoopAgent implements Agent {
           turnEnds = { kind: 'blocked' }
           return false
         }
-        if (turnEnds && decision.messages.length === 0) break
+        if (previousStep && previousStep.kind !== 'tool-feedback' && decision.messages.length === 0) break
         // A removed waking message or an enter decision rewritten to empty
         // still owns the initial turn boundary, but it spends no model call.
         if (phase.step === 0 && decision.messages.length === 0) {
@@ -276,10 +277,9 @@ export class ReactLoopAgent implements Agent {
         phase.step = step
         const pending = trackToolCalls(this)
         try {
-          // max-tokens is sticky: once any step hits the ceiling, later steps
-          // that complete normally must not downgrade the turn outcome.
-          const stepEnd = await this.step(decision)
-          if (turnEnds === null || turnEnds.kind !== 'max-tokens') turnEnds = stepEnd
+          previousStep = await this.step(decision)
+          // A prior cutoff affects the final report, independently of the next request.
+          if (previousStep.kind !== 'tool-feedback' && turnEnds?.kind !== 'max-tokens') turnEnds = previousStep
         } catch (error: unknown) {
           pending.recover(error)
           throw error
@@ -288,12 +288,13 @@ export class ReactLoopAgent implements Agent {
           this.session.append('step/end', { turn, step })
         }
         signal.throwIfAborted()
-        if (turnEnds && this.inbox.nextStep.length === 0) {
+        target = 'next-step'
+        if (previousStep.kind === 'tool-feedback') continue
+        if (this.inbox.nextStep.length === 0) {
           await this.dispatch.serial('agent/turn-stopping', { turn, signal })
           signal.throwIfAborted()
         }
-        if (turnEnds && this.inbox.nextStep.length === 0) break
-        target = 'next-step'
+        if (this.inbox.nextStep.length === 0) break
       }
     } catch (error: unknown) {
       // A cause is present exactly while the signal is aborted.
@@ -334,14 +335,14 @@ export class ReactLoopAgent implements Agent {
   }
 
   /** Retries reuse the selected model and tool definitions and admit user messages only once. */
-  private async step(input: StepInput): Promise<StepEndReason | null> {
+  private async step(input: StepInput): Promise<StepOutcome> {
     input.signal.throwIfAborted()
     let firstAttempt = true
     while (true) {
       const binding = await this.input.prepareCall(input)
       const attempt = this.input.commit(input, binding, firstAttempt)
       const result = await this.output.consume(attempt)
-      if (result?.kind !== 'retry') return result
+      if (result.kind !== 'retry') return result
       firstAttempt = false
     }
   }

@@ -18,12 +18,12 @@ internal sealed partial class AutomationParityView : PreferenceSurface
     private readonly AutomationParityClient _client;
     private readonly Action _close;
     private readonly string? _activeSessionId;
-    private readonly SolidColorBrush _onAccent = new() { Color = Paint(0xffffff) };
-    private readonly StackPanel _tabs = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-    private readonly ScrollViewer _tabsScroll;
-    private readonly Grid _toolbar = new() { ColumnSpacing = 8, RowSpacing = 8, Padding = new(28, 8, 28, 8), MinHeight = 52 };
+    private readonly FilterPanel _tabs = new();
+
     private readonly StackPanel _content = new() { Spacing = 12 };
     private readonly Button _newButton;
+    private readonly Button _refreshButton;
+    private readonly ContentControl _editorActions = new() { HorizontalAlignment = HorizontalAlignment.Right };
     private readonly Button _scheduleNav;
     private readonly Button _teamNav;
     private readonly FontIcon _scheduleIcon;
@@ -31,6 +31,7 @@ internal sealed partial class AutomationParityView : PreferenceSurface
     private readonly TextBlock _scheduleNavText;
     private readonly TextBlock _teamNavText;
     private readonly TextBlock _sidebarTitle;
+    private readonly TextBlock _headerTitle;
 
     private string _section = ScheduleSection;
     private string _mode = ListMode;
@@ -65,27 +66,10 @@ internal sealed partial class AutomationParityView : PreferenceSurface
         Sidebar.Children.Add(Nav("返回工作区", "\uE72B", _close));
         SizeChanged += (_, _) => _sidebarTitle.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
 
-        _toolbar.ColumnDefinitions.Add(new());
-        _toolbar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        _toolbar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        _toolbar.ColumnDefinitions.Add(new() { Width = new(228) });
-        _toolbar.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        _toolbar.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        _tabsScroll = Horizontal(_tabs);
-        _tabsScroll.HorizontalAlignment = HorizontalAlignment.Right;
-        var module = new Grid { ColumnSpacing = 12 };
-        module.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        module.ColumnDefinitions.Add(new());
-        var title = Label("自动化", 18, heading: true);
-        module.Children.Add(title);
-        Add(module, _tabsScroll, 1);
-        module.SizeChanged += (_, e) => title.Visibility = e.NewSize.Width < 468 ? Visibility.Collapsed : Visibility.Visible;
-        _toolbar.Children.Add(module);
-        var refresh = new Button
-        {
-            Content = new FontIcon { Glyph = "\uE72C", FontSize = 14, Foreground = Secondary },
-            Background = null, BorderThickness = new(0), Width = 32, Padding = new(0),
-        };
+        _headerTitle = Label("定时任务", 24, heading: true);
+        var refresh = NativeMotion.StyleMicroButton(
+            new Button { Content = new FontIcon { Glyph = "\uE72C", FontSize = 13, Foreground = Secondary } },
+            Card, Stroke, Secondary);
         AutomationProperties.SetName(refresh, "刷新自动化页面");
         ToolTipService.SetToolTip(refresh, "刷新");
         refresh.Click += async (_, _) =>
@@ -93,35 +77,31 @@ internal sealed partial class AutomationParityView : PreferenceSurface
             if (_mode != ListMode || Busy) return;
             await RefreshAsync();
         };
-        Add(_toolbar, refresh, 1);
-        _newButton = new Button
+        _refreshButton = refresh;
+        _newButton = NativeStyles.ApplyPrimary(new Button
         {
-            Content = "新建任务", FontSize = 13, Padding = new(12, 8, 12, 8), CornerRadius = new(16),
-            Background = Accent, BorderThickness = new(0), Foreground = _onAccent,
-        };
+            Content = "新建任务", FontSize = 13, Padding = new(12, 6, 12, 6), CornerRadius = new(8),
+        });
         AutomationProperties.SetName(_newButton, "新建定时任务");
         ToolTipService.SetToolTip(_newButton, "直接调用 Schedule 服务创建定时任务");
         _newButton.Click += (_, _) => OpenEditor(null);
-        Add(_toolbar, _newButton, 2);
-        Add(_toolbar, Search, 3);
         Search.TextChanged += (_, _) =>
         {
             if (_mode == ListMode) RenderContent();
         };
-        Header.Children.Add(_toolbar);
+        Scroller.MaxWidth = 1040;
+        BuildCatalogHeader(_headerTitle, _tabs, refresh, _newButton, _editorActions);
 
         Body.Spacing = 0;
         _content.Margin = new(0, 8, 0, 0);
         Body.Children.Add(_content);
-        Scroller.MaxWidth = 980;
-        Scroller.Padding = new Thickness(32);
         Render();
     }
 
     private TextBlock CreateSidebarTitle()
     {
         var title = Label("自动化", 15, heading: true);
-        title.Margin = new(8, 0, 0, 2);
+        title.Margin = new(8, 8, 0, 12);
         return title;
     }
 
@@ -132,12 +112,11 @@ internal sealed partial class AutomationParityView : PreferenceSurface
         var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         line.Children.Add(icon);
         line.Children.Add(label);
-        var button = new Button
+        var button = NativeStyles.ApplyGhost(new Button
         {
-            Content = line, Height = 36, Padding = new(12, 0, 12, 0), CornerRadius = new(18),
+            Content = line, Height = 36, MinHeight = 36, Padding = new(10, 0, 10, 0), CornerRadius = new(8),
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-            BorderThickness = new(0),
-        };
+        });
         button.Click += (_, _) => select();
         AutomationProperties.SetName(button, text);
         ToolTipService.SetToolTip(button, text);
@@ -155,16 +134,7 @@ internal sealed partial class AutomationParityView : PreferenceSurface
     private static void SetVisible(UIElement element, bool visible)
         => element.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
 
-    protected override void ArrangeContent(double width)
-    {
-        var narrow = width < 856;
-        _toolbar.Padding = new(narrow ? 12 : 24, 8, narrow ? 12 : 24, 8);
-        _toolbar.ColumnDefinitions[0].Width = narrow ? new(0) : new(1, GridUnitType.Star);
-        _toolbar.ColumnDefinitions[3].Width = narrow ? new(1, GridUnitType.Star) : new(228);
-        Grid.SetColumnSpan((FrameworkElement)_toolbar.Children[0], narrow ? 4 : 1);
-        foreach (FrameworkElement control in _toolbar.Children.Skip(1)) Grid.SetRow(control, narrow ? 1 : 0);
-        Scroller.Padding = new(narrow ? 16 : 32);
-    }
+    protected override void ArrangeContent(double width) => ArrangeCatalog(width);
 
     protected override async Task LoadAsync()
     {
@@ -238,9 +208,19 @@ internal sealed partial class AutomationParityView : PreferenceSurface
         if (Token.IsCancellationRequested) return;
         StyleNav(_scheduleNav, _scheduleIcon, _scheduleNavText, _section == ScheduleSection);
         StyleNav(_teamNav, _teamIcon, _teamNavText, _section == TeamSection);
+        _headerTitle.Text = _section == TeamSection
+            ? "智能体与团队"
+            : _mode == EditorMode
+                ? (_editingTask is null ? "新建定时任务" : "编辑定时任务")
+                : _mode == HistoryMode ? "投递历史" : "定时任务";
         var listVisible = _section == ScheduleSection && _mode == ListMode;
+        bool editing = _section == ScheduleSection && _mode == EditorMode;
+        _editorActions.Content = editing ? _editorForm?.Actions : null;
+        SetVisible(_editorActions, editing);
+        SetVisible(_refreshButton, !editing);
+        SetVisible(Search, !editing);
         SetVisible(_newButton, listVisible);
-        SetVisible(_tabsScroll, listVisible);
+        SetVisible(_tabs, listVisible);
         Search.PlaceholderText = _section == TeamSection
             ? "搜索智能体、团队任务或会话"
             : listVisible ? "搜索定时任务标题、内容或目标" : "当前页面不可搜索";
@@ -250,7 +230,14 @@ internal sealed partial class AutomationParityView : PreferenceSurface
 
     private void StyleNav(Button button, FontIcon icon, TextBlock text, bool active)
     {
-        button.Background = active ? Card : null;
+        if (active) NativeStyles.ApplySelectedPill(button);
+        else NativeStyles.ApplyGhost(button);
+        button.Height = 40;
+        button.MinHeight = 40;
+        button.CornerRadius = new CornerRadius(10);
+        button.Padding = new Thickness(8, 0, 8, 0);
+        button.HorizontalAlignment = HorizontalAlignment.Stretch;
+        button.HorizontalContentAlignment = HorizontalAlignment.Left;
         icon.Foreground = IconTone(icon.Glyph);
         text.Foreground = active ? Primary : Secondary;
     }
@@ -275,10 +262,6 @@ internal sealed partial class AutomationParityView : PreferenceSurface
     private void RenderTabs()
     {
         _tabs.Children.Clear();
-        _tabs.Background = Muted;
-        _tabs.CornerRadius = new(16);
-        _tabs.Padding = new(4);
-        _tabs.Spacing = 4;
         if (_section != ScheduleSection || _mode != ListMode)
         {
             return;
@@ -303,10 +286,11 @@ internal sealed partial class AutomationParityView : PreferenceSurface
     {
         var button = new Button
         {
-            Content = text, FontSize = 12, Padding = new(12, 4, 12, 4), CornerRadius = new(8),
-            Background = primary ? Accent : null, Foreground = primary ? _onAccent : danger ? Accent : AccentText,
-            BorderBrush = Stroke, BorderThickness = new(1),
+            Content = text, FontSize = 12, MinHeight = 30, Padding = new(12, 4, 12, 4), CornerRadius = new(8),
         };
+        if (primary) NativeStyles.ApplyPrimary(button);
+        else if (danger) NativeStyles.ApplyDangerOutline(button);
+        else NativeStyles.ApplySecondary(button);
         button.Click += (_, _) => select();
         AutomationProperties.SetName(button, text);
         return button;
@@ -362,9 +346,9 @@ internal sealed partial class AutomationParityView : PreferenceSurface
             return;
         }
 
-        var list = new StackPanel { Spacing = 8 };
+        var list = new StackPanel { Spacing = 12 };
         foreach (var task in matches) list.Children.Add(TaskCard(task));
-        _content.Children.Add(Tray(list));
+        _content.Children.Add(list);
 
         var ended = _tasks.Count(task => task.Status == "ended");
         if (ended > 0)
@@ -390,7 +374,9 @@ internal sealed partial class AutomationParityView : PreferenceSurface
         if (task.ExecutionActive) card.Children.Add(Label("正在执行一次投递…", 12, AccentText));
         if (task.LastDelivery?.DeliveredAt is { } delivered)
         {
-            card.Children.Add(Label($"最近投递：{AutomationFormat.FormatUtc(delivered)} · 会话 {AutomationFormat.ShortId(task.LastDelivery.TargetSessionId)}", 12, Secondary));
+            var delivery = Label($"最近投递 {AutomationFormat.FormatUtc(delivered)}", 12, Secondary);
+            ToolTipService.SetToolTip(delivery, task.LastDelivery.TargetSessionId);
+            card.Children.Add(delivery);
         }
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -415,7 +401,7 @@ internal sealed partial class AutomationParityView : PreferenceSurface
 
         return new Border
         {
-            Background = Card, BorderBrush = Stroke, BorderThickness = new(1), CornerRadius = new(12),
+            Background = Card, BorderBrush = Stroke, BorderThickness = new(1), CornerRadius = new(14),
             Padding = new(16), Child = card,
         };
     }
@@ -436,24 +422,8 @@ internal sealed partial class AutomationParityView : PreferenceSurface
         };
     }
 
-    private FrameworkElement EmptyPanel(string title, string detail, string? action = null, Action? select = null)
-    {
-        var panel = new StackPanel { Spacing = 8 };
-        panel.Children.Add(Label(title, 15, heading: true));
-        if (detail.Length > 0) panel.Children.Add(Label(detail, 13, Secondary));
-        if (action is not null && select is not null)
-        {
-            var button = ActionButton(action, select, primary: true);
-            button.HorizontalAlignment = HorizontalAlignment.Left;
-            panel.Children.Add(button);
-        }
-
-        return new Border
-        {
-            Background = Card, BorderBrush = Stroke, BorderThickness = new(1), CornerRadius = new(12),
-            Padding = new(18), Child = panel,
-        };
-    }
+    private FrameworkElement EmptyPanel(string title, string detail, string? action = null, Action? select = null) =>
+        EmptyStateCard("\uE823", title, detail, action, select);
 
     private static string Preview(string text, int max)
     {

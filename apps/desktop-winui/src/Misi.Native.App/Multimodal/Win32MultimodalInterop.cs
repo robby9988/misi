@@ -14,7 +14,16 @@ internal static class Win32MultimodalInterop
     internal const uint WM_KEYUP = 0x0101;
     internal const uint WM_SYSKEYDOWN = 0x0104;
     internal const uint WM_SYSKEYUP = 0x0105;
+    internal const uint WM_INPUT = 0x00FF;
     internal const uint WM_HOTKEY = 0x0312;
+
+    internal const uint RID_INPUT = 0x10000003;
+    internal const uint RIM_TYPEKEYBOARD = 1;
+    internal const uint RIDEV_REMOVE = 0x00000001;
+    internal const uint RIDEV_INPUTSINK = 0x00000100;
+    internal const ushort HID_USAGE_PAGE_GENERIC = 0x01;
+    internal const ushort HID_USAGE_GENERIC_KEYBOARD = 0x06;
+    internal const ushort RI_KEY_BREAK = 0x0001;
 
     internal const uint VK_ESCAPE = 0x1B;
     internal const uint VK_LCONTROL = 0xA2;
@@ -62,6 +71,42 @@ internal static class Win32MultimodalInterop
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    internal struct RawInputDevice
+    {
+        public ushort UsagePage;
+        public ushort Usage;
+        public uint Flags;
+        public IntPtr HwndTarget;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RawInputHeader
+    {
+        public uint Type;
+        public uint Size;
+        public IntPtr Device;
+        public IntPtr WParam;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RawKeyboard
+    {
+        public ushort MakeCode;
+        public ushort Flags;
+        public ushort Reserved;
+        public ushort VKey;
+        public uint Message;
+        public uint ExtraInformation;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct RawInputKeyboard
+    {
+        public RawInputHeader Header;
+        public RawKeyboard Keyboard;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     internal struct BitmapInfoHeader
     {
         public uint BiSize;
@@ -91,6 +136,21 @@ internal static class Win32MultimodalInterop
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool RegisterRawInputDevices(
+        [In] RawInputDevice[] pRawInputDevices,
+        uint uiNumDevices,
+        uint cbSize);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern uint GetRawInputData(
+        IntPtr hRawInput,
+        uint uiCommand,
+        IntPtr pData,
+        ref uint pcbSize,
+        uint cbSizeHeader);
 
     [DllImport("comctl32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

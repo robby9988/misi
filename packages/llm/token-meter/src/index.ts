@@ -42,6 +42,17 @@ import { priceSurface } from './route-pricing.ts'
 
 export type * from './types.ts'
 
+/** Cached frozen measurement reused when session state and route pricing are unchanged. */
+interface CachedMeasurement {
+  readonly seq: SessionLogOffsetType
+  readonly contentGeneration: number
+  readonly measurement: MeasurementState
+  readonly header: EpochHeader | undefined
+  readonly serviceEpoch: number
+  readonly pricing: LlmImageRequestPricing | undefined
+  readonly result: TokenMeasurement
+}
+
 /** Rebuildable positional prices, excluded from projection checkpoints. */
 interface ReplayState {
   consumedEvents: SessionLogOffsetType
@@ -51,6 +62,8 @@ interface ReplayState {
   anchorNodes: readonly MeterSurfaceNode[]
   /** Preserve synchronous construction-time reads before registration completes. */
   pendingMeasurement: MeasurementState
+  cachedDefault: CachedMeasurement | undefined
+  cachedOverride: CachedMeasurement | undefined
 }
 
 /** Sum disjoint provider usage buckets without double-counting reasoning output. */
@@ -92,12 +105,16 @@ export class TokenMeter extends Service {
   static inject = ['sessionProjections']
 
   private readonly states = new WeakMap<Session, ReplayState>()
+  private serviceEpoch = 0
   private measurementProjectionHandle: ProjectionHandle<MeasurementState> | undefined
   private contextPressureProjectionHandle!: ProjectionHandle<ContextPressureState>
 
   constructor(ctx: Context, config: TokenMeterConfig = {}) {
     super(ctx, 'tokenMeter')
     validateConfigKeys(config)
+    ctx.on('internal/service', (name) => {
+      if (name === 'llm' || name === 'attachments' || name === 'fs') this.serviceEpoch += 1
+    })
   }
 
   protected async [Service.init](): Promise<void> {
@@ -141,8 +158,9 @@ export class TokenMeter extends Service {
    * before the assistant message, including inputs admitted after step/start.
    *
    * `requestHeader` replaces the latest logged envelope for pressure and node
-   * pricing; the node set always describes the current session surface. Every
-   * call clones those positional nodes, so measurement is O(surface).
+   * pricing; the node set always describes the current session surface.
+   * Repeated calls against an unchanged session and route reuse the previously
+   * frozen snapshot without re-pricing or cloning nodes.
    *
    * @param session - session to replay through its current durable tail.
    * @param requestHeader - optional effective request envelope replacing the latest logged header.
@@ -153,8 +171,21 @@ export class TokenMeter extends Service {
     const header = requestHeader === undefined
       ? this._cachedHeader(state, measurement.headerSeq)
       : canonicalHeader(requestHeader)
-    const pricing = this._routeImagePricing(header)
-    const fileText = this._fileRequestText()
+    const llm = this.ctx.get('llm')
+    const pricing = this._routeImagePricing(llm, header)
+    const contentGeneration = session.surface.contentGeneration
+    const serviceEpoch = this.serviceEpoch
+    const cached = requestHeader === undefined ? state.cachedDefault : state.cachedOverride
+    if (cached !== undefined
+      && cached.seq === state.consumedEvents
+      && cached.contentGeneration === contentGeneration
+      && cached.measurement === measurement
+      && cached.serviceEpoch === serviceEpoch
+      && cached.pricing === pricing
+      && (requestHeader === undefined || optionalHeaderEquals(cached.header, header))) {
+      return cached.result
+    }
+    const fileText = llm === undefined ? undefined : (ref: Parameters<LlmRuntime['fileRequestText']>[0]) => llm.fileRequestText(ref)
     const surface = priceSurface(state.surface, pricing, fileText)
     const anchor = measurement.anchor
 
@@ -171,7 +202,7 @@ export class TokenMeter extends Service {
       // Signed heuristic deltas remain conservative only from an anchor
       // that is at least as large as the matching full heuristic price.
       baseline = usage !== null && usageTokens(usage) >= estimatedAnchorTokens
-        ? { kind: 'usage', tokens: usageTokens(usage), usage }
+        ? { kind: 'usage', tokens: usageTokens(usage), usage: structuredClone(usage) }
         : { kind: 'estimated', tokens: estimatedAnchorTokens }
       surfaceDeltaTokens = surface.surfaceTokens - anchorSurfaceTokens
     } else if (header === undefined && surface.surfaceTokens === 0) {
@@ -185,29 +216,36 @@ export class TokenMeter extends Service {
       surfaceDeltaTokens = 0
     }
 
-    return deepFreeze(structuredClone({
+    const result = deepFreeze({
       logRevision: state.consumedEvents,
       baseline,
       surfaceDeltaTokens,
       totalTokens: Math.max(0, baseline.tokens + surfaceDeltaTokens),
       surfaceTokens: surface.surfaceTokens,
       nodes: surface.nodes,
-    }))
+    })
+    const entry: CachedMeasurement = {
+      seq: state.consumedEvents,
+      contentGeneration,
+      measurement,
+      header,
+      serviceEpoch,
+      pricing,
+      result,
+    }
+    if (requestHeader === undefined) state.cachedDefault = entry
+    else state.cachedOverride = entry
+    return result
   }
 
   /** Resolve the routed model's image pricing, when the llm service and route declare one. */
-  private _routeImagePricing(header: EpochHeader | undefined): LlmImageRequestPricing | undefined {
+  private _routeImagePricing(
+    llm: LlmRuntime | undefined,
+    header: EpochHeader | undefined,
+  ): LlmImageRequestPricing | undefined {
     const config = header?.config
-    if (config === undefined) return undefined
-    return this.ctx.get('llm')?.imageRequestPricing(config.provider, config.model)
-  }
-
-  /** Resolve request-time file projection when an LLM service is mounted. */
-  private _fileRequestText(): (
-    (ref: Parameters<LlmRuntime['fileRequestText']>[0]) => string
-  ) | undefined {
-    const llm = this.ctx.get('llm')
-    return llm === undefined ? undefined : ref => llm.fileRequestText(ref)
+    if (config === undefined || llm === undefined) return undefined
+    return llm.imageRequestPricing(config.provider, config.model)
   }
 
   /**
@@ -238,6 +276,8 @@ export class TokenMeter extends Service {
         anchorHeader: undefined,
         anchorNodes: [],
         pendingMeasurement: measurementProjectionDefinition.init(),
+        cachedDefault: undefined,
+        cachedOverride: undefined,
       }
       this.states.set(session, state)
     }

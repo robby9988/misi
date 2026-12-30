@@ -656,6 +656,116 @@ describe('lsp-stdio end to end over a fake server', () => {
     })).rejects.toThrow(/was not found on PATH/)
     await ctx.fiber.dispose()
   })
+
+  it('evicts the least-recently-used idle workspace server when maxInstances is reached', async () => {
+    const ws1 = join(root, 'pool-1')
+    const ws2 = join(root, 'pool-2')
+    const ws3 = join(root, 'pool-3')
+    for (const dir of [ws1, ws2, ws3]) {
+      await mkdir(dir)
+      await writeFile(join(dir, 'a.ts'), 'const x = 1\n')
+    }
+    let spawns = 0
+    const ctx = await mount(
+      { LSP_FAKE_HOVER: JSON.stringify({ contents: 'ok' }) },
+      { maxInstances: 2, idleTimeoutMs: 0 },
+      undefined,
+      (mounted) => {
+        const spawn = mounted.subprocess.spawn.bind(mounted.subprocess)
+        vi.spyOn(mounted.subprocess, 'spawn').mockImplementation((spec) => {
+          spawns++
+          return spawn(spec)
+        })
+      },
+    )
+    try {
+      await ctx.lsp.query({ ...query('hover'), workspaceRoot: ws1 })
+      await ctx.lsp.query({ ...query('hover'), workspaceRoot: ws2 })
+      expect(spawns).toBe(2)
+
+      // Touch ws1 so ws2 becomes least-recently-used.
+      await ctx.lsp.query({ ...query('hover'), workspaceRoot: ws1 })
+      expect(spawns).toBe(2)
+
+      // Querying ws3 evicts ws2 and keeps ws1 warm.
+      await ctx.lsp.query({ ...query('hover'), workspaceRoot: ws3 })
+      expect(spawns).toBe(3)
+
+      // ws1 is still cached; querying ws2 transparently respawns it and evicts ws3.
+      await ctx.lsp.query({ ...query('hover'), workspaceRoot: ws1 })
+      expect(spawns).toBe(3)
+      await ctx.lsp.query({ ...query('hover'), workspaceRoot: ws2 })
+      expect(spawns).toBe(4)
+      await ctx.lsp.query({ ...query('hover'), workspaceRoot: ws3 })
+      expect(spawns).toBe(5)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('defaults maxInstances from the host memory profile tier when omitted', async () => {
+    const ws1 = join(root, 'tier-1')
+    const ws2 = join(root, 'tier-2')
+    for (const dir of [ws1, ws2]) {
+      await mkdir(dir)
+      await writeFile(join(dir, 'a.ts'), 'const x = 1\n')
+    }
+    vi.stubEnv('DSH_MEMORY_TIER', 'low')
+    let spawns = 0
+    let ctx: Context | undefined
+    try {
+      ctx = await mount(
+        { LSP_FAKE_HOVER: JSON.stringify({ contents: 'ok' }) },
+        { idleTimeoutMs: 0 },
+        undefined,
+        (mounted) => {
+          const spawn = mounted.subprocess.spawn.bind(mounted.subprocess)
+          vi.spyOn(mounted.subprocess, 'spawn').mockImplementation((spec) => {
+            spawns++
+            return spawn(spec)
+          })
+        },
+      )
+      await ctx.lsp.query({ ...query('hover'), workspaceRoot: ws1 })
+      await ctx.lsp.query({ ...query('hover'), workspaceRoot: ws2 })
+      expect(spawns).toBe(2)
+      // Under low tier (maxInstances = 1), ws1 was evicted by ws2 and must respawn.
+      await ctx.lsp.query({ ...query('hover'), workspaceRoot: ws1 })
+      expect(spawns).toBe(3)
+    } finally {
+      vi.unstubAllEnvs()
+      await ctx?.fiber.dispose()
+    }
+  })
+
+  it('shuts down an idle server after idleTimeoutMs and transparently respawns on next query', async () => {
+    const marker = join(root, 'idle-exit.log')
+    let spawns = 0
+    const ctx = await mount(
+      { LSP_FAKE_HOVER: JSON.stringify({ contents: 'ok' }), LSP_FAKE_EXIT_MARKER: marker },
+      { idleTimeoutMs: 120 },
+      undefined,
+      (mounted) => {
+        const spawn = mounted.subprocess.spawn.bind(mounted.subprocess)
+        vi.spyOn(mounted.subprocess, 'spawn').mockImplementation((spec) => {
+          spawns++
+          return spawn(spec)
+        })
+      },
+    )
+    try {
+      expect(await ctx.lsp.query(query('hover'))).toEqual({ kind: 'hover', hover: { contents: 'ok' } })
+      expect(spawns).toBe(1)
+
+      await waitFor(async () => (await readFile(marker, 'utf8').catch(() => '')).includes('CLEAN'))
+      expect(await readFile(marker, 'utf8')).toContain('EXIT')
+
+      expect(await ctx.lsp.query(query('hover'))).toEqual({ kind: 'hover', hover: { contents: 'ok' } })
+      expect(spawns).toBe(2)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
 })
 
 /** Read the fixture's JSON-lines didOpen marker, returning no entries before it exists. */

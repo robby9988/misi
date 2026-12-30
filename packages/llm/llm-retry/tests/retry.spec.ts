@@ -983,6 +983,47 @@ describe('provider-routed retry policy', () => {
     expect(adapter.requests).toHaveLength(1)
   })
 
+  it.each([
+    { mode: 'normal', attempts: 6 },
+    { mode: 'always', attempts: 7 },
+  ] as const)('counts requests across six consecutive failures in $mode mode', async ({ mode, attempts }) => {
+    vi.useFakeTimers()
+    const adapter = new ScriptedAdapter([
+      ...Array.from({ length: 6 }, () => new LlmError('busy', 'SERVER')),
+      textResponse('recovered'),
+    ])
+    ;({ ctx: context } = await harness(adapter, { mock: { mode } }))
+    const agent = await context.agentLoop.create(brandString<SessionId>('retry-limit'), { provider: 'mock', model: 'mock' })
+    const first = waitForRetry(context, agent, 1)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    await first
+    await vi.runAllTimersAsync()
+    await agent.whenIdle()
+
+    expect(adapter.requests).toHaveLength(attempts)
+    const events = agent.session.snapshotEvents()
+    expect(events.filter(event => event.type === 'llm/retry')).toHaveLength(attempts - 1)
+    expect(events.filter(event => event.type === 'llm/retry-started')).toHaveLength(attempts - 1)
+  })
+
+  it.each([normalConfig(), alwaysConfig()])('cancels after the $mode timer fires but before recovery resumes', async (policy) => {
+    vi.useFakeTimers()
+    const adapter = new ScriptedAdapter([new LlmError('busy', 'SERVER'), textResponse('must not run')])
+    ;({ ctx: context } = await harness(adapter, { mock: policy }))
+    const agent = await context.agentLoop.create(brandString<SessionId>('retry-late-cancel'), { provider: 'mock', model: 'mock' })
+    const first = waitForRetry(context, agent, 1)
+    agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+    const scheduled = await first
+    vi.advanceTimersByTime(scheduled.data.delayMs)
+    agent.cancel({ kind: 'user' })
+    await agent.whenIdle()
+
+    expect(adapter.requests).toHaveLength(1)
+    const events = agent.session.snapshotEvents()
+    expect(events.filter(event => event.type === 'llm/retry-started')).toHaveLength(0)
+    expect(events.at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'aborted' } } })
+  })
+
   it('lets turn cancellation win during backoff without opening another step', async () => {
     vi.useFakeTimers()
     const adapter = new ScriptedAdapter([

@@ -1,4 +1,5 @@
 using Misi.Native.Core.Experience;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.FileNative;
 using Misi.Native.Core.Protocol;
@@ -19,15 +20,14 @@ internal sealed partial class ManagementPage
             var query = new TextBox { Header = AppStrings.Current[AppStringKeys.NativeReferenceInMessage], PlaceholderText = AppStrings.Current[AppStringKeys.NativeFileFolderOrSessionName] };
             var matches = new StackPanel { Spacing = 8 };
             query.TextChanged += (_, _) => matches.Children.Clear();
-            Body.Children.Add(query);
-            ActionButton(AppStrings.Current[AppStringKeys.NativeFindFilesAndSessions], async () =>
+            var findButton = Command(AppStrings.Current[AppStringKeys.NativeFindFilesAndSessions], async () =>
             {
                 matches.Children.Clear();
                 var search = query.Text;
                 await Request(async () =>
                 {
                     var files = await client.FilesAsync(session, search, Token);
-                    if (files.Length == 0) matches.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeNoMatchingFiles], 13, Secondary));
+                    if (files.Length == 0) matches.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeNoMatchingFiles], 13, MutedText));
                     foreach (var file in files)
                     {
                         var folder = file.Kind == "directory";
@@ -35,8 +35,8 @@ internal sealed partial class ManagementPage
                         if (!Path.IsPathRooted(location) && _owner.FileReferenceDirectory(session) is { Length: > 0 } cwd)
                             location = Path.Combine(cwd, location);
                         var selected = location;
-                        var actions = new StackPanel { Spacing = 4 };
-                        actions.Children.Add(Command(AppStrings.Current[AppStringKeys.NativeReference], () => InsertNativePath(selected, folder)));
+                        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                        actions.Children.Add(Command(AppStrings.Current[AppStringKeys.NativeReference], () => InsertNativePath(selected, folder), primary: true));
                         actions.Children.Add(Command(AppStrings.Current[AppStringKeys.NativeOpenWith], async () =>
                         {
                             path.Text = selected;
@@ -49,33 +49,49 @@ internal sealed partial class ManagementPage
                 await Request(async () =>
                 {
                     var sessions = await client.SessionsAsync(session, search, Token);
-                    if (sessions.Length == 0) matches.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeNoMatchingSessions], 13, Secondary));
+                    if (sessions.Length == 0) matches.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeNoMatchingSessions], 13, MutedText));
                     foreach (var item in sessions)
                         matches.Children.Add(Feature("\uE8BD", item.DisplayTitle ?? item.Label, item.Cwd ?? "",
-                            Command(AppStrings.Current[AppStringKeys.NativeReferenceSession], () => InsertNativeMention(item.Mention))));
+                            Command(AppStrings.Current[AppStringKeys.NativeReferenceSession], () => InsertNativeMention(item.Mention), primary: true)));
                 });
-            });
-            Body.Children.Add(matches);
+            }, primary: true);
+            Body.Children.Add(SectionTray("在当前任务中引用", "搜索当前工作区文件或会话并插入草稿引用",
+                SurfaceCard(new StackPanel { Spacing = 10, Children = { query, ActionBar(findButton), matches } })));
         }
-        else Line(AppStrings.Current[AppStringKeys.NativeOpenATaskToFindFilesAnd]);
+        else
+        {
+            Body.Children.Add(EmptyCard(
+                "\uE8B7",
+                AppStrings.Current[AppStringKeys.NativeOpenATaskToFindFilesAnd],
+                "你仍可在下方直接浏览本机目录或使用系统程序打开文件；新建任务后即可直接插入文件引用。",
+                "新建任务",
+                () => _owner.StartNewSessionFromManagement(),
+                "返回工作区",
+                _close));
+        }
 
-        Body.Children.Add(path);
-        ActionButton(AppStrings.Current[AppStringKeys.NativeOpenWith], () => ShowFileHandlers(client, path.Text, handlers));
-        Body.Children.Add(handlers);
+        var pathPanel = new StackPanel { Spacing = 10 };
+        pathPanel.Children.Add(path);
+        var pathActions = new List<FrameworkElement>
+        {
+            Command(AppStrings.Current[AppStringKeys.NativeOpenWith], () => ShowFileHandlers(client, path.Text, handlers), primary: true),
+            Command(AppStrings.Current[AppStringKeys.NativeReferenceThisFolder], () => InsertNativePath(path.Text, true)),
+        };
         var folders = new StackPanel { Spacing = 8 };
-        Body.Children.Add(folders);
         try
         {
             RenderNativeFolder(client, await client.ListAsync(null, Token), folders, path);
         }
         catch (RemoteError error) when (error.Code == "directory-picker/unavailable")
         {
-            ActionButton(AppStrings.Current[AppStringKeys.NativeSelectAHostFolder], async () =>
+            pathActions.Add(Command(AppStrings.Current[AppStringKeys.NativeSelectAHostFolder], async () =>
             {
                 if (await client.PickAsync(Token) is { } picked) path.Text = picked;
-            });
+            }));
         }
-        ActionButton(AppStrings.Current[AppStringKeys.NativeReferenceThisFolder], () => InsertNativePath(path.Text, true));
+        pathPanel.Children.Add(ActionBar(pathActions.ToArray()));
+        pathPanel.Children.Add(handlers);
+        Body.Children.Add(SectionTray("本机目录与系统打开", "检查本机路径并调用系统关联应用", SurfaceCard(pathPanel), folders));
     }
 
     private Task InsertNativePath(string path, bool folder)
@@ -91,7 +107,7 @@ internal sealed partial class ManagementPage
 
     private Task InsertNativeMention(string mention)
     {
-        if (_owner.InsertFileNativeReference(_session, mention)) Notice(AppStrings.Current[AppStringKeys.NativeAddedToDraftReturnToTheWorkspace]);
+        if (_owner.InsertFileNativeReference(_session, mention)) Notice(AppStrings.Current[_center.InConversation ? AppStringKeys.ReferenceAdded : AppStringKeys.NativeAddedToDraftReturnToTheWorkspace]);
         else Notice(AppStrings.Current[AppStringKeys.NativeTaskChangedOrSendingReopenFilesAnd], true);
         return Task.CompletedTask;
     }

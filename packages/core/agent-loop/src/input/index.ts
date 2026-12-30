@@ -60,7 +60,7 @@ export class ModelInput {
     })
     signal.throwIfAborted()
     const decision = await this.dispatch.waterfall(
-      'agent/pre-step', { messages: claimed, ...position, signal, modelSelection: selection },
+      'agent/pre-step', { messages: claimed, ...position, signal, modelSelection: selection, toolStep },
       (): Promise<PreStepDecision> => {
         const sections = renderContextSections(assembly)
         const context = this.runtimeContext.project(sections)

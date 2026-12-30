@@ -13,13 +13,14 @@ import ToolRuntime, { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-t
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline'
 import ApprovalService, { type ApprovalOutcome } from '@deepseek-ai/dsh-user-approval'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as tsTypes from '../src/ts-types.ts'
 import { PtcToolRegistry, type Config } from '../src/index.ts'
 
 class ControlledRuntime extends PtcRuntime {
   readonly language: string = 'typescript'
   readonly isolation = 'fixture'
   override get retainsState() { return true }
-  override get programFormat() { return 'repl' as const }
+  override get programFormat(): PtcRuntime['programFormat'] { return 'repl' }
   override get executionInstructions() { return 'Top-level await is supported; the last expression is returned.' }
   override get timeout() { return { defaultMs: 120_000, maxMs: 600_000 } }
   behavior: (spec: PtcRunSpec) => Promise<PtcRunResult> = async () => ({ output: [] })
@@ -295,5 +296,79 @@ describe('included PTC registry', () => {
     expect(() => new PtcToolRegistry(ctx, { ...options, config: { maxParallelSubCalls: 0 } })).toThrow()
     expect(PtcToolRegistry.Config({})).toEqual({ maxSubCallsPerMinute: 1024, maxParallelSubCalls: 10, programBindings: [] })
     expect(ctx.tools.get('duplicate_program')).toBeUndefined()
+  })
+
+  it('caches renderSdk, run_code parameters, and frozen binding schemas and invalidates on changes', async () => {
+    let dynamicDescription = 'First dynamic description.'
+    let dynamicParams: Record<string, unknown> = { type: 'object', properties: { a: { type: 'string' } } }
+    const dynamicBinding: ToolDefinition = {
+      name: 'task',
+      get description() { return dynamicDescription },
+      get parameters() { return dynamicParams },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+      execute: () => Promise.resolve('ok'),
+    }
+    const { ctx, runtime, agent, programs, execute } = await setup(dynamicBinding)
+    const renderSpy = vi.spyOn(tsTypes, 'renderToolsSdk')
+    const seenSchemas: unknown[] = []
+    ctx.on('tools/pre-execute', (exec, next) => {
+      if (exec.name === 'task') seenSchemas.push(exec.schema)
+      return next()
+    })
+    runtime.behavior = async (request) => {
+      await request.bindings[0]!.functions.task!({})
+      return { output: [] }
+    }
+    try {
+      // renderSdk caches across steps when bindings and programFormat stay unchanged.
+      const step1 = ToolStep.capture(ctx.tools, agent)
+      const step2 = ToolStep.capture(ctx.tools, agent)
+      const sdk1 = programs.renderSdk(step1)
+      const sdk2 = programs.renderSdk(step2)
+      expect(sdk2).toBe(sdk1)
+      expect(renderSpy).toHaveBeenCalledTimes(1)
+
+      // run_code parameters getter caches its frozen schema when runtime config is unchanged.
+      const entry = programs.programEntry
+      const params1 = entry.parameters
+      const params2 = entry.parameters
+      expect(params2).toBe(params1)
+      expect(Object.isFrozen(params1)).toBe(true)
+
+      // Changing runtime programFormat invalidates both renderSdk and entry.parameters.
+      vi.spyOn(runtime, 'programFormat', 'get').mockReturnValue('function-body')
+      const sdk3 = programs.renderSdk(ToolStep.capture(ctx.tools, agent))
+      expect(sdk3).not.toBe(sdk1)
+      expect(renderSpy).toHaveBeenCalledTimes(2)
+      expect(entry.parameters).not.toBe(params1)
+
+      // Binding schema is cached across repeated run_code executions and invalidated when dynamic fields change.
+      await execute()
+      await execute()
+      expect(seenSchemas).toHaveLength(2)
+      expect(seenSchemas[1]).toBe(seenSchemas[0])
+
+      dynamicDescription = 'Updated dynamic description.'
+      dynamicParams = { type: 'object', properties: { b: { type: 'number' } } }
+      await execute()
+      expect(seenSchemas).toHaveLength(3)
+      expect(seenSchemas[2]).not.toBe(seenSchemas[1])
+      expect(seenSchemas[2]).toMatchObject({
+        description: 'Updated dynamic description.',
+        parameters: { type: 'object', properties: { b: { type: 'number' } } },
+      })
+
+      // Adding a new binding invalidates renderSdk.
+      const disposeExtra = programs.register({ ...privateTool(), name: 'extra_task' })
+      try {
+        const sdk4 = programs.renderSdk(ToolStep.capture(ctx.tools, agent))
+        expect(sdk4).toContain('extra_task')
+        expect(renderSpy).toHaveBeenCalledTimes(3)
+      } finally {
+        disposeExtra()
+      }
+    } finally {
+      renderSpy.mockRestore()
+    }
   })
 })

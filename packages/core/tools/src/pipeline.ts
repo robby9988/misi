@@ -532,7 +532,8 @@ export class ToolExecutionPipeline {
     }
     let finalResult: ToolExecutionResult
     try {
-      finalResult = this.materializeFinalResult(this.applyFinalContent(exec, materializedResult))
+      const finalized = this.applyFinalContent(exec, materializedResult)
+      finalResult = finalized === materializedResult ? materializedResult : this.materializeFinalResult(finalized)
     } catch (error: unknown) {
       finalResult = this.materializeFinalResult(toolErrorResult(error))
     }
@@ -707,6 +708,9 @@ export class ToolExecutionPipeline {
         ...additionalContexts.length > 0 ? { additionalContexts } : {},
       })
     }
+    if (decision.content === undefined && decisionContexts.length === 0 && this.materializedResults.has(result)) {
+      return this.markCanonical(exec, result)
+    }
     return this.markCanonical(exec, {
       ...result,
       ...decision.content !== undefined ? { content: decision.content } : {},
@@ -719,6 +723,9 @@ export class ToolExecutionPipeline {
 
   /** Only detached, recursively frozen JSON can be shared across presentation changes. */
   private readonly frozenValues = new WeakSet<object>()
+
+  /** Complete results already snapshotted and deeply frozen by this pipeline. */
+  private readonly materializedResults = new WeakSet<ToolExecutionResult>()
 
   /** Mark one registry-normalized result as canonical only for its owning dispatch. */
   private markCanonical<T extends ToolExecutionResult>(exec: ToolExecution, result: T): T {
@@ -747,7 +754,7 @@ export class ToolExecutionPipeline {
     } catch (error: unknown) {
       throw projectionError(tool.name, 'render', error)
     }
-    const content = snapshotProjection(tool.name, 'render', rendered)
+    const content = deepFreeze(snapshotProjection(tool.name, 'render', rendered))
     let meta: JsonValue | undefined
     if (tool.output.presentationMeta !== undefined) {
       let projected: JsonValue
@@ -756,16 +763,18 @@ export class ToolExecutionPipeline {
       } catch (error: unknown) {
         throw projectionError(tool.name, 'presentationMeta', error)
       }
-      meta = snapshotProjection(tool.name, 'presentationMeta', projected)
+      meta = deepFreeze(snapshotProjection(tool.name, 'presentationMeta', projected))
     }
     const concludesTurn = this.concludingExecutions.has(exec)
-    return this.markCanonical(exec, this.materializeFinalResult({
-      isError: false,
+    const materialized: ToolExecutionSuccess = Object.freeze({
+      isError: false as const,
       value,
       content,
       ...meta !== undefined ? { meta } : {},
       ...concludesTurn ? { concludesTurn: true as const } : {},
-    }) as ToolExecutionSuccess)
+    })
+    this.materializedResults.add(materialized)
+    return this.markCanonical(exec, materialized)
   }
 
   /** Normalize an around-dispatch wrapper's authored result through the owning output contract. */
@@ -789,22 +798,27 @@ export class ToolExecutionPipeline {
 
   /** Materialize the authoritative commit outcome once, immediately before `tools/result`. */
   private materializeFinalResult(result: ToolExecutionResult): ToolExecutionResult {
+    if (this.materializedResults.has(result)) return result
     const presentation = {
       content: result.content,
       ...result.meta !== undefined ? { meta: result.meta } : {},
       ...result.additionalContexts !== undefined ? { additionalContexts: result.additionalContexts } : {},
     }
+    let materialized: ToolExecutionResult
     if (result.isError) {
-      return materializePresentation({ isError: true as const, error: result.error, ...presentation })
+      materialized = materializePresentation({ isError: true as const, error: result.error, ...presentation })
+    } else {
+      const detached = materializePresentation({
+        isError: false as const,
+        ...presentation,
+        ...result.concludesTurn === true ? { concludesTurn: true as const } : {},
+      })
+      const value = result.value
+      if (typeof value === 'object' && value !== null && !this.frozenValues.has(value)) deepFreeze(value)
+      materialized = Object.freeze({ ...detached, value })
     }
-    const detached = materializePresentation({
-      isError: false as const,
-      ...presentation,
-      ...result.concludesTurn === true ? { concludesTurn: true as const } : {},
-    })
-    const value = result.value
-    if (typeof value === 'object' && value !== null && !this.frozenValues.has(value)) deepFreeze(value)
-    return Object.freeze({ ...detached, value })
+    this.materializedResults.add(materialized)
+    return materialized
   }
 }
 

@@ -14,6 +14,36 @@ function restoreRuntime(): void {
 
 afterEach(restoreRuntime)
 
+describe('optional patch loader', () => {
+  const unavailable = (): never => { throw new Error('unavailable') }
+
+  it.each([
+    ['no builtin loader', undefined],
+    ['restricted builtin module', unavailable],
+    ['missing createRequire', () => ({})],
+    ['unsupported module URL', () => ({ createRequire: unavailable })],
+    ['missing binaries', () => ({ createRequire: () => unavailable })],
+  ] as const)('applies patches in TypeScript with %s', async (_reason, getBuiltinModule) => {
+    vi.stubGlobal('process', { ...process, getBuiltinModule })
+    vi.resetModules()
+    const { applyHunks } = await import('../src/apply.ts')
+    expect(applyHunks('line', [])).toEqual({ ok: true, after: 'line\n' })
+  })
+
+  it('tries the package binary after an incompatible kernel', async () => {
+    const load = vi.fn().mockReturnValueOnce({}).mockReturnValueOnce({ applyHunks: () => ({ ok: true, after: 'package' }) })
+    vi.stubEnv('FAST_ANYTHING_DISABLE', undefined)
+    vi.stubGlobal('process', { ...process, getBuiltinModule: () => ({ createRequire: () => load }) })
+    vi.resetModules()
+    const { applyHunks } = await import('../src/apply.ts')
+    expect(applyHunks('line', [])).toEqual({ ok: true, after: 'package' })
+    expect(load.mock.calls).toEqual([
+      ['../../../../native/kernel/lib/win32-x64/dsh_kernel_napi.node'],
+      ['../native/dsh_fs_patch_native.node'],
+    ])
+  })
+})
+
 async function withNative(
   nativeApply: ApplyHunks,
   disabledAtLoad: string | undefined,

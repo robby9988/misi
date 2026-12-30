@@ -24,13 +24,16 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import BrowserUse from '@deepseek-ai/dsh-browser-use'
+import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { mountSessionMcp } from '../src/mcp.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 const FIXTURE = fileURLToPath(new URL('./mcp-fixture.mjs', import.meta.url))
+const CONNECT = 'mcp__browser-fixture__connect'
 const TOOL = 'mcp__browser-fixture__visit'
 const roots: string[] = []
 const contexts: Context[] = []
@@ -99,6 +102,13 @@ it('keeps every Agent browser tool in that Agent scope under the shipped layout'
   const second = await ctx.agents.create({ sessionId: brandString<SessionId>('second'), meta: { cwd: root } })
   expect(toolNames(ctx)).toEqual([])
   for (const agent of [first.agent, second.agent]) {
+    expect(toolNames(ctx, agent)).toEqual([CONNECT])
+    const connected = await executeToolFixture(ctx, {
+      agent, name: CONNECT, arguments: {}, callId: brandString<ToolCallId>('connect'),
+      signal: new AbortController().signal,
+    })
+    expect(connected.isError).toBe(false)
     expect(toolNames(ctx, agent)).toContain(TOOL)
   }
+  expect(toolNames(ctx)).toEqual([])
 })

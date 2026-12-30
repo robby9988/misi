@@ -81,35 +81,49 @@ public sealed class MultimodalTests
         var dir = Path.Combine(Path.GetTempPath(), "misi-mm-prefs-" + Guid.NewGuid().ToString("N"));
         try
         {
-            // Missing file returns defaults
+            // Missing file returns defaults (Win32PttEnabled defaults to false for zero idle wakeups)
             var defaults = MultimodalPreferencesStore.Load(dir);
             Assert.Equal("Alt+Space", defaults.VoiceToggleAccelerator);
             Assert.Equal("Alt+Shift+A", defaults.SnapAccelerator);
-            Assert.True(defaults.Win32PttEnabled);
+            Assert.False(defaults.Win32PttEnabled);
             Assert.Equal(PttKey.RightAlt, defaults.ResolvedPttKey);
+            Assert.Null(defaults.ResolvedPttComboShortcut);
             Assert.Equal(0xA5u, MultimodalPreferences.GetVirtualKeyCode(PttKey.RightAlt));
             Assert.Equal(0xA3u, MultimodalPreferences.GetVirtualKeyCode(PttKey.RightCtrl));
 
-            // Save sanitizes and persists atomically
+            // Save sanitizes and persists atomically (preserving explicit Win32PttEnabled = true)
             var saved = MultimodalPreferencesStore.Save(dir, new MultimodalPreferences
             {
                 VoiceToggleAccelerator = "ctrl + alt + v",
                 SnapAccelerator = "invalid-key",
-                Win32PttEnabled = false,
+                Win32PttEnabled = true,
                 Win32PttKey = "right_ctrl",
             });
             Assert.Equal("Ctrl+Alt+V", saved.VoiceToggleAccelerator);
             Assert.Equal("Alt+Shift+A", saved.SnapAccelerator);
-            Assert.False(saved.Win32PttEnabled);
+            Assert.True(saved.Win32PttEnabled);
             Assert.Equal(PttKey.RightCtrl, saved.ResolvedPttKey);
+            Assert.Null(saved.ResolvedPttComboShortcut);
 
             var loaded = MultimodalPreferencesStore.Load(dir);
             Assert.Equal(saved, loaded);
+
+            // Combo PTT hotkey binding is preserved and canonicalized
+            var comboSaved = MultimodalPreferencesStore.Save(dir, new MultimodalPreferences
+            {
+                Win32PttEnabled = true,
+                Win32PttKey = "ctrl + shift + f9",
+            });
+            Assert.True(comboSaved.Win32PttEnabled);
+            Assert.Equal("Ctrl+Shift+F9", comboSaved.Win32PttKey);
+            Assert.NotNull(comboSaved.ResolvedPttComboShortcut);
+            Assert.Equal(comboSaved, MultimodalPreferencesStore.Load(dir));
 
             // Corrupt JSON falls back gracefully
             File.WriteAllText(MultimodalPreferencesStore.GetFilePath(dir), "{not-valid-json");
             var recovered = MultimodalPreferencesStore.Load(dir);
             Assert.Equal(MultimodalPreferences.Default, recovered);
+            Assert.False(recovered.Win32PttEnabled);
         }
         finally
         {
@@ -566,5 +580,30 @@ public sealed class MultimodalTests
         Assert.Equal(PttHookSignal.Cancelled, tracker.OnPttKeyDown(altGrActive: true));
         Assert.Equal(PttHookSignal.None, tracker.OnPttKeyDown(altGrActive: true));
         Assert.Equal(PttHookSignal.None, tracker.OnPttKeyUp());
+    }
+
+    [Fact]
+    public void PttComboReleaseMatcher_DetectsPrimaryKeyModifierReleaseAndEscape()
+    {
+        var shortcut = ShortcutParser.Parse("Ctrl+Alt+Space").Shortcut!;
+
+        // Key-down of non-Esc keys does not release
+        Assert.Equal(PttComboRawEvent.None, PttComboReleaseMatcher.Evaluate(shortcut, 0x20, isKeyBreak: false));
+        Assert.Equal(PttComboRawEvent.None, PttComboReleaseMatcher.Evaluate(shortcut, 0x11, isKeyBreak: false));
+
+        // Esc key-down cancels; Esc key-up does nothing
+        Assert.Equal(PttComboRawEvent.EscapeCancelled, PttComboReleaseMatcher.Evaluate(shortcut, 0x1B, isKeyBreak: false));
+        Assert.Equal(PttComboRawEvent.None, PttComboReleaseMatcher.Evaluate(shortcut, 0x1B, isKeyBreak: true));
+
+        // Releasing primary key or required modifier releases combo hold
+        Assert.Equal(PttComboRawEvent.Released, PttComboReleaseMatcher.Evaluate(shortcut, 0x20, isKeyBreak: true));
+        Assert.Equal(PttComboRawEvent.Released, PttComboReleaseMatcher.Evaluate(shortcut, 0x11, isKeyBreak: true)); // VK_CONTROL
+        Assert.Equal(PttComboRawEvent.Released, PttComboReleaseMatcher.Evaluate(shortcut, 0xA2, isKeyBreak: true)); // VK_LCONTROL
+        Assert.Equal(PttComboRawEvent.Released, PttComboReleaseMatcher.Evaluate(shortcut, 0x12, isKeyBreak: true)); // VK_MENU
+        Assert.Equal(PttComboRawEvent.Released, PttComboReleaseMatcher.Evaluate(shortcut, 0xA5, isKeyBreak: true)); // VK_RMENU
+
+        // Releasing an unrelated modifier (Shift/Win) does not release Ctrl+Alt+Space
+        Assert.Equal(PttComboRawEvent.None, PttComboReleaseMatcher.Evaluate(shortcut, 0x10, isKeyBreak: true));
+        Assert.Equal(PttComboRawEvent.None, PttComboReleaseMatcher.Evaluate(shortcut, 0x5B, isKeyBreak: true));
     }
 }

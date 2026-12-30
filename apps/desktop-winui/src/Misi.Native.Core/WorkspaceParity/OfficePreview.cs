@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.Core.WorkspaceParity;
 
@@ -9,9 +10,14 @@ namespace Misi.Native.Core.WorkspaceParity;
 public static class OfficePreview
 {
     /// <summary>Read paragraphs, slide text, or cell references and cached values from a bounded preview.</summary>
-    public static string Read(byte[] bytes, string extension, CancellationToken token)
+    public static string Read(byte[] bytes, string extension, CancellationToken token) =>
+        Read(bytes.AsMemory(), extension, token);
+
+    /// <summary>Read paragraphs, slide text, or cell references and cached values directly from a memory slice without copying.</summary>
+    public static string Read(ReadOnlyMemory<byte> bytes, string extension, CancellationToken token)
     {
-        using var archive = new ZipArchive(new MemoryStream(bytes, writable: false), ZipArchiveMode.Read);
+        using var backing = DshRpcClient.OpenReadOnlyMemoryStream(bytes);
+        using var archive = new ZipArchive(backing, ZipArchiveMode.Read);
         var output = new StringBuilder();
         const int maxChars = 60000;
         long remaining = 16 * 1024 * 1024;

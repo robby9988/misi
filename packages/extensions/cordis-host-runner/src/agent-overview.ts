@@ -5,9 +5,8 @@ import type {} from '@deepseek-ai/dsh-goal'
 import type {} from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-token-meter'
-import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
+import type { StepTools } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { loaderNames } from './tool-search.ts'
 
 function treeCapacity(agent: Agent) {
   const service = agent.ctx.get('subagents')
@@ -25,20 +24,21 @@ function treeCapacity(agent: Agent) {
 /**
  * Summarize scoped activity without messages, job labels, goal text or configuration values.
  * @param agent - Live querying Agent.
- * @param direct - Remaining direct step declarations, absent for standalone queries.
+ * @param tools - Live step declarations and catalog, absent for standalone queries.
  * @returns Compact counts and availability. Null indicates missing evidence.
  */
-export function agentOverview(agent: Agent, direct: readonly ToolDefinition[] | undefined): JsonValue {
+export function agentOverview(agent: Agent, tools: StepTools | undefined): JsonValue {
+  const direct = tools?.direct
   const { session, ctx, inbox } = agent
   const header = session.requestHeader()?.config
   const next = agent.model.current()
   const pressure = ctx.get('tokenMeter')?.contextPressure(session)
   const names = new Set(direct?.map(tool => tool.name))
   const loader = direct?.find(tool => tool.name === 'load_tools')
-  const catalog = loaderNames(direct)
+  const catalog = tools?.catalog?.entries.map(tool => tool.name)
   const pending = catalog?.filter(name => !names.has(name))
   const delegation = direct?.find(tool => tool.name === 'subagent')
-    ?? (pending?.includes('subagent') ? ctx.tools.get('subagent', agent) : undefined)
+    ?? tools?.catalog?.entries.find(tool => tool.name === 'subagent')
   const fields = delegation?.parameters.properties
   const latest = session.toolHistory().updates.at(-1)
   const additions = latest?.additions.map(tool => tool.name).filter(name => names.has(name)) ?? []

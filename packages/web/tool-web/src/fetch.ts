@@ -5,9 +5,9 @@
  * signal. A provider timeout remains a backstop for direct service callers.
  */
 
+import { createRequire } from 'node:module'
 import type { Context } from '@deepseek-ai/cordis'
-import TurndownService from 'turndown'
-import { gfm } from '@joplin/turndown-plugin-gfm'
+import type TurndownService from 'turndown'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, ToolResult, WebFetchResultView } from '@deepseek-ai/dsh-tools'
 import type { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
@@ -16,39 +16,9 @@ import { assertNever, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { EXTERNAL_WEB_CONTENT_NOTICE } from './trust.ts'
 import { addWhenRouteReady } from './readiness.ts'
 
-/**
- * The shared HTML→markdown converter: turndown over its bundled domino DOM,
- * with GitHub-flavored tables/strikethrough (`@joplin/turndown-plugin-gfm`).
- * The style options are fixed model-facing presentation (matching the repo's
- * markdown conventions), not deployment tunables. `remove` drops non-content
- * elements wholesale — turndown's default keeps their text. The instance is
- * stateless across `turndown()` calls and safe to share.
- */
-const turndown = new TurndownService({
-  headingStyle: 'atx',
-  codeBlockStyle: 'fenced',
-  bulletListMarker: '-',
-})
-turndown.use(gfm)
-turndown.addRule('removeNonVisibleContent', {
-  filter(node) {
-    if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'IFRAME', 'OBJECT', 'EMBED'].includes(node.nodeName)) return true
-    if (node.hasAttribute('hidden') || node.getAttribute('aria-hidden')?.toLowerCase() === 'true') return true
-    if (node.nodeName === 'INPUT' && node.getAttribute('type')?.toLowerCase() === 'hidden') return true
-    const declarations = node.getAttribute('style')?.split(';') ?? []
-    return declarations.some((declaration) => {
-      const separator = declaration.indexOf(':')
-      if (separator === -1) return false
-      const property = declaration.slice(0, separator).trim().toLowerCase()
-      const value = declaration.slice(separator + 1).trim().toLowerCase().replace(/\s*!important\s*$/u, '')
-      return (property === 'display' && value === 'none')
-        || (property === 'visibility' && (value === 'hidden' || value === 'collapse'))
-    })
-  },
-  replacement() {
-    return ''
-  },
-})
+const require = createRequire(import.meta.url)
+
+type TurndownConstructor = typeof import('turndown')
 
 /** Render one GFM table cell without interpreting HTML span counts. */
 function renderTableCell(content: string, index: number): string {
@@ -75,26 +45,92 @@ function tableBorder(cell: HTMLTableCellElement): string {
   return '---'
 }
 
-turndown.addRule('tableCellWithoutSpanExpansion', {
-  filter: ['th', 'td'],
-  replacement(content, node) {
-    const cell = node as HTMLTableCellElement
-    const row = cell.parentNode as HTMLTableRowElement
-    // GFM cannot represent spanning cells. Ignoring colspan keeps conversion
-    // work and output proportional to the source instead of the numeric attribute.
-    return renderTableCell(content, Array.prototype.indexOf.call(row.childNodes, cell))
-  },
-})
-turndown.addRule('tableRowWithoutSpanExpansion', {
-  filter: 'tr',
-  replacement(content, node) {
-    const row = node as HTMLTableRowElement
-    const border = isTableHeadingRow(row)
-      ? Array.from(row.cells, (cell, index) => renderTableCell(tableBorder(cell), index)).join('')
-      : ''
-    return `\n${content}${border.length > 0 ? `\n${border}` : ''}`
-  },
-})
+/**
+ * Construct the shared HTML→markdown converter: turndown over its bundled domino DOM,
+ * with GitHub-flavored tables/strikethrough (`@joplin/turndown-plugin-gfm`).
+ * The style options are fixed model-facing presentation (matching the repo's
+ * markdown conventions), not deployment tunables. `remove` drops non-content
+ * elements wholesale — turndown's default keeps their text. The instance is
+ * stateless across `turndown()` calls and safe to share.
+ */
+function createTurndown(TurndownCtor: TurndownConstructor, gfmPlugin: TurndownService.Plugin): TurndownService {
+  const service = new TurndownCtor({
+    headingStyle: 'atx',
+    codeBlockStyle: 'fenced',
+    bulletListMarker: '-',
+  })
+  service.use(gfmPlugin)
+  service.addRule('removeNonVisibleContent', {
+    filter(node) {
+      if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'IFRAME', 'OBJECT', 'EMBED'].includes(node.nodeName)) return true
+      if (node.hasAttribute('hidden') || node.getAttribute('aria-hidden')?.toLowerCase() === 'true') return true
+      if (node.nodeName === 'INPUT' && node.getAttribute('type')?.toLowerCase() === 'hidden') return true
+      const declarations = node.getAttribute('style')?.split(';') ?? []
+      return declarations.some((declaration) => {
+        const separator = declaration.indexOf(':')
+        if (separator === -1) return false
+        const property = declaration.slice(0, separator).trim().toLowerCase()
+        const value = declaration.slice(separator + 1).trim().toLowerCase().replace(/\s*!important\s*$/u, '')
+        return (property === 'display' && value === 'none')
+          || (property === 'visibility' && (value === 'hidden' || value === 'collapse'))
+      })
+    },
+    replacement() {
+      return ''
+    },
+  })
+  service.addRule('tableCellWithoutSpanExpansion', {
+    filter: ['th', 'td'],
+    replacement(content, node) {
+      const cell = node as HTMLTableCellElement
+      const row = cell.parentNode as HTMLTableRowElement
+      // GFM cannot represent spanning cells. Ignoring colspan keeps conversion
+      // work and output proportional to the source instead of the numeric attribute.
+      return renderTableCell(content, Array.prototype.indexOf.call(row.childNodes, cell))
+    },
+  })
+  service.addRule('tableRowWithoutSpanExpansion', {
+    filter: 'tr',
+    replacement(content, node) {
+      const row = node as HTMLTableRowElement
+      const border = isTableHeadingRow(row)
+        ? Array.from(row.cells, (cell, index) => renderTableCell(tableBorder(cell), index)).join('')
+        : ''
+      return `\n${content}${border.length > 0 ? `\n${border}` : ''}`
+    },
+  })
+  return service
+}
+
+let turndownInstance: TurndownService | undefined
+let turndownLoading: Promise<TurndownService> | undefined
+
+async function ensureTurndown(): Promise<TurndownService> {
+  if (turndownInstance !== undefined) return turndownInstance
+  if (turndownLoading !== undefined) return await turndownLoading
+  const pending = Promise.all([
+    import('turndown'),
+    import('@joplin/turndown-plugin-gfm'),
+  ]).then(([turndownMod, gfmMod]) => {
+    turndownInstance ??= createTurndown(turndownMod.default, gfmMod.gfm)
+    return turndownInstance
+  })
+  turndownLoading = pending
+  try {
+    return await pending
+  } finally {
+    turndownLoading = undefined
+  }
+}
+
+function getTurndown(): TurndownService {
+  if (turndownInstance === undefined) {
+    const TurndownCtor = require('turndown') as TurndownConstructor
+    const { gfm } = require('@joplin/turndown-plugin-gfm') as { gfm: TurndownService.Plugin }
+    turndownInstance = createTurndown(TurndownCtor, gfm)
+  }
+  return turndownInstance
+}
 
 /**
  * Validate value constraints the schema DSL can't express: a non-blank `url`.
@@ -248,7 +284,7 @@ function renderBody(body: WebFetchBody, maxInputChars: number): RenderedBody {
     case 'html':
       if (exceedsConversionDepth(content)) return { text: '[HTML content omitted: unable to convert safely.]', sourceTruncated }
       try {
-        return { text: turndown.turndown(content), sourceTruncated }
+        return { text: getTurndown().turndown(content), sourceTruncated }
       } catch {
         // turndown's DOM walk recurses per element; malformed markup the lexical
         // guard cannot model can still throw RangeError. Provider errors remain
@@ -501,6 +537,7 @@ export function applyWebFetchTool(ctx: Context, timeoutMs: number, maxOutputChar
         { url: input.url },
         exec.signal,
       )
+      if (result.body.kind === 'html') await ensureTurndown()
       return {
         url: result.url,
         statusCode: result.statusCode,

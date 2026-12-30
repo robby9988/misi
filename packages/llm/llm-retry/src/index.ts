@@ -81,16 +81,16 @@ function retryStateKey(provider: string, policyKey: string): string {
   return JSON.stringify([provider, policyKey])
 }
 
-function cancellableDelay(delayMs: number, signal: AbortSignal): Promise<boolean> {
-  if (signal.aborted) return Promise.resolve(false)
+function cancellableDelay(delayMs: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
       signal.removeEventListener('abort', onAbort)
-      resolve(true)
+      resolve()
     }, delayMs)
     function onAbort(): void {
       clearTimeout(timer)
-      resolve(false)
+      resolve()
     }
     signal.addEventListener('abort', onAbort, { once: true })
   })
@@ -183,7 +183,9 @@ export async function apply(ctx: Context, config: Config = {}, internals: RetryI
         failure,
       }
     agent.session.append('llm/retry', eventData)
-    if (!await cancellableDelay(delayMs, fusedSignal)) return
+    await cancellableDelay(delayMs, fusedSignal)
+    // Cancellation can arrive between timer expiry and this continuation.
+    if (fusedSignal.aborted) return
     agent.session.append('llm/retry-started', { retryId, turn, step, retry })
     return { kind: 'retry' }
   }

@@ -45,7 +45,7 @@ internal sealed partial class ManagementPage
             if (ct.IsCancellationRequested) return;
             if (!accepted) invalidate("账户已变更，请刷新。");
             else if (interaction == NotificationEvent.Dismissed) Remove();
-            else if (interaction == NotificationEvent.Clicked) Scroller.ChangeView(null, 0, null);
+            else if (interaction == NotificationEvent.Clicked) StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0 });
         }
 
         async Task Show()

@@ -1310,22 +1310,33 @@ describe('entry schema bounds', () => {
     }).not.toThrow()
   })
 
-  it('applies manager-level defaultConnectionMode, defaultToolLoading, and defaultToolMetadataCacheTtlMs when entries omit them', () => {
+  it('applies manager-level defaultConnectionMode, defaultToolLoading, defaultToolMetadataCacheTtlMs, and defaultIdleDisconnectMs when entries omit them', () => {
+    const defaults = McpServerManager.Config({})
+    expect(defaults.defaultIdleDisconnectMs).toBe(600_000)
     const config = McpServerManager.Config({
       defaultConnectionMode: 'on-demand',
       defaultToolLoading: 'search',
       defaultToolMetadataCacheTtlMs: 300_000,
-      servers: { a: { transport: 'stdio', command: 'echo' } },
+      defaultIdleDisconnectMs: 120_000,
+      servers: {
+        a: { transport: 'stdio', command: 'echo' },
+        b: { transport: 'stdio', command: 'echo', connectionMode: 'eager' },
+        c: { transport: 'stdio', command: 'echo', idleDisconnectMs: 0 },
+      },
     })
     expect(config.defaultConnectionMode).toBe('on-demand')
     expect(config.defaultToolLoading).toBe('search')
     expect(config.defaultToolMetadataCacheTtlMs).toBe(300_000)
+    expect(config.defaultIdleDisconnectMs).toBe(120_000)
     const server = config.servers.get().a
     if (server === undefined) throw new Error('Expected configured MCP server a')
     expect(server.connectionMode).toBeUndefined()
     expect(server.toolLoading).toBeUndefined()
     expect(server.toolMetadataCacheTtlMs).toBeUndefined()
+    expect(server.idleDisconnectMs).toBeUndefined()
     expect(() => new McpServerManager(new Context(), config)).not.toThrow()
+    expect(() => McpServerManager.Config({ defaultIdleDisconnectMs: -1 })).toThrow()
+    expect(() => McpServerManager.Config({ servers: { bad: { transport: 'stdio', command: 'echo', idleDisconnectMs: -1 } } })).toThrow()
   })
 })
 

@@ -29,7 +29,7 @@ import type {
 } from '@deepseek-ai/dsh-fs'
 import * as FsPolicy from '@deepseek-ai/dsh-fs-observation-policy'
 import * as ToolFs from '@deepseek-ai/dsh-tool-fs'
-import { STREAM_MIN_SIZE } from '../src/read.ts'
+import { BYTE_WINDOW_MIN_SIZE, STREAM_MIN_SIZE } from '../src/read.ts'
 import { formatReadOutput } from '../src/read-render.ts'
 import type { FileReadOutcome } from '../src/read-render.ts'
 import { sessionResolveOptions } from '../src/session-cwd.ts'
@@ -358,6 +358,40 @@ describe('read tool', () => {
     const result = await call(ctx, 'read', { file_path: 'd' })
     expect(result.isError).toBe(true)
     expect(result.error).toMatchObject({ info: { code: 'FS_NOT_REGULAR_FILE' } })
+  })
+
+  it('uses byte-level windowing for files between BYTE_WINDOW_MIN_SIZE and STREAM_MIN_SIZE', async () => {
+    const { ctx, fs } = await setup()
+    fs.files.set('key:medium.txt', 'line-1\nline-2\nline-3\nline-4')
+    const readTextSpy = vi.spyOn(fs, 'readText')
+    const readBytesSpy = vi.spyOn(fs, 'readBytes')
+    const streamSpy = vi.spyOn(fs, 'streamText')
+    fs.stat = async () => ({ version: brandString<FsVersion>('v1'), type: 'file', size: BYTE_WINDOW_MIN_SIZE })
+    const result = await call(ctx, 'read', { file_path: 'medium.txt', offset: 2, limit: 2 })
+    expect(result.isError).toBe(false)
+    expect(text(result)).toContain('2: line-2\n3: line-3')
+    expect(text(result)).toContain('of 4')
+    expect(readBytesSpy).toHaveBeenCalledWith(expect.anything(), expect.anything(), STREAM_MIN_SIZE - 1)
+    expect(readTextSpy).not.toHaveBeenCalled()
+    expect(streamSpy).not.toHaveBeenCalled()
+  })
+
+  it('falls back to streamText when readBytes reports FS_TOO_LARGE after stat, and propagates other errors', async () => {
+    const { ctx, fs } = await setup()
+    fs.files.set('key:growing.txt', 'alpha\nbeta')
+    fs.stat = async () => ({ version: brandString<FsVersion>('v1'), type: 'file', size: BYTE_WINDOW_MIN_SIZE })
+    const streamSpy = vi.spyOn(fs, 'streamText')
+    vi.spyOn(fs, 'readBytes').mockRejectedValueOnce(new FsError('grew past cap', 'FS_TOO_LARGE'))
+    const grown = await call(ctx, 'read', { file_path: 'growing.txt' })
+    expect(grown.isError).toBe(false)
+    expect(text(grown)).toContain('1: alpha')
+    expect(streamSpy).toHaveBeenCalledTimes(1)
+
+    vi.spyOn(fs, 'readBytes').mockRejectedValueOnce(new FsError('denied', 'FS_PERMISSION_DENIED'))
+    const denied = await call(ctx, 'read', { file_path: 'growing.txt' })
+    expect(denied.isError).toBe(true)
+    expect(denied.error).toMatchObject({ info: { code: 'FS_PERMISSION_DENIED' } })
+    expect(streamSpy).toHaveBeenCalledTimes(1)
   })
 
   it('streams a large file (size at/above the cap) instead of reading whole', async () => {
@@ -795,6 +829,14 @@ describe('read caps are plugin config', () => {
     await ctx.plugin(ToolFs, config)
     return { ctx, fs: ctx.fs as FakeFs }
   }
+
+  it('rejects invalid read selections before accessing a file', async () => {
+    const { ctx } = await setupWith({ readQuery: true })
+    for (const extra of [{ query: '  ' }, { query: 'a\nb' }, { contextLines: 2 }, { query: 'a', contextLines: -1 }]) {
+      const result = await call(ctx, 'read', { file_path: 'missing', ...extra })
+      expect(result.error?.info).toMatchObject({ code: 'INVALID_ARGS' })
+    }
+  })
 
   it('a configured readLimit is both the default and the cap, and the schema names it', async () => {
     const { ctx, fs } = await setupWith({ readLimit: 2 })

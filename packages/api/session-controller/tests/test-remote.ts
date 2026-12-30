@@ -109,8 +109,10 @@ export interface TestSessionRemoteDefaults {
   readonly canOpenPath?: () => boolean
   readonly listWorkSliceMs?: number
   readonly idleReleaseMs?: number
+  readonly maxResidentSessions?: number
   readonly residencySweepMs?: number
   readonly touchThrottleMs?: number
+  readonly searchVisibilityCacheTtlMs?: number
 }
 
 const installed = new WeakMap<Context, SessionController>()
@@ -326,8 +328,12 @@ async function installControllers(
         ...defaults.nativeOpen === undefined ? {} : { nativeOpen: defaults.nativeOpen },
         ...defaults.listWorkSliceMs === undefined ? {} : { listWorkSliceMs: defaults.listWorkSliceMs },
         ...defaults.idleReleaseMs === undefined ? {} : { idleReleaseMs: defaults.idleReleaseMs },
+        ...defaults.maxResidentSessions === undefined ? {} : { maxResidentSessions: defaults.maxResidentSessions },
         ...defaults.residencySweepMs === undefined ? {} : { residencySweepMs: defaults.residencySweepMs },
         ...defaults.touchThrottleMs === undefined ? {} : { touchThrottleMs: defaults.touchThrottleMs },
+        ...defaults.searchVisibilityCacheTtlMs === undefined
+          ? {}
+          : { searchVisibilityCacheTtlMs: defaults.searchVisibilityCacheTtlMs },
       },
       {
         ...defaults.openPath === undefined ? {} : { openPath: defaults.openPath },

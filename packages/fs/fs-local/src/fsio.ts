@@ -21,6 +21,7 @@ const BINARY_SAMPLE_BYTES = 8192
 const realpath = promisify(realpathCallback.native)
 // Bound one non-abortable FileHandle.read so cancellation is observed between chunks.
 const DIFF_BASIS_READ_CHUNK_BYTES = 64 * 1024
+const LIST_DIR_CONCURRENCY = 16
 
 function isENOENT(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT'
@@ -313,6 +314,36 @@ async function resolveListedChildTarget(parent: LocalTarget, name: string): Prom
   return { displayPath: localDisplayPath(parent.displayPath, name), targetKey: identity.targetKey }
 }
 
+async function inspectListedEntry(
+  parent: LocalTarget,
+  realParent: string,
+  entry: Dirent,
+  signal?: AbortSignal,
+): Promise<LocalDirEntry> {
+  throwIfAborted(signal, 'list')
+  try {
+    // Dirent types are mutually exclusive: regular files and directories cannot be symlinks or
+    // Windows junctions, so once the parent directory is canonicalized they need no per-entry realpath.
+    const childTarget = entry.isFile() || entry.isDirectory()
+      ? {
+        displayPath: localDisplayPath(parent.displayPath, entry.name),
+        targetKey: brandString<FsTargetKey>(join(realParent, entry.name)),
+      }
+      : await resolveListedChildTarget(parent, entry.name)
+    const childInfo = await probe(childTarget.targetKey)
+    throwIfAborted(signal, 'list')
+    return {
+      name: entry.name,
+      type: childInfo?.type ?? 'other',
+      target: childTarget,
+      ...(childInfo ? { version: childInfo.version } : {}),
+      ...(childInfo?.type === 'file' ? { size: childInfo.size } : {}),
+    }
+  } catch (error: unknown) {
+    throw fsErrorFromErrno('list', localDisplayPath(parent.displayPath, entry.name), error)
+  }
+}
+
 /**
  * List direct children of a directory in stable name order. Each child includes
  * a resolved target plus stat metadata when still available; file contents are
@@ -340,25 +371,37 @@ export async function listDirectory(target: LocalTarget, signal?: AbortSignal): 
     throw fsErrorFromErrno('list', target.displayPath, error)
   }
   throwIfAborted(signal, 'list')
+  if (entries.length === 0) return []
 
-  const result: LocalDirEntry[] = []
-  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
-    throwIfAborted(signal, 'list')
-    try {
-      const childTarget = await resolveListedChildTarget(target, entry.name)
-      const childInfo = await probe(childTarget.targetKey)
-      result.push({
-        name: entry.name,
-        type: childInfo?.type ?? 'other',
-        target: childTarget,
-        ...(childInfo ? { version: childInfo.version } : {}),
-        ...(childInfo?.type === 'file' ? { size: childInfo.size } : {}),
-      })
-    } catch (error: unknown) {
-      throw fsErrorFromErrno('list', localDisplayPath(target.displayPath, entry.name), error)
-    }
-    throwIfAborted(signal, 'list')
+  let realParent: string
+  try {
+    realParent = await realpath(target.targetKey)
+  } catch (error: unknown) {
+    /* v8 ignore next -- requires realpath failure after successful directory stat and readdir. */
+    throw fsErrorFromErrno('list', target.displayPath, error)
   }
+  throwIfAborted(signal, 'list')
+
+  const sorted = entries.sort((left, right) => left.name.localeCompare(right.name))
+  const result = new Array<LocalDirEntry>(sorted.length)
+  let nextIndex = 0
+  let failed = false
+  const workers = Array.from({ length: Math.min(LIST_DIR_CONCURRENCY, sorted.length) }, async () => {
+    while (!failed) {
+      const index = nextIndex++
+      const entry = sorted[index]
+      if (entry === undefined) return
+      try {
+        result[index] = await inspectListedEntry(target, realParent, entry, signal)
+      } catch (error: unknown) {
+        failed = true
+        throw error
+      }
+    }
+  })
+  const settled = await Promise.allSettled(workers)
+  const rejected = settled.find((item): item is PromiseRejectedResult => item.status === 'rejected')
+  if (rejected !== undefined) throw rejected.reason
   return result
 }
 
@@ -424,14 +467,15 @@ async function statRegularFile(target: LocalTarget, verb: 'read', signal?: Abort
 export async function readWholeText(
   target: LocalTarget, signal?: AbortSignal, cache?: ReadTextCache, internals: FsIoInternals = {},
 ): Promise<string> {
-  await statRegularFile(target, 'read', signal)
   if (cache !== undefined) return readCachedText(target, cache, internals, signal)
+  await statRegularFile(target, 'read', signal)
   const raw = await readFileAbortable(target.targetKey, target.displayPath, 'read', signal)
   throwIfAborted(signal, 'read')
   return decodeReadText(raw, target.displayPath)
 }
 
 async function readCachedText(target: LocalTarget, cache: ReadTextCache, internals: FsIoInternals, signal?: AbortSignal): Promise<string> {
+  throwIfAborted(signal, 'read')
   const generation = cache.generation
   try {
     // Opening on every lookup preserves current OS read authorization; stat alone does not.

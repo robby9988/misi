@@ -419,3 +419,61 @@ fn crop_and_downscale_are_clamped_box_filters() {
     assert_eq!(union_region(&[]), None);
     assert_eq!(luminance(&[0xFF, 0x00, 0x00, 0xFF]), 28);
 }
+
+#[test]
+fn fill_bgra_populates_exact_rgba_pattern_without_byte_cycling() {
+    let color = [0x11, 0x22, 0x33, 0xFF];
+    let filled = fill_bgra(5, 3, color);
+    assert_eq!(filled.len(), 5 * 3 * 4);
+    for chunk in filled.chunks_exact(4) {
+        assert_eq!(chunk, color);
+    }
+    assert!(fill_bgra(0, 4, color).is_empty());
+}
+
+#[test]
+fn select_strip_scale_matches_exhaustive_search_for_direct_arithmetic() {
+    let reference = |crop_dims: &[(u32, u32)],
+                     anchor_w: u32,
+                     anchor_h: u32,
+                     max_dim: u32,
+                     max_pixels: u32,
+                     max_scale: u32|
+     -> Option<u32> {
+        let dividers = u64::from(DIVIDER) * crop_dims.len().saturating_sub(1) as u64;
+        for scale in 1..=max_scale {
+            let strip_w: u64 = crop_dims.iter().map(|(w, _)| u64::from(*w / scale)).sum::<u64>() + dividers;
+            let strip_h: u64 = crop_dims
+                .iter()
+                .map(|(_, h)| u64::from(*h / scale) + u64::from(TIMESTAMP_BAR_HEIGHT))
+                .max()
+                .unwrap_or(0);
+            let width = u64::from(anchor_w).max(strip_w);
+            let height = u64::from(anchor_h) + strip_h;
+            if width <= u64::from(max_dim)
+                && height <= u64::from(max_dim)
+                && width.saturating_mul(height) <= u64::from(max_pixels)
+            {
+                return Some(scale);
+            }
+        }
+        None
+    };
+
+    let cases: [(&[(u32, u32)], u32, u32, u32, u32, u32); 6] = [
+        (&[(64, 32), (64, 32)], 64, 34, 100, 1_000_000, 32),
+        (&[(1920, 1080), (1920, 1080), (1920, 1080), (1920, 1080)], 1920, 1082, 2048, 3_000_000, 1080),
+        (&[(3, 3), (3, 3)], 8, 10, 1_000, 216, 2),
+        (&[(3, 3), (3, 3)], 8, 10, 1_000, 200, 2),
+        (&[(3, 3), (3, 3)], 8, 10, 1_000, 199, 2),
+        (&[(100, 50), (80, 40)], 0, 0, 10, 10, 50),
+    ];
+    for (dims, anchor_w, anchor_h, max_dim, max_pixels, max_scale) in cases {
+        assert_eq!(
+            select_strip_scale(dims, anchor_w, anchor_h, max_dim, max_pixels, max_scale),
+            reference(dims, anchor_w, anchor_h, max_dim, max_pixels, max_scale),
+        );
+    }
+    assert_eq!(select_strip_scale(&[], 10, 10, 100, 10_000, 5), None);
+    assert_eq!(select_strip_scale(&[(10, 10)], 10, 10, 100, 10_000, 0), None);
+}

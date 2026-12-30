@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
-import { architectureViolations, checkCompositions, checkModelCoverage } from './contribution-architecture.ts'
+import { checkCompositions, checkModelCoverage, selectPackages, workspaceArchitecture } from './contribution-architecture.ts'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime, { LlmAdapter, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { collectContributions } from './contributions.ts'
@@ -24,7 +24,11 @@ const toolPaths = [{ name: 'read', definitionId: 'tool-fs:tool:read', observatio
 
 describe('workspace contributions', () => {
   let graph: Awaited<ReturnType<typeof collectContributions>>
-  beforeAll(async () => { graph = await collectContributions() }, 30000)
+  let report: Awaited<ReturnType<typeof workspaceArchitecture>>
+  beforeAll(async () => {
+    report = await workspaceArchitecture(collectContributions, resolve(import.meta.dirname, '..'))
+    graph = report.graph
+  }, 30000)
 
   it('rejects missing ownership, incomplete paths and requirements promoted from one operation', () => {
     const entries = new Map<string, ts.SourceFile>()
@@ -56,8 +60,20 @@ describe('workspace contributions', () => {
     }
   })
 
+  it('keeps external importers in a batch and rejects an unknown member before rendering', () => {
+    const rows = selectPackages(report.packages, ['tools', 'tool-recall', 'tools'])
+    expect(rows.map(row => row.owner)).toEqual(['tools', 'tool-recall'])
+    expect(rows[0]?.consumers).toContain('agent-loop')
+    expect(rows[1]?.contributions).toContain('tool-recall:tool:context_read')
+    expect(selectPackages(report.packages, [])).toEqual(report.packages)
+    expect(() => selectPackages(report.packages, ['tools', 'unknown-package'])).toThrow('Unknown package: unknown-package')
+  })
+
   it('checks the shipped dependency directions and every resolvable contribution', () => {
-    expect(architectureViolations(graph, resolve(import.meta.dirname, '..'))).toEqual([])
+    expect(report.violations).toEqual([])
+    expect(report.packages.find(item => item.owner === 'agent-loop')?.dependencies).toContain('tools')
+    expect(report.packages.find(item => item.owner === 'tool-recall')?.configuration)
+      .toContain('packages/bundle/desktop-app/presets/adaptive.patch.yml')
     for (const item of graph.definitions) {
       if (item.kind === 'composite' || item.kind === 'model-use') resolveComposition(graph, item.id)
     }

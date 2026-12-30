@@ -4,6 +4,7 @@ import { existsSync, globSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { load } from 'js-yaml'
+import ts from 'typescript'
 import { inject as workflowServices } from '@deepseek-ai/dsh-tool-workflow'
 import { composeEntries, loadOverlayPatches } from '../packages/boot/app-boot/src/index.ts'
 import { isCordisGroupEntry, presetDefinitions } from './cordis-yaml.ts'
@@ -49,9 +50,12 @@ function delegationRows(rows: unknown[]): { id: string; name: string; provider: 
 
 /**
  * Collect the validated workspace catalog and provision paths.
+ * @param inspect - Optional per-package consumer of the same implementation modules, before releasing the syntax trees.
  * @returns definitions with owner, roles, event participation and dependencies.
  */
-export async function collectContributions() {
+export async function collectContributions(
+  inspect?: (owner: string, dir: string, sources: readonly ts.SourceFile[], owners: ReadonlySet<string>) => void,
+) {
   const definitions: Contribution[] = []
   const links: ContributionLink[] = []
   const packages = new Map<string, { dir: string; version: string }>()
@@ -134,6 +138,7 @@ export async function collectContributions() {
     }
   }
 
+  const owners = new Set(packages.keys())
   for (const [owner, { dir }] of packages) {
     if (Object.hasOwn(participants, owner)) {
       const source = `${dir}/src/index.ts`
@@ -146,16 +151,23 @@ export async function collectContributions() {
         for (const key of effect.uses ?? []) links.push({ from, relation: 'uses', to: service(key) })
       }
     }
+    const sources: ts.SourceFile[] = []
     for (const path of globSync('src/**/*.{ts,tsx,mts}', { cwd: resolve(root, dir) })) {
       const source = `${dir}/${path.replaceAll('\\', '/')}`
       const text = readFileSync(resolve(root, source), 'utf8')
-      if (!source.endsWith('.d.ts')) links.push(...protocolImports(owner, source, text, protocols))
+      const implementation = !source.endsWith('.d.ts')
+      const protocol = implementation && (text.includes('@deepseek-ai/dsh-llm') || text.includes('@deepseek-ai/dsh-session'))
+      if (!(inspect && implementation) && !protocol && !text.includes('stateVersion') && !text.includes('commands')) continue
+      const module = ts.createSourceFile(source, text, ts.ScriptTarget.Latest)
+      if (inspect && implementation) sources.push(module)
+      if (protocol) links.push(...protocolImports(owner, module, protocols))
       if (!source.endsWith('.ts')) continue
-      for (const item of sourceDefinitions(source, text)) {
+      for (const item of sourceDefinitions(module)) {
         const from = define(owner, item.kind, item.key, item.description, source)
         links.push({ from, relation: 'uses', to: service(item.kind === 'projection' ? 'sessionProjections' : 'commands') })
       }
     }
+    inspect?.(owner, dir, sources, owners)
     for (const file of globSync(['assets/*/SKILL.md', 'skills/*/SKILL.md'], { cwd: resolve(root, dir) })) {
       const source = `${dir}/${file.replaceAll('\\', '/')}`
       const front = /^---\r?\n([\s\S]+?)\r?\n---/u.exec(readFileSync(resolve(root, source), 'utf8'))
@@ -388,12 +400,12 @@ export async function collectContributions() {
   return contributionGraph(described, links)
 }
 
-if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
-  const graph = await collectContributions()
+async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       json: { type: 'boolean' }, paths: { type: 'boolean' }, impact: { type: 'boolean' },
+      architecture: { type: 'boolean' },
       tasks: { type: 'boolean' }, session: { type: 'string' },
       resolve: { type: 'boolean' }, facts: { type: 'string' }, prefer: { type: 'string' },
       event: { type: 'string' }, delivery: { type: 'string' },
@@ -401,8 +413,31 @@ if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
       kind: { type: 'string' }, scope: { type: 'string' }, phase: { type: 'string' }, resource: { type: 'string' },
     },
   })
-  if (positionals.length > 1) throw new Error('Expected one owner, local key, public name or ID')
+  if (!values.architecture && positionals.length > 1) throw new Error('Expected one owner, local key, public name or ID')
   const [query] = positionals
+  if (values.architecture) {
+    if (Object.keys(values).some(key => key !== 'architecture' && key !== 'json')) {
+      throw new Error('Use contributions [packages...] --architecture [--json]')
+    }
+    const { workspaceArchitecture, selectPackages } = await import('./contribution-architecture.ts')
+    const { packages, violations } = await workspaceArchitecture(collectContributions, root)
+    const rows = selectPackages(packages, positionals)
+    if (values.json) console.log(JSON.stringify({ packages: rows, violations }, null, 2))
+    else {
+      for (const row of rows) {
+        console.log(`${row.owner} · ${row.dir} · ${row.files} files · ${row.dependencies.length} dependencies · ${row.consumers.length} importers · ${row.configuration.length} patches`)
+        if (query) {
+          for (const key of ['input', 'output', 'dependencies', 'consumers', 'configuration', 'contributions'] as const) {
+            console.log(`  ${key}: ${row[key].join(', ') || '—'}`)
+          }
+        }
+      }
+      for (const message of violations) console.error(message)
+    }
+    if (violations.length) process.exitCode = 1
+    return
+  }
+  const graph = await collectContributions()
   if (values.tasks || values.session !== undefined) {
     if (!values.tasks || !query || Object.keys(values).some(key => !['tasks', 'session', 'json'].includes(key))) {
       throw new Error('Use contributions <owner, key or ID> --tasks [--session file] [--json]')
@@ -478,3 +513,5 @@ if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
     for (const [kind, items] of Map.groupBy(graph.definitions, item => item.kind)) console.log(`  ${kind}: ${items.length}`)
   }
 }
+
+if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) await main()

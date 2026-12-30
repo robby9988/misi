@@ -1,3 +1,4 @@
+using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Misi.Native.Core.AutomationParity;
@@ -7,63 +8,104 @@ namespace Misi.Native.App;
 
 public sealed partial class MainWindow
 {
-    private readonly StackPanel _homeActions = new() { HorizontalAlignment = HorizontalAlignment.Center };
+    private readonly StackPanel _homeActions = new()
+    {
+        Orientation = Orientation.Vertical,
+        HorizontalAlignment = HorizontalAlignment.Stretch,
+    };
     private readonly TextBlock _pendingSummary = new();
     private readonly TextBlock _scheduleSummary = new();
-    private readonly TextBlock _recentSummary = new() { MaxWidth = 200, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _recentSummary = new() { MaxWidth = 260, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly List<string> _recentFiles = [];
     private int _scheduleRead;
 
     private StackPanel BuildHomeActions()
     {
-        var shortcuts = new Grid { ColumnSpacing = 10, RowSpacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
-        void Shortcut(string glyph, string title, Action action)
+        var shortcuts = new Grid { ColumnSpacing = 12, RowSpacing = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var cards = new List<(Button Button, Grid Layout, StackPanel Copy)>();
+        void Shortcut(string glyph, string title, string detail, Action action)
         {
-            var button = ShellButton(glyph, title, action, true);
-            button.Background = _cardBrush;
-            button.BorderBrush = _lineBrush;
-            button.BorderThickness = new(1);
-            button.CornerRadius = new(18);
-            button.Height = 36;
-            button.Padding = new(14, 0, 14, 0);
+            var button = NativeStyles.ApplyCardButton(ShellButton(glyph, title, action));
+            button.Width = double.NaN;
+            button.Height = double.NaN;
+            button.MinHeight = 68;
+            button.CornerRadius = new CornerRadius(12);
+            button.Padding = new Thickness(14, 12, 14, 12);
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            var row = new Grid { ColumnSpacing = 10 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var tile = NativeMotion.CreateDuotoneIconTile(glyph, ShellTone(glyph), ShellToneTint(glyph), null, 34, 17, 10);
+            tile.HorizontalAlignment = HorizontalAlignment.Left;
+            row.Children.Add(tile);
+            var copy = new StackPanel { Spacing = 2 };
+            copy.Children.Add(new TextBlock { Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = _inkBrush, TextWrapping = TextWrapping.Wrap });
+            copy.Children.Add(new TextBlock { Text = detail, FontSize = 13, Foreground = _mutedBrush, TextWrapping = TextWrapping.Wrap });
+            cards.Add((button, row, copy));
+            row.Children.Add(copy);
+            button.Content = row;
             shortcuts.Children.Add(button);
         }
-        Shortcut("\uE8B7", "整理文件夹", () => InsertSuggestion("请列出文件原路径和建议的新路径，供我勾选。确认后只移动勾选的文件，跳过冲突，不删除文件。"));
-        Shortcut("\uE80A", "汇总文档", () => InsertSuggestion("请把文档和表格汇总成可搜索、排序的明细表，用图表展示关键数据，注明来源和单位。"));
-        Shortcut("\uE721", "查资料", () => InsertSuggestion("请查找以下资料并注明来源："));
-        Shortcut("\uE7F4", "电脑协助", () => NavigateRail("电脑协助"));
+        void DraftWithAttachments(string text)
+        {
+            if (_sending) return;
+            if (!_promptInput.Text.EndsWith(text, StringComparison.Ordinal)) InsertSuggestion(text);
+            if (_attachments.Count == 0) _attachButton.Flyout.ShowAt(_attachButton);
+        }
+
+        Shortcut("\uE8B7", "整理文件夹", "预览移动方案", () => DraftWithAttachments("请只整理我附加的文件夹。如果没有附加文件夹，请先询问我。\n列出文件原路径和建议的新路径，供我勾选。确认后只移动勾选的文件，跳过冲突，不删除文件。"));
+        Shortcut("\uE80A", "汇总文档", "生成明细表和图表", () => DraftWithAttachments("请把文档和表格汇总成可搜索、排序的明细表，用图表展示关键数据，注明来源和单位。"));
+        Shortcut("\uE721", "查资料", "附上信息来源", () => InsertSuggestion("请查找以下资料并注明来源："));
+        Shortcut("\uE7F4", "电脑协助", "查看协助选项", () => NavigateRail("电脑协助"));
+
         void ArrangeShortcuts(double width)
         {
-            int columns = width >= 510 ? 4 : width >= 260 ? 2 : 1;
+            var effective = width > 0 ? width : 780;
+            int columns = effective >= 700 ? 4 : effective >= 380 ? 2 : 1;
             if (columns == shortcuts.ColumnDefinitions.Count) return;
             shortcuts.ColumnDefinitions.Clear();
             shortcuts.RowDefinitions.Clear();
-            for (int i = 0; i < columns; i++) shortcuts.ColumnDefinitions.Add(new());
-            for (int i = 0; i < shortcuts.Children.Count; i++)
+            for (int i = 0; i < columns; i++) shortcuts.ColumnDefinitions.Add(new ColumnDefinition());
+            for (int i = 0; i < cards.Count; i++)
             {
-                if (i % columns == 0) shortcuts.RowDefinitions.Add(new() { Height = GridLength.Auto });
-                var button = (Button)shortcuts.Children[i];
+                if (i % columns == 0) shortcuts.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var (button, layout, copy) = cards[i];
+                bool wide = columns == 4;
+                layout.RowSpacing = wide ? 10 : 0;
+                Grid.SetColumn(copy, wide ? 0 : 1);
+                Grid.SetColumnSpan(copy, wide ? 2 : 1);
+                Grid.SetRow(copy, wide ? 1 : 0);
                 Grid.SetColumn(button, i % columns);
                 Grid.SetRow(button, i / columns);
             }
         }
         ArrangeShortcuts(_composerViewport.ActualWidth);
-        _composerViewport.SizeChanged += (_, e) => ArrangeShortcuts(e.NewSize.Width);
-        var items = new StackPanel { Spacing = 8, Children = { shortcuts } };
-        _homeActions.Children.Add(items);
+        shortcuts.SizeChanged += (_, e) => ArrangeShortcuts(e.NewSize.Width);
+
+        _homeActions.Spacing = 8;
+        _homeActions.Children.Add(shortcuts);
 
         Button Summary(string glyph, string title, TextBlock detail)
         {
-            var button = ShellButton(glyph, title);
+            var button = NativeStyles.ApplyCardButton(ShellButton(glyph, title));
             button.Width = double.NaN;
-            button.HorizontalAlignment = HorizontalAlignment.Center;
-            button.Padding = new(8, 0, 8, 0);
+            button.Height = 36;
+            button.CornerRadius = new CornerRadius(12);
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            button.HorizontalContentAlignment = HorizontalAlignment.Left;
+            button.Padding = new Thickness(12, 0, 12, 0);
             detail.FontSize = 12;
+            detail.Foreground = _secondaryBrush;
+            detail.VerticalAlignment = VerticalAlignment.Center;
             button.Content = new StackPanel
             {
-                Orientation = Orientation.Horizontal, Spacing = 8,
-                Children = { new FontIcon { Glyph = glyph, FontSize = 14 }, detail }
+                Orientation = Orientation.Horizontal,
+                Spacing = 8,
+                VerticalAlignment = VerticalAlignment.Center,
+                Children = { new FontIcon { Glyph = glyph, FontSize = 13, Foreground = ShellTone(glyph) }, detail },
             };
             button.Visibility = Visibility.Collapsed;
             detail.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
@@ -71,7 +113,7 @@ public sealed partial class MainWindow
                 bool visible = detail == _pendingSummary ? _approvals.Count > 0 : detail.Text.Length > 0;
                 button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             });
-            items.Children.Add(button);
+            _homeActions.Children.Add(button);
             return button;
         }
         var recent = Summary("\uE8E5", "最近文件", _recentSummary);

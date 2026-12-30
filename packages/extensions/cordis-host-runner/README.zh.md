@@ -62,13 +62,15 @@ Host 的 `Tool.searchTools` 需要步骤快照。它查询本步直接工具及 
 | `Config` | `listConfigs` | 运行中的 Loader entry 目录，或单个 entry 投影后的 Config JSON Schema |
 | `Runtime` | `getVersion` | `{ version }`：当前运行的 DSH 版本 |
 | `Tool` | `listTools` | 先列出工具名称，再附上 schema，`basis` 标明查询依据 |
-| `Agent` | `overview` | 调用者的预设、模型路由、能力、上下文和任务状态 |
+| `Agent` | `overview`, `contributions` | 调用者的预设、模型路由、能力、上下文和任务状态 |
+
+`Agent.contributions` 按调用步骤查询 `tool`、`effect`、`model` 或 `member`。`tool` 显示直接可用与可加载工具的定义、当前注册实例及作用域，`effect` 列出已登记的插件作用，`model` 返回下一次选择和当前路由实例。选择和注册只说明当前状态。`member` 需给出直接工具名，例如 `{"kind":"member","name":"skill","query":"日志"}`。每页至多十项，按 `nextOffset` 继续。
 
 [`Agent.overview`](src/agent-overview.ts) 只查询调用者。它分别报告最近一次请求和下一步选择的模型。输入用量和窗口容量独立采样。收件箱按待处理消息计数，作业只统计当前会话拥有的任务。子 Agent 占用的并发槽位包括启动中、驻留和停止中的成员。目标概览省略目标原文。
 
 `tools.direct` 与 `Tool.listTools` 使用同一份步骤快照。加载目录包含已启用名称，`pending` 只统计剩余候选。`lastRecordedAdditions` 从最近一条工具更新中筛选当前仍可直接调用的新增名称。`subagent` 的可选项取自标准委派入口公开的参数。调用仍需通过权限检查。缺少依据的字段返回 `null`。
 
-`basis: "step"` 时，`names` 和 `tools` 只列出调用步骤已直接声明且仍指向原定义的工具。替换和新加载的工具要等下一个步骤重新捕获。程序内部专用工具由程序 SDK 提供。独立查询缺少步骤时，`basis: "registry"` 表示当前 Agent 作用域内的根目录，其中可以包含待加载工具。执行时仍须通过审批和调用检查。
+`basis: "step"` 时，`names` 和 `tools` 只列出调用步骤已直接声明且仍指向原定义的工具。替换和新加载的工具要等下一个步骤重新捕获。程序内部专用工具由程序 SDK 提供。独立查询缺少步骤时，`basis: "registry"` 只列出当前 Agent 此时开启新步骤会直接声明的工具。执行时仍须通过审批和调用检查。
 
 `Config` 提供方分页列出运行中的 Loader entry（`offset`、最多 100 的 `limit`、可选的精确插件 `name`；`total` 与 `nextOffset` 界定遍历），每个 entry 带 Loader id、patch 所寻址的树内 id 及其 Config 状态（`schema`、`absent`、`unsupported`、group 与 include 载体为 `tree`、禁用、未导入或已销毁的 entry 为 `inactive`），并把单个 entry 的原生 Config 投影为自包含的 JSON Schema 文档，同时在 profile 包查找能解析时给出该 entry 的 `packageDir`，即包 README 与构建产物 `lib/` 所在目录。`Runtime` 返回的版本是插件 `engines.dsh` 范围和 DSH peer 依赖所比对的当前运行 DSH 的精确版本。在没有 Loader 的 Host 上的 `Config` 查询以 `ToolContextUnavailableError` 失败；`Config` 分页字段格式错误时以 `ToolArgsError` 失败；未知 entry id 以 `InspectError` `INSPECT_TARGET_NOT_FOUND` 失败。
 
@@ -101,6 +103,8 @@ Client 查询在 `clientInspectTimeoutMs` 内接受首个有效页面响应。�
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
+
+`Tool.listTools`、`Tool.searchTools` 和 `Agent.overview` 共用调用步骤仍可用的定义。自定义加载器可通过 `loadingCatalog` 提供精确候选和释放能力。仅提供参数声明的加载器在已声明时仍可调用。
 
 <details>
 <summary>实现细节——点击展开</summary>

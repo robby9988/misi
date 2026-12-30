@@ -7,12 +7,15 @@ import { createLazyRequire } from '@deepseek-ai/dsh-lazy-require'
 import {
   parseWindowsTerminalControl,
   parseWindowsTerminalRequest,
+  TERMINAL_BINARY_DATA_TAG,
+  TERMINAL_BINARY_HEADER_BYTES,
   TERMINAL_DATA_BYTES,
+  terminalDataFrame,
   terminalFrame,
   WINDOWS_TERMINAL_REQUEST,
   WindowsTerminalFrames,
 } from './windows-terminal-protocol.ts'
-import type { WindowsTerminalEvent } from './windows-terminal-protocol.ts'
+import type { WindowsTerminalJsonFrame } from './windows-terminal-protocol.ts'
 
 const nodePty = createLazyRequire<typeof NodePty>('node-pty', import.meta.url)
 
@@ -47,17 +50,20 @@ export async function runWindowsTerminalRelay(
     useConptyDll: true,
   })
   const completion = Promise.withResolvers<void>()
-  const frames = new WindowsTerminalFrames()
+  const frames = new WindowsTerminalFrames({ allowBinary: false })
   let settled = false
   let paused = false
   let ready = false
   let readiness: NodeJS.Timeout | undefined
 
-  const send = (value: WindowsTerminalEvent): void => {
-    if (!host.stdout.write(terminalFrame(value)) && !paused) {
+  const writePipe = (frame: string | Buffer): void => {
+    if (!host.stdout.write(frame) && !paused) {
       paused = true
       terminal.pause()
     }
+  }
+  const send = (value: WindowsTerminalJsonFrame): void => {
+    writePipe(terminalFrame(value))
   }
   const resume = (): void => {
     if (!paused || settled) return
@@ -93,9 +99,18 @@ export async function runWindowsTerminalRelay(
       // The binding updates pid before exposing its first output event. A
       // violated ordering cannot be presented as a valid allocated terminal.
       if (!publishReady()) throw new Error('Windows terminal produced output before publishing its process identity')
+      const byteLength = Buffer.byteLength(text, 'utf8')
+      if (byteLength <= TERMINAL_DATA_BYTES) {
+        const frame = Buffer.allocUnsafe(TERMINAL_BINARY_HEADER_BYTES + byteLength)
+        frame[0] = TERMINAL_BINARY_DATA_TAG
+        frame.writeUInt32BE(byteLength, 1)
+        frame.write(text, TERMINAL_BINARY_HEADER_BYTES, byteLength, 'utf8')
+        writePipe(frame)
+        return
+      }
       const bytes = Buffer.from(text, 'utf8')
       for (let offset = 0; offset < bytes.length; offset += TERMINAL_DATA_BYTES) {
-        send({ type: 'data', base64: bytes.subarray(offset, offset + TERMINAL_DATA_BYTES).toString('base64') })
+        writePipe(terminalDataFrame(bytes.subarray(offset, offset + TERMINAL_DATA_BYTES)))
       }
     } catch (error) { fail(error) }
   })

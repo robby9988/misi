@@ -1586,30 +1586,75 @@ describe('LlmRuntime', () => {
     ctx.llm.registerAdapter(['historical'], new RecordingAdapter(SCRIPT))
     const target = new RecordingAdapter(SCRIPT)
     ctx.llm.registerAdapter(['target'], target)
+    const assistant = createMessage({
+      role: 'assistant' as const,
+      content: [{ type: 'text' as const, text: 'old response' }],
+      source: {
+        kind: 'model',
+        provider: 'historical',
+        model: 'old-model',
+        replayState: { private: 'state' },
+      },
+    })
+    const signal = new AbortController().signal
     const options = Object.freeze({
       provider: 'target',
       model: 'new-model',
-      messages: [createMessage({
-        role: 'assistant' as const,
-        content: [{ type: 'text' as const, text: 'old response' }],
-        source: {
-          kind: 'model',
-          provider: 'historical',
-          model: 'old-model',
-          replayState: { private: 'state' },
-        },
-      })],
+      signal,
+      messages: [assistant],
     })
 
     for await (const _chunk of ctx.llm.stream(options)) { /* drain */ }
 
-    expect(target.lastOptions).not.toBe(options)
-    expect(Object.isFrozen(target.lastOptions)).toBe(true)
-    expect(target.lastOptions?.messages[0]?.source).toEqual({
+    const firstProjected = target.lastOptions
+    expect(firstProjected).not.toBe(options)
+    expect(Object.isFrozen(firstProjected)).toBe(true)
+    expect(Object.isFrozen(signal)).toBe(false)
+    expect(firstProjected?.messages[0]?.source).toEqual({
       kind: 'model',
       provider: 'historical',
       model: 'old-model',
     })
+
+    // Second call with the same frozen assistant message reuses the cached stripped projection.
+    for await (const _chunk of ctx.llm.stream(options)) { /* drain */ }
+    expect(target.lastOptions?.messages[0]).toBe(firstProjected?.messages[0])
+  })
+
+  it('reuses same-adapter provider ownership across multiple assistant messages and avoids caching mutable replay messages', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const same = new RecordingAdapter(SCRIPT)
+    ctx.llm.registerAdapter(['historical', 'target'], same)
+    const replayState = { private: 'state' }
+    const first = createMessage({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'turn 1' }],
+      source: { kind: 'model', provider: 'historical', model: 'm1', replayState },
+    })
+    const second = createMessage({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'turn 2' }],
+      source: { kind: 'model', provider: 'historical', model: 'm1', replayState },
+    })
+    const sameOptions = { provider: 'target', model: 'm2', messages: [first, second] }
+    for await (const _chunk of ctx.llm.stream(sameOptions)) { /* drain */ }
+    expect(same.lastOptions).toBe(sameOptions)
+
+    // Unfrozen (mutable) assistant message is never cached across calls to another adapter.
+    const other = new RecordingAdapter(SCRIPT)
+    ctx.llm.registerAdapter(['other'], other)
+    const mutableAssistant = {
+      id: first.id,
+      role: 'assistant' as const,
+      content: [{ type: 'text' as const, text: 'v1' }],
+      source: { kind: 'model' as const, provider: 'historical', model: 'm1', replayState: { private: 'x' } },
+    }
+    for await (const _chunk of ctx.llm.stream({ provider: 'other', model: 'm2', messages: [mutableAssistant] })) { /* drain */ }
+    expect(other.lastOptions?.messages[0]?.content).toEqual([{ type: 'text', text: 'v1' }])
+    mutableAssistant.content = [{ type: 'text', text: 'v2' }]
+    for await (const _chunk of ctx.llm.stream({ provider: 'other', model: 'm2', messages: [mutableAssistant] })) { /* drain */ }
+    expect(other.lastOptions?.messages[0]?.content).toEqual([{ type: 'text', text: 'v2' }])
   })
 
   it('creates LlmError with a code for programmatic handling', () => {

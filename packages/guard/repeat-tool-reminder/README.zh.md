@@ -66,6 +66,8 @@ kind: "package-reference"
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
+[检测器](src/output/repeats.ts)和[提醒生成器](src/input/reminder.ts)通过插件入口传递[重复调用信息](src/types.ts)。检测器持有各 Agent 的状态。
+
 <details>
 <summary>实现细节——点击展开</summary>
 

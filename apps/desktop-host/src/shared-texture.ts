@@ -12,6 +12,7 @@ import {
 import type {
   SharedTextureHostMessage, SharedTextureHostRequest, SharedTextureMainCapabilities, SharedTextureMainReply,
 } from './types.ts'
+import { createProcessIpcChannel, type ParentIpcChannel } from './ipc-channel.ts'
 
 interface Pending {
   resolve(value: unknown): void
@@ -115,17 +116,22 @@ export class SharedTexture extends SharedTextureBase {
   /**
    * @param ctx - Desktop Host scope.
    * @param loadHop - Load the hop addon; {@link loadSharedTextureHop} in the application.
+   * @param channel - Parent IPC channel used for capability and adapter queries.
    */
-  constructor(ctx: Context, private readonly loadHop: (path: string | undefined) => SharedTextureHopAddon) {
+  constructor(
+    ctx: Context,
+    private readonly loadHop: (path: string | undefined) => SharedTextureHopAddon,
+    private readonly channel: ParentIpcChannel = createProcessIpcChannel(),
+  ) {
     super(ctx)
     const receive = (message: unknown): void => { this.receive(message) }
     const disconnect = (): void => { this.rejectAll() }
     ctx.effect(() => {
-      process.on('message', receive)
-      process.on('disconnect', disconnect)
+      this.channel.on('message', receive)
+      this.channel.on('disconnect', disconnect)
       return () => {
-        process.off('message', receive)
-        process.off('disconnect', disconnect)
+        this.channel.off('message', receive)
+        this.channel.off('disconnect', disconnect)
         this.rejectAll()
       }
     })
@@ -161,12 +167,12 @@ export class SharedTexture extends SharedTextureBase {
     let timeout: ReturnType<typeof setTimeout> | undefined
     try {
       return await new Promise<unknown>((resolve, reject) => {
-        if (!process.connected || process.send === undefined) throw new Error('Desktop shared textures are unavailable')
+        if (!this.channel.connected) throw new Error('Desktop shared textures are unavailable')
         this.pending.set(requestId, { resolve, reject })
         timeout = setTimeout(() => { reject(new Error('Desktop shared-texture request timed out')) }, timeoutMs)
         timeout.unref()
         const message: SharedTextureHostMessage = { type: 'shared-texture', requestId, request }
-        process.send(message, (error) => { if (error !== null) reject(error) })
+        this.channel.send(message, (error) => { if (error !== null) reject(error) })
       })
     } finally {
       clearTimeout(timeout)
@@ -268,12 +274,19 @@ export class SharedTexture extends SharedTextureBase {
   }
 }
 
+/** Configuration for the Desktop Host shared-texture plugin. */
+export interface SharedTextureConfig {
+  /** Parent IPC channel used for capability and adapter queries. Defaults to Node process IPC. */
+  channel?: ParentIpcChannel
+}
+
 /** Loader identity of the Desktop Host shared-texture service. */
 export const name = 'desktop-shared-texture'
 
 /** Register the Desktop Host shared-texture service.
  * @param ctx - Desktop Host scope.
+ * @param config - Optional parent IPC channel override.
  */
-export function apply(ctx: Context): void {
-  new SharedTexture(ctx, loadSharedTextureHop)
+export function apply(ctx: Context, config?: SharedTextureConfig): void {
+  new SharedTexture(ctx, loadSharedTextureHop, config?.channel ?? createProcessIpcChannel())
 }

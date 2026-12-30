@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   bundleManifestPaths,
+  bundlePluginReferences,
   bundlePluginDependencyErrors,
   exclusivePlaneRowIds,
   metadataExpressionErrors,
@@ -103,6 +104,20 @@ describe('workspace Bundle discovery and product dependency closures', () => {
 
       expect(bundleManifestPaths(fixture)).toEqual([
         'packages/subagent/example/package.json',
+      ])
+      const patch = join(bundleDir, 'cordis.patch.yml')
+      writeFileSync(patch, 'invalid: document')
+      expect(() => bundlePluginReferences(fixture)).toThrow('expected Loader entry array')
+      writeFileSync(patch, JSON.stringify([{ insert: [{
+        name: '@deepseek-ai/dsh-agent-preset',
+        config: { id: 'example', plugins: [{ name: 'cordis:group', group: true, config: [
+          { name: '@deepseek-ai/dsh-example/tools', disabled: true, config: { name: 'unrelated' } },
+          { name: './local.ts' },
+          { name: '@deepseek-ai/cordis-plugin-include', config: { patches: [{ insert: [{ name: 'nested' }] }] } },
+        ] }] },
+      }] }]))
+      expect(bundlePluginReferences(fixture).map(ref => ref.name)).toEqual([
+        '@deepseek-ai/dsh-agent-preset', '@deepseek-ai/dsh-example', '@deepseek-ai/cordis-plugin-include', 'nested',
       ])
     } finally {
       rmSync(fixture, { recursive: true, force: true })

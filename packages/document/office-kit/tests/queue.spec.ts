@@ -2,6 +2,7 @@
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { ConversionQueue, type QueueRequest } from '../src/queue.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import { MIB } from '@deepseek-ai/dsh-memory-profile'
 import { Config, type OfficeSourceKey, type OfficeKitGeneration, type OfficeKitRequest } from '../src/index.ts'
 
 const output = { kind: 'pdf' as const, pdf: new Uint8Array([37, 80, 68, 70]), missingFonts: ['Font'] }
@@ -561,4 +562,15 @@ it('classifies provider disposal independently from caller cancellation', async 
     await pending
     await expect(h.queue.read(source('later').request)).rejects.toMatchObject({ code: 'unavailable' })
   } finally { complete.resolve(output); await closing }
+})
+
+it.each([
+  ['low', 32 * MIB],
+  ['balanced', 64 * MIB],
+  ['high', 128 * MIB],
+] as const)('defaults maxCachedBytes from the %s memory profile tier when omitted', (tier, expectedBytes) => {
+  vi.stubEnv('DSH_MEMORY_TIER', tier)
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const h = harness()
+  expect(h.queue.maxCachedBytes).toBe(expectedBytes)
 })

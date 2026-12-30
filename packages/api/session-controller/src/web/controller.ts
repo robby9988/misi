@@ -6,7 +6,7 @@ import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { SessionObservation } from '@deepseek-ai/dsh-session-query'
 import type { HistoryController } from '../history/controller.ts'
 import { addressId, rejectNotFound } from '../history.ts'
-import { EventListener, ListenerBuffer } from '../history/listener.ts'
+import { DEFAULT_LISTENER_BUFFER_MAX_ITEMS, EventListener, ListenerBuffer } from '../history/listener.ts'
 import { history, projections, resolveHistoryRequest, validateObservationAddress } from '../history/controller.ts'
 import type { SessionFollowFrame, SessionFollowRequest } from '../types.ts'
 
@@ -18,11 +18,13 @@ export class WebController {
    * @param ctx - Host context carrying Session queries and identity projections.
    * @param historyController - passive reading and listener construction.
    * @param promote - background activation requested before an opening snapshot is delivered.
+   * @param listenerBufferMaxItems - maximum buffered notifications per follower before failing it to resync.
    */
   constructor(
     private readonly ctx: Context,
     private readonly historyController: HistoryController,
     private readonly promote: (observation: SessionObservation) => void,
+    private readonly listenerBufferMaxItems = DEFAULT_LISTENER_BUFFER_MAX_ITEMS,
   ) {}
 
   /**
@@ -44,7 +46,7 @@ export class WebController {
   async *follow(request: SessionFollowRequest, signal: AbortSignal): AsyncIterable<SessionFollowFrame> {
     const sessionId = addressId(request.address)
     const spec = resolveHistoryRequest(request)
-    using queue = new ListenerBuffer<SessionFollowFrame>(this.ctx, signal)
+    using queue = new ListenerBuffer<SessionFollowFrame>(this.ctx, signal, this.listenerBufferMaxItems)
     const followers = this.followers.get(sessionId) ?? new Set<ListenerBuffer<SessionFollowFrame>>()
     this.followers.set(sessionId, followers)
     followers.add(queue)

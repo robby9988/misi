@@ -24,6 +24,10 @@ export interface SessionResourceOptions<T> {
   label: string
   /** Reserve one existing browser for at most one live Session. */
   exclusive: boolean
+  /** Milliseconds an idle acquired resource stays open before automatic close; `0` disables idle shutdown. Defaults to `300000`. */
+  idleTimeoutMs?: number
+  /** Maximum simultaneous live Session resources when `exclusive` is false. Defaults to `2`. */
+  maxConcurrentSessions?: number
   /**
    * Acquire one resource; reject only after rolling back partial acquisition.
    * @param agent - exact live owner of this acquisition.
@@ -33,10 +37,17 @@ export interface SessionResourceOptions<T> {
   open: (agent: Agent, signal: AbortSignal) => Promise<OwnedSessionResource<T>>
 }
 
+const DEFAULT_IDLE_TIMEOUT_MS = 300_000
+const DEFAULT_MAX_CONCURRENT_SESSIONS = 2
+const MAX_TIMER_DELAY_MS = 2_147_483_647
+
 interface Entry<T> {
   controller: AbortController
   ready: Promise<OwnedSessionResource<T>>
   tail: Promise<void>
+  inFlight: number
+  lastUsedAt: number
+  idleTimer?: NodeJS.Timeout
   closing?: Promise<void>
 }
 
@@ -71,13 +82,27 @@ export class SessionResources<T> {
   private readonly entries = new Map<Agent, Entry<T>>()
   private readonly ownerCleanups = new Map<Agent, () => Promise<void>>()
   private readonly disposedOwners = new WeakSet<Agent>()
+  private readonly closingEntries = new Set<Promise<void>>()
+  private readonly idleTimeoutMs: number
+  private readonly maxSessions: number
   private disposing: Promise<void> | undefined
 
   /**
    * @param ctx - provider context with the live Agent registry.
    * @param options - provider-owned acquisition and attachment policy.
    */
-  constructor(private readonly ctx: Context, private readonly options: SessionResourceOptions<T>) {}
+  constructor(private readonly ctx: Context, private readonly options: SessionResourceOptions<T>) {
+    const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
+    if (!Number.isSafeInteger(idleTimeoutMs) || idleTimeoutMs < 0 || idleTimeoutMs > MAX_TIMER_DELAY_MS) {
+      throw new RangeError(`${options.label}: idleTimeoutMs must be a non-negative integer no greater than ${MAX_TIMER_DELAY_MS}`)
+    }
+    const maxConcurrentSessions = options.maxConcurrentSessions ?? DEFAULT_MAX_CONCURRENT_SESSIONS
+    if (!Number.isSafeInteger(maxConcurrentSessions) || maxConcurrentSessions < 1) {
+      throw new RangeError(`${options.label}: maxConcurrentSessions must be a positive integer`)
+    }
+    this.idleTimeoutMs = idleTimeoutMs
+    this.maxSessions = options.exclusive ? 1 : maxConcurrentSessions
+  }
 
   /**
    * Check admission without reserving or acquiring a browser.
@@ -87,7 +112,7 @@ export class SessionResources<T> {
   available(agent: Agent): boolean {
     return this.disposing === undefined && !this.disposedOwners.has(agent)
       && this.ctx.get('agents')?.get(agent.id) === agent
-      && (this.entries.has(agent) || !this.options.exclusive || this.entries.size === 0)
+      && (this.entries.has(agent) || this.entries.size < this.maxSessions)
   }
 
   /**
@@ -98,11 +123,24 @@ export class SessionResources<T> {
    */
   async get(agent: Agent, signal?: AbortSignal): Promise<T> {
     signal?.throwIfAborted()
-    const entry = this.entry(agent)
-    const resource = await (signal === undefined ? entry.ready : awaitOperation(entry.ready, signal))
-    signal?.throwIfAborted()
-    entry.controller.signal.throwIfAborted()
-    return resource.value
+    let entry = this.entry(agent)
+    while (entry.closing !== undefined && !this.disposedOwners.has(agent) && this.disposing === undefined) {
+      await (signal === undefined ? entry.closing : awaitOperation(entry.closing, signal))
+      signal?.throwIfAborted()
+      entry = this.entry(agent)
+    }
+    this.clearIdleTimer(entry)
+    entry.inFlight++
+    try {
+      const resource = await (signal === undefined ? entry.ready : awaitOperation(entry.ready, signal))
+      signal?.throwIfAborted()
+      entry.controller.signal.throwIfAborted()
+      return resource.value
+    } finally {
+      entry.inFlight--
+      entry.lastUsedAt = Date.now()
+      this.armIdleTimer(agent, entry)
+    }
   }
 
   /**
@@ -117,6 +155,8 @@ export class SessionResources<T> {
   run<R>(agent: Agent, signal: AbortSignal, operation: (resource: T, signal: AbortSignal) => Promise<R>): Promise<R> {
     signal.throwIfAborted()
     const entry = this.entry(agent)
+    this.clearIdleTimer(entry)
+    entry.inFlight++
     const combined = AbortSignal.any([signal, entry.controller.signal])
     const releaseDisposed = () => {
       const reason = signal.reason as { kind?: unknown } | undefined
@@ -135,7 +175,12 @@ export class SessionResources<T> {
       const result = await operation(resource.value, combined)
       combined.throwIfAborted()
       return result
-    }).finally(() => { signal.removeEventListener('abort', releaseDisposed) })
+    }).finally(() => {
+      signal.removeEventListener('abort', releaseDisposed)
+      entry.inFlight--
+      entry.lastUsedAt = Date.now()
+      this.armIdleTimer(agent, entry)
+    })
     // The queue tracks settlement independently of a caller observing its error.
     entry.tail = task.then(() => {}, () => {})
     return task
@@ -148,7 +193,11 @@ export class SessionResources<T> {
    */
   dispose(): Promise<void> {
     return this.disposing ??= Promise.resolve().then(async () => {
-      const settled = await Promise.allSettled([...this.entries].map(([agent, entry]) => this.closeEntry(agent, entry)))
+      for (const entry of this.entries.values()) this.clearIdleTimer(entry)
+      const settled = await Promise.allSettled([
+        ...[...this.entries].map(([agent, entry]) => this.closeEntry(agent, entry)),
+        ...this.closingEntries,
+      ])
       const errors = settled.flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : [])
       if (errors.length > 0) {
         throw new BrowserSessionError(`${this.options.label}: browser cleanup failed`, 'BROWSER_CLEANUP_FAILED', {
@@ -165,8 +214,11 @@ export class SessionResources<T> {
     }
     const current = this.entries.get(agent)
     if (current !== undefined) return current
-    if (this.options.exclusive && this.entries.size > 0) {
-      throw new BrowserSessionError(`${this.options.label}: attached browser is already reserved by another Session`, 'BROWSER_LOCKED')
+    if (this.entries.size >= this.maxSessions) {
+      const message = this.options.exclusive
+        ? `${this.options.label}: attached browser is already reserved by another Session`
+        : `${this.options.label}: maximum concurrent browser sessions (${this.maxSessions}) reached`
+      throw new BrowserSessionError(message, 'BROWSER_LOCKED')
     }
     if (!this.ownerCleanups.has(agent)) {
       const cleanup = agent.ctx.effect(() => async () => {
@@ -185,19 +237,54 @@ export class SessionResources<T> {
         return this.options.open(agent, controller.signal)
       }).catch((error: unknown) => {
         // open() owns rollback; a failed acquisition has no remaining resource.
+        this.clearIdleTimer(entry)
         this.entries.delete(agent)
         throw error
       }),
       tail: Promise.resolve(),
+      inFlight: 0,
+      lastUsedAt: Date.now(),
     }
-    // Acquisition can outlive every canceled caller; later consumers still receive its failure.
-    void entry.ready.catch(() => {})
+    // Acquisition can outlive every canceled caller; arm idle cleanup once ready if no caller remains active.
+    void entry.ready.then(() => {
+      entry.lastUsedAt = Date.now()
+      this.armIdleTimer(agent, entry)
+    }, () => {})
     this.entries.set(agent, entry)
     return entry
   }
 
+  private clearIdleTimer(entry: Entry<T>): void {
+    if (entry.idleTimer === undefined) return
+    clearTimeout(entry.idleTimer)
+    delete entry.idleTimer
+  }
+
+  private armIdleTimer(agent: Agent, entry: Entry<T>): void {
+    if (this.idleTimeoutMs === 0 || entry.inFlight > 0 || entry.closing !== undefined
+      || this.disposing !== undefined || this.entries.get(agent) !== entry) {
+      return
+    }
+    this.clearIdleTimer(entry)
+    const timer = setTimeout(() => {
+      if (entry.idleTimer !== timer) return
+      delete entry.idleTimer
+      if (entry.inFlight > 0 || entry.closing !== undefined || this.disposing !== undefined
+        || this.entries.get(agent) !== entry) {
+        return
+      }
+      void this.closeEntry(agent, entry).catch((error: unknown) => {
+        this.ctx.logger.warn(`${this.options.label}: idle browser cleanup failed: ${String(error)}`)
+      })
+    }, this.idleTimeoutMs)
+    timer.unref()
+    entry.idleTimer = timer
+  }
+
   private closeEntry(agent: Agent, entry: Entry<T>): Promise<void> {
-    return entry.closing ??= Promise.resolve().then(async () => {
+    this.clearIdleTimer(entry)
+    if (entry.closing !== undefined) return entry.closing
+    const closing = Promise.resolve().then(async () => {
       entry.controller.abort(new BrowserSessionError(`${this.options.label}: Session browser is closing`, 'BROWSER_CLOSED'))
       const resource = await entry.ready.catch(() => undefined)
       try {
@@ -207,5 +294,9 @@ export class SessionResources<T> {
       }
       this.entries.delete(agent)
     })
+    entry.closing = closing
+    this.closingEntries.add(closing)
+    void closing.then(() => { this.closingEntries.delete(closing) }, () => { this.closingEntries.delete(closing) })
+    return closing
   }
 }

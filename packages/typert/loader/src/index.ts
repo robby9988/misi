@@ -44,18 +44,39 @@ export const name = 'typert-loader'
 /** Services required before registration: the registry this plugin feeds and the Loader it observes. */
 export const inject = ['typert', 'loader']
 
-/** Additional package artifacts whose owning plugins are nested behind another Loader entry. */
+/** Additional package artifacts and discovery timing for Loader-mounted plugins. */
 export interface Config {
-  /** Exact npm package names that must resolve and export `./typert`. */
+  /** Exact npm package names that must resolve and export `./typert` during activation. */
   packages?: string[]
+  /**
+   * When to import `./typert` artifacts discovered from Loader entries outside `packages`.
+   * `'ready'` defers non-configured entries until `appReady` commits when the launcher supplies it;
+   * `'eager'` imports all currently mounted entries during activation.
+   */
+  discoveryMode?: 'eager' | 'ready'
+  /** Maximum deferred `./typert` imports started concurrently per event-loop turn after readiness. */
+  deferredBatchSize?: number
 }
 
-/** Validate explicit package names and default to Loader-entry discovery only. */
+/** Validate explicit package names and discovery timing configuration. */
 export const Config: z<Config> = z.object({
   packages: z.array(z.string().min(1)).default([]),
+  discoveryMode: z.union([z.const('eager'), z.const('ready')]).default('ready'),
+  deferredBatchSize: z.natural().min(1).default(4),
 })
 
 type ResolvedConfig = Required<Config>
+
+interface ReadinessSignal {
+  onReady(listener: () => void): () => void
+}
+
+function readAppReady(ctx: Context): ReadinessSignal | undefined {
+  const service: unknown = ctx.get('appReady')
+  if (typeof service !== 'object' || service === null) return undefined
+  const candidate = service as { onReady?: unknown }
+  return typeof candidate.onReady === 'function' ? candidate as ReadinessSignal : undefined
+}
 
 interface TypertArtifact {
   packageName: string
@@ -337,7 +358,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
   const baseUrl = ctx.baseUrl
   const require = createRequire(baseUrl)
-  const configured = new Set((config as ResolvedConfig).packages)
+  const resolvedConfig = config as ResolvedConfig
+  const configured = new Set(resolvedConfig.packages)
 
   // Registered contributions by entry name; the disposer withdraws the entry's registration.
   const registered = new Map<string, () => Promise<void>>()
@@ -350,12 +372,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // Imported+validated manifests by package name (one import per package per process).
   const manifests = new Map<string, Promise<TypertContribution>>()
   const dirty = new Set<string>()
+  const deferred = new Set<string>()
   let flushQueued = false
+  let drainRunning = false
+  let drainHandle: ReturnType<typeof setImmediate> | undefined
   let active = true
+  let startupReady = true
+  let cancelReady: (() => void) | undefined
+
   ctx.effect(function* () {
     yield () => {
       active = false
+      cancelReady?.()
+      cancelReady = undefined
+      if (drainHandle !== undefined) {
+        clearImmediate(drainHandle)
+        drainHandle = undefined
+      }
       dirty.clear()
+      deferred.clear()
     }
   }, 'typert loader lifetime')
 
@@ -454,10 +489,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return task
   }
 
-  const flush = (onError: (error: Error) => void): Promise<void>[] => {
+  const flushBatch = (names: readonly string[], onError: (error: Error) => void): Promise<void>[] => {
     const tasks: Promise<void>[] = []
-    for (const entryName of [...dirty]) {
-      dirty.delete(entryName)
+    for (const entryName of names) {
       try {
         const task = processOne(entryName)
         if (task !== undefined) tasks.push(task.catch((error: unknown) => { onError(toError(error)) }))
@@ -470,12 +504,62 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return tasks
   }
 
+  const flush = (onError: (error: Error) => void): Promise<void>[] => {
+    const names = [...dirty]
+    dirty.clear()
+    return flushBatch(names, onError)
+  }
+
+  const scheduleDeferredDrain = (): void => {
+    if (!active || drainRunning || deferred.size === 0) return
+    drainRunning = true
+    const runNextBatch = (): void => {
+      drainHandle = undefined
+      if (!active || deferred.size === 0) {
+        drainRunning = false
+        return
+      }
+      const batch: string[] = []
+      for (const entryName of deferred) {
+        deferred.delete(entryName)
+        batch.push(entryName)
+        if (batch.length >= resolvedConfig.deferredBatchSize) break
+      }
+      const tasks = flushBatch(batch, (err) => { ctx.logger.error(err) })
+      const finish = (): void => {
+        if (!active || deferred.size === 0) {
+          drainRunning = false
+          return
+        }
+        drainHandle = setImmediate(runNextBatch)
+      }
+      if (tasks.length === 0) finish()
+      else void Promise.all(tasks).then(finish, finish)
+    }
+    drainHandle = setImmediate(runNextBatch)
+  }
+
+  if (resolvedConfig.discoveryMode === 'ready') {
+    const ready = readAppReady(ctx)
+    if (ready !== undefined) {
+      startupReady = false
+      cancelReady = ready.onReady(() => {
+        startupReady = true
+        if (active) scheduleDeferredDrain()
+      })
+    }
+  }
+
   // Subscribe before seeding so an entry arriving mid-activation lands in the
   // same dirty set (Set idempotence makes the overlap harmless). An entry-less
   // fiber is a child plugin or a manual mount — never a loader row; O(1) drop.
   ctx.on('internal/plugin', (fiber) => {
     const entryName = fiber.entry?.options.name
     if (entryName === undefined) return
+    if (!startupReady && !configured.has(entryName)) {
+      deferred.add(entryName)
+      return
+    }
     dirty.add(entryName)
     if (flushQueued) return
     flushQueued = true
@@ -489,8 +573,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // Activation pass: the initial scan IS the incremental path over the current
   // entries; a malformed typert contributor among the already-loaded entries
   // aggregates into one loud throw (FAILED loader fiber; the boot sweep reports it).
+  // When startup readiness is pending, only configured packages block activation;
+  // discovered Loader entries drain in bounded batches after readiness commits.
   for (const packageName of configured) dirty.add(packageName)
-  for (const entry of ctx.loader.entries()) dirty.add(entry.options.name)
+  for (const entry of ctx.loader.entries()) {
+    if (!startupReady && !configured.has(entry.options.name)) deferred.add(entry.options.name)
+    else dirty.add(entry.options.name)
+  }
   const failures: Error[] = []
   await Promise.all(flush((err) => { failures.push(err) }))
   if (failures.length > 0) {

@@ -774,4 +774,45 @@ describe('sessions.fork', () => {
       provider: 'inherited-provider', model: 'inherited-model', reasoningEffort: 'high',
     })
   })
+
+  it('reuses frozen parent events via shared-frozen on completed-turn fork and falls back cleanly for unfrozen observations', async () => {
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    await mountAgentLoopTestDependencies(ctx)
+    const harness = await mountAgentLoopTestHarness(ctx)
+    ctx.provide('workspaceRegistry', { list: () => [], archivedSessionIds: [] } as never)
+    const { session: source } = await harness.create(sid('shared-frozen-source'))
+    source.append('turn/start', { turn: 1 })
+    const end = source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const sourceEvents = source.snapshotEvents()
+
+    const response = await (await remote(ctx)).fork(request({ sessionId: source.id, atSeq: end.seq }))
+    expect(response.ok ? undefined : response.error).toBeUndefined()
+    if (!response.ok) return
+    const child = ctx.agents.get(response.value.sessionId)
+    expect(child?.session.snapshotEvents()[0]).toBe(sourceEvents[0])
+    expect(child?.session.snapshotEvents()[1]).toBe(sourceEvents[1])
+
+    // Unfrozen observation events bypass the shared-frozen mark and still snapshot safely.
+    const observe = ctx.sessionQuery.observeSession.bind(ctx.sessionQuery)
+    const spy = vi.spyOn(ctx.sessionQuery, 'observeSession').mockImplementationOnce(async (...args) => {
+      const observed = await observe(...args)
+      const clonedEvents = structuredClone(observed.events)
+      return {
+        ...observed,
+        events: clonedEvents,
+        [Symbol.dispose]: () => { observed[Symbol.dispose]() },
+      }
+    })
+    try {
+      const unfrozen = await (await remote(ctx)).fork(request({ sessionId: source.id, atSeq: end.seq }))
+      expect(unfrozen.ok ? undefined : unfrozen.error).toBeUndefined()
+      if (!unfrozen.ok) return
+      const unfrozenChild = ctx.agents.get(unfrozen.value.sessionId)
+      expect(unfrozenChild?.session.snapshotEvents().slice(0, 2)).toEqual(sourceEvents)
+      expect(Object.isFrozen(unfrozenChild?.session.snapshotEvents()[0])).toBe(true)
+    } finally {
+      spy.mockRestore()
+    }
+  })
 })

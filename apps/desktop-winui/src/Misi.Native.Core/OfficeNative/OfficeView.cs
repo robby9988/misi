@@ -12,7 +12,6 @@ public sealed record OfficeInfo(string DocumentType, int Width, int Height, int 
 /// <summary>One Host document and its current frame channel. The owner cancels streams before release.</summary>
 public sealed class OfficeView(DshRpcClient rpc, JsonElement opened, CancellationToken token)
 {
-    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
     public string Id { get; } = opened.GetProperty("documentId").GetString()!;
     public string? Rx { get; private set; } = ChannelId(opened);
     public long Limit { get; } = opened.GetProperty("rendering").GetProperty("maxPagePreviewBytes").GetInt64();
@@ -49,7 +48,7 @@ public sealed class OfficeView(DshRpcClient rpc, JsonElement opened, Cancellatio
         var result = await Status(part.HasValue
             ? rpc.CallRawAsync(RemoteEndpoint.OfficePreview.Part, new { documentId = Id, part }, token)
             : rpc.CallRawAsync(RemoteEndpoint.OfficePreview.Info, new { documentId = Id }, token));
-        return result.GetProperty("info").Deserialize<OfficeInfo>(Options) ?? throw new InvalidDataException();
+        return result.GetProperty("info").Deserialize(MisiJsonContext.Default.OfficeInfo) ?? throw new InvalidDataException();
     }
 
     /// <summary>Set the input coordinates before drawing. A failed shared paint falls back to the same region.</summary>
@@ -133,7 +132,8 @@ public sealed class OfficeView(DshRpcClient rpc, JsonElement opened, Cancellatio
     private sealed class FrameWindow(string rx, long generation, OfficeRegion area, string? streamId) : IDisposable
     {
         private readonly Channel<TextureFrame> frames = Channel.CreateBounded<TextureFrame>(
-            new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
+            new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest },
+            dropped => dropped.Dispose());
         private IDisposable? subscription;
         private long lastId;
         private long revision;
@@ -144,20 +144,30 @@ public sealed class OfficeView(DshRpcClient rpc, JsonElement opened, Cancellatio
         public string? StreamId => streamId;
         public ChannelReader<TextureFrame> Reader => frames.Reader;
 
-        public void Subscribe() => subscription = TextureFrames.Subscribe(rx, Receive);
+        public void Subscribe() => subscription = TextureFrames.SubscribePooled(rx, Receive);
 
         private void Receive(TextureFrame frame)
         {
             if (frame.Rx != rx || frame.ConnectionId != Connection || frame.Generation != generation ||
                 (streamId != null && frame.RequestId != streamId) || frame.Width != area.PixelWidth ||
-                frame.Height != area.PixelHeight || frame.Bgra.LongLength != (long)area.PixelWidth * area.PixelHeight * 4)
+                frame.Height != area.PixelHeight || frame.Pixels.Length != (long)area.PixelWidth * area.PixelHeight * 4)
+            {
+                frame.Dispose();
                 return;
+            }
             lock (frames)
             {
-                if (frame.FrameId <= lastId || frame.Revision < revision) return;
+                if (Closed || frame.FrameId <= lastId || frame.Revision < revision)
+                {
+                    frame.Dispose();
+                    return;
+                }
                 lastId = frame.FrameId;
                 revision = frame.Revision;
-                frames.Writer.TryWrite(frame);
+                if (!frames.Writer.TryWrite(frame))
+                {
+                    frame.Dispose();
+                }
             }
         }
 
@@ -166,6 +176,10 @@ public sealed class OfficeView(DshRpcClient rpc, JsonElement opened, Cancellatio
             Closed = true;
             subscription?.Dispose();
             frames.Writer.TryComplete();
+            while (frames.Reader.TryRead(out var leftover))
+            {
+                leftover.Dispose();
+            }
         }
     }
 
@@ -243,7 +257,8 @@ public sealed class OfficeView(DshRpcClient rpc, JsonElement opened, Cancellatio
             var result = await Status(rpc.CallRawAsync(RemoteEndpoint.OfficePreview.Paint, new { documentId = Id, request }, token));
             if (result.GetProperty("width").GetInt32() != area.PixelWidth || result.GetProperty("height").GetInt32() != area.PixelHeight)
                 throw new InvalidDataException(AppStrings.Current[AppStringKeys.NativeSharedFrameSizeMismatch]);
-            return (await FirstFrame(target)).Bgra;
+            using var frame = await FirstFrame(target);
+            return frame.IsPooled ? frame.Pixels.ToArray() : frame.Bgra;
         }
         finally { if (window == target) Retire(); }
     }

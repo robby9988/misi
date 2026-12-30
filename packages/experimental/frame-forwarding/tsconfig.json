@@ -32,6 +32,9 @@
     },
     {
       "path": "../../api/remote-access"
+    },
+    {
+      "path": "../../util/memory-profile"
     }
   ]
 }

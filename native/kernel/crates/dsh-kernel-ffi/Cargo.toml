@@ -1,0 +1,13 @@
+[package]
+name = "dsh-kernel-ffi"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "dsh_kernel"
+crate-type = ["cdylib"]
+
+[dependencies]
+dsh-kernel-core = { path = "../dsh-kernel-core" }
+serde_json.workspace = true

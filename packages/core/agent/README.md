@@ -86,6 +86,8 @@ The `agent/*` events let plugins act on live work without depending on the loop 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+`PreStepInput` carries the captured selection. The tools plugin contributes `toolStep` through declaration merging. Admission listeners can inspect the same step the prompt used.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

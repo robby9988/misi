@@ -59,7 +59,14 @@ internal sealed partial class ManagementPage
         if (ct.IsCancellationRequested) return;
         if (state.GetProperty("status").GetString() != "credential-stored")
         {
-            panel.Children.Add(Label("请在个人资料中登录 DeepSeek 后刷新。"));
+            panel.Children.Add(EmptyCard(
+                "\uE77B",
+                "尚未登录 DeepSeek 账户",
+                "前往个人资料登录 DeepSeek 账户或配置凭据后，可在此查看余额、活跃任务与账户通知。",
+                "前往个人资料登录",
+                () => _owner.OpenPreferencesFromManagement(account: true),
+                "刷新状态",
+                () => _ = RefreshAsync()));
             return;
         }
 
@@ -98,6 +105,7 @@ internal sealed partial class ManagementPage
         else if (balance != null) panel.Children.Add(Label("无法读取余额，请刷新重试。"));
 
         var links = state.GetProperty("links");
+        var linkButtons = new List<Microsoft.UI.Xaml.FrameworkElement>();
         void Link(string title, string field)
         {
             var validated = DesktopBoundarySecurity.ValidateExternalOpenUri(
@@ -105,13 +113,14 @@ internal sealed partial class ManagementPage
                 requireHttps: true,
                 allowLoopbackHttp: false);
             if (validated.IsValid && validated.Value is { } url)
-                panel.Children.Add(Command(title, async () =>
+                linkButtons.Add(Command(title, async () =>
                 {
                     if (!ct.IsCancellationRequested && !await Launcher.LaunchUriAsync(url)) Notice("无法打开账户页面");
                 }));
         }
         Link("查看用量", "usageUrl");
         Link("充值", "topUpUrl");
+        if (linkButtons.Count > 0) panel.Children.Add(SurfaceCard(ActionBar(linkButtons.ToArray())));
 
         string taskStatus;
         try
@@ -129,16 +138,16 @@ internal sealed partial class ManagementPage
                 if (!await SettingsPage.ConfirmLogoutAsync(this, client, ct)) return;
                 await Settings.SignOutAsync(Token);
                 await LoadAsync();
-            })));
+            }, destructive: true)));
 
         var batch = await Read(client.NotificationsAsync(ct), "无法读取账户通知，请刷新重试。");
         if (ct.IsCancellationRequested || batch == null) return;
-        panel.Children.Add(Label("账户通知", 15, heading: true));
-        var notices = new StackPanel { Spacing = 12 };
-        panel.Children.Add(notices);
+        var notices = new StackPanel { Spacing = 8 };
         foreach (var item in batch.Notifications.Where(item => !item.Expired(DateTimeOffset.UtcNow)))
             AddAccountNotification(client, notices, item, ct, Invalidate);
-        if (notices.Children.Count == 0) notices.Children.Add(Label("暂无通知"));
+        if (notices.Children.Count == 0)
+            panel.Children.Add(EmptyCard("\uEA8F", "暂无账户通知", "账户安全、余额变动与服务公告将显示在此处。"));
+        else panel.Children.Add(SectionTray($"账户通知 · {notices.Children.Count} 条", null, notices));
     }
 
     private static async Task ObserveAccount(MuxStreamHandle stream, CancellationToken ct, Action<string> invalidate)

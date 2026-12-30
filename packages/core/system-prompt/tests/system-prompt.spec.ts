@@ -1,5 +1,5 @@
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SystemPrompt, {
   AssembleContext, PromptAssembly, renderContextSections, renderContextSnapshot, renderPrompt,
@@ -595,6 +595,48 @@ describe('SystemPrompt', () => {
     expect(second.sections[0]!.text).toBe(IDENTITY)
     expect(second.contexts).toEqual([])
     expect(second.tools).toEqual([{ name: 't', description: 'tool', parameters: { type: 'object', properties: {} } }])
+  })
+
+  it('reuses deeply frozen tool parameters without structuredClone while still cloning mutable or shallow-frozen ones', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SessionProjectionRegistry)
+      await ctx.plugin(SystemPrompt)
+      const deepFrozen = Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          items: Object.freeze([Object.freeze({ type: 'string' })]),
+        }),
+      })
+      const shallowFrozen = Object.freeze({
+        type: 'object',
+        properties: { mutable: { type: 'string' } },
+      })
+      ctx.systemPrompt.tools(() => ({
+        schemas: [
+          { name: 'frozen_tool', description: 'frozen', parameters: deepFrozen },
+          { name: 'shallow_tool', description: 'shallow', parameters: shallowFrozen },
+        ],
+      }))
+      const cloneSpy = vi.spyOn(globalThis, 'structuredClone')
+      try {
+        const first = await ctx.systemPrompt.assemble()
+        const second = await ctx.systemPrompt.assemble()
+        const firstFrozen = first.tools.find(tool => tool.name === 'frozen_tool')!
+        const secondFrozen = second.tools.find(tool => tool.name === 'frozen_tool')!
+        const firstShallow = first.tools.find(tool => tool.name === 'shallow_tool')!
+        expect(firstFrozen.parameters).toBe(deepFrozen)
+        expect(secondFrozen.parameters).toBe(deepFrozen)
+        expect(firstShallow.parameters).not.toBe(shallowFrozen)
+        // structuredClone ran only for shallow_tool (once per assemble), never for frozen_tool.
+        expect(cloneSpy).toHaveBeenCalledTimes(2)
+        expect(cloneSpy).not.toHaveBeenCalledWith(deepFrozen)
+      } finally {
+        cloneSpy.mockRestore()
+      }
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('trims rendered sections and filters whitespace-only text from renderPrompt', () => {

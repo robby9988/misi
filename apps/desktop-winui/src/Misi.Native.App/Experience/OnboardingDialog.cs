@@ -1,15 +1,10 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Misi.Native.Core.Experience;
 
 namespace Misi.Native.App;
-
-internal enum OnboardingFollowUp
-{
-    None,
-    Account,
-}
 
 /// <summary>First-run getting-started guide shown once the main window is ready.</summary>
 internal static class OnboardingDialog
@@ -18,40 +13,78 @@ internal static class OnboardingDialog
         AppStrings strings,
         bool closeToTray,
         bool trayAvailable,
-        Action<bool> onCloseToTrayChanged,
-        Action<OnboardingFollowUp> onFollowUp)
+        Action<bool> onCloseToTrayChanged)
     {
         string T(string key) => strings.Get(key);
 
-        var panel = new StackPanel { Spacing = 14, MinWidth = 380, MaxWidth = 460 };
-        panel.Children.Add(new TextBlock { Text = T(AppStringKeys.OnboardingIntro), TextWrapping = TextWrapping.Wrap, Opacity = 0.8 });
-
-        void Section(string titleKey, string bodyKey, FrameworkElement? extra = null)
+        var cards = new StackPanel { Spacing = 8 };
+        var panel = new StackPanel { Spacing = 10, MaxWidth = 480 };
+        panel.Children.Add(new TextBlock
         {
-            var section = new StackPanel { Spacing = 4 };
-            section.Children.Add(new TextBlock { Text = T(titleKey), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            section.Children.Add(new TextBlock { Text = T(bodyKey), TextWrapping = TextWrapping.Wrap, Opacity = 0.85, FontSize = 13 });
-            if (extra is not null) section.Children.Add(extra);
-            panel.Children.Add(section);
+            Text = T(AppStringKeys.OnboardingIntro),
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.82,
+            FontSize = 13,
+        });
+
+        var toneUpdates = new List<Action<NativeThemePalette, byte>>();
+        var cardStroke = new SolidColorBrush();
+        var cardFill = new SolidColorBrush();
+
+        void Section(string glyph, Func<NativeThemePalette, uint> toneSelector, string titleKey, string bodyKey, FrameworkElement? extra = null)
+        {
+            var iconBrush = new SolidColorBrush();
+            var tintBrush = new SolidColorBrush();
+            toneUpdates.Add((palette, alpha) =>
+            {
+                var rgb = toneSelector(palette);
+                iconBrush.Color = NativeMotion.FromRgb(rgb);
+                tintBrush.Color = NativeMotion.FromRgb(rgb, alpha);
+            });
+
+            var copy = new StackPanel { Spacing = 3 };
+            copy.Children.Add(new TextBlock { Text = T(titleKey), FontWeight = FontWeights.SemiBold, FontSize = 15, TextWrapping = TextWrapping.Wrap });
+            copy.Children.Add(new TextBlock { Text = T(bodyKey), TextWrapping = TextWrapping.Wrap, Opacity = 0.9, FontSize = 14 });
+            if (extra is not null) copy.Children.Add(extra);
+
+            var row = new Grid { ColumnSpacing = 12 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            var badge = NativeMotion.CreateDuotoneIconTile(glyph, iconBrush, tintBrush, null, 36, 16, 10);
+            badge.VerticalAlignment = VerticalAlignment.Top;
+            row.Children.Add(badge);
+            Grid.SetColumn(copy, 1);
+            row.Children.Add(copy);
+
+            cards.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(14),
+                Background = cardFill,
+                BorderThickness = new Thickness(1),
+                BorderBrush = cardStroke,
+                Padding = new Thickness(12, 10, 12, 10),
+                Child = row,
+            });
         }
 
         var dialog = new ContentDialog
         {
             Title = T(AppStringKeys.OnboardingTitle),
-            PrimaryButtonText = T(AppStringKeys.OnboardingDone),
-            CloseButtonText = T(AppStringKeys.OnboardingLater),
-            DefaultButton = ContentDialogButton.Primary,
+            PrimaryButtonText = T(AppStringKeys.OnboardingAccountAction),
+            CloseButtonText = T(AppStringKeys.OnboardingDone),
+            DefaultButton = ContentDialogButton.None,
         };
-
-        var account = new Button { Content = T(AppStringKeys.OnboardingAccountAction), FontSize = 12, Margin = new Thickness(0, 4, 0, 0) };
-        account.Click += (_, _) =>
+        if (Application.Current?.Resources is { } res)
         {
-            onFollowUp(OnboardingFollowUp.Account);
-            dialog.Hide();
-        };
-        Section(AppStringKeys.OnboardingAccountTitle, AppStringKeys.OnboardingAccountBody, account);
-        Section(AppStringKeys.OnboardingVoiceTitle, AppStringKeys.OnboardingVoiceBody);
-        Section(AppStringKeys.OnboardingSnapTitle, AppStringKeys.OnboardingSnapBody);
+            if (res.TryGetValue("MisiPrimaryButtonStyle", out var primaryStyle) && primaryStyle is Style ps)
+                dialog.PrimaryButtonStyle = ps;
+            if (res.TryGetValue("MisiSecondaryButtonStyle", out var secondaryStyle) && secondaryStyle is Style ss)
+                dialog.CloseButtonStyle = ss;
+        }
+
+        Section("\uE77B", p => p.BlueIcon, AppStringKeys.OnboardingAccountTitle, AppStringKeys.OnboardingAccountBody);
+        Section("\uE720", p => p.GreenIcon, AppStringKeys.OnboardingVoiceTitle, AppStringKeys.OnboardingVoiceBody);
+        Section("\uE722", p => p.OrangeIcon, AppStringKeys.OnboardingSnapTitle, AppStringKeys.OnboardingSnapBody);
 
         var tray = new ToggleSwitch
         {
@@ -62,10 +95,24 @@ internal static class OnboardingDialog
             Margin = new Thickness(0, 4, 0, 0),
         };
         tray.Toggled += (_, _) => onCloseToTrayChanged(tray.IsOn);
-        Section(AppStringKeys.OnboardingTrayTitle, AppStringKeys.OnboardingTrayBody, tray);
-        Section(AppStringKeys.OnboardingDropTitle, AppStringKeys.OnboardingDropBody);
+        Section("\uE713", p => p.BlueIcon, AppStringKeys.OnboardingTrayTitle, AppStringKeys.OnboardingTrayBody, tray);
+        Section("\uE8B7", p => p.OrangeIcon, AppStringKeys.OnboardingDropTitle, AppStringKeys.OnboardingDropBody);
 
-        panel.Children.Add(new TextBlock { Text = T(AppStringKeys.OnboardingReopenHint), FontSize = 12, Opacity = 0.65, TextWrapping = TextWrapping.Wrap });
+        void RefreshTheme()
+        {
+            var dark = dialog.ActualTheme == ElementTheme.Dark;
+            var palette = NativeThemePalette.For(dark);
+            byte alpha = dark ? (byte)52 : (byte)32;
+            cardStroke.Color = NativeMotion.FromRgb(palette.Line);
+            cardFill.Color = NativeMotion.FromRgb(palette.Tray);
+            foreach (var update in toneUpdates) update(palette, alpha);
+        }
+        RefreshTheme();
+        dialog.Loaded += (_, _) => RefreshTheme();
+        dialog.ActualThemeChanged += (_, _) => RefreshTheme();
+
+        panel.Children.Add(cards);
+        panel.Children.Add(new TextBlock { Text = T(AppStringKeys.OnboardingReopenHint), FontSize = 12, Opacity = 0.82, TextWrapping = TextWrapping.Wrap });
         dialog.Content = new ScrollViewer { Content = panel, MaxHeight = 520, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         return dialog;
     }

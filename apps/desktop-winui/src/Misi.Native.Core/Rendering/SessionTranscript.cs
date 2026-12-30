@@ -15,11 +15,19 @@ public sealed class SessionTranscript(List<NativeConversationMessage> messages)
     public bool Running { get; private set; }
     public long? TitleSequence { get; private set; }
 
+    /// <summary>Monotonically incremented whenever a reconnect snapshot replaces the message list.</summary>
+    public int SnapshotVersion { get; private set; }
+
+    /// <summary>Monotonically incremented on any non-delta structural change (events, start/end, snapshots).</summary>
+    public int StructuralVersion { get; private set; }
+
     public void Apply(JsonElement item)
     {
         switch (item.GetProperty("type").GetString())
         {
             case "snapshot":
+                SnapshotVersion++;
+                StructuralVersion++;
                 messages.Clear();
                 _cursor = -1;
                 _draft = null;
@@ -60,6 +68,7 @@ public sealed class SessionTranscript(List<NativeConversationMessage> messages)
         var seq = ev.GetProperty("seq").GetInt64();
         if (seq <= _cursor) return;
         _cursor = seq;
+        StructuralVersion++;
         switch (ev.GetProperty("type").GetString())
         {
             case "session/title":
@@ -116,6 +125,7 @@ public sealed class SessionTranscript(List<NativeConversationMessage> messages)
         var type = frame.GetProperty("type").GetString();
         if (type == "start")
         {
+            StructuralVersion++;
             Begin(frame);
             return;
         }
@@ -125,6 +135,7 @@ public sealed class SessionTranscript(List<NativeConversationMessage> messages)
 
         if (type == "end")
         {
+            StructuralVersion++;
             DiscardDraft();
             _attempt = null;
             return;

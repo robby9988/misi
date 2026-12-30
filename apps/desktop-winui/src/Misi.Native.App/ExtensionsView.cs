@@ -9,15 +9,14 @@ namespace Misi.Native.App;
 internal sealed class ExtensionsView : PreferenceSurface
 {
     private const string All = "全部扩展", Official = "官方扩展", Enabled = "已开启", Available = "可启用", Installed = "已安装";
-    private readonly StackPanel _tabs = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
-    private readonly StackPanel _filters = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
-    private readonly StackPanel _categories = new() { Spacing = 2 };
+    private readonly FilterPanel _tabs = new();
+    private readonly FilterPanel _filters = new();
+    private readonly StackPanel _categories = new() { Spacing = 4 };
     private readonly StackPanel _results = new() { Spacing = 16 };
-    private readonly Grid _toolbar = new() { ColumnSpacing = 8, RowSpacing = 8, Padding = new(28, 8, 28, 8), MinHeight = 52 };
-    private readonly ScrollViewer _tabScroll;
+
     private ExtensionCatalog _catalog = new(false, []);
     private const string AnyState = "全部状态", Disabled = "未开启", Missing = "未安装";
-    private string _scope = All;
+    private string _scope;
     private string _state = AnyState;
     private bool _twoColumns;
     private bool _loaded;
@@ -30,7 +29,6 @@ internal sealed class ExtensionsView : PreferenceSurface
     private readonly Button _addButton;
     private readonly Button _installRetry;
     private readonly Button _installStop;
-    private readonly SolidColorBrush _onAccent = new();
     private string? _lastSpec;
     private bool _lastSaveExact;
     private string? _activeRequestId;
@@ -39,85 +37,60 @@ internal sealed class ExtensionsView : PreferenceSurface
     private CancellationTokenSource? _inspection;
     private bool _canInstall;
 
-    public ExtensionsView(DshApiClient api, Action close) : base(api, 216, "搜索扩展名称或办公场景")
+    public ExtensionsView(DshApiClient api, Action close, bool installedOnly, Action<string> openSection) : base(api, 216, "搜索扩展名称或办公场景")
     {
+        _scope = installedOnly ? Installed : All;
         _installs = new(api.Rpc);
-        _onAccent.Color = Paint(0xffffff);
         var title = Label("扩展", 15, heading: true);
-        title.Margin = new(8, 0, 0, 2);
+        title.Margin = new(8, 8, 0, 12);
         Sidebar.Children.Add(title);
-        Sidebar.Children.Add(Nav("发现", "\uE707", () => Select(All), true));
-        var category = Label("分类", 12, Secondary, true);
-        category.Margin = new(8, 12, 0, 2);
-        Sidebar.Children.Add(category);
+        _filters.Visibility = Visibility.Collapsed;
         Sidebar.Children.Add(_categories);
         SizeChanged += (_, _) =>
         {
-            category.Visibility = _categories.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
+            _filters.Visibility = Compact ? Visibility.Visible : Visibility.Collapsed;
+            _categories.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
             title.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
         };
+        Sidebar.Children.Add(Nav("技能市场", "\uE8F1", () => openSection("技能市场")));
+        Sidebar.Children.Add(Nav("插件与 MCP", "\uE74C", () => openSection("插件与 MCP")));
         Sidebar.Children.Add(Nav("返回工作区", "\uE72B", close));
 
-        _toolbar.ColumnDefinitions.Add(new());
-        _toolbar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        _toolbar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        _toolbar.ColumnDefinitions.Add(new() { Width = new(228) });
-        _toolbar.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        _toolbar.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        _tabs.Background = Muted;
-        _tabs.CornerRadius = new(16);
-        _tabs.Padding = new(4);
-        _tabScroll = Horizontal(_tabs);
-        var module = new Grid { ColumnSpacing = 12 };
-        module.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        module.ColumnDefinitions.Add(new());
-        var titleLabel = Label("办公扩展", 18, heading: true);
-        module.Children.Add(titleLabel);
-        Add(module, _tabScroll, 1);
-        _tabScroll.HorizontalAlignment = HorizontalAlignment.Right;
-        module.SizeChanged += (_, e) => titleLabel.Visibility = e.NewSize.Width < 408 ? Visibility.Collapsed : Visibility.Visible;
-        _toolbar.Children.Add(module);
-        var refresh = new Button
-        {
-            Content = new FontIcon { Glyph = "\uE72C", FontSize = 14, Foreground = Secondary },
-            Background = null, BorderThickness = new(0), Width = 32, Padding = new(0),
-        };
+        var titleLabel = Label("办公扩展", 24, heading: true);
+        var refresh = NativeMotion.StyleMicroButton(
+            new Button { Content = new FontIcon { Glyph = "\uE72C", FontSize = 13, Foreground = Secondary } },
+            Card, Stroke, Secondary);
         AutomationProperties.SetName(refresh, "刷新扩展");
         ToolTipService.SetToolTip(refresh, "刷新扩展");
         refresh.Click += async (_, _) => await RefreshAsync();
-        Add(_toolbar, refresh, 1);
-        _addButton = new Button
+        _addButton = NativeStyles.ApplyPrimary(new Button
         {
-            Content = "添加扩展", FontSize = 13, Padding = new(12, 8, 12, 8), CornerRadius = new(16),
-            Background = Accent, BorderThickness = new(0), Foreground = _onAccent,
-        };
+            Content = "添加扩展", FontSize = 13, Padding = new(12, 6, 12, 6), CornerRadius = new(8),
+        });
         AutomationProperties.SetName(_addButton, "添加扩展");
         ToolTipService.SetToolTip(_addButton, "从软件源安装扩展");
         _addButton.Click += async (_, _) => await ShowAddExtensionDialogAsync();
-        Add(_toolbar, _addButton, 2);
-        Add(_toolbar, Search, 3);
-        Search.TextChanged += (_, _) => Results();
-        Header.Children.Add(_toolbar);
+        Search.TextChanged += (_, _) => Render();
+        Scroller.MaxWidth = 1160;
+        BuildCatalogHeader(titleLabel, _tabs, refresh, _addButton);
         _installTitle.Foreground = Primary;
         _installStatus.Foreground = Secondary;
         _installLog.Foreground = Secondary;
-        _installRetry = new Button
+        _installRetry = NativeStyles.ApplySecondary(new Button
         {
-            Content = "重试", Height = 30, Padding = new(12, 4, 12, 4), CornerRadius = new(15), FontSize = 12,
-            Background = Surface, BorderBrush = Stroke, Foreground = Secondary, BorderThickness = new(1),
+            Content = "重试", Height = 30, MinHeight = 30, Padding = new(12, 4, 12, 4), CornerRadius = new(8), FontSize = 12,
             Visibility = Visibility.Collapsed,
-        };
+        });
         AutomationProperties.SetName(_installRetry, "重试安装");
         _installRetry.Click += async (_, _) =>
         {
             if (_lastSpec is not null) await StartInstallAsync(_lastSpec, _lastSaveExact, _pendingBuilds);
         };
-        _installStop = new Button
+        _installStop = NativeStyles.ApplyDanger(new Button
         {
-            Content = "停止安装", Height = 30, Padding = new(12, 4, 12, 4), CornerRadius = new(15), FontSize = 12,
-            Background = Surface, BorderBrush = Stroke, Foreground = Secondary, BorderThickness = new(1),
+            Content = "停止安装", Height = 30, MinHeight = 30, Padding = new(12, 4, 12, 4), CornerRadius = new(8), FontSize = 12,
             Visibility = Visibility.Collapsed,
-        };
+        });
         AutomationProperties.SetName(_installStop, "停止安装");
         _installStop.Click += async (_, _) =>
         {
@@ -136,7 +109,7 @@ internal sealed class ExtensionsView : PreferenceSurface
             Padding = new(16, 12, 16, 12), Visibility = Visibility.Collapsed, Child = _installPanel,
         };
         Body.Children.Add(_installFrame);
-        Body.Children.Add(Horizontal(_filters));
+        Body.Children.Add(_filters);
         _results.Margin = new(0, 12, 0, 0);
         Body.Children.Add(_results);
         Body.SizeChanged += (_, e) =>
@@ -150,22 +123,7 @@ internal sealed class ExtensionsView : PreferenceSurface
         Unloaded += (_, _) => Api.Mux.BroadcastEventReceived -= OnInstallEvent;
     }
 
-    private static ScrollViewer Horizontal(FrameworkElement child) => new()
-    {
-        Content = child, HorizontalScrollMode = ScrollMode.Enabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-        VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-    };
-
-    protected override void ArrangeContent(double width)
-    {
-        var narrow = width < 744;
-        _toolbar.Padding = new(narrow ? 12 : 24, 8, narrow ? 12 : 24, 8);
-        _toolbar.ColumnDefinitions[0].Width = narrow ? new(0) : new(1, GridUnitType.Star);
-        _toolbar.ColumnDefinitions[3].Width = narrow ? new(1, GridUnitType.Star) : new(228);
-        Grid.SetColumnSpan((FrameworkElement)_toolbar.Children[0], narrow ? 4 : 1);
-        foreach (FrameworkElement control in _toolbar.Children.Skip(1)) Grid.SetRow(control, narrow ? 1 : 0);
-        Scroller.Padding = new(narrow ? 16 : 32);
-    }
+    protected override void ArrangeContent(double width) => ArrangeCatalog(width);
 
     protected override async Task LoadAsync()
     {
@@ -201,7 +159,7 @@ internal sealed class ExtensionsView : PreferenceSurface
 
     private void Render()
     {
-        var visible = _catalog.Bundles.Where(bundle => bundle.Visible).ToArray();
+        var visible = _catalog.Bundles.Where(InScope).ToArray();
         _addButton.Visibility = _canInstall ? Visibility.Visible : Visibility.Collapsed;
         _categories.Children.Clear();
         _tabs.Children.Clear();
@@ -212,59 +170,75 @@ internal sealed class ExtensionsView : PreferenceSurface
             var count = visible.Count(bundle => Includes(bundle, filter));
             if (filter is All or Official or Installed)
             {
-                var glyph = filter switch { All => "\uE74C", Official => "\uEA18", _ => "\uE73E" };
-                _tabs.Children.Add(Segment(filter, glyph, selected, () => Select(filter)));
+                var scopeGlyph = filter switch { All => "\uE74C", Official => "\uEA18", _ => "\uE73E" };
+                _tabs.Children.Add(Segment(filter, scopeGlyph, selected, () => Select(filter)));
+                continue;
             }
-            if (filter is Enabled or Available or Installed)
+            var category = new Button
             {
-                var category = new Button
-                {
-                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                    Padding = new(12, 0, 12, 0), CornerRadius = new(8), BorderThickness = new(0),
-                    Background = selected ? Card : null,
-                };
-                var line = new Grid();
-                var categoryLabel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-                var glyph = filter switch { Enabled => "\uE73E", Available => "\uE823", _ => "\uE8B7" };
-                categoryLabel.Children.Add(new FontIcon { Glyph = glyph, Foreground = IconTone(glyph), FontSize = 14 });
-                categoryLabel.Children.Add(Label(filter, 13));
-                line.Children.Add(categoryLabel);
-                var number = Label(count.ToString(), 12, Secondary);
-                number.HorizontalAlignment = HorizontalAlignment.Right;
-                Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(number, Microsoft.UI.Xaml.FontNumeralAlignment.Tabular);
-                line.Children.Add(number);
-                category.Content = line;
-                category.Click += (_, _) => Select(filter);
-                _categories.Children.Add(category);
-            }
-            if (filter is All or Official or Installed) continue;
-            var chip = new Button
-            {
-                Content = filter, FontSize = 12, CornerRadius = new(18), Padding = new(12, 4, 12, 4),
-                Background = selected ? Tint : Card, BorderBrush = selected ? Accent : Stroke,
-                Foreground = selected ? AccentText : Secondary,
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Height = 40, MinHeight = 40, Padding = new(8, 0, 8, 0), CornerRadius = new(10),
             };
-            chip.Click += (_, _) => Select(filter);
-            _filters.Children.Add(chip);
+            if (selected) NativeStyles.ApplySelectedPill(category);
+            else NativeStyles.ApplyGhost(category);
+            var line = new Grid { ColumnSpacing = 8 };
+            line.ColumnDefinitions.Add(new());
+            line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            var categoryLabel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            var glyph = filter switch
+            {
+                Enabled => "\uE73E", Available => "\uE823", Disabled => "\uE783",
+                Missing => "\uE8B7", _ => "\uE8A9",
+            };
+            categoryLabel.Children.Add(new FontIcon { Glyph = glyph, Foreground = IconTone(glyph), FontSize = 14 });
+            categoryLabel.Children.Add(Label(filter, 13, selected ? Primary : Secondary, selected));
+            line.Children.Add(categoryLabel);
+            var number = Label(count.ToString(), 12, Secondary);
+            number.HorizontalAlignment = HorizontalAlignment.Right;
+            Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(number, Microsoft.UI.Xaml.FontNumeralAlignment.Tabular);
+            Add(line, number, 1);
+            category.Content = line;
+            AutomationProperties.SetName(category, filter);
+            category.Click += (_, _) => Select(filter);
+            _categories.Children.Add(category);
+            _filters.Children.Add(Segment(filter, glyph, selected, () => Select(filter)));
         }
         Results();
     }
+
+    private bool InScope(ExtensionBundle bundle) =>
+        bundle.Visible && Includes(bundle, _scope) && bundle.Matches(Search.Text);
 
     private void Results()
     {
         if (!_loaded) return;
         _results.Children.Clear();
-        var matches = _catalog.Bundles.Where(bundle => bundle.Visible && Includes(bundle, _scope) && Includes(bundle, _state) && bundle.Matches(Search.Text))
-            .OrderByDescending(bundle => bundle.CanToggle).ThenBy(bundle => bundle.Title).ToArray();
+        var matches = _catalog.Bundles.Where(bundle => InScope(bundle) && Includes(bundle, _state))
+            .OrderBy(bundle => bundle.Availability == "missing")
+            .ThenByDescending(bundle => bundle.Enabled)
+            .ThenByDescending(bundle => bundle.CanToggle)
+            .ThenBy(bundle => bundle.Title).ToArray();
         if (matches.Length == 0)
         {
-            _results.Children.Add(Label(_catalog.Bundles.Length == 0 ? "当前配置没有可显示的扩展" : "没有匹配的扩展", 14, Secondary));
+            var canReset = _scope != All || _state != AnyState || !string.IsNullOrWhiteSpace(Search.Text);
+            _results.Children.Add(EmptyStateCard(
+                "\uE74C",
+                _catalog.Bundles.Length == 0 ? "当前配置没有可显示的扩展" : "没有匹配的扩展",
+                canReset ? "尝试清空关键词或重置分类与状态筛选。" : "当前 Host 尚未注册任何可见扩展。",
+                canReset ? "重置筛选" : null,
+                canReset ? () =>
+                {
+                    Search.Text = "";
+                    _scope = All;
+                    _state = AnyState;
+                    Render();
+                } : null));
             return;
         }
         foreach (var group in matches.GroupBy(bundle => bundle.Availability == "missing" ? Missing : bundle.Enabled ? Enabled : Disabled))
         {
-            _results.Children.Add(Label(group.Key, 15, heading: true));
-            var list = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+            if (group.Key != _state) _results.Children.Add(Label(group.Key, 17, heading: true));
+            var list = new Grid { ColumnSpacing = 12, RowSpacing = 12 };
             list.ColumnDefinitions.Add(new());
             if (_twoColumns) list.ColumnDefinitions.Add(new());
             foreach (var bundle in group)
@@ -274,7 +248,7 @@ internal sealed class ExtensionsView : PreferenceSurface
                 if (column == 0) list.RowDefinitions.Add(new() { Height = GridLength.Auto });
                 Add(list, Entry(bundle), column, list.RowDefinitions.Count - 1);
             }
-            _results.Children.Add(Tray(list));
+            _results.Children.Add(list);
         }
     }
 
@@ -318,25 +292,27 @@ internal sealed class ExtensionsView : PreferenceSurface
 
     private FrameworkElement Entry(ExtensionBundle bundle)
     {
-        var row = new Grid { MinHeight = 80, ColumnSpacing = 8, Background = Card, Padding = new(12), CornerRadius = new(12), BorderBrush = Stroke, BorderThickness = new(1) };
+        var row = new Grid { MinHeight = 100, ColumnSpacing = 12, Background = Card, Padding = new(16), CornerRadius = new(14), BorderBrush = Stroke, BorderThickness = new(1) };
+        NativeMotion.AttachInteractiveLift(row, -1.5f);
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new());
         row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         row.Children.Add(new Border
         {
-            BorderBrush = Stroke, BorderThickness = new(1), Background = bundle.Enabled ? Tint : Card, CornerRadius = new(12),
+            Background = bundle.Enabled ? Tint : Muted, CornerRadius = new(12),
             Child = ExtensionIconFactory.Create(bundle, Dark), VerticalAlignment = VerticalAlignment.Center, Width = 40, Height = 40,
         });
         var details = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        var title = new Grid { ColumnSpacing = 6, HorizontalAlignment = HorizontalAlignment.Left };
+        var title = new Grid { ColumnSpacing = 8, HorizontalAlignment = HorizontalAlignment.Left };
         title.ColumnDefinitions.Add(new());
         title.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         title.Children.Add(Label(bundle.Title, 14));
         if (bundle.Official)
-            Add(title, new Border { Background = Tint, CornerRadius = new(4), Padding = new(6, 1, 6, 1),
+            Add(title, new Border { Background = Tint, CornerRadius = new(4), Padding = new(8, 0, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center, Child = Label("官方", 12, AccentText) }, 1);
         details.Children.Add(title);
-        var description = Label(bundle.Summary, 12, Secondary);
+        var description = Label(bundle.Summary, 12, MutedText);
+        description.MinHeight = 36;
         description.MaxLines = 2;
         description.TextTrimming = TextTrimming.CharacterEllipsis;
         details.Children.Add(description);
@@ -344,9 +320,11 @@ internal sealed class ExtensionsView : PreferenceSurface
         {
             Text = $"{bundle.Name}  {bundle.Version}\n{bundle.Summary}", TextWrapping = TextWrapping.Wrap, MaxWidth = 350,
         });
-        var inspect = new Button { Content = details, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            HorizontalAlignment = HorizontalAlignment.Stretch, BorderThickness = new(0), Padding = new(4), CornerRadius = new(8),
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        var inspect = NativeStyles.ApplyGhost(new Button
+        {
+            Content = details, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new(4), CornerRadius = new(8),
+        });
         AutomationProperties.SetName(inspect, "扩展详情 " + bundle.Title);
         inspect.Click += (_, _) => _ = RunAsync(() => ShowBundleAsync(bundle));
         Add(row, inspect, 1);
@@ -361,11 +339,11 @@ internal sealed class ExtensionsView : PreferenceSurface
         if (!editable)
         {
             var target = bundle.InstallTarget!;
-            var install = new Button
+            var install = NativeStyles.ApplyPrimary(new Button
             {
-                Height = 32, MinWidth = 32, Content = "安装", CornerRadius = new(18), Background = Accent,
-                Foreground = _onAccent, FontSize = 12, BorderThickness = new(0), Padding = new(12, 4, 12, 4),
-            };
+                Height = 32, MinHeight = 32, MinWidth = 32, Content = "安装", CornerRadius = new(8),
+                FontSize = 12, Padding = new(12, 4, 12, 4),
+            });
             var installHint = "安装" + bundle.Title;
             AutomationProperties.SetName(install, installHint);
             ToolTipService.SetToolTip(install, installHint);
@@ -374,13 +352,17 @@ internal sealed class ExtensionsView : PreferenceSurface
             Add(row, install, 2);
             return row;
         }
-        var action = new Button
+        var action = NativeStyles.ApplySecondary(new Button
         {
-            Height = 32, MinWidth = 32,
+            Height = 32, MinHeight = 32, MinWidth = 32,
             Content = bundle.Enabled ? "已开启" : "启用",
-            CornerRadius = new(18), Background = bundle.Enabled ? Muted : Surface, FontSize = 12,
-            BorderBrush = Stroke, Foreground = bundle.Enabled ? Success : Secondary, Padding = new(9, 4, 9, 4),
-        };
+            CornerRadius = new(8), FontSize = 12, Padding = new(10, 4, 10, 4),
+        });
+        if (bundle.Enabled)
+        {
+            action.Background = Muted;
+            action.Foreground = Success;
+        }
         var hint = (bundle.Enabled ? "关闭" : "启用") + bundle.Title;
         AutomationProperties.SetName(action, hint);
         ToolTipService.SetToolTip(action, hint);

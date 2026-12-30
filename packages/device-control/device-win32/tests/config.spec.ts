@@ -7,6 +7,7 @@ describe('device-win32 configuration', () => {
     expect(resolved.executable).toBe('powershell.exe')
     expect(resolved.timeoutMs).toBe(15_000)
     expect(resolved.shutdownTimeoutMs).toBe(5_000)
+    expect(resolved.workerIdleTimeoutMs).toBe(120_000)
     expect(resolved.capture.enabled).toBe(true)
     expect(resolved.ocr.enabled).toBe(false)
     expect(resolved.ocr.fallbackForEmptyTree).toBe(false)
@@ -22,11 +23,13 @@ describe('device-win32 configuration', () => {
 
   it('normalizes trimmed post-click window classes and accepts valid BCP-47 tags', () => {
     const resolved = resolveDeviceWin32Config({
+      workerIdleTimeoutMs: 0,
       ocr: { enabled: true, language: 'en-US', fallbackForEmptyTree: true },
       input: { allowTier2PostClick: true, allowedPostClickClasses: [' Button ', 'CustomWidget'] },
       overlay: { enabled: true, theme: 'night' },
       desktopDrive: true,
     })
+    expect(resolved.workerIdleTimeoutMs).toBe(0)
     expect(resolved.ocr.language).toBe('en-US')
     expect(resolved.input.allowedPostClickClasses).toEqual(['Button', 'CustomWidget'])
     expect(resolved.overlay.theme).toBe('night')
@@ -35,6 +38,8 @@ describe('device-win32 configuration', () => {
 
   it('rejects invalid schema types, executables, integers, and cross-field invariants loudly', () => {
     expect(() => resolveDeviceWin32Config({ timeoutMs: 0 })).toThrow(/invalid configuration/i)
+    expect(() => resolveDeviceWin32Config({ workerIdleTimeoutMs: -1 })).toThrow(/invalid configuration/i)
+    expect(() => resolveDeviceWin32Config({ workerIdleTimeoutMs: 1.5 })).toThrow(/safe integer/)
     expect(() => resolveDeviceWin32Config({ executable: '   ' })).toThrow(/executable/)
     expect(() => resolveDeviceWin32Config({ executable: 'pwsh\0.exe' })).toThrow(/executable/)
     expect(() => resolveDeviceWin32Config({ timeoutMs: 1.5 })).toThrow(/safe integer/)

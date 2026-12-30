@@ -498,13 +498,108 @@ describe('Messages images', () => {
   // Only the read operation is consumed by image preparation; the transport is mocked, not durable content.
   const attachments = requestImageStore(async () => version)
   const signal = new AbortController().signal
-  it('does not start the next Files candidate when the first image read fails', async () => {
-    const second = { ...ref, attachmentId: brandString<AttachmentId>(`sha256:${'c'.repeat(64)}`) }
+  it('bounds parallel image reads, cancels siblings on failure, and skips queued candidates', async () => {
+    const refs = Array.from({ length: 6 }, (_, index): ImageAttachmentRef => ({
+      ...ref,
+      attachmentId: brandString<AttachmentId>(`sha256:${String(index + 1).repeat(64)}`),
+    }))
     const failure = new Error('cannot read first image')
-    const read = vi.fn(async (_attachment: ImageAttachmentRef) => { throw failure })
-    const history = [result('a', [image, { type: 'image', attachment: second }])]
+    const gates = refs.map(() => ({
+      started: Promise.withResolvers<undefined>(),
+      aborted: Promise.withResolvers<undefined>(),
+    }))
+    const read = vi.fn(async (attachment: ImageAttachmentRef, _target: unknown, readSignal?: AbortSignal) => {
+      const index = refs.findIndex(item => item.attachmentId === attachment.attachmentId)
+      gates[index]!.started.resolve(undefined)
+      if (index === 0) throw failure
+      return new Promise<RequestImageAttachment>((_resolve, reject) => {
+        readSignal?.addEventListener('abort', () => {
+          gates[index]!.aborted.resolve(undefined)
+          reject(new Error('sibling aborted'))
+        }, { once: true })
+      })
+    })
+    const history = [result('a', refs.map(attachment => ({ type: 'image' as const, attachment })))]
     await expect(prepareImages(history, connection, model, requestImageStore(read), access, signal)).rejects.toBe(failure)
-    expect(read.mock.calls.map(([attachment]) => attachment.attachmentId)).toEqual([ref.attachmentId])
+    await Promise.all(gates.slice(1, 4).map(gate => gate.aborted.promise))
+    expect(read.mock.calls.map(([attachment]) => attachment.attachmentId)).toEqual(
+      refs.slice(0, 4).map(item => item.attachmentId),
+    )
+  })
+
+  it('prepares images with bounded concurrency of 4 while preserving input order', async () => {
+    const refs = Array.from({ length: 6 }, (_, index): ImageAttachmentRef => ({
+      ...ref,
+      attachmentId: brandString<AttachmentId>(`sha256:${(index + 10).toString(16).padStart(64, '0')}`),
+    }))
+    let inFlight = 0
+    let maxInFlight = 0
+    const gates = refs.map(() => ({
+      started: Promise.withResolvers<undefined>(),
+      finish: Promise.withResolvers<undefined>(),
+    }))
+    const read = vi.fn(async (attachment: ImageAttachmentRef) => {
+      const index = refs.findIndex(item => item.attachmentId === attachment.attachmentId)
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      gates[index]!.started.resolve(undefined)
+      try {
+        await gates[index]!.finish.promise
+        return {
+          ...version,
+          attachment,
+          variantId: brandString<ImageVariantId>(`sha256:${(index + 100).toString(16).padStart(64, '0')}`),
+          bytes: index + 1,
+          data: new Uint8Array(index + 1),
+        }
+      } finally {
+        inFlight -= 1
+      }
+    })
+    const history = [result('a', refs.map(attachment => ({ type: 'image' as const, attachment })))]
+    const pending = prepareImages(history, connection, model, requestImageStore(read), access, signal)
+    try {
+      await Promise.all(gates.slice(0, 4).map(gate => gate.started.promise))
+      expect(read).toHaveBeenCalledTimes(4)
+      expect(maxInFlight).toBe(4)
+      // Complete in reverse order to prove output Map order still matches input order.
+      gates[3]!.finish.resolve(undefined)
+      await gates[4]!.started.promise
+      gates[2]!.finish.resolve(undefined)
+      await gates[5]!.started.promise
+      gates[5]!.finish.resolve(undefined)
+      gates[4]!.finish.resolve(undefined)
+      gates[1]!.finish.resolve(undefined)
+      gates[0]!.finish.resolve(undefined)
+      const prepared = await pending
+      expect(maxInFlight).toBe(4)
+      expect([...prepared.versions.keys()]).toEqual(refs.map(item => item.attachmentId))
+      expect([...prepared.versions.values()].map(item => item.bytes)).toEqual([1, 2, 3, 4, 5, 6])
+    } finally {
+      for (const gate of gates) gate.finish.resolve(undefined)
+      await Promise.allSettled([pending])
+    }
+  })
+
+  it('propagates caller cancellation across parallel image reads', async () => {
+    const refs = Array.from({ length: 2 }, (_, index): ImageAttachmentRef => ({
+      ...ref,
+      attachmentId: brandString<AttachmentId>(`sha256:${(index + 20).toString(16).padStart(64, '0')}`),
+    }))
+    const controller = new AbortController()
+    const reason = new Error('caller cancelled prepareImages')
+    const started = Promise.withResolvers<undefined>()
+    const read = vi.fn((_attachment: ImageAttachmentRef, _target: unknown, readSignal?: AbortSignal) => {
+      started.resolve(undefined)
+      return new Promise<RequestImageAttachment>((_resolve, reject) => {
+        readSignal?.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true })
+      })
+    })
+    const history = [result('a', refs.map(attachment => ({ type: 'image' as const, attachment })))]
+    const pending = prepareImages(history, connection, model, requestImageStore(read), access, controller.signal)
+    await started.promise
+    controller.abort(reason)
+    await expect(pending).rejects.toBe(reason)
   })
 
   it('keeps image bytes inside tool results and deduplicates normalization', async () => {

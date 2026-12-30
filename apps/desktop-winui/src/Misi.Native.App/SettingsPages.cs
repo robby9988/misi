@@ -77,12 +77,12 @@ internal sealed class LoginPage : SettingsPage
     private static readonly JsonSerializerOptions AccountJson = new(JsonSerializerDefaults.Web);
     private readonly HostSettings _settings;
     private readonly DshApiClient _api;
-    private readonly Button _accountButton = new();
-    private readonly Button _browser = new() { Content = "在浏览器中继续" };
-    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly Button _accountButton = NativeStyles.ApplyPrimary(new Button { CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 6, 14, 6) });
+    private readonly Button _browser = NativeStyles.ApplySecondary(new Button { Content = "在浏览器中继续", CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 6, 14, 6) });
+    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
     private readonly PasswordBox _key = new() { Header = "DeepSeek API 密钥", PasswordRevealMode = PasswordRevealMode.Hidden };
-    private readonly Button _save = new() { Content = "保存密钥" };
-    private readonly Button _remove = new() { Content = "移除已保存的密钥" };
+    private readonly Button _save = NativeStyles.ApplyPrimary(new Button { Content = "保存密钥", CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 6, 14, 6) });
+    private readonly Button _remove = NativeStyles.ApplyDangerOutline(new Button { Content = "移除已保存的密钥", CornerRadius = new CornerRadius(8), Padding = new Thickness(14, 6, 14, 6) });
     private AccountState? _account;
     private CredentialState? _credential;
     private string? _openingAttempt;
@@ -220,6 +220,8 @@ internal sealed class LoginPage : SettingsPage
         };
         _accountButton.Content = pending ? "取消登录" : signedIn ? "退出登录" : "使用 DeepSeek 登录";
         _accountButton.IsEnabled = _account is not null;
+        if (signedIn || pending) NativeStyles.ApplyDanger(_accountButton);
+        else NativeStyles.ApplyPrimary(_accountButton);
         _browser.Visibility = _account?.Attempt?.Phase == "waiting-browser" ? Visibility.Visible : Visibility.Collapsed;
         _key.IsEnabled = _credential?.Writable == true;
         _save.IsEnabled = _key.IsEnabled && !string.IsNullOrWhiteSpace(_key.Password);

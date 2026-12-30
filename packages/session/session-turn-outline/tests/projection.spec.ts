@@ -275,4 +275,170 @@ describe('turn outline projection unit', () => {
       },
     }, [], SessionLogOffset(0), session.header, session.inheritedEventCount)).not.toThrow()
   })
+
+  it('matches single-event apply exactly when batch-folding many turns and skips re-validating validated arrays', async () => {
+    const def = turnOutlineProjectionDefinition
+    const events: SessionEvent[] = []
+    let seq = 0
+    for (let turn = 1; turn <= 50; turn++) {
+      events.push({ type: 'turn/start', seq: SessionSeq(seq++), time: seq, data: { turn } })
+      events.push({
+        type: 'user/message',
+        seq: SessionSeq(seq++),
+        time: seq,
+        data: createUserMessage({ content: [{ type: 'text', text: `prompt ${String(turn)}` }], source: { kind: 'user' } }),
+        surfaceOp: 'append',
+      })
+      events.push({
+        type: 'user/message',
+        seq: SessionSeq(seq++),
+        time: seq,
+        data: createUserMessage({ content: [{ type: 'text', text: 'later steer' }], source: { kind: 'user' } }),
+        surfaceOp: 'append',
+      })
+      events.push({
+        type: 'assistant/message',
+        seq: SessionSeq(seq++),
+        time: seq,
+        data: {
+          stream: [],
+          turn,
+          step: 1,
+          message: createAssistantMessage({
+            content: [{ type: 'text', text: `response ${String(turn)}` }],
+            source: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
+          }),
+        },
+        surfaceOp: 'append',
+      })
+      events.push({ type: 'turn/end', seq: SessionSeq(seq++), time: seq, data: { turn, reason: { kind: 'completed' } } })
+    }
+    // Also exercise edge cases inside applyBatch: regressive turn, non-human prompt, empty prompt,
+    // repeated/empty draft, orphan turn/end, and identical re-settled response.
+    const edgeEvents: SessionEvent[] = [
+      { type: 'turn/start', seq: SessionSeq(seq++), time: seq, data: { turn: 50 } },
+      { type: 'turn/start', seq: SessionSeq(seq++), time: seq, data: { turn: 51 } },
+      {
+        type: 'user/message',
+        seq: SessionSeq(seq++),
+        time: seq,
+        data: createUserMessage({ content: [{ type: 'text', text: 'injected' }], source: { kind: 'test-injector', form: 'relay' } }),
+        surfaceOp: 'append',
+      },
+      {
+        type: 'user/message',
+        seq: SessionSeq(seq++),
+        time: seq,
+        data: createUserMessage({ content: [{ type: 'text', text: '   ' }], source: { kind: 'user' } }),
+        surfaceOp: 'append',
+      },
+      {
+        type: 'assistant/message',
+        seq: SessionSeq(seq++),
+        time: seq,
+        data: {
+          stream: [],
+          turn: 51,
+          step: 1,
+          message: createAssistantMessage({ content: [{ type: 'text', text: '   ' }], source: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } }),
+        },
+        surfaceOp: 'append',
+      },
+      {
+        type: 'assistant/message',
+        seq: SessionSeq(seq++),
+        time: seq,
+        data: {
+          stream: [],
+          turn: 51,
+          step: 2,
+          message: createAssistantMessage({ content: [{ type: 'text', text: 'final 51' }], source: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } }),
+        },
+        surfaceOp: 'append',
+      },
+      {
+        type: 'assistant/message',
+        seq: SessionSeq(seq++),
+        time: seq,
+        data: {
+          stream: [],
+          turn: 51,
+          step: 3,
+          message: createAssistantMessage({ content: [{ type: 'text', text: 'final 51' }], source: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } }),
+        },
+        surfaceOp: 'append',
+      },
+      { type: 'turn/end', seq: SessionSeq(seq++), time: seq, data: { turn: 51, reason: { kind: 'completed' } } },
+      { type: 'turn/end', seq: SessionSeq(seq++), time: seq, data: { turn: 51, reason: { kind: 'completed' } } },
+      { type: 'step/start', seq: SessionSeq(seq++), time: seq, data: { turn: 51, step: 4 } },
+    ]
+    const allEvents = [...events, ...edgeEvents]
+    const sequential = allEvents.reduce((acc, event) => def.apply(acc, event), def.init())
+    const batched = def.applyBatch(def.init(), allEvents)
+    expect(batched).toEqual(sequential)
+    expect(Object.isFrozen(batched.turns)).toBe(true)
+    expect(def.wire.viewSchema.parse(batched.turns)).toBe(batched.turns)
+
+    // Unchanged batch preserves state reference; draft-only batch preserves turns reference.
+    expect(def.applyBatch(batched, [{ type: 'step/start', seq: SessionSeq(seq), time: seq, data: { turn: 51, step: 5 } }])).toBe(batched)
+    const draftOnly = def.applyBatch(batched, [{
+      type: 'assistant/message',
+      seq: SessionSeq(seq),
+      time: seq,
+      data: {
+        stream: [],
+        turn: 51,
+        step: 5,
+        message: createAssistantMessage({ content: [{ type: 'text', text: 'open draft' }], source: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } }),
+      },
+      surfaceOp: 'append',
+    }])
+    expect(draftOnly.turns).toBe(batched.turns)
+    expect(draftOnly.draft).toBe('open draft')
+
+    // Clearing an identical or orphan draft back to empty preserves turns reference.
+    const orphanSettled = def.applyBatch(def.init(), [
+      {
+        type: 'assistant/message',
+        seq: SessionSeq(0),
+        time: 0,
+        data: {
+          stream: [],
+          turn: 1,
+          step: 1,
+          message: createAssistantMessage({ content: [{ type: 'text', text: 'orphan' }], source: { provider: 'deepseek-official', model: 'deepseek-v4-flash' } }),
+        },
+        surfaceOp: 'append',
+      },
+      { type: 'turn/end', seq: SessionSeq(1), time: 1, data: { turn: 1, reason: { kind: 'completed' } } },
+    ])
+    expect(orphanSettled).toBe(def.init())
+
+    // Invalid fabricated turns/draft are never admitted to the validated fast-path and fail viewSchema.
+    const negativeTurn = def.applyBatch(def.init(), [{ type: 'turn/start', seq: SessionSeq(0), time: 0, data: { turn: -1 } }])
+    expect(() => def.wire.viewSchema.parse(negativeTurn.turns)).toThrow()
+    const overlongDraft = def.applyBatch(
+      { turns: def.apply(def.init(), { type: 'turn/start', seq: SessionSeq(0), time: 0, data: { turn: 1 } }).turns, draft: 'x'.repeat(121) },
+      [{ type: 'turn/end', seq: SessionSeq(1), time: 1, data: { turn: 1, reason: { kind: 'completed' } } }],
+    )
+    expect(() => def.wire.viewSchema.parse(overlongDraft.turns)).toThrow()
+
+    // Single-event apply on an unvalidated hand-crafted state keeps turns out of the validated fast-path.
+    const unvalidatedBase: TurnOutlineState = {
+      turns: [{ turn: 1, seq: SessionSeq(0), prompt: '', response: '' }],
+      draft: 'draft',
+    }
+    const unvalidatedStarted = def.apply(unvalidatedBase, { type: 'turn/start', seq: SessionSeq(1), time: 1, data: { turn: 2 } })
+    expect(unvalidatedStarted.turns).toHaveLength(2)
+    const unvalidatedPrompted = def.apply(unvalidatedBase, {
+      type: 'user/message',
+      seq: SessionSeq(1),
+      time: 1,
+      data: createUserMessage({ content: [{ type: 'text', text: 'hi' }], source: { kind: 'user' } }),
+      surfaceOp: 'append',
+    })
+    expect(unvalidatedPrompted.turns[0]?.prompt).toBe('hi')
+    const unvalidatedEnded = def.apply(unvalidatedBase, { type: 'turn/end', seq: SessionSeq(2), time: 2, data: { turn: 1, reason: { kind: 'completed' } } })
+    expect(unvalidatedEnded.turns[0]?.response).toBe('draft')
+  })
 })

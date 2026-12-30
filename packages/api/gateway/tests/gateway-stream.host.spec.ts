@@ -422,17 +422,23 @@ describe('Typert Remote streams', () => {
       streamInboxBytes: 262_144,
       streamOutboxBytes: 1_048_576,
       websocketCompression: 'deflate',
+      websocketCompressLoopback: false,
+      maxRemoteEventQueueSize: 4_096,
     })
     expect(TypertGatewayService.Config({
       websocketHeartbeatIntervalMs: MAX_TIMER_DELAY_MS,
       streamInboxBytes: 1,
       streamOutboxBytes: 1,
       websocketCompression: 'none',
+      websocketCompressLoopback: true,
+      maxRemoteEventQueueSize: 1,
     })).toEqual({
       websocketHeartbeatIntervalMs: MAX_TIMER_DELAY_MS,
       streamInboxBytes: 1,
       streamOutboxBytes: 1,
       websocketCompression: 'none',
+      websocketCompressLoopback: true,
+      maxRemoteEventQueueSize: 1,
     })
     for (const streamOutboxBytes of [0, 1.5]) {
       expect(() => TypertGatewayService.Config({ streamOutboxBytes })).toThrow()
@@ -443,22 +449,41 @@ describe('Typert Remote streams', () => {
     for (const streamInboxBytes of [0, 1.5]) {
       expect(() => TypertGatewayService.Config({ streamInboxBytes })).toThrow()
     }
+    for (const maxRemoteEventQueueSize of [0, 1.5]) {
+      expect(() => TypertGatewayService.Config({ maxRemoteEventQueueSize })).toThrow()
+    }
     for (const websocketCompression of ['gzip', 'DEFLATE', '', 1]) {
       expect(() => TypertGatewayService.Config({ websocketCompression } as never)).toThrow()
     }
+    expect(() => TypertGatewayService.Config({ websocketCompressLoopback: 'yes' } as never)).toThrow()
   })
 
   it('applies the configured compression mode to the Remote stream carrier', async () => {
+    // Loopback bypasses permessage-deflate by default.
     const { ctx } = await setup(true)
-    const negotiating = new WebSocket(`ws://127.0.0.1:${String(ctx.webServer.port)}/api/remote.mux`, {
+    const loopbackPlain = new WebSocket(`ws://127.0.0.1:${String(ctx.webServer.port)}/api/remote.mux`, {
       headers: { cookie: await browserCookie(ctx) },
     })
+    await once(loopbackPlain, 'open')
+    expect(loopbackPlain.extensions).toBe('')
+    loopbackPlain.close()
+    await once(loopbackPlain, 'close')
+
+    // Enabling websocketCompressLoopback negotiates permessage-deflate with context takeover disabled.
+    const loopbackDeflate = await setup(true, { websocketCompressLoopback: true })
+    const negotiating = new WebSocket(`ws://127.0.0.1:${String(loopbackDeflate.ctx.webServer.port)}/api/remote.mux`, {
+      headers: { cookie: await browserCookie(loopbackDeflate.ctx) },
+    })
+    const upgradeResponse = once(negotiating, 'upgrade')
     await once(negotiating, 'open')
+    const [upgradeRes] = await upgradeResponse as [{ headers: Record<string, string | undefined> }]
     expect(negotiating.extensions).toContain('permessage-deflate')
+    expect(upgradeRes.headers['sec-websocket-extensions']).toContain('server_no_context_takeover')
+    expect(upgradeRes.headers['sec-websocket-extensions']).toContain('client_no_context_takeover')
     negotiating.close()
     await once(negotiating, 'close')
 
-    const plain = await setup(true, { websocketCompression: 'none' })
+    const plain = await setup(true, { websocketCompression: 'none', websocketCompressLoopback: true })
     const unnegotiated = new WebSocket(`ws://127.0.0.1:${String(plain.ctx.webServer.port)}/api/remote.mux`, {
       headers: { cookie: await browserCookie(plain.ctx) },
     })
@@ -466,6 +491,93 @@ describe('Typert Remote streams', () => {
     expect(unnegotiated.extensions).toBe('')
     unnegotiated.close()
     await once(unnegotiated, 'close')
+  })
+
+  it('reports active event subscribers across owner and non-owner streams', async () => {
+    const { ctx } = await setup(false)
+    const source = new RemoteEventSourceProbe()
+    const unregister = ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    expect(ctx.typertGateway.hasEventSubscribers()).toBe(false)
+    const abort = new AbortController()
+    const guest = peerFor(ctx, { kind: 'owner' })
+    const events = await ctx.typertGateway.wireStream.open('$events', { args: {} }, (async function* () {})(), guest, abort.signal)
+    const iter = events[Symbol.asyncIterator]()
+    await iter.next()
+    expect(ctx.typertGateway.hasEventSubscribers()).toBe(true)
+    abort.abort()
+    expect(ctx.typertGateway.hasEventSubscribers()).toBe(false)
+    await iter.return?.()
+    await unregister()
+  })
+
+  it('serializes a broadcast Remote event payload once across multiple subscribed WebSocket clients', async () => {
+    const { ctx } = await setup(true)
+    const source = new RemoteEventSourceProbe()
+    const unregister = ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    const clients = [
+      await openEventClient(ctx, 'fanout-1'),
+      await openEventClient(ctx, 'fanout-2'),
+      await openEventClient(ctx, 'fanout-3'),
+    ]
+    const stringifySpy = vi.spyOn(JSON, 'stringify')
+    try {
+      const payload = { event: 'fixture/fanout', args: [{ token: 'shared-once', count: 3 }] }
+      source.push(payload)
+      await vi.waitFor(() => {
+        for (const client of clients) {
+          expect(client.frames).toContainEqual({
+            type: 'item',
+            streamId: client.streamId,
+            value: { type: 'emit', ...payload },
+          })
+        }
+      })
+      const payloadStringifies = stringifySpy.mock.calls.filter(
+        ([arg]) => typeof arg === 'object' && arg !== null && Reflect.get(arg, 'event') === 'fixture/fanout',
+      )
+      expect(payloadStringifies).toHaveLength(1)
+    } finally {
+      stringifySpy.mockRestore()
+      for (const client of clients) client.socket.close()
+      await unregister()
+    }
+  })
+
+  it('fails a backpressured subscriber with gateway/event-queue-overflow while keeping healthy subscribers alive', async () => {
+    const { ctx } = await setup(false, { maxRemoteEventQueueSize: 2 })
+    const source = new RemoteEventSourceProbe()
+    const unregister = ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    const slowAbort = new AbortController()
+    const fastAbort = new AbortController()
+    const slow = (await ctx.typertGateway.wireStream.open(
+      '$events', { args: {} }, (async function* () {})(), ownerPeer(ctx), slowAbort.signal,
+    ))[Symbol.asyncIterator]()
+    const fast = (await ctx.typertGateway.wireStream.open(
+      '$events', { args: {} }, (async function* () {})(), ownerPeer(ctx), fastAbort.signal,
+    ))[Symbol.asyncIterator]()
+    await slow.next()
+    await fast.next()
+
+    // Pull fast continuously while leaving slow paused so only slow exceeds the 2-frame bound.
+    source.push({ event: 'fixture/tick', args: [1] })
+    await expect(fast.next()).resolves.toMatchObject({ value: { type: 'emit', args: [1] } })
+    source.push({ event: 'fixture/tick', args: [2] })
+    await expect(fast.next()).resolves.toMatchObject({ value: { type: 'emit', args: [2] } })
+    source.push({ event: 'fixture/tick', args: [3] })
+    await expect(fast.next()).resolves.toMatchObject({ value: { type: 'emit', args: [3] } })
+
+    await expect(slow.next()).rejects.toMatchObject({
+      code: 'gateway/event-queue-overflow',
+      message: 'typert gateway: $events: forwarded Remote event queue exceeded 2 buffered frames',
+    })
+    // Healthy subscriber remains active and continues receiving broadcasts.
+    expect(ctx.typertGateway.hasEventSubscribers()).toBe(true)
+    source.push({ event: 'fixture/tick', args: [4] })
+    await expect(fast.next()).resolves.toMatchObject({ value: { type: 'emit', args: [4] } })
+
+    fastAbort.abort()
+    await fast.return?.()
+    await unregister()
   })
 
   it('opens decoded carrier payloads through the in-process wire adapter', async () => {

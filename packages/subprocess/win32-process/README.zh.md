@@ -75,6 +75,8 @@ Koffi 的 `STARTUPINFOW` 与 `PROCESS_INFORMATION` 定义还会在模块加载�
 
 - **Windows 原生 owner** — `pnpm --filter @deepseek-ai/dsh-win32-process build:native` 需要 Rust 与 Windows MSVC 工具链。打包使用锁定的 crate 并静态链接 CRT，验证目标 PE 的 Node-API 导出，并在 `native/prebuilds/win32-<arch>/dsh_windows_job.node` 旁记录 SHA-256。清单通过 `dsh.native` 声明此文件，安装过程不编译，也不要求为此插件单独安装 VC 运行库。原生文件缺失或不兼容时调用失败，不切换到 Koffi；构建通过对应的 MSVC 目标支持 x64 与 ARM64。编译中间文件放在包外的临时目录；显式设置的 `CARGO_TARGET_DIR` 也必须指向包外缓存。
 - **npm 发布内容** — [Windows 产物工作流](../../../.github/workflows/windows-process-native.yml) 构建 x64 与 ARM64 二进制，并在各自匹配的 Windows 宿主上加载后上传。`release:pack` 使用原生验证器检查实际 tarball 中的二进制与完整性清单，拒绝缺失或不兼容的文件。本地发布打包也需要两种架构；非 Windows 宿主的源码构建不会提供这些产物。Desktop 暂存流程在最终运行时内部构建并验证所选原生目标，不生成 npm 发布顺序记录。
+
+构建脚本逐字节比较编译产物和已安装的 Windows 模块。内容相同时直接验证现有文件，避免写入正在使用的模块。
 - **仅在 Windows 原生加载** — 导入通用类型可跨平台进行，但解析绑定表会加载 Windows DLL，并在其他宿主失败。跨平台测试注入绑定表，不加载原生 API。
 - **没有公共进程服务** — 本包刻意不把原语包装成 Cordis 或 Node 流。消费方必须拥有自己的策略、异步调度、输出上限、取消与最终句柄关闭。
 - **restricted-token null 环境** — `CreateProcessAsUserW` 沙箱原语传入 null 环境块，并先通过 `SetEnvironmentVariableW` 建立改动，因为经 Koffi 传入显式环境块会以 `ERROR_INVALID_PARAMETER` 失败。ordinary `CreateProcessW` runner 则要求完整 target 环境，并传入排序、双 NUL 结尾的 UTF-16LE 块，其中包括 `=X:` 驱动器条目，而不修改自身环境。

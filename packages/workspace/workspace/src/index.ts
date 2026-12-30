@@ -183,12 +183,32 @@ const sameIds = (left: readonly WorkspaceId[], right: readonly WorkspaceId[]): b
 const compareHeaders = (left: SessionHeader, right: SessionHeader): number =>
   right.createdAt - left.createdAt || String(left.id).localeCompare(String(right.id))
 
+interface ReadinessSignal {
+  onReady(listener: () => void): () => void
+}
+
+function readAppReady(ctx: Context): ReadinessSignal | undefined {
+  const service: unknown = ctx.get('appReady')
+  if (typeof service !== 'object' || service === null) return undefined
+  const candidate = service as { onReady?: unknown }
+  return typeof candidate.onReady === 'function' ? candidate as ReadinessSignal : undefined
+}
+
+/** Bounded filesystem stat/realpath concurrency when indexing deduplicated session cwds. */
+const CWD_INDEX_CONCURRENCY = 16
+
+type ResolvedCwd =
+  | { readonly kind: 'valid'; readonly path: string }
+  | { readonly kind: 'missing'; readonly reason: string }
+  | { readonly kind: 'invalid'; readonly reason: string }
+
 /**
  * Durable workspace registry. Startup waits for `sessionPersistence`, builds
  * one canonical-cwd header index, and completes the one-time history
- * bootstrap before the service becomes active. The persistence dependency is
- * mandatory so an unavailable peer can never be mistaken for an empty
- * history and commit the initialized marker.
+ * bootstrap before the service becomes active. When the workspace domain is
+ * already initialized and the launcher supplies a pending `appReady` signal,
+ * stored-session header indexing defers off the startup critical path and
+ * settles via singleflight reconciliation on readiness or first mutation.
  */
 export class WorkspaceRegistry extends Service {
   static inject = ['storageDomain', 'sessionPersistence']
@@ -202,19 +222,29 @@ export class WorkspaceRegistry extends Service {
   private readonly missingSessionPaths = new Set<SessionId>()
   private readonly invalidSessionPaths = new Map<SessionId, string>()
   private operationTail: Promise<void> = Promise.resolve()
+  private storedHeadersHydrated = true
+  private storedHeadersTask: Promise<void> | undefined
+  private disposed = false
 
   private readonly host: WorkspaceEntityHost = {
     table: () => this.requireTable(),
-    candidateMatches: (id, path) => this.sessionPaths.get(id) === path || this.missingSessionPaths.has(id),
-    readSessionHeader: id => this.readSessionHeader(id),
-    sessionHeader: (id) => {
-      const header = this.headers.get(id)
-      /* v8 ignore next 3 -- every path that admits a candidate indexes its header first. */
-      if (header === undefined) {
-        throw new Error(`workspace member '${id}' has no indexed session header`)
-      }
-      return header
+    candidateMatches: (id, path) => {
+      if (!this.storedHeadersHydrated && !this.headers.has(id)) return true
+      return this.sessionPaths.get(id) === path || this.missingSessionPaths.has(id)
     },
+    readSessionHeader: id => this.readSessionHeader(id),
+    sessionHeadersFor: (ids) => {
+      if (!this.storedHeadersHydrated) {
+        this.triggerBackgroundHydration()
+      }
+      const result: SessionHeader[] = []
+      for (const id of ids) {
+        const header = this.headers.get(id)
+        if (header !== undefined) result.push(header)
+      }
+      return result
+    },
+    ensureHeadersReady: () => this.ensureStoredHeaders(),
     rememberSessionPath: (id, path) => {
       this.sessionPaths.set(id, path)
       this.missingSessionPaths.delete(id)
@@ -236,18 +266,63 @@ export class WorkspaceRegistry extends Service {
 
     await this.recoverPendingMutation()
     this.validateStoredState(this.state)
+    let cancelReady: (() => void) | undefined
+    this.ctx.effect(() => async () => {
+      this.disposed = true
+      cancelReady?.()
+      cancelReady = undefined
+      if (this.storedHeadersTask !== undefined) {
+        await this.storedHeadersTask.catch(() => undefined)
+      }
+    }, 'workspace.headerHydration')
+
     if (!this.state.initialized) {
       const headers = await this.listStoredHeaders()
       await this.replaceHeaderIndex(headers)
       await this.bootstrap(headers)
-    } else if (this.table.size > 0) {
-      await this.replaceHeaderIndex(await this.listStoredHeaders())
+      await this.indexLiveSessions()
+      this.storedHeadersHydrated = true
+      this.validateStoredState(this.requireState())
+      this.rebuildEntities()
+      this.reportFilteredCandidates()
+      return
     }
 
+    if (this.table.size === 0) {
+      await this.indexLiveSessions()
+      this.storedHeadersHydrated = true
+      this.validateStoredState(this.requireState())
+      this.rebuildEntities()
+      this.reportFilteredCandidates()
+      return
+    }
+
+    const ready = readAppReady(this.ctx)
+    const readyState = { fired: false, deferUntilReady: false }
+    if (ready !== undefined) {
+      cancelReady = ready.onReady(() => {
+        readyState.fired = true
+        if (readyState.deferUntilReady && !this.isDisposed()) this.triggerBackgroundHydration()
+      })
+    }
+
+    if (ready === undefined || readyState.fired) {
+      cancelReady?.()
+      cancelReady = undefined
+      await this.replaceHeaderIndex(await this.listStoredHeaders())
+      await this.indexLiveSessions()
+      this.storedHeadersHydrated = true
+      this.validateStoredState(this.requireState())
+      this.rebuildEntities()
+      this.reportFilteredCandidates()
+      return
+    }
+
+    this.storedHeadersHydrated = false
     await this.indexLiveSessions()
     this.validateStoredState(this.requireState())
     this.rebuildEntities()
-    this.reportFilteredCandidates()
+    readyState.deferUntilReady = true
   }
 
   /**
@@ -511,6 +586,10 @@ export class WorkspaceRegistry extends Service {
   private async sessionKnown(id: SessionId): Promise<boolean> {
     if (this.ctx.get('sessions')?.get(id) !== undefined) return true
     if (this.headers.has(id)) return true
+    if (!this.storedHeadersHydrated) {
+      await this.ensureStoredHeaders()
+      if (this.headers.has(id)) return true
+    }
     await this.indexHeaders(await this.listStoredHeaders())
     return this.headers.has(id)
   }
@@ -829,6 +908,58 @@ export class WorkspaceRegistry extends Service {
     }
   }
 
+  private isDisposed(): boolean {
+    return this.disposed
+  }
+
+  private triggerBackgroundHydration(): void {
+    if (this.storedHeadersHydrated || this.isDisposed()) return
+    void this.ensureStoredHeaders().catch((error: unknown) => {
+      if (!this.isDisposed()) {
+        this.ctx.logger.warn(`workspace: deferred session header indexing failed: ${String(error)}`)
+      }
+    })
+  }
+
+  private ensureStoredHeaders(): Promise<void> {
+    if (this.storedHeadersHydrated || this.isDisposed()) return Promise.resolve()
+    if (this.storedHeadersTask !== undefined) return this.storedHeadersTask
+    const task = (async () => {
+      const headers = await this.listStoredHeaders()
+      if (this.isDisposed()) return
+      await this.indexHeaders(headers)
+      if (this.isDisposed()) return
+      await this.indexLiveSessions()
+      if (this.isDisposed()) return
+      this.storedHeadersHydrated = true
+      this.reportFilteredCandidates()
+    })()
+    this.storedHeadersTask = task
+    const clearIfUnfinished = (): void => {
+      if (this.storedHeadersTask === task && !this.storedHeadersHydrated) {
+        this.storedHeadersTask = undefined
+      }
+    }
+    void task.then(clearIfUnfinished, clearIfUnfinished)
+    return task
+  }
+
+  private async resolveCwd(cwd: string): Promise<ResolvedCwd> {
+    try {
+      const path = await realpathNormalize(cwd)
+      if (!(await stat(path)).isDirectory()) {
+        return { kind: 'invalid', reason: `cwd '${cwd}' is not a directory` }
+      }
+      return { kind: 'valid', path }
+    } catch (error) {
+      if (fullyQualifiedWorkspacePath(cwd)
+        && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+        return { kind: 'missing', reason: `cwd '${cwd}' does not resolve` }
+      }
+      return { kind: 'invalid', reason: `cwd '${cwd}' does not resolve` }
+    }
+  }
+
   private async replaceHeaderIndex(headers: readonly SessionHeader[]): Promise<void> {
     this.headers.clear()
     this.sessionPaths.clear()
@@ -838,31 +969,37 @@ export class WorkspaceRegistry extends Service {
   }
 
   private async indexHeaders(headers: readonly SessionHeader[]): Promise<void> {
-    for (const header of headers) await this.indexHeader(header)
-  }
-
-  private async indexHeader(header: SessionHeader): Promise<void> {
-    this.headers.set(header.id, header)
-    this.sessionPaths.delete(header.id)
-    this.missingSessionPaths.delete(header.id)
-    if (header.cwd === undefined) {
-      this.invalidSessionPaths.set(header.id, 'header has no cwd')
-      return
+    if (headers.length === 0) return
+    const uniqueCwds = [...new Set(headers.flatMap(header => header.cwd === undefined ? [] : [header.cwd]))]
+    const resolvedByCwd = new Map<string, ResolvedCwd>()
+    if (uniqueCwds.length > 0) {
+      let cursor = 0
+      const workers = Math.min(CWD_INDEX_CONCURRENCY, uniqueCwds.length)
+      await Promise.all(Array.from({ length: workers }, async () => {
+        while (cursor < uniqueCwds.length) {
+          const cwd = uniqueCwds[cursor++] as string
+          resolvedByCwd.set(cwd, await this.resolveCwd(cwd))
+        }
+      }))
     }
-    try {
-      const path = await realpathNormalize(header.cwd)
-      if (!(await stat(path)).isDirectory()) {
-        this.invalidSessionPaths.set(header.id, `cwd '${header.cwd}' is not a directory`)
-        return
+    for (const header of headers) {
+      this.headers.set(header.id, header)
+      this.sessionPaths.delete(header.id)
+      this.missingSessionPaths.delete(header.id)
+      if (header.cwd === undefined) {
+        this.invalidSessionPaths.set(header.id, 'header has no cwd')
+        continue
       }
-      this.sessionPaths.set(header.id, path)
-      this.invalidSessionPaths.delete(header.id)
-    } catch (error) {
-      if (fullyQualifiedWorkspacePath(header.cwd)
-        && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      const outcome = resolvedByCwd.get(header.cwd) as ResolvedCwd
+      if (outcome.kind === 'valid') {
+        this.sessionPaths.set(header.id, outcome.path)
+        this.invalidSessionPaths.delete(header.id)
+      } else if (outcome.kind === 'missing') {
         this.missingSessionPaths.add(header.id)
+        this.invalidSessionPaths.set(header.id, outcome.reason)
+      } else {
+        this.invalidSessionPaths.set(header.id, outcome.reason)
       }
-      this.invalidSessionPaths.set(header.id, `cwd '${header.cwd}' does not resolve`)
     }
   }
 
@@ -903,6 +1040,12 @@ export class WorkspaceRegistry extends Service {
     }
     const cached = this.headers.get(id)
     if (cached !== undefined) return cached
+
+    if (!this.storedHeadersHydrated) {
+      await this.ensureStoredHeaders()
+      const hydrated = this.headers.get(id)
+      if (hydrated !== undefined) return hydrated
+    }
 
     const headers = await this.listStoredHeaders()
     await this.indexHeaders(headers)

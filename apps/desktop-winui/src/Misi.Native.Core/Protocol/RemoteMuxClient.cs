@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text;
@@ -11,36 +12,112 @@ namespace Misi.Native.Core.Protocol;
 public sealed record MuxStreamItem(JsonElement Value);
 
 /// <summary>
+/// Reusable UTF-8 WebSocket frame buffer that releases oversized LOH backing arrays
+/// after large frames so steady-state memory stays bounded.
+/// </summary>
+internal sealed class MuxReceiveBuffer
+{
+    internal const int InitialCapacity = 16 * 1024;
+    internal const int ShrinkThresholdBytes = 256 * 1024;
+
+    private ArrayBufferWriter<byte> _writer = new(InitialCapacity);
+
+    public int Capacity => _writer.Capacity;
+    public int WrittenCount => _writer.WrittenCount;
+    public ReadOnlyMemory<byte> WrittenMemory => _writer.WrittenMemory;
+
+    public Memory<byte> GetMemory(int sizeHint = InitialCapacity) => _writer.GetMemory(sizeHint);
+    public void Advance(int count) => _writer.Advance(count);
+
+    /// <summary>Resets for the next frame, shrinking back to <see cref="InitialCapacity"/> if capacity exceeded <see cref="ShrinkThresholdBytes"/>.</summary>
+    public void ResetOrShrink()
+    {
+        if (_writer.Capacity > ShrinkThresholdBytes)
+        {
+            _writer = new ArrayBufferWriter<byte>(InitialCapacity);
+        }
+        else
+        {
+            _writer.ResetWrittenCount();
+        }
+    }
+}
+
+/// <summary>
 /// Logical stream handle over the shared /api/remote.mux WebSocket connection.
 /// Supports downlink iteration, uplink sends (for bidirectional streams such as terminal/attach),
 /// and cooperative cancellation.
 /// </summary>
 public sealed class MuxStreamHandle : IAsyncDisposable
 {
+    internal const int DefaultStreamCapacity = 4096;
+
     private readonly RemoteMuxClient _owner;
     private readonly Channel<MuxStreamItem> _channel;
+    private readonly bool _failFastOnFull;
     private int _closed;
 
     public string StreamId { get; }
     public string Endpoint { get; }
     public ChannelReader<MuxStreamItem> Reader => _channel.Reader;
+    internal int Capacity { get; }
 
-    internal MuxStreamHandle(RemoteMuxClient owner, string streamId, string endpoint)
+    internal MuxStreamHandle(RemoteMuxClient owner, string streamId, string endpoint, int capacity = DefaultStreamCapacity)
     {
         _owner = owner;
         StreamId = streamId;
         Endpoint = endpoint;
-        _channel = endpoint == RemoteEndpoint.Session.Follow.Name
-            ? Channel.CreateBounded<MuxStreamItem>(4096)
-            : Channel.CreateUnbounded<MuxStreamItem>();
+        Capacity = capacity;
+        _failFastOnFull = endpoint == RemoteEndpoint.Session.Follow.Name;
+        _channel = Channel.CreateBounded<MuxStreamItem>(new BoundedChannelOptions(capacity)
+        {
+            FullMode = BoundedChannelFullMode.Wait,
+            SingleWriter = true,
+            SingleReader = false,
+        });
     }
 
     internal void PushItem(JsonElement value)
     {
         if (!_channel.Writer.TryWrite(new MuxStreamItem(value)))
         {
+            if (_failFastOnFull)
+            {
+                // A slow transcript reopens from the Host snapshot without blocking unrelated streams.
+                Complete(new InvalidDataException("Session follow backlog exceeded."));
+            }
+            else
+            {
+                Complete(new InvalidDataException($"Stream {Endpoint} backlog exceeded."));
+            }
+        }
+    }
+
+    internal ValueTask PushItemAsync(JsonElement value, CancellationToken ct)
+    {
+        var item = new MuxStreamItem(value);
+        if (_channel.Writer.TryWrite(item))
+        {
+            return ValueTask.CompletedTask;
+        }
+        if (_failFastOnFull)
+        {
             // A slow transcript reopens from the Host snapshot without blocking unrelated streams.
             Complete(new InvalidDataException("Session follow backlog exceeded."));
+            return ValueTask.CompletedTask;
+        }
+        return WriteWithBackpressureAsync(item, ct);
+    }
+
+    private async ValueTask WriteWithBackpressureAsync(MuxStreamItem item, CancellationToken ct)
+    {
+        try
+        {
+            await _channel.Writer.WriteAsync(item, ct).ConfigureAwait(false);
+        }
+        catch (ChannelClosedException)
+        {
+            // Stream closed concurrently while applying backpressure.
         }
     }
 
@@ -58,12 +135,13 @@ public sealed class MuxStreamHandle : IAsyncDisposable
 
     public Task SendUplinkAsync(object? value, CancellationToken ct = default)
     {
-        return _owner.SendFrameAsync(new { type = "item", streamId = StreamId, value }, ct);
+        return _owner.SendUtf8FrameAsync(RemoteMuxClient.SerializeItemFrameUtf8(StreamId, value), ct);
     }
 
     public Task EndUplinkAsync(CancellationToken ct = default)
     {
-        return _owner.SendFrameAsync(new { type = "end", streamId = StreamId }, ct);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(new MuxEndFrame("end", StreamId), MisiJsonContext.Default.MuxEndFrame);
+        return _owner.SendUtf8FrameAsync(bytes, ct);
     }
 
     public async ValueTask DisposeAsync()
@@ -73,7 +151,8 @@ public sealed class MuxStreamHandle : IAsyncDisposable
         Complete();
         try
         {
-            await _owner.SendFrameAsync(new { type = "cancel", streamId = StreamId }, CancellationToken.None).ConfigureAwait(false);
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new MuxCancelFrame("cancel", StreamId), MisiJsonContext.Default.MuxCancelFrame);
+            await _owner.SendUtf8FrameAsync(bytes, CancellationToken.None).ConfigureAwait(false);
         }
         catch
         {
@@ -95,6 +174,8 @@ public sealed record RemoteWaterfallRequest(string EventName, string EventId, st
 /// </summary>
 public sealed class RemoteMuxClient : IAsyncDisposable
 {
+    internal static readonly TimeSpan LoopbackKeepAliveInterval = TimeSpan.FromSeconds(60);
+
     private readonly Uri _wsUri;
     private readonly string _cookieHeader;
     private readonly ConcurrentDictionary<string, MuxStreamHandle> _streams = new(StringComparer.Ordinal);
@@ -157,13 +238,13 @@ public sealed class RemoteMuxClient : IAsyncDisposable
         _socket = ws;
         ws.Options.Proxy = null;
         ws.Options.SetRequestHeader("Cookie", _cookieHeader);
-        ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(10);
+        ws.Options.KeepAliveInterval = LoopbackKeepAliveInterval;
         await ws.ConnectAsync(_wsUri, ct).ConfigureAwait(false);
 
         _receiveTask = ReceiveLoopAsync(ws, _lifetimeCts.Token);
 
         var readyTcs = new TaskCompletionSource<RemoteEventReady>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var eventsStream = await OpenStreamAsync(RemoteEndpoint.Events, new { }, ct).ConfigureAwait(false);
+        var eventsStream = await OpenStreamAsync(RemoteEndpoint.Events, null, ct).ConfigureAwait(false);
         _eventsTask = PumpEventsAsync(eventsStream, readyTcs, _lifetimeCts.Token);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -183,13 +264,7 @@ public sealed class RemoteMuxClient : IAsyncDisposable
 
         try
         {
-            await SendFrameAsync(new
-            {
-                type = "open",
-                streamId,
-                endpoint,
-                payload = new { args = args ?? new { } },
-            }, ct).ConfigureAwait(false);
+            await SendUtf8FrameAsync(SerializeOpenFrameUtf8(streamId, endpoint, args), ct).ConfigureAwait(false);
             return handle;
         }
         catch
@@ -200,9 +275,76 @@ public sealed class RemoteMuxClient : IAsyncDisposable
         }
     }
 
+    internal MuxStreamHandle RegisterStreamForTesting(string streamId, string endpoint, int capacity = MuxStreamHandle.DefaultStreamCapacity)
+    {
+        var handle = new MuxStreamHandle(this, streamId, endpoint, capacity);
+        _streams[streamId] = handle;
+        return handle;
+    }
+
     internal void RemoveStream(string streamId) => _streams.TryRemove(streamId, out _);
 
-    internal async Task SendFrameAsync(object frame, CancellationToken ct)
+    internal static byte[] SerializeOpenFrameUtf8(string streamId, string endpoint, object? args)
+    {
+        var buffer = new ArrayBufferWriter<byte>(256);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("type"u8, "open"u8);
+            writer.WriteString("streamId"u8, streamId);
+            writer.WriteString("endpoint"u8, endpoint);
+            writer.WritePropertyName("payload"u8);
+            writer.WriteStartObject();
+            writer.WritePropertyName("args"u8);
+            if (args is null)
+            {
+                writer.WriteStartObject();
+                writer.WriteEndObject();
+            }
+            else if (args is JsonElement element)
+            {
+                element.WriteTo(writer);
+            }
+            else
+            {
+                JsonSerializer.Serialize(writer, args, args.GetType(), JsonOptions);
+            }
+            writer.WriteEndObject();
+            writer.WriteEndObject();
+        }
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    internal static byte[] SerializeItemFrameUtf8(string streamId, object? value)
+    {
+        var buffer = new ArrayBufferWriter<byte>(256);
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            writer.WriteStartObject();
+            writer.WriteString("type"u8, "item"u8);
+            writer.WriteString("streamId"u8, streamId);
+            writer.WritePropertyName("value"u8);
+            if (value is null)
+            {
+                writer.WriteNullValue();
+            }
+            else if (value is JsonElement element)
+            {
+                element.WriteTo(writer);
+            }
+            else
+            {
+                JsonSerializer.Serialize(writer, value, value.GetType(), JsonOptions);
+            }
+            writer.WriteEndObject();
+        }
+        return buffer.WrittenSpan.ToArray();
+    }
+
+    internal Task SendFrameAsync(object frame, CancellationToken ct) =>
+        SendUtf8FrameAsync(JsonSerializer.SerializeToUtf8Bytes(frame, JsonOptions), ct);
+
+    internal async Task SendUtf8FrameAsync(byte[] bytes, CancellationToken ct)
     {
         var ws = _socket;
         if (ws is null || ws.State != WebSocketState.Open)
@@ -210,7 +352,6 @@ public sealed class RemoteMuxClient : IAsyncDisposable
             throw new RemoteError("gateway/carrier-lost", "Remote mux WebSocket is not connected.");
         }
 
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(frame, JsonOptions);
         await _sendLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -290,29 +431,29 @@ public sealed class RemoteMuxClient : IAsyncDisposable
 
     private async Task ReceiveLoopAsync(ClientWebSocket ws, CancellationToken ct)
     {
-        var buffer = new byte[16 * 1024];
-        using var messageStream = new MemoryStream();
+        var receiveBuffer = new MuxReceiveBuffer();
         Exception? disconnectReason = null;
 
         try
         {
             while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
             {
-                messageStream.SetLength(0);
-                WebSocketReceiveResult result;
+                receiveBuffer.ResetOrShrink();
+                ValueWebSocketReceiveResult result;
                 do
                 {
-                    result = await ws.ReceiveAsync(buffer, ct).ConfigureAwait(false);
+                    var memory = receiveBuffer.GetMemory(MuxReceiveBuffer.InitialCapacity);
+                    result = await ws.ReceiveAsync(memory, ct).ConfigureAwait(false);
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
                         return;
                     }
-                    messageStream.Write(buffer, 0, result.Count);
+                    receiveBuffer.Advance(result.Count);
                 } while (!result.EndOfMessage);
 
                 if (result.MessageType == WebSocketMessageType.Text)
                 {
-                    DispatchServerText(Encoding.UTF8.GetString(messageStream.GetBuffer(), 0, (int)messageStream.Length));
+                    await DispatchServerUtf8Async(receiveBuffer.WrittenMemory, ct).ConfigureAwait(false);
                 }
             }
         }
@@ -343,7 +484,63 @@ public sealed class RemoteMuxClient : IAsyncDisposable
     public void DispatchServerText(string text)
     {
         using var doc = JsonDocument.Parse(text);
-        var root = doc.RootElement;
+        DispatchServerRoot(doc.RootElement);
+    }
+
+    /// <summary>Parses and dispatches one UTF-8 mux frame without allocating a UTF-16 intermediate string.</summary>
+    public void DispatchServerUtf8(ReadOnlyMemory<byte> utf8Json)
+    {
+        using var doc = JsonDocument.Parse(utf8Json);
+        DispatchServerRoot(doc.RootElement);
+    }
+
+    internal async ValueTask DispatchServerUtf8Async(ReadOnlyMemory<byte> utf8Json, CancellationToken ct)
+    {
+        MuxStreamHandle? itemStream = null;
+        JsonElement itemValue = default;
+
+        using (var doc = JsonDocument.Parse(utf8Json))
+        {
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("type", out var typeProp) || !root.TryGetProperty("streamId", out var idProp))
+            {
+                return;
+            }
+
+            var streamId = idProp.GetString();
+            if (string.IsNullOrEmpty(streamId) || !_streams.TryGetValue(streamId, out var stream))
+            {
+                return;
+            }
+
+            switch (typeProp.GetString())
+            {
+                case "item":
+                    itemStream = stream;
+                    itemValue = root.TryGetProperty("value", out var v) ? v.Clone() : default;
+                    break;
+                case "end":
+                    _streams.TryRemove(streamId, out _);
+                    stream.Complete();
+                    return;
+                case "error":
+                    _streams.TryRemove(streamId, out _);
+                    var error = root.TryGetProperty("error", out var errProp)
+                        ? RemoteError.FromJson(errProp)
+                        : new RemoteError("gateway/internal", "Remote stream error.");
+                    stream.Complete(error);
+                    return;
+            }
+        }
+
+        if (itemStream is not null)
+        {
+            await itemStream.PushItemAsync(itemValue, ct).ConfigureAwait(false);
+        }
+    }
+
+    private void DispatchServerRoot(JsonElement root)
+    {
         if (!root.TryGetProperty("type", out var typeProp) || !root.TryGetProperty("streamId", out var idProp))
         {
             return;

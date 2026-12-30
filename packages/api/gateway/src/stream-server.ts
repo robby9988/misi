@@ -39,6 +39,12 @@ type BoundStreamOpener = (
 /** Convert an invocation or carrier failure to a stable wire value. */
 export type RemoteStreamFailureMapper = (error: unknown) => RemoteStreamFailure
 
+/** Pre-serialized JSON payload fragment and UTF-8 byte length shared across fanout subscribers. */
+export interface PreEncodedStreamItem {
+  readonly json: string
+  readonly bytes: number
+}
+
 const MAX_MISSED_HEARTBEATS = 2
 
 /** Carrier options for {@link RemoteStreamMuxServer}. */
@@ -51,6 +57,18 @@ export interface RemoteStreamMuxServerOptions {
   readonly streamOutboxBytes: number
   /** Whether accepted connections negotiate the `permessage-deflate` extension. */
   readonly compression: boolean
+  /** Whether loopback connections (`127/8`, `::1`) negotiate `permessage-deflate` when `compression` is enabled. */
+  readonly compressLoopback: boolean
+  /** Optional lookup returning a pre-encoded JSON fragment for immutable fanout values. */
+  readonly encodeSharedItem?: (value: unknown) => PreEncodedStreamItem | undefined
+}
+
+/** Whether a Node `net.Socket.remoteAddress` names the local loopback interface. */
+function isLoopbackAddress(address: string | undefined): boolean {
+  if (address === undefined) return false
+  if (address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1') return true
+  const bare = address.startsWith('::ffff:') ? address.slice(7) : address
+  return bare.startsWith('127.')
 }
 
 /** Own the no-server WebSocket acceptor and every active logical stream. */
@@ -60,8 +78,10 @@ export class RemoteStreamMuxServer {
   private readonly streamInboxBytes: number
   private readonly streamOutboxBytes: number
   private readonly compression: boolean
+  private readonly compressLoopback: boolean
+  private readonly encodeSharedItem: ((value: unknown) => PreEncodedStreamItem | undefined) | undefined
   private readonly connections = new Set<Promise<void>>()
-  private readonly missedHeartbeats = new WeakMap<WebSocket, number>()
+  private readonly activeSockets = new Map<WebSocket, { missed: number }>()
   private heartbeatTimer: NodeJS.Timeout | undefined
 
   /**
@@ -78,11 +98,19 @@ export class RemoteStreamMuxServer {
     this.streamInboxBytes = options.streamInboxBytes
     this.streamOutboxBytes = options.streamOutboxBytes
     this.compression = options.compression
+    this.compressLoopback = options.compressLoopback
+    this.encodeSharedItem = options.encodeSharedItem
     this.server = new WebSocketServer({
       noServer: true,
-      // `ws` ignores its own `threshold` option while context takeover is
-      // enabled, so the mux decides per frame in send().
-      perMessageDeflate: options.compression ? { zlibDeflateOptions: { level: 1 } } : false,
+      // Disable context takeover so zlib resets its deflate/inflate windows after
+      // every message instead of pinning ~256-320 KiB per active WebSocket.
+      perMessageDeflate: options.compression
+        ? {
+          zlibDeflateOptions: { level: 1 },
+          clientNoContextTakeover: true,
+          serverNoContextTakeover: true,
+        }
+        : false,
     })
   }
 
@@ -96,16 +124,36 @@ export class RemoteStreamMuxServer {
    * @param peer - Peer the upgrade was admitted as.
    */
   handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, peer: PeerScope): void {
-    this.server.handleUpgrade(req, socket, head, (websocket) => {
+    const bypassCompression = this.compression && !this.compressLoopback && isLoopbackAddress(req.socket.remoteAddress)
+    let upgradeReq = req
+    if (bypassCompression && req.headers['sec-websocket-extensions'] !== undefined) {
+      const { 'sec-websocket-extensions': _omitted, ...headers } = req.headers
+      upgradeReq = Object.create(req) as IncomingMessage
+      Object.defineProperty(upgradeReq, 'headers', { value: headers })
+    }
+    const connectionCompression = this.compression && !bypassCompression
+    this.server.handleUpgrade(upgradeReq, socket, head, (websocket) => {
       const release = bindPeer(websocket, peer)
       if (release === undefined) return
-      const alive = (): void => { this.missedHeartbeats.set(websocket, 0) }
-      alive()
-      this.startHeartbeat()
+      const heartbeat = { missed: 0 }
+      const alive = (): void => { heartbeat.missed = 0 }
+      this.activeSockets.set(websocket, heartbeat)
+      if (this.activeSockets.size === 1) this.startHeartbeat()
+      websocket.once('close', () => {
+        this.activeSockets.delete(websocket)
+        if (this.activeSockets.size === 0) this.stopHeartbeat()
+      })
       const bound: BoundStreamOpener = (endpoint, payload, uplink, control, window) =>
         this.open(endpoint, payload, uplink, peer, control, window)
       const connection = new RemoteStreamMuxConnection(
-        websocket, bound, this.failure, this.streamInboxBytes, this.streamOutboxBytes, this.compression, alive,
+        websocket,
+        bound,
+        this.failure,
+        this.streamInboxBytes,
+        this.streamOutboxBytes,
+        connectionCompression,
+        this.encodeSharedItem,
+        alive,
       )
       const done = connection.run().catch((error: unknown) => {
         console.error('[api-gateway] Remote stream connection failed:', error)
@@ -119,8 +167,8 @@ export class RemoteStreamMuxServer {
 
   /** Terminate all sockets and wait until every iterator has returned. */
   async close(): Promise<void> {
-    clearInterval(this.heartbeatTimer)
-    this.heartbeatTimer = undefined
+    this.stopHeartbeat()
+    this.activeSockets.clear()
     for (const socket of this.server.clients) socket.terminate()
     const closed = Promise.withResolvers<void>()
     this.server.close((error) => {
@@ -131,26 +179,31 @@ export class RemoteStreamMuxServer {
     await Promise.all(this.connections)
   }
 
-  /** Start one `unref()` timer after the first upgrade; it spans empty-client periods until close(). */
+  /** Start one `unref()` heartbeat timer while at least one client socket is active. */
   private startHeartbeat(): void {
-    if (this.heartbeatTimer !== undefined) return
     this.heartbeatTimer = setInterval(() => {
-      for (const socket of this.server.clients) {
+      for (const [socket, heartbeat] of this.activeSockets) {
         if (socket.readyState !== WebSocket.OPEN) continue
-        const missed = this.missedHeartbeats.get(socket) ?? 0
-        if (missed >= MAX_MISSED_HEARTBEATS) {
+        if (heartbeat.missed >= MAX_MISSED_HEARTBEATS) {
           setImmediate(() => {
-            if ((this.missedHeartbeats.get(socket) ?? 0) >= MAX_MISSED_HEARTBEATS) {
+            if (heartbeat.missed >= MAX_MISSED_HEARTBEATS) {
               socket.terminate()
             }
           })
           continue
         }
-        this.missedHeartbeats.set(socket, missed + 1)
+        heartbeat.missed += 1
         socket.ping()
       }
     }, this.heartbeatIntervalMs)
     this.heartbeatTimer.unref()
+  }
+
+  /** Clear the heartbeat timer once no active client sockets remain or the server closes. */
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer === undefined) return
+    clearInterval(this.heartbeatTimer)
+    this.heartbeatTimer = undefined
   }
 }
 
@@ -181,6 +234,7 @@ class RemoteStreamMuxConnection {
     private readonly streamInboxBytes: number,
     private readonly streamOutboxBytes: number,
     private readonly compression: boolean,
+    private readonly encodeSharedItem: ((value: unknown) => PreEncodedStreamItem | undefined) | undefined,
     private readonly alive: () => void,
   ) {}
 
@@ -290,9 +344,14 @@ class RemoteStreamMuxConnection {
       })
       let written: Promise<void> = Promise.resolve()
       let writeFailure: { readonly error: unknown } | undefined
+      const itemPrefix = `{"type":"item","streamId":${JSON.stringify(streamId)},"value":`
+      const itemPrefixBytes = Buffer.byteLength(itemPrefix, 'utf8')
       for await (const value of source) {
         if (writeFailure !== undefined) throw writeFailure.error
-        written = this.send({ type: 'item', streamId, value })
+        const preEncoded = this.encodeSharedItem?.(value)
+        written = preEncoded === undefined
+          ? this.send({ type: 'item', streamId, value })
+          : this.sendEncoded(`${itemPrefix}${preEncoded.json}}`, itemPrefixBytes + preEncoded.bytes + 1)
         written.catch((error: unknown) => { writeFailure ??= { error } })
         await this.backlogDrained(active.abort.signal)
         // A cancelled stream stops at once; it does not wait for other streams to drain the connection backlog.
@@ -362,7 +421,11 @@ class RemoteStreamMuxConnection {
     } catch (cause) {
       throw new Error('api gateway: Remote stream item is not JSON serializable', { cause })
     }
-    const bytes = Buffer.byteLength(text, 'utf8')
+    return this.sendEncoded(text, Buffer.byteLength(text, 'utf8'))
+  }
+
+  /** Queue an already-serialized UTF-8 wire frame with its precomputed byte length. */
+  private sendEncoded(text: string, bytes: number): Promise<void> {
     this.queuedBytes += bytes
     const settled = (): void => {
       this.queuedBytes -= bytes

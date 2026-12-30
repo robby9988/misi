@@ -9,7 +9,20 @@ namespace Misi.Native.Core.Rendering;
 /// </summary>
 public static class TranscriptParser
 {
-    public static IReadOnlyList<NativeContentBlock> ParseBlocks(NativeConversationMessage message)
+    /// <summary>Upper bound on retained tool arguments/output previews stored in live C# transcript state.</summary>
+    public const int MaxRetainedToolPreviewChars = 8192;
+    private const string TruncationMarker = "\n…（已截断）";
+
+    /// <summary>Caps oversized tool previews at ingest so multi-megabyte tool payloads are not retained in memory.</summary>
+    public static string CapToolPreview(string text, int maxChars = MaxRetainedToolPreviewChars)
+    {
+        if (string.IsNullOrEmpty(text) || text.Length <= maxChars) return text;
+        var cut = maxChars;
+        if (cut > 0 && char.IsHighSurrogate(text[cut - 1])) cut--;
+        return string.Concat(text.AsSpan(0, cut), TruncationMarker);
+    }
+
+    internal static IReadOnlyList<NativeContentBlock> ParseTextAndThinkingBlocks(NativeConversationMessage message)
     {
         var blocks = new List<NativeContentBlock>();
         var thinking = message.ThinkingText;
@@ -24,11 +37,19 @@ public static class TranscriptParser
             blocks.AddRange(ParseMarkdown(text));
         }
 
+        return blocks;
+    }
+
+    public static IReadOnlyList<NativeContentBlock> ParseBlocks(NativeConversationMessage message)
+    {
+        var textBlocks = ParseTextAndThinkingBlocks(message);
+        if (message.ToolCalls.Count == 0) return textBlocks;
+        var blocks = new List<NativeContentBlock>(textBlocks.Count + message.ToolCalls.Count);
+        blocks.AddRange(textBlocks);
         foreach (var tool in message.ToolCalls)
         {
             blocks.Add(tool);
         }
-
         return blocks;
     }
 
@@ -194,8 +215,9 @@ public static class TranscriptParser
                         if (ExtractDeltaField(part, "type") != "tool-call") continue;
                         var id = part.GetProperty("id").GetString()!;
                         if (target.ToolCalls.Any(call => call.CallId == id)) continue;
+                        var argsPreview = CapToolPreview(ExtractDeltaField(part, "arguments") ?? "");
                         target.ToolCalls.Add(new ToolCallBlock(id, part.GetProperty("name").GetString()!,
-                            ExtractDeltaField(part, "arguments") ?? "", null, false, false));
+                            argsPreview, null, false, false));
                     }
                 }
                 target.IsStreaming = false;
@@ -209,9 +231,9 @@ public static class TranscriptParser
                 if (messages.Reverse().Any(m => m.ToolCalls.Any(t => t.CallId == callId && !t.IsCompleted))) break;
                 var target = EnsureAssistantMessage(messages);
                 var name = data.TryGetProperty("name", out var np) ? np.GetString() ?? "tool" : "tool";
-                var args = data.TryGetProperty("arguments", out var ap)
+                var args = CapToolPreview(data.TryGetProperty("arguments", out var ap)
                     ? (ap.ValueKind == JsonValueKind.String ? ap.GetString() ?? "" : ap.GetRawText())
-                    : "";
+                    : "");
                 target.ToolCalls.Add(new ToolCallBlock(callId, name, args, null, IsCompleted: false, IsError: false));
                 break;
             }
@@ -223,9 +245,9 @@ public static class TranscriptParser
                     : (data.TryGetProperty("id", out var idp) ? idp.GetString() : null);
                 var hasError = data.TryGetProperty("error", out var err) && err.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined);
                 var isError = hasError || data.TryGetProperty("isError", out var failed) && failed.ValueKind == JsonValueKind.True;
-                var output = hasError
+                var output = CapToolPreview(hasError
                     ? err.GetRawText()
-                    : (ExtractContentText(data) ?? (data.ValueKind == JsonValueKind.Object ? data.GetRawText() : ""));
+                    : (ExtractContentText(data) ?? (data.ValueKind == JsonValueKind.Object ? data.GetRawText() : "")));
 
                 var target = messages.LastOrDefault(m => m.ToolCalls.Any(t => t.CallId == callId && !t.IsCompleted))
                     ?? EnsureAssistantMessage(messages);

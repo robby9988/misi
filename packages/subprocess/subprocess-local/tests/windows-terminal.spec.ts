@@ -11,7 +11,8 @@ import { resolveConfig } from '../src/config.ts'
 import type { launchWindowsJob } from '../src/windows-job.ts'
 import {
   parseWindowsTerminalControl, parseWindowsTerminalEvent, parseWindowsTerminalRequest,
-  terminalFrame, WindowsTerminalFrames, WINDOWS_TERMINAL_REQUEST, TERMINAL_FRAME_BYTES,
+  terminalDataFrame, terminalFrame, WindowsTerminalFrames,
+  WINDOWS_TERMINAL_REQUEST, TERMINAL_BINARY_DATA_TAG, TERMINAL_DATA_BYTES, TERMINAL_FRAME_BYTES,
 } from '../src/windows-terminal-protocol.ts'
 
 class FakePty implements IPty {
@@ -136,14 +137,56 @@ describe('Windows terminal private protocol', () => {
     const values: unknown[] = []
     new WindowsTerminalFrames().push(Buffer.concat(chunks), value => values.push(value))
     const events = values.map(parseWindowsTerminalEvent)
-    const data = events.flatMap(event => event.type === 'data' ? [Buffer.from(event.base64, 'base64')] : [])
+    const data = events.flatMap(event => event.type === 'data'
+      ? ['data' in event ? event.data : Buffer.from(event.base64, 'base64')]
+      : [])
     expect(Buffer.concat(data).toString('utf8')).toBe(text)
+    expect(events.some(event => event.type === 'data' && 'data' in event)).toBe(true)
     expect(events[0]).toEqual({ type: 'ready', pid: 4321 })
     expect(events.at(-1)).toEqual({ type: 'exit', outcome: { exitCode: 5, signal: null } })
     expect(target.data.size + target.exits.size).toBe(0)
     expect(stdin.listenerCount('data')).toBe(0)
     expect(host.exitCode).toBe(0)
     stdin.destroy(); stdout.destroy()
+  })
+
+  it('decodes compact binary PTY data frames across byte splits, multibyte UTF-8, large payloads, and interleaved JSON', () => {
+    const firstPayload = Buffer.from('hello 中文 😀\r\n', 'utf8')
+    const largePayload = Buffer.alloc(TERMINAL_DATA_BYTES, 0x61)
+    const emptyPayload = Buffer.alloc(0)
+    const stream = Buffer.concat([
+      Buffer.from(terminalFrame({ type: 'ready', pid: 777 }), 'utf8'),
+      terminalDataFrame(firstPayload),
+      terminalDataFrame(emptyPayload),
+      terminalDataFrame(largePayload),
+      Buffer.from(terminalFrame({ type: 'exit', outcome: { exitCode: 0, signal: null } }), 'utf8'),
+    ])
+    // Feed in awkward odd-sized chunks to cross header, length, and payload boundaries.
+    const frames = new WindowsTerminalFrames()
+    const events: ReturnType<typeof parseWindowsTerminalEvent>[] = []
+    for (let offset = 0; offset < stream.length;) {
+      const step = (offset % 7) + 1
+      frames.push(stream.subarray(offset, offset + step), value => events.push(parseWindowsTerminalEvent(value)))
+      offset += step
+    }
+    frames.end()
+    expect(events).toHaveLength(5)
+    expect(events[0]).toEqual({ type: 'ready', pid: 777 })
+    expect(events[1]).toEqual({ type: 'data', data: firstPayload })
+    expect(events[2]).toEqual({ type: 'data', data: emptyPayload })
+    expect(events[3]).toEqual({ type: 'data', data: largePayload })
+    expect(events[4]).toEqual({ type: 'exit', outcome: { exitCode: 0, signal: null } })
+
+    // Reject oversized binary payloads, truncated binary frames, and binary frames on control pipes.
+    expect(() => terminalDataFrame(Buffer.alloc(TERMINAL_DATA_BYTES + 1))).toThrow('byte limit')
+    const oversizedHeader = Buffer.alloc(5)
+    oversizedHeader[0] = TERMINAL_BINARY_DATA_TAG
+    oversizedHeader.writeUInt32BE(TERMINAL_DATA_BYTES + 1, 1)
+    expect(() => { new WindowsTerminalFrames().push(oversizedHeader, () => {}) }).toThrow('byte limit')
+    const truncated = new WindowsTerminalFrames()
+    truncated.push(terminalDataFrame(Buffer.from('abc')).subarray(0, 6), () => {})
+    expect(() => { truncated.end() }).toThrow('incomplete frame')
+    expect(() => { new WindowsTerminalFrames({ allowBinary: false }).push(terminalDataFrame(Buffer.from('x')), () => {}) }).toThrow('malformed')
   })
 
   it('pauses native output on backpressure and fails closed on malformed controls', async () => {

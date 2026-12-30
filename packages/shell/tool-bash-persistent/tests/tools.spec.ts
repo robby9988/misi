@@ -754,6 +754,49 @@ describe('tool-bash-persistent', () => {
     expect(ctx.terminals.list(owner)).toEqual([])
   })
 
+  it('keeps fallback retention bounded across many large incremental polls without unbounded string growth', async () => {
+    const maxOutputChars = 64
+    const { ctx, owner, stub } = await setup({ backendType: 'stub', maxOutputChars })
+    await call(ctx, owner, 'warm up')
+    const session = stub.sessions[0]!
+    let polls = 0
+    let startMarker = ''
+    let endMarker = ''
+    session.read = () => ({ text: '', totalLines: 0, lineBegin: 0, lineEnd: 0, truncated: false })
+    session.startSend = (request) => {
+      if (request.submit) {
+        startMarker = /__DSH_PERSISTENT_BASH_START_[^_]+(?:-[^_]+)*__/.exec(request.text)?.[0] ?? ''
+        endMarker = /__DSH_PERSISTENT_BASH_END_[^:]+:/.exec(request.text)?.[0] ?? ''
+      }
+      polls += 1
+      const delta = polls === 1
+        ? startMarker.slice(0, 15)
+        : polls === 2
+          ? `${startMarker.slice(15)}\nHEAD_PREFIX_${'a'.repeat(10_000)}`
+          : polls < 25
+            ? 'b'.repeat(20_000)
+            : 'TAIL_SUFFIX\n'
+      const waitReason: TerminalWaitReason = polls === 25 ? 'stdin_read' : 'inferred_idle'
+      return {
+        done: Promise.resolve({
+          viewport: '',
+          waitReason,
+          sessionStatus: { kind: 'running' },
+          truncated: false,
+        }),
+        readOutput: () => ({ delta, truncated: false }),
+        cancel: () => false,
+      }
+    }
+
+    const rendered = text(await call(ctx, owner, 'flood output'))
+    expect(polls).toBe(25)
+    expect(endMarker.length).toBeGreaterThan(0)
+    expect(rendered.startsWith(`HEAD_PREFIX_${'a'.repeat(maxOutputChars - 'HEAD_PREFIX_'.length)}<response clipped>`)).toBe(true)
+    expect(rendered).not.toContain('beginning of this command output was dropped')
+    expect(rendered).not.toContain('\0')
+  })
+
   it('rejects invalid config and invalid calls', async () => {
     const { ctx, owner, stub } = await setup()
     expect(await call(ctx, undefined, 'pwd')).toMatchObject({

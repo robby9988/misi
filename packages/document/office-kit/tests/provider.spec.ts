@@ -181,7 +181,8 @@ it('passes configured limits to the kit, reuses the converter, and removes all s
   await provider.convert(request)
   const { maxConcurrentConversions: _count, maxQueuedJobs: _queued, maxReaders: _readers, maxSourceBytes: _source,
     maxBackgroundConversions: _background, maxCachedEntries: _entries, maxCachedBytes: _cached,
-    maxSourceEntries: _aliases, outputDirectory: _outputs, outputRetentionMs: _retention, maxOutputStoreBytes: _stored,
+    maxSourceEntries: _aliases, converterIdleTimeoutMs: _idle, outputDirectory: _outputs,
+    outputRetentionMs: _retention, maxOutputStoreBytes: _stored,
     renderers: _renderers, poppler: _poppler, ...options } = config
   expect(kit.create).toHaveBeenCalledExactlyOnceWith({ ...options, resolveEnginePackage: resolvedKit().resolveEnginePackage })
   await ctx.fiber.dispose()
@@ -365,4 +366,55 @@ it('joins every converter disposal before reporting an engine cleanup failure', 
     await cleanupEntered.promise
     expect(disposed).toBe(false)
   } finally { cleanupRelease.resolve(undefined); await closing }
+})
+
+it('disposes an idle converter slot after converterIdleTimeoutMs and lazily recreates it on next conversion', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  const provider = await mount({ converterIdleTimeoutMs: 250, maxCachedEntries: 1 })
+  await provider.convert(distinct(1))
+  expect(kit.create).toHaveBeenCalledTimes(1)
+  expect(dispose).not.toHaveBeenCalled()
+
+  // Before timeout elapses, the warm converter is reused.
+  await vi.advanceTimersByTimeAsync(150)
+  await provider.convert(distinct(2))
+  expect(kit.create).toHaveBeenCalledTimes(1)
+  expect(dispose).not.toHaveBeenCalled()
+
+  // After remaining idle past converterIdleTimeoutMs, the converter is disposed.
+  await vi.advanceTimersByTimeAsync(250)
+  await vi.waitFor(() => { expect(dispose).toHaveBeenCalledTimes(1) })
+
+  // Next conversion lazily creates a fresh converter.
+  await provider.convert(distinct(3))
+  expect(kit.create).toHaveBeenCalledTimes(2)
+})
+
+it('disables converter idle disposal when converterIdleTimeoutMs is 0 and validates invalid values', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  onTestFinished(() => { vi.useRealTimers() })
+  expect(() => Config({ converterIdleTimeoutMs: -1 })).toThrow()
+  expect(() => Config({ converterIdleTimeoutMs: 2_147_483_648 })).toThrow()
+  const provider = await mount({ converterIdleTimeoutMs: 0 })
+  await provider.convert(distinct(1))
+  await vi.advanceTimersByTimeAsync(600_000)
+  expect(dispose).not.toHaveBeenCalled()
+})
+
+it('defaults maxCachedBytes from memory-profile when omitted and honors explicit overrides', async () => {
+  vi.stubEnv('DSH_MEMORY_TIER', 'low')
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const defaulted = await mount()
+  expect(Config({}).maxCachedBytes).toBeUndefined()
+  await defaulted.convert(request)
+  await defaulted.convert(request)
+  expect(render).toHaveBeenCalledTimes(1)
+
+  await ctx.fiber.dispose()
+  ctx = new Context()
+  const capped = await mount({ maxCachedBytes: 1 })
+  await capped.convert(distinct(4))
+  await capped.convert(distinct(4))
+  expect(render).toHaveBeenCalledTimes(3)
 })

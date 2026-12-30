@@ -43,7 +43,7 @@ public static class WorkspaceParityErrors
         if (EndsWith(code, "carrier-lost") || EndsWith(code, "lookup-not-found")) return "本机服务连接已断开，请稍后重试";
         if (EndsWith(code, "permission-denied") || EndsWith(code, "unauthorized") || EndsWith(code, "forbidden"))
             return "没有权限执行此操作";
-        if (EndsWith(code, "fork-unavailable")) return "当前会话暂不能分叉";
+        if (EndsWith(code, "fork-unavailable")) return "请先完成一轮对话，再创建分支";
         if (EndsWith(code, "denied")) return "没有权限执行此操作";
         if (EndsWith(code, "http/401") || EndsWith(code, "http/403")) return "没有权限访问本机服务";
         return fallback + "（" + code + "）";

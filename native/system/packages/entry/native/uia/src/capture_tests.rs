@@ -505,3 +505,75 @@ fn frame_crop_maps_window_relative_overlays_onto_the_captured_frame() {
     // An odd difference keeps the extra pixel below the frame.
     assert_eq!(frame_crop(101, 100, &full, 100, 100), CaptureRegion { left: 0, top: 0, width: 1046, height: 693 });
 }
+
+#[cfg(windows)]
+#[test]
+fn staging_slot_reuses_matching_key_and_recreates_on_dimension_or_reset() {
+    use crate::capture_windows::{
+        StagingKey, StagingSlot, initial_png_buffer_bytes, is_device_lost_hresult,
+        next_png_buffer_bytes,
+    };
+
+    let mut slot: StagingSlot<u32> = StagingSlot::new();
+    let mut creations = 0u32;
+    let key_a = StagingKey {
+        width: 1920,
+        height: 1080,
+        format: 87,
+    };
+    let key_b = StagingKey {
+        width: 1280,
+        height: 720,
+        format: 87,
+    };
+    let first = *slot
+        .get_or_create::<&str>(key_a, || {
+            creations += 1;
+            Ok(creations)
+        })
+        .unwrap();
+    let second = *slot
+        .get_or_create::<&str>(key_a, || {
+            creations += 1;
+            Ok(creations)
+        })
+        .unwrap();
+    assert_eq!((first, second, creations), (1, 1, 1));
+    assert_eq!(slot.current_key(), Some(key_a));
+
+    // A dimension change invalidates the cached texture and creates a replacement.
+    let resized = *slot
+        .get_or_create::<&str>(key_b, || {
+            creations += 1;
+            Ok(creations)
+        })
+        .unwrap();
+    assert_eq!((resized, creations), (2, 2));
+    assert_eq!(slot.current_key(), Some(key_b));
+
+    // Explicit clear simulates device-lost invalidation.
+    slot.clear();
+    assert_eq!(slot.current_key(), None);
+    let after_reset = *slot
+        .get_or_create::<&str>(key_b, || {
+            creations += 1;
+            Ok(creations)
+        })
+        .unwrap();
+    assert_eq!((after_reset, creations), (3, 3));
+
+    // Device-lost HRESULT classifier catches DXGI device removed/hung/reset/driver errors.
+    assert!(is_device_lost_hresult(0x887A_0005_u32 as i32));
+    assert!(is_device_lost_hresult(0x887A_0006_u32 as i32));
+    assert!(is_device_lost_hresult(0x887A_0007_u32 as i32));
+    assert!(is_device_lost_hresult(0x887A_0020_u32 as i32));
+    assert!(!is_device_lost_hresult(0));
+    assert!(!is_device_lost_hresult(0x8007_0005_u32 as i32));
+
+    // Progressive PNG encoding buffer starts modest (<= 256 KiB) and grows up to max_bytes.
+    assert_eq!(initial_png_buffer_bytes(16 * 1024 * 1024), 256 * 1024);
+    assert_eq!(initial_png_buffer_bytes(64 * 1024), 64 * 1024);
+    assert_eq!(next_png_buffer_bytes(256 * 1024, 16 * 1024 * 1024), Some(1024 * 1024));
+    assert_eq!(next_png_buffer_bytes(4 * 1024 * 1024, 16 * 1024 * 1024), Some(16 * 1024 * 1024));
+    assert_eq!(next_png_buffer_bytes(16 * 1024 * 1024, 16 * 1024 * 1024), None);
+}

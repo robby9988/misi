@@ -364,3 +364,119 @@ it('reports early disposal cleanup failure while retaining the owned resource', 
   await expect(resources.dispose()).rejects.toMatchObject(browserError('BROWSER_CLEANUP_FAILED', 'browser cleanup failed'))
   warning.mockRestore()
 })
+
+describe('idle timeout and concurrency cap', () => {
+  it('validates idleTimeoutMs and maxConcurrentSessions at construction', async () => {
+    const { ctx } = await fixture()
+    const open = async () => ({ value: 1, close: async () => {} })
+    for (const idleTimeoutMs of [-1, 1.5, 2_147_483_648]) {
+      expect(() => new SessionResources(ctx, { label: 'test', exclusive: false, idleTimeoutMs, open }))
+        .toThrow(RangeError)
+    }
+    for (const maxConcurrentSessions of [0, -1, 1.5]) {
+      expect(() => new SessionResources(ctx, { label: 'test', exclusive: false, maxConcurrentSessions, open }))
+        .toThrow(RangeError)
+    }
+  })
+
+  it('closes an idle resource after idleTimeoutMs, keeps active operations alive, and reacquires transparently', async () => {
+    vi.useFakeTimers()
+    try {
+      const { ctx, owner } = await fixture()
+      const a = await owner('idle-owner')
+      let nextId = 0
+      const close = vi.fn(async () => {})
+      const open = vi.fn(async () => ({ value: ++nextId, close }))
+      const resources = new SessionResources<number>(ctx, {
+        label: 'test', exclusive: false, idleTimeoutMs: 500, open,
+      })
+      try {
+        expect(await resources.get(a.agent)).toBe(1)
+        expect(open).toHaveBeenCalledTimes(1)
+
+        // Activity resets the idle deadline before it elapses.
+        await vi.advanceTimersByTimeAsync(400)
+        expect(close).not.toHaveBeenCalled()
+        const entered = Promise.withResolvers<undefined>()
+        const release = Promise.withResolvers<undefined>()
+        const running = resources.run(a.agent, new AbortController().signal, async (value) => {
+          entered.resolve(undefined)
+          await release.promise
+          return value
+        })
+        await entered.promise
+        // Even well past idleTimeoutMs, an in-flight operation must not be closed.
+        await vi.advanceTimersByTimeAsync(2_000)
+        expect(close).not.toHaveBeenCalled()
+        release.resolve(undefined)
+        expect(await running).toBe(1)
+
+        // After finishing, idling for idleTimeoutMs closes the resource cleanly.
+        await vi.advanceTimersByTimeAsync(500)
+        expect(close).toHaveBeenCalledTimes(1)
+
+        // The live owner can transparently acquire a fresh resource afterward.
+        expect(await resources.get(a.agent)).toBe(2)
+        expect(open).toHaveBeenCalledTimes(2)
+      } finally {
+        await resources.dispose()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('disables idle shutdown when idleTimeoutMs is 0', async () => {
+    vi.useFakeTimers()
+    try {
+      const { ctx, owner } = await fixture()
+      const a = await owner('no-idle')
+      const close = vi.fn(async () => {})
+      const resources = new SessionResources<number>(ctx, {
+        label: 'test', exclusive: false, idleTimeoutMs: 0, open: async () => ({ value: 1, close }),
+      })
+      try {
+        expect(await resources.get(a.agent)).toBe(1)
+        await vi.advanceTimersByTimeAsync(3_600_000)
+        expect(close).not.toHaveBeenCalled()
+      } finally {
+        await resources.dispose()
+      }
+      expect(close).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('bounds concurrent non-exclusive sessions to maxConcurrentSessions and admits a waiting session after idle close', async () => {
+    vi.useFakeTimers()
+    try {
+      const { ctx, owner } = await fixture()
+      const a = await owner('a')
+      const b = await owner('b')
+      const c = await owner('c')
+      const close = vi.fn(async () => {})
+      const open = vi.fn(async (agent: Agent) => ({ value: agent.id, close }))
+      const resources = new SessionResources(ctx, {
+        label: 'pool', exclusive: false, idleTimeoutMs: 1_000, maxConcurrentSessions: 2, open,
+      })
+      try {
+        await resources.get(a.agent)
+        await vi.advanceTimersByTimeAsync(400)
+        await resources.get(b.agent)
+        expect(resources.available(c.agent)).toBe(false)
+        await expect(resources.get(c.agent)).rejects.toMatchObject(browserError('BROWSER_LOCKED', 'maximum concurrent browser sessions (2)'))
+
+        // Once session `a` reaches its idle timeout, its slot frees up for `c`.
+        await vi.advanceTimersByTimeAsync(600)
+        expect(close).toHaveBeenCalledTimes(1)
+        expect(resources.available(c.agent)).toBe(true)
+        expect(await resources.get(c.agent)).toBe(c.agent.id)
+      } finally {
+        await resources.dispose()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

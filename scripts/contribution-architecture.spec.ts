@@ -1,11 +1,44 @@
 /** Regression examples for protocol direction and catalog/source alignment. */
 import { describe, expect, it } from 'vitest'
 import ts from 'typescript'
-import { checkProtocol, checkRootImports, modelSites } from './contribution-architecture.ts'
+import { checkProtocol, checkRootImports, modelSites, packageArchitecture, packageCycles } from './contribution-architecture.ts'
 
 function source(text: string, file = 'plugin.ts') {
   return ts.createSourceFile(file, text, ts.ScriptTarget.Latest)
 }
+
+describe('workspace dependency directions', () => {
+  const owners = new Set(['demo', 'tools', 'llm', 'session'])
+  const inspect = (text: string, file = 'src/input/index.ts') =>
+    packageArchitecture('demo', 'packages/core/demo', [source(text, 'packages/core/demo/' + file)], owners)
+
+  it('records value imports including lazy imports and re-exports, excluding type imports and self references', () => {
+    const row = inspect(`
+      import type { Session } from '@deepseek-ai/dsh-session'
+      export * from '@deepseek-ai/dsh-tools/pipeline'
+      import('@deepseek-ai/dsh-llm/message')
+      import '@deepseek-ai/dsh-demo'
+      import '../types.ts'
+    `)
+    expect(row.dependencies).toEqual(['llm', 'tools'])
+    expect(row.errors).toEqual([])
+    expect(row.input).toEqual(['packages/core/demo/src/input/index.ts'])
+  })
+
+  it('routes both directions through shared modules, including type-only and nested imports', () => {
+    expect(inspect("import type { Repeat } from '../output/repeats.ts'").errors).toHaveLength(1)
+    expect(inspect("export * from '../../input/items.ts'", 'src/output/tools/index.ts').errors).toHaveLength(1)
+    expect(inspect("import('../output/run.ts')").errors).toHaveLength(1)
+    expect(inspect("import './input/items.ts'; import './output/run.ts'", 'src/index.ts').errors).toEqual([])
+  })
+
+  it('distinguishes a shared provider from a circular import chain', () => {
+    const graph = new Map([['a', ['b', 'c']], ['b', ['c']], ['c', []]])
+    expect(packageCycles(graph)).toEqual([])
+    graph.set('c', ['a'])
+    expect(packageCycles(graph)).toEqual(['Package import cycle: a → b → c → a'])
+  })
+})
 
 describe('protocol entry consumers', () => {
   it('allows type references, leaf imports and packages with genuine runtime imports', () => {

@@ -9,9 +9,15 @@ internal sealed partial class ManagementPage
 {
     private async Task ReadingControls(VoiceClient client, ReadingStatus status)
     {
-        if (status.Synthesis is not { } facts) { Line(AppStrings.Current[AppStringKeys.NativeNoNarrationServiceAvailable]); return; }
+        if (status.Synthesis is not { } facts)
+        {
+            Body.Children.Add(EmptyCard("\uE767", AppStrings.Current[AppStringKeys.NativeNoNarrationServiceAvailable], "当前主机未配置朗读合成服务。"));
+            return;
+        }
         var panel = new StackPanel { Spacing = 10 };
         var state = Label("");
+        var account = Nav(AppStrings.Current[AppStringKeys.OnboardingAccountAction], "",
+            () => _owner.OpenPreferencesFromManagement(account: true));
         var voice = VoiceMenu(AppStrings.Current[AppStringKeys.NativeVoice], facts.Voices, facts.Voice);
         var language = VoiceMenu(AppStrings.Current[AppStringKeys.NativePreviewLanguage], [AppStrings.Current[AppStringKeys.NativeChinese], "English", AppStrings.Current[AppStringKeys.NativeJapanese]], AppStrings.Current[AppStringKeys.NativeChinese]);
         Action<ReadingStatus> applySnapshot = null!;
@@ -51,10 +57,11 @@ internal sealed partial class ManagementPage
         {
             status = snapshot;
             var current = snapshot.Synthesis;
+            account.Visibility = snapshot.State == "sign-in-required" ? Visibility.Visible : Visibility.Collapsed;
             state.Text = snapshot.State switch
             {
                 "ready" => AppStrings.Current.Format(AppStringKeys.NativeCurrentVoice, current?.Voice),
-                "sign-in-required" => AppStrings.Current[AppStringKeys.NativeSignInOrConfigureAnApiKey],
+                "sign-in-required" => AppStrings.Current[AppStringKeys.NativeNarrationSignIn],
                 _ => AppStrings.Current[AppStringKeys.NativeNarrationUnavailableRefresh]
             };
             // While saving, the disabled parent also makes save.IsEnabled read false.
@@ -66,9 +73,9 @@ internal sealed partial class ManagementPage
 
         applySnapshot = Update;
         voice.SelectionChanged += (_, _) => Update(status);
-        foreach (var child in new FrameworkElement[] { state, voice, save, language, sample })
+        foreach (var child in new FrameworkElement[] { voice, language, state, account, ActionBar(save, sample) })
             panel.Children.Add(child);
-        Body.Children.Add(SurfaceCard(panel));
+        Body.Children.Add(Tray(SurfaceCard(panel)));
         Update(status);
         ObserveWhileVisible(state, client.FollowReading, frame => Update(VoiceClient.Decode<ReadingStatus>(frame)));
         if (_session == null) { panel.Children.Add(Label(AppStrings.Current[AppStringKeys.NativeOpenATaskToReadRepliesAloud])); return; }

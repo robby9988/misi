@@ -1,6 +1,13 @@
 /** Public configuration and typed failures for the combined session-query service. */
 
 import { HarnessError } from '@deepseek-ai/dsh-error'
+import {
+  parseMemoryTier,
+  readHostMemoryInput,
+  resolveMemoryProfile,
+  type HostMemoryInput,
+  type MemoryTier,
+} from '@deepseek-ai/dsh-memory-profile'
 
 /** Default maximum `before`/`after` raw-event window. */
 export const SESSION_QUERY_READ_WINDOW_MAX = 50
@@ -10,6 +17,35 @@ export const SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY = 4
 
 /** Default maximum number of cold prepared-Session observations retained for reuse. */
 export const SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE = 5
+
+const MIB = 1024 * 1024
+
+const PREPARED_SESSION_CACHE_MAX_BYTES_BY_TIER: Readonly<Record<MemoryTier, number>> = {
+  low: 32 * MIB,
+  balanced: 64 * MIB,
+  high: 128 * MIB,
+}
+
+/**
+ * Resolve the default byte budget for cold prepared-Session observations from the host memory profile.
+ * Honors a valid `DSH_MEMORY_TIER` environment override when present.
+ * @param env - process environment inspected for `DSH_MEMORY_TIER`.
+ * @param host - host RAM and parallelism measurements; defaults to the live machine.
+ * @returns default byte ceiling for unpinned prepared observations (`low`: 32 MiB, `balanced`: 64 MiB, `high`: 128 MiB).
+ */
+export function defaultPreparedSessionCacheMaxBytes(
+  env: NodeJS.ProcessEnv = process.env,
+  host: HostMemoryInput = readHostMemoryInput(),
+): number {
+  let tierOverride: MemoryTier | undefined
+  try {
+    tierOverride = parseMemoryTier(env.DSH_MEMORY_TIER)
+  } catch (_invalidMemoryTier) {
+    // Ignore malformed environment overrides so query startup falls back to host RAM detection.
+  }
+  const { tier } = resolveMemoryProfile({ ...host, tierOverride })
+  return PREPARED_SESSION_CACHE_MAX_BYTES_BY_TIER[tier]
+}
 
 /** Backend-independent configuration inherited by every session-query implementation. */
 export interface Config {
@@ -23,6 +59,13 @@ export interface Config {
    * against this bound until released. Defaults to 5.
    */
   preparedSessionCacheSize?: number
+  /**
+   * Maximum estimated retained bytes across cold prepared-Session observations
+   * held for reuse. Entries pinned by active observation leases survive until
+   * released; `0` disables retaining unpinned entries. Defaults to a memory-tier
+   * budget (`low`: 32 MiB, `balanced`: 64 MiB, `high`: 128 MiB).
+   */
+  preparedSessionCacheMaxBytes?: number
 }
 
 /** Stable machine-routable failure taxonomy for session reads, traces, and search. */

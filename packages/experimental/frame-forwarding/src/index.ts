@@ -7,6 +7,7 @@
 import type {} from '@deepseek-ai/dsh-api-remote-access'
 import { totalmem } from 'node:os'
 import { type Context } from '@deepseek-ai/cordis'
+import { resolveHostMemoryProfile } from '@deepseek-ai/dsh-memory-profile'
 import type { SharedTextureClaim } from '@deepseek-ai/dsh-shared-texture'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { Config, windowBudget } from './config.ts'
@@ -74,7 +75,8 @@ export default class FrameForwarding extends TypertRemoteService implements Fram
     // such as the browser worker deployment, never reads it. A budget above physical memory is reduced with a warning.
     const maxBytes = (): number => {
       const physicalMemory = totalmem()
-      const bytes = windowBudget(config.maxBytes, physicalMemory)
+      const tierOverride = config.maxBytes === 'auto' ? resolveHostMemoryProfile().tier : undefined
+      const bytes = windowBudget(config.maxBytes, physicalMemory, tierOverride)
       if (config.maxBytes !== 'auto' && bytes < config.maxBytes) {
         ctx.logger.warn(`Frame forwarding maxBytes ${config.maxBytes} exceeds the ${physicalMemory} bytes of physical memory; `
           + `the window budget is ${bytes} bytes.`)

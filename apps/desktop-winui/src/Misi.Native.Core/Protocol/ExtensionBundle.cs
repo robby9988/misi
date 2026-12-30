@@ -13,7 +13,9 @@ public sealed record ExtensionBundle(string Name, bool Official, string Availabi
         && (Optional || Installed) && (Enabled || Error.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null);
     public bool CanInstall => ReadOnlyReason is null && Availability == "missing" && InstallTarget is not null;
     public string Title => Localized("title") ?? Name;
-    public string Summary => Localized("description") ?? Description ?? Name;
+    public string Summary => Official && Name == "@deepseek-ai/dsh-connectors"
+        ? "在“插件与 MCP”的“连接器配置”中添加、启停和移除本机 HTTP MCP 服务。"
+        : Localized("description") ?? Description ?? Name;
     public string? Icon => Localized("icon");
 
     private string? Localized(string key)

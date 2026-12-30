@@ -91,6 +91,21 @@ public static class AppStringKeys
     public const string NavNotes = "nav.notes";
     public const string NavModels = "nav.models";
     public const string NavWorkspace = "nav.workspace";
+    public const string TaskDetails = "tools.TaskDetails";
+    public const string CloseTaskDetails = "tools.CloseTaskDetails";
+    public const string QueueText = "tools.QueueText";
+    public const string TaskQueue = "tools.TaskQueue";
+    public const string TaskAccess = "tools.TaskAccess";
+    public const string ReferenceAdded = "tools.ReferenceAdded";
+    public const string SearchAllTools = "tools.search";
+    public const string AllTools = "tools.all";
+    public const string ToolCenter = "tools.ToolCenter";
+    public const string TaskTools = "tools.TaskTools";
+    public const string FileTools = "tools.FileTools";
+    public const string CodeTools = "tools.CodeTools";
+    public const string ExtensionTools = "tools.ExtensionTools";
+    public const string AccountTools = "tools.AccountTools";
+    public const string RefreshTool = "tools.RefreshTool";
     public const string NavPlugins = "nav.plugins";
     public const string NavUsage = "nav.usage";
     public const string NavTerminalShare = "nav.terminalShare";
@@ -197,6 +212,8 @@ public static class AppStringKeys
     public const string ServiceNotConnected = "shell.serviceNotConnected";
     public const string MoreDragHint = "nav.more.dragHint";
     public const string MorePinned = "nav.more.pinned";
+    public const string MoreSearch = "nav.more.search";
+    public const string MoreEmpty = "nav.more.empty";
     public const string MoreAvailable = "nav.more.available";
     public const string MorePin = "nav.more.pin";
     public const string MoreUnpin = "nav.more.unpin";
@@ -846,6 +863,7 @@ public static class AppStringKeys
     public const string NativeSaveVoice = "native.SaveVoice";
     public const string NativeUseThisVoiceForFutureNarration = "native.UseThisVoiceForFutureNarration";
     public const string NativeVoiceSavedAndVerified = "native.VoiceSavedAndVerified";
+    public const string NativeNarrationSignIn = "native.NarrationSignIn";
     public const string NativePreview = "native.Preview";
     public const string NativeSynthesizingTheExampleMayIncurChargesContinue = "native.SynthesizingTheExampleMayIncurChargesContinue";
     public const string NativePlayingPreview = "native.PlayingPreview";
@@ -869,6 +887,9 @@ public static class AppStringKeys
     public const string NativeAllowDesktopMicrophoneAccessInWindowsPrivacy = "native.AllowDesktopMicrophoneAccessInWindowsPrivacy";
     public const string NativeReplyOrVoiceChangedRefreshAndSelect = "native.ReplyOrVoiceChangedRefreshAndSelect";
     public const string NativeSynthesisFailedCheckSignInAndAccount = "native.SynthesisFailedCheckSignInAndAccount";
+    public const string NativeNarrationRetry = "native.NarrationRetry";
+    public const string NativeNarrationQuota = "native.NarrationQuota";
+    public const string NativeNarrationText = "native.NarrationText";
     public const string NativeTranscriptionFailedCheckServiceAndSignIn = "native.TranscriptionFailedCheckServiceAndSignIn";
     public const string NativeInvalidRecordingFormatOrDurationRecordAgain = "native.InvalidRecordingFormatOrDurationRecordAgain";
     public const string NativeUnconfirmedVoiceOperationRefreshToCheck = "native.UnconfirmedVoiceOperationRefreshToCheck";
@@ -1023,6 +1044,8 @@ public static class AppStringKeys
         HomeHeading, PromptPlaceholder, PromptAccessibleName, AddFiles, PickFiles, PickFolder, WorkspacePlaceholder,
         ModelAndPermissions, SnapButton, VoiceButton, Send, Stop, OpenDocuments, StartupConnecting,
         NavHome, NavScheduled, NavPending, NavExtensions, NavDocuments, NavComputerAssist, NavLibrary, NavNotes,
+        TaskDetails, CloseTaskDetails, QueueText, TaskQueue, TaskAccess, ReferenceAdded,
+        SearchAllTools, AllTools, ToolCenter, TaskTools, FileTools, CodeTools, ExtensionTools, AccountTools, RefreshTool,
         NavModels, NavWorkspace, NavPlugins, NavUsage, NavTerminalShare, NavGoals, NavSkills, NavMore,
         NavSettings, NavAccount, NavTheme, TitleToggleSidebar, TitleBack, TitleForward, TitleAppMenu,
         MenuNewTask, MenuCommandPalette, MenuTerminal, MenuRefreshHistory, MenuModels, MenuAccountNotifications,
@@ -1054,7 +1077,7 @@ public static class AppStringKeys
         ServiceNotConnected,
         MoreDragHint,
         MorePinned,
-        MoreAvailable,
+        MoreSearch, MoreEmpty, MoreAvailable,
         MorePin,
         MoreUnpin,
         NavigationLoadFailed,
@@ -1702,6 +1725,7 @@ public static class AppStringKeys
         NativeSaveVoice,
         NativeUseThisVoiceForFutureNarration,
         NativeVoiceSavedAndVerified,
+        NativeNarrationSignIn,
         NativePreview,
         NativeSynthesizingTheExampleMayIncurChargesContinue,
         NativePlayingPreview,
@@ -1725,6 +1749,9 @@ public static class AppStringKeys
         NativeAllowDesktopMicrophoneAccessInWindowsPrivacy,
         NativeReplyOrVoiceChangedRefreshAndSelect,
         NativeSynthesisFailedCheckSignInAndAccount,
+        NativeNarrationRetry,
+        NativeNarrationQuota,
+        NativeNarrationText,
         NativeTranscriptionFailedCheckServiceAndSignIn,
         NativeInvalidRecordingFormatOrDurationRecordAgain,
         NativeUnconfirmedVoiceOperationRefreshToCheck,

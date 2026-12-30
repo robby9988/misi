@@ -43,6 +43,8 @@ export interface Config {
   checkpoints?: boolean
   /** Default and maximum number of lines returned by one `read` call. */
   readLimit?: number
+  /** Offer literal searches within recorded reads when paired with the recall plugin. */
+  readQuery?: boolean
   /** Maximum characters returned for a single line before truncation. */
   readMaxLineLength?: number
   /** Maximum bytes returned for the selected lines of one `read` call. */
@@ -60,6 +62,7 @@ export const Config: z<Config> = z.object({
   applyPatch: z.boolean(),
   checkpoints: z.boolean().default(false),
   readLimit: z.number().default(READ_LIMIT),
+  readQuery: z.boolean().default(false),
   readMaxLineLength: z.number().default(READ_MAX_LINE_LENGTH),
   readMaxBytes: z.number().default(READ_MAX_BYTES),
   readStreamMinSize: z.number().default(STREAM_MIN_SIZE),
@@ -94,6 +97,7 @@ export function apply(ctx: Context, config: Config): void {
   if (resolved.read) {
     applyReadTool(ctx, {
       limit: resolved.readLimit,
+      query: resolved.readQuery,
       maxLineLength: resolved.readMaxLineLength,
       maxBytes: resolved.readMaxBytes,
       streamMinSize: resolved.readStreamMinSize,

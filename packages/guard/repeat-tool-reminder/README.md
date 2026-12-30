@@ -66,6 +66,8 @@ With the defaults, a model that repeats the same call with identical arguments r
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+The [tracker](src/output/repeats.ts) and [reminder](src/input/reminder.ts) exchange [repeat facts](src/types.ts) through the plugin entry. The tracker owns per-Agent state.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 

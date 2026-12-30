@@ -1,13 +1,14 @@
 /** Recovery facts survive JSON checkpoints while positional prices are rebuilt independently. */
 import { Context } from '@deepseek-ai/cordis'
-import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
+import { assembleAssistantStream, createAssistantMessage, createUserMessage, type AssistantStreamRecord, type ContentBlock, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, type SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ProjectionCheckpoint } from '@deepseek-ai/dsh-session-projection'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { measurementProjectionDefinition } from '../src/measurement-projection.ts'
+import { estimateContent, ROLE_OVERHEAD } from '../src/estimate.ts'
+import { advanceMeasurement, measurementProjectionDefinition } from '../src/measurement-projection.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 async function harness() {
@@ -212,5 +213,93 @@ describe('measurement recovery facts', () => {
     restored.sessionProjections.hydrate(session, checkpoint, [], session.seq)
     expect(restored.tokenMeter.measure(session)).toEqual(expected)
     expect(restored.tokenMeter.measure(session)).toEqual(expected)
+  })
+
+  it('prices compact and raw assistant streams equivalently to assembleAssistantStream across all block variants', () => {
+    const callId = brandString<ToolCallId>('call-1')
+    const callId2 = brandString<ToolCallId>('call-2')
+    const rawUnknownBlock: unknown = { type: 'future-block', payload: 'abcd' }
+    const unknownBlock = rawUnknownBlock as ContentBlock
+    const cases: readonly (readonly AssistantStreamRecord[])[] = [
+      // Packed runs (open blocks, never closed by block-end)
+      [
+        { type: 'text-chunks', time0: 1, index: 0, dt: [1], texts: ['hello ', 'world'] },
+        { type: 'reasoning-chunks', time0: 3, index: 1, dt: [1], texts: ['think ', 'deep'] },
+        { type: 'tool-call-chunks', time0: 5, index: 2, dt: [1], id: callId, name: 'read', args: ['{"a":', '1}'] },
+        { type: 'tool-call-chunks', time0: 7, index: 3, dt: [], id: callId2, args: ['{}'] },
+      ],
+      // Raw chunks (block-start, deltas, closed blocks including custom structural block, stragglers, duplicate block-end, usage, finish)
+      [
+        { type: 'chunk', time: 1, chunk: { type: 'block-start', index: 0, blockType: 'text' } },
+        { type: 'chunk', time: 2, chunk: { type: 'text-delta', index: 0, text: 'raw ' } },
+        { type: 'chunk', time: 3, chunk: { type: 'block-end', index: 0, block: { type: 'text', text: 'closed text' } } },
+        { type: 'chunk', time: 4, chunk: { type: 'text-delta', index: 0, text: 'ignored-straggler' } },
+        { type: 'text-chunks', time0: 5, index: 0, dt: [], texts: ['ignored-run'] },
+        { type: 'chunk', time: 6, chunk: { type: 'block-end', index: 0, block: { type: 'text', text: 'second-close-ignored' } } },
+        { type: 'chunk', time: 7, chunk: { type: 'reasoning-delta', index: 1, text: 'r1' } },
+        { type: 'chunk', time: 8, chunk: { type: 'block-end', index: 1, block: { type: 'reasoning', text: 'closed reason' } } },
+        { type: 'reasoning-chunks', time0: 9, index: 1, dt: [], texts: ['ignored-r'] },
+        { type: 'chunk', time: 10, chunk: { type: 'reasoning-delta', index: 1, text: 'ignored-r2' } },
+        { type: 'chunk', time: 11, chunk: { type: 'tool-call-delta', index: 2, id: callId, name: 'bash', argumentsDelta: '{' } },
+        { type: 'chunk', time: 12, chunk: { type: 'tool-call-delta', index: 2, id: callId, argumentsDelta: '}' } },
+        { type: 'chunk', time: 13, chunk: { type: 'block-end', index: 2, block: { type: 'tool-call', id: callId, name: 'bash', arguments: '{"cmd":"ls"}' } } },
+        { type: 'tool-call-chunks', time0: 14, index: 2, dt: [], id: callId, name: 'bash', args: ['ignored'] },
+        { type: 'chunk', time: 15, chunk: { type: 'tool-call-delta', index: 2, id: callId, argumentsDelta: 'ignored' } },
+        { type: 'chunk', time: 16, chunk: { type: 'block-end', index: 3, block: unknownBlock } },
+        { type: 'chunk', time: 17, chunk: { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } } },
+        { type: 'chunk', time: 18, chunk: { type: 'finish', reason: { kind: 'stop' } } },
+      ],
+      // Open raw deltas without block-end
+      [
+        { type: 'chunk', time: 1, chunk: { type: 'text-delta', index: 0, text: 'open text' } },
+        { type: 'chunk', time: 2, chunk: { type: 'reasoning-delta', index: 1, text: 'open reasoning' } },
+        { type: 'chunk', time: 3, chunk: { type: 'tool-call-delta', index: 2, id: callId, name: 'write', argumentsDelta: '{"x":1}' } },
+      ],
+      // max-tokens drops both closed and open tool calls (resulting in 0 tokens when nothing else remains)
+      [
+        { type: 'chunk', time: 1, chunk: { type: 'block-end', index: 0, block: { type: 'tool-call', id: callId, name: 'a', arguments: '{}' } } },
+        { type: 'tool-call-chunks', time0: 2, index: 1, dt: [], id: callId2, name: 'b', args: ['{}'] },
+        { type: 'chunk', time: 3, chunk: { type: 'finish', reason: { kind: 'max-tokens' } } },
+      ],
+    ]
+
+    for (const stream of cases) {
+      const session = prefix()
+      session.append('assistant/message', {
+        turn: 1,
+        step: 1,
+        stream: [...stream],
+        usage: { inputTokens: 500, outputTokens: 20 },
+        message: createAssistantMessage({ content: [], source: { provider: 'test', model: 'test' } }),
+      }, { surfaceOp: 'append' })
+      const state = session.snapshotEvents().reduce(
+        (acc, event) => advanceMeasurement(acc, event),
+        measurementProjectionDefinition.init(),
+      )
+      const assembled = assembleAssistantStream(stream).blocks()
+      const expected = assembled.length === 0 ? 0 : estimateContent(assembled) + ROLE_OVERHEAD
+      expect(state.anchor?.assistantTokens).toBe(expected)
+    }
+
+    // Invalid chunk variant and unknown open block type preserve BlockAssembler's original errors.
+    const rawUnknownChunk: unknown = [{ type: 'chunk', time: 1, chunk: { type: 'unknown-chunk' } }]
+    const rawUnknownOpenBlock: unknown = [{ type: 'chunk', time: 1, chunk: { type: 'block-start', index: 0, blockType: 'future-open' } }]
+    for (const [stream, pattern] of [
+      [rawUnknownChunk as readonly AssistantStreamRecord[], /unreachable variant in BlockAssembler\.push/],
+      [rawUnknownOpenBlock as readonly AssistantStreamRecord[], /cannot assemble incomplete block/],
+    ] as const) {
+      const session = prefix()
+      session.append('assistant/message', {
+        turn: 1,
+        step: 1,
+        stream: [...stream],
+        usage: { inputTokens: 500, outputTokens: 20 },
+        message: createAssistantMessage({ content: [], source: { provider: 'test', model: 'test' } }),
+      }, { surfaceOp: 'append' })
+      const events = session.snapshotEvents()
+      let state = measurementProjectionDefinition.init()
+      for (const event of events.slice(0, -1)) state = advanceMeasurement(state, event)
+      expect(() => advanceMeasurement(state, events.at(-1)!)).toThrow(pattern)
+    }
   })
 })

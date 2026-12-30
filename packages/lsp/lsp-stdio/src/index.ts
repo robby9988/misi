@@ -21,6 +21,7 @@ import type {
   LspQueryResult,
 } from '@deepseek-ai/dsh-lsp'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
+import { resolveHostRuntimeMemoryBudgets } from '@deepseek-ai/dsh-memory-profile'
 import { abortable, abortError } from './abort.ts'
 import { canonicalizeWorkspace, readHostSource } from './host.ts'
 import type { HostWorkspace } from './host.ts'
@@ -40,6 +41,7 @@ const DEFAULT_MAX_STDERR_BYTES = 1_000_000
 const DEFAULT_MAX_DOCUMENT_BYTES = 4_000_000
 const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000
 const DEFAULT_KILL_GRACE_MS = 2_000
+const DEFAULT_IDLE_TIMEOUT_MS = 600_000
 
 /** One configured local language server and its host bounds. */
 export interface LspLocalServerConfig {
@@ -65,6 +67,13 @@ export interface LspLocalServerConfig {
   shutdownTimeoutMs?: number
   /** Request-cancel and SIGTERM→SIGKILL grace (ms). Default 2000. */
   killGraceMs?: number
+  /**
+   * Maximum pooled instances across workspaces for this provider; `0` means unlimited.
+   * Omission defaults from the host memory profile (`1 / 2 / 4`).
+   */
+  maxInstances?: number
+  /** Milliseconds an idle language server stays alive before graceful shutdown; `0` disables idle shutdown. Default 600000. */
+  idleTimeoutMs?: number
 }
 
 /** Plugin configuration: provider id → local language-server configuration. */
@@ -89,6 +98,8 @@ const LspLocalServerConfig: z<LspLocalServerConfig> = z.object({
   maxDocumentBytes: z.number().default(DEFAULT_MAX_DOCUMENT_BYTES),
   shutdownTimeoutMs: z.number().max(MAX_TIMER_DELAY_MS).default(DEFAULT_SHUTDOWN_TIMEOUT_MS),
   killGraceMs: z.number().max(MAX_TIMER_DELAY_MS).default(DEFAULT_KILL_GRACE_MS),
+  maxInstances: z.number(),
+  idleTimeoutMs: z.number().max(MAX_TIMER_DELAY_MS).default(DEFAULT_IDLE_TIMEOUT_MS),
 })
 
 export const Config: z<Config> = z.object({
@@ -152,12 +163,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   })
 
+  const defaultMaxInstances = resolveHostRuntimeMemoryBudgets().lspMaxInstances
   // Resolve every server-local setting before registration so a bad later command or bound cannot
   // publish an earlier provider. Registry-level mapping conflicts are rolled back below.
   const providers = await (async () => {
     const lookups = entries.map(async ([providerId, rawConfig]) => {
       if (providerId.trim() === '') throw new Error('lsp-stdio: server ids must be non-empty strings')
-      const resolved = rawConfig as ResolvedServerConfig
+      const resolved = {
+        ...rawConfig,
+        maxInstances: rawConfig.maxInstances ?? defaultMaxInstances,
+      } as ResolvedServerConfig
       validateServerConfig(providerId, resolved)
       const executable = await ctx.subprocess.resolveExecutable(
         resolved.command,
@@ -171,6 +186,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         resolved,
         executable,
         spec => ctx.subprocess.spawn(spec),
+        (error) => { ctx.logger.warn(`lsp-stdio(${providerId}): background server teardown failed: ${messageOf(error)}`) },
       )
     })
     try {
@@ -207,18 +223,27 @@ function validateServerConfig(providerId: string, resolved: ResolvedServerConfig
   // nonpositive value would let a server that ignores shutdown hang disposal forever. Fail at load.
   assertTimer(providerId, 'shutdownTimeoutMs', resolved.shutdownTimeoutMs)
   assertTimer(providerId, 'killGraceMs', resolved.killGraceMs)
+  assertOptionalTimer(providerId, 'idleTimeoutMs', resolved.idleTimeoutMs)
   // Byte caps must be positive: a nonpositive stderr cap defeats the retained-tail bound
   // (`slice(-0)` keeps everything), `maxMessageBytes: 0` makes every response fatal, and a bad
   // document cap fails later in the read path instead of at load.
   assertPositiveInteger(providerId, 'maxStderrBytes', resolved.maxStderrBytes)
   assertPositiveInteger(providerId, 'maxMessageBytes', resolved.maxMessageBytes)
   assertPositiveInteger(providerId, 'maxDocumentBytes', resolved.maxDocumentBytes)
+  assertNonNegativeInteger(providerId, 'maxInstances', resolved.maxInstances)
 }
 
 /** Reject a timer value Node would clamp instead of scheduling as configured. */
 function assertTimer(providerId: string, name: string, value: number): void {
   if (!Number.isInteger(value) || value < 1 || value > MAX_TIMER_DELAY_MS) {
     throw new Error(`lsp-stdio: servers.${providerId}.${name} must be a positive integer no greater than ${MAX_TIMER_DELAY_MS}`)
+  }
+}
+
+/** Reject an optional timer value (`0` disables) outside Node's safe timer range. */
+function assertOptionalTimer(providerId: string, name: string, value: number): void {
+  if (!Number.isInteger(value) || value < 0 || value > MAX_TIMER_DELAY_MS) {
+    throw new Error(`lsp-stdio: servers.${providerId}.${name} must be a non-negative integer no greater than ${MAX_TIMER_DELAY_MS}`)
   }
 }
 
@@ -229,12 +254,31 @@ function assertPositiveInteger(providerId: string, name: string, value: number):
   }
 }
 
+/** Reject a negative or non-integer count at load (`0` disables the bound). */
+function assertNonNegativeInteger(providerId: string, name: string, value: number): void {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`lsp-stdio: servers.${providerId}.${name} must be a non-negative integer`)
+  }
+}
+
+/** Per-instance pool bookkeeping for LRU eviction and idle shutdown. */
+interface PoolMeta {
+  readonly workspaceKey: WorkspaceKey
+  inFlight: number
+  lastUsedAt: number
+  idleTimer: NodeJS.Timeout | undefined
+}
+
 /** A pooled generic provider: one server process per canonical workspace, created on demand. */
 class LocalLspProvider implements LspProvider {
   readonly id: LspProviderId
   readonly extensionToLanguage: Readonly<Record<string, string>>
-  /** One live instance per stable canonical workspace identity. */
+  /** One live instance per stable canonical workspace identity, ordered from LRU to MRU. */
   private readonly instances = new Map<WorkspaceKey, LspInstance>()
+  /** Pool activity and idle-timer bookkeeping keyed by live instance. */
+  private readonly poolMeta = new Map<LspInstance, PoolMeta>()
+  /** Background idle/LRU instance disposals awaited by `disposeAll()`. */
+  private readonly evictions = new Set<Promise<void>>()
   /** One complete source-read→open→query→close serialization tail per canonical workspace. */
   private readonly queues = new Map<WorkspaceKey, Promise<void>>()
   /** Workspace canonicalizations that have not entered a provider-owned queue yet. */
@@ -248,6 +292,7 @@ class LocalLspProvider implements LspProvider {
     private readonly config: ResolvedServerConfig,
     private readonly executable: string,
     private readonly spawner: ConnectionSpawner,
+    private readonly onBackgroundError?: (error: unknown) => void,
   ) {
     this.id = brandString<LspProviderId>(providerId)
     this.extensionToLanguage = config.extensionToLanguage
@@ -296,17 +341,23 @@ class LocalLspProvider implements LspProvider {
       // Disposal may have snapshotted the instance map while host I/O was pending. Re-check before a
       // synchronous get-or-create so every spawned process remains owned by teardown.
       this.assertActive(querySignal)
+      if (!this.instances.has(workspaceKey)) await this.ensureCapacity(querySignal)
       let instance = this.instanceFor(workspaceKey, workspace)
       let canRetryTransport = true
       for (;;) {
+        const meta = this.acquireUse(workspaceKey, instance)
         const [queryOutcome] = await Promise.allSettled([
           instance.query(request, source, querySignal),
         ])
+        this.releaseUse(meta)
         let teardownOutcome: PromiseSettledResult<void> | undefined
         if (instance.dead) {
           ;[teardownOutcome] = await Promise.allSettled([instance.dispose()])
           // A dead instance is never reusable, even when its final quiescence observation fails.
           this.evictIfCurrent(workspaceKey, instance)
+        } else if (meta.inFlight === 0 && this.instances.get(workspaceKey) === instance) {
+          this.trimOverflow()
+          this.armIdleTimer(instance, meta)
         }
         if (teardownOutcome?.status === 'rejected') {
           if (queryOutcome.status === 'rejected') {
@@ -322,6 +373,7 @@ class LocalLspProvider implements LspProvider {
         }
         canRetryTransport = false
         this.assertActive(querySignal)
+        if (!this.instances.has(workspaceKey)) await this.ensureCapacity(querySignal)
         instance = this.instanceFor(workspaceKey, workspace)
       }
     })
@@ -348,11 +400,108 @@ class LocalLspProvider implements LspProvider {
     if (existing !== undefined) return existing
     const created = this.createInstance(workspace)
     this.instances.set(workspaceKey, created)
+    this.poolMeta.set(created, { workspaceKey, inFlight: 0, lastUsedAt: Date.now(), idleTimer: undefined })
     return created
+  }
+
+  /** Mark one instance active, clear its idle timer, and refresh its MRU order. */
+  private acquireUse(workspaceKey: WorkspaceKey, instance: LspInstance): PoolMeta {
+    let meta = this.poolMeta.get(instance)
+    /* v8 ignore next 4 -- instanceFor always publishes PoolMeta alongside the instance. */
+    if (meta === undefined) {
+      meta = { workspaceKey, inFlight: 0, lastUsedAt: Date.now(), idleTimer: undefined }
+      this.poolMeta.set(instance, meta)
+    }
+    this.clearIdleTimer(meta)
+    meta.inFlight++
+    meta.lastUsedAt = Date.now()
+    if (this.instances.get(workspaceKey) === instance) {
+      this.instances.delete(workspaceKey)
+      this.instances.set(workspaceKey, instance)
+    }
+    return meta
+  }
+
+  /** Record completion of one query on an instance. */
+  private releaseUse(meta: PoolMeta): void {
+    meta.inFlight--
+    meta.lastUsedAt = Date.now()
+  }
+
+  /** Evict the least-recently-used idle instances until a slot is free, or stop when all slots are busy. */
+  private async ensureCapacity(signal: AbortSignal): Promise<void> {
+    if (this.config.maxInstances === 0) return
+    while (this.instances.size >= this.config.maxInstances) {
+      const victim = this.findLruIdleVictim()
+      if (victim === undefined) return
+      const eviction = this.detachAndDispose(victim[0], victim[1])
+      await abortable(eviction, signal)
+      this.assertActive(signal)
+    }
+  }
+
+  /** Reclaim excess idle instances after a temporary concurrent burst finishes. */
+  private trimOverflow(): void {
+    if (this.config.maxInstances === 0) return
+    while (this.instances.size > this.config.maxInstances) {
+      const victim = this.findLruIdleVictim()
+      if (victim === undefined) return
+      void this.detachAndDispose(victim[0], victim[1])
+    }
+  }
+
+  /** Pick the least-recently-used pooled instance with no in-flight queries. */
+  private findLruIdleVictim(): [WorkspaceKey, LspInstance] | undefined {
+    for (const [key, instance] of this.instances) {
+      const meta = this.poolMeta.get(instance)
+      if (meta === undefined || meta.inFlight === 0) return [key, instance]
+    }
+    return undefined
+  }
+
+  /** Remove one idle instance from the pool and gracefully shut it down in the background. */
+  private detachAndDispose(workspaceKey: WorkspaceKey, instance: LspInstance): Promise<void> {
+    const meta = this.poolMeta.get(instance)
+    if (meta !== undefined) this.clearIdleTimer(meta)
+    if (this.instances.get(workspaceKey) === instance) this.instances.delete(workspaceKey)
+    this.poolMeta.delete(instance)
+    const eviction = instance.dispose().catch((error: unknown) => {
+      this.onBackgroundError?.(error)
+    })
+    this.evictions.add(eviction)
+    void eviction.finally(() => { this.evictions.delete(eviction) })
+    return eviction
+  }
+
+  /** Arm an unref'd idle timer when an instance finishes all in-flight queries. */
+  private armIdleTimer(instance: LspInstance, meta: PoolMeta): void {
+    if (this.config.idleTimeoutMs === 0 || this.disposed || meta.inFlight > 0 || instance.dead
+      || this.instances.get(meta.workspaceKey) !== instance) {
+      return
+    }
+    this.clearIdleTimer(meta)
+    const timer = setTimeout(() => {
+      if (meta.idleTimer !== timer) return
+      meta.idleTimer = undefined
+      if (this.disposed || meta.inFlight > 0 || this.instances.get(meta.workspaceKey) !== instance) return
+      void this.detachAndDispose(meta.workspaceKey, instance)
+    }, this.config.idleTimeoutMs)
+    timer.unref()
+    meta.idleTimer = timer
+  }
+
+  /** Cancel a pending idle timer on an instance. */
+  private clearIdleTimer(meta: PoolMeta): void {
+    if (meta.idleTimer === undefined) return
+    clearTimeout(meta.idleTimer)
+    meta.idleTimer = undefined
   }
 
   /** Drop the slot iff it still contains this instance. */
   private evictIfCurrent(workspace: WorkspaceKey, instance: LspInstance): void {
+    const meta = this.poolMeta.get(instance)
+    if (meta !== undefined) this.clearIdleTimer(meta)
+    this.poolMeta.delete(instance)
     /* v8 ignore next -- mismatch requires another query to replace the slot before this finally runs. */
     if (this.instances.get(workspace) === instance) this.instances.delete(workspace)
   }
@@ -378,12 +527,16 @@ class LocalLspProvider implements LspProvider {
   async disposeAll(): Promise<void> {
     this.disposed = true
     this.lifetime.abort(new LspError('lsp-stdio provider is disposed', 'LSP_DISPOSED'))
+    for (const meta of this.poolMeta.values()) this.clearIdleTimer(meta)
     const live = [...this.instances.values()]
+    const evictions = [...this.evictions]
     const draining = [...this.queues.values()]
     const resolving = [...this.workspaceLookups]
     this.instances.clear()
+    this.poolMeta.clear()
     const results = await Promise.allSettled([
       ...live.map(instance => instance.dispose()),
+      ...evictions,
       ...draining,
       ...resolving,
     ])

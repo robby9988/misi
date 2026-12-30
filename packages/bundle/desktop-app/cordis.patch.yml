@@ -16,7 +16,7 @@
 
 - id: session-query-sqlite
   config:
-    path: ':memory:'
+    path: !!js dshHomePath('storages', 'session-search.db')
     openAt: first-search
 
 - insert:
@@ -143,6 +143,7 @@
         compression: gzip
         compressionLevel: 1
         compressionThresholdBytes: 1024
+        compressLoopback: false
 
     - id: connection
       name: '@deepseek-ai/dsh-host-connection'

@@ -12,8 +12,9 @@ public sealed partial class MainWindow : Window
 
     private Task OpenPreferencesAsync(bool account) => OpenSurfaceAsync(account ? "账号" : "设置");
 
-    private async Task OpenSurfaceAsync(string section)
+    private async Task OpenSurfaceAsync(string section, bool installedOnly = false, string? requestedTab = null)
     {
+        if (_nativeChatMode && !await EnsureDesktopHostPromotedAsync()) return;
         if (_api is null)
         {
             ShellNotice("正在连接服务，请稍后重试");
@@ -22,23 +23,29 @@ public sealed partial class MainWindow : Window
         try
         {
             var session = _activeSessionId;
+            var target = requestedTab ?? section;
+            if (session != null && _pageHost.Content == null && ToolCenter.SupportsConversation(target))
+            {
+                OpenTaskDrawer(target);
+                return;
+            }
+            if (_preferenceSurface is ToolCenter center && center.Session == session && ToolCenter.Handles(section))
+            {
+                center.Open(section, requestedTab);
+                _pageSelection = section;
+                UpdateRailSelection();
+                return;
+            }
             PreferenceSurface page = section switch
             {
-                "电脑协助" or "插件与 MCP" or "用量与记忆" or "终端与分享" or "任务目标" or "技能市场" or "账户与通知"
-                    or "代码与审查" or "文件与语音" or "任务记录" =>
-                    new ManagementPage(_api, section, session, System.IO.Path.GetDirectoryName(PinPath)!, CloseWorkspacePage, shell =>
-                    {
-                        if (session == null || session != _activeSessionId) return;
-                        CloseWorkspacePage();
-                        _terminalVisible = true;
-                        _terminalRow.Height = new GridLength(220);
-                        _ = AttachSessionTerminalAsync(shell);
-                    }, this),
-                "模型与权限" => new SettingsParityView(_api, CloseWorkspacePage, ApplyAppearance),
+                _ when ToolCenter.Handles(section) =>
+                    CreateTools(_api, section, requestedTab, false),
                 "工作区与文件" => new WorkspacePage(_api, this, _activeSessionId, CloseWorkspacePage,
                     id => SelectSessionAsync(id), SafeLoadSessionsAsync),
-                "扩展" => new ExtensionsView(_api, CloseWorkspacePage),
-                "设置" or "账号" => new PreferencesView(_api, CloseWorkspacePage, ApplyAppearance, OpenExtensionsAsync, section == "账号"),
+                "扩展" => new ExtensionsView(_api, CloseWorkspacePage, installedOnly, name => _ = OpenSurfaceAsync(name)),
+                "设置" or "账号" or "模型与权限" => new PreferencesView(_api, CloseWorkspacePage, ApplyAppearance,
+                    () => OpenSurfaceAsync("扩展", installedOnly: true),
+                    (group, tab) => _ = OpenSurfaceAsync(group, requestedTab: tab), section),
                 _ => throw new ArgumentOutOfRangeException(nameof(section)),
             };
             _pageSelection = section;

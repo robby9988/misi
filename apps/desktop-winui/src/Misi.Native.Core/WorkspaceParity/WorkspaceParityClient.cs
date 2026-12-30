@@ -254,6 +254,9 @@ public sealed class WorkspaceParityClient
     public Task<byte[]> ReadBytesAsync(string workspaceFileScopeId, string path, CancellationToken ct) =>
         _rpc.ReadWorkspaceBytesAsync(workspaceFileScopeId, path, ct);
 
+    public Task<ReadOnlyMemory<byte>> ReadMemoryAsync(string workspaceFileScopeId, string path, CancellationToken ct) =>
+        _rpc.ReadWorkspaceMemoryAsync(workspaceFileScopeId, path, ct);
+
     private static WorkspaceParityWorkspace ReadWorkspace(JsonElement raw, string endpoint)
     {
         if (raw.ValueKind != JsonValueKind.Object || !raw.TryGetProperty("workspace", out var value)

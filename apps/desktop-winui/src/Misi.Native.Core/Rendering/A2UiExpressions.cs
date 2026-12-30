@@ -46,6 +46,38 @@ public sealed class A2UiExpressions(JsonObject model, string? scope = null)
 
     public JsonNode? Evaluate(JsonNode? expression) => Evaluate(expression, 0);
 
+    /// <summary>
+    /// Collects every normalized JSON Pointer path referenced by an A2UI expression.
+    /// Returns <c>null</c> only if the expression exceeds depth limits or contains an unresolved path.
+    /// </summary>
+    public static string[]? CollectReferencedPaths(JsonNode? expression, string? scope = null)
+    {
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        if (!CollectPathsCore(expression, scope, paths, 0)) return null;
+        return paths.Count == 0 ? Array.Empty<string>() : paths.ToArray();
+    }
+
+    private static bool CollectPathsCore(JsonNode? expression, string? scope, HashSet<string> paths, int depth)
+    {
+        if (depth > MaxExpressionDepth) return false;
+        if (expression is not JsonObject obj) return true;
+        if (obj["path"]?.GetValueKind() == JsonValueKind.String)
+        {
+            var resolved = A2UiData.Resolve(Text(obj["path"]), scope);
+            if (resolved is null) return false;
+            paths.Add(resolved);
+            return true;
+        }
+        if (obj["call"] is not null && obj["args"] is JsonArray args)
+        {
+            foreach (var arg in args)
+            {
+                if (!CollectPathsCore(arg, scope, paths, depth + 1)) return false;
+            }
+        }
+        return true;
+    }
+
     private JsonNode? Evaluate(JsonNode? expression, int depth)
     {
         if (depth > MaxExpressionDepth) return null;

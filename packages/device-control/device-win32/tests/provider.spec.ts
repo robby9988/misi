@@ -141,6 +141,8 @@ function createFakeWorkers() {
 }
 
 class FakeSubprocess extends SubprocessRuntime {
+  readonly spawns: SubprocessSpawnSpec[] = []
+
   constructor(
     ctx: Context,
     private readonly options: { platform: 'posix' | 'windows'; hostNode: boolean },
@@ -162,6 +164,7 @@ class FakeSubprocess extends SubprocessRuntime {
 
   spawn(spec: SubprocessSpawnSpec): SubprocessHandle {
     if (!this.options.hostNode) throw new Error('Unexpected real spawn')
+    this.spawns.push(spec)
     const stdout = {
       listeners: new Map<string, ((data: Buffer) => void)[]>(),
       on(event: string, fn: (data: Buffer) => void) {
@@ -251,13 +254,17 @@ describe('Win32DeviceProvider', () => {
     const now = 1_000
     let named = false
     fakes.handlers.set('windows', async () => makeWindowList())
-    fakes.handlers.set('uia', async () => makeRawSnapshot({ named }))
-    fakes.handlers.set('capture', async () => ({
-      windowHandle: '101', processId: 42, sourceWidth: 800, sourceHeight: 600,
-      region: { left: 0, top: 0, width: 800, height: 600 },
-      language: 'en-US', text: 'OCR', truncated: false,
-      words: [{ text: 'OCR', left: 5, top: 5, width: 20, height: 10 }],
-    }))
+    fakes.handlers.set('uia', async op => op === 'uia_capabilities' ? { uia: true } : makeRawSnapshot({ named }))
+    fakes.handlers.set('capture', async (op) => {
+      if (op === 'capture_capabilities') return { capture: true }
+      if (op === 'ocr_capabilities') return { ocr: true }
+      return {
+        windowHandle: '101', processId: 42, sourceWidth: 800, sourceHeight: 600,
+        region: { left: 0, top: 0, width: 800, height: 600 },
+        language: 'en-US', text: 'OCR', truncated: false,
+        words: [{ text: 'OCR', left: 5, top: 5, width: 20, height: 10 }],
+      }
+    })
 
     const provider = new Win32DeviceProvider({
       config: resolveDeviceWin32Config({ ocr: { enabled: true, fallbackForEmptyTree: true } }),
@@ -299,10 +306,10 @@ describe('Win32DeviceProvider', () => {
     await noCap.dispose()
 
     fakes.handlers.set('windows', async () => makeWindowList())
-    fakes.handlers.set('uia', async () => makeRawSnapshot({ password: true }))
-    fakes.handlers.set('capture', async () => ({
-      windowHandle: '101', processId: 42, sourceWidth: 16, sourceHeight: 16, pngBase64: PNG_B64,
-    }))
+    fakes.handlers.set('uia', async op => op === 'uia_capabilities' ? { uia: true } : makeRawSnapshot({ password: true }))
+    fakes.handlers.set('capture', async op => op === 'capture_capabilities'
+      ? { capture: true }
+      : { windowHandle: '101', processId: 42, sourceWidth: 16, sourceHeight: 16, pngBase64: PNG_B64 })
 
     const disabled = new Win32DeviceProvider({
       config: resolveDeviceWin32Config({ capture: { enabled: false } }),
@@ -355,11 +362,12 @@ describe('Win32DeviceProvider', () => {
     let hasAttachments = true
     fakes.handlers.set('windows', async () => makeWindowList())
     fakes.handlers.set('uia', async (op) => {
+      if (op === 'uia_capabilities') return { uia: true }
       if (op === 'uia_snapshot') return makeRawSnapshot({ snapshotId: `s-${++snapSeq}`, state })
       return { completed: true }
     })
     fakes.handlers.set('input', async () => ({ completed: true }))
-    fakes.handlers.set('capture', async () => burstReply)
+    fakes.handlers.set('capture', async op => op === 'capture_capabilities' ? { capture: true } : burstReply)
 
     const provider = new Win32DeviceProvider({
       config: resolveDeviceWin32Config({
@@ -504,8 +512,8 @@ describe('Win32DeviceProvider', () => {
   it('supports observeShadow, interrupt, missing win32 metadata, and dispose AggregateError', async () => {
     const fakes = createFakeWorkers()
     fakes.handlers.set('windows', async () => makeWindowList())
-    fakes.handlers.set('capture', async () => makeBurst({ dirtyPct: 5, seamContinuity: 'aligned' }))
-    fakes.handlers.set('uia', async () => makeRawSnapshot())
+    fakes.handlers.set('capture', async op => op === 'capture_capabilities' ? { capture: true } : makeBurst({ dirtyPct: 5, seamContinuity: 'aligned' }))
+    fakes.handlers.set('uia', async op => op === 'uia_capabilities' ? { uia: true } : makeRawSnapshot())
     fakes.handlers.set('input', async (_op, _args, signal) => new Promise((_resolve, reject) => {
       signal.addEventListener('abort', () => {
         reject(signal.reason instanceof Error ? signal.reason : new Error(String(signal.reason)))
@@ -556,8 +564,8 @@ describe('Win32DeviceProvider', () => {
     await expect(provider.act({ target: noMetaTarget, action: { type: 'invoke', shortId: '2' }, snapshotId: snap2.snapshotId }, new AbortController().signal))
       .rejects.toMatchObject({ code: 'DEVICE_INVALID_ARGS' })
 
-    fakes.handlers.set('capture', async () => makeBurst({ dirtyPct: Number.NaN, seamContinuity: 'aligned' }))
-    fakes.handlers.set('uia', async () => makeRawSnapshot({ password: true }))
+    fakes.handlers.set('capture', async op => op === 'capture_capabilities' ? { capture: true } : makeBurst({ dirtyPct: Number.NaN, seamContinuity: 'aligned' }))
+    fakes.handlers.set('uia', async op => op === 'uia_capabilities' ? { uia: true } : makeRawSnapshot({ password: true }))
     const pwdSnap = await provider.inspectTree({ deviceId: WIN32_DEVICE_ID, targetId: target.targetId }, new AbortController().signal)
     expect((await provider.observeShadow(targetRef, new AbortController().signal)).dirtyPct).toBe(0)
     const hasAtt = new Win32DeviceProvider({
@@ -568,13 +576,15 @@ describe('Win32DeviceProvider', () => {
     })
     await hasAtt.listTargets(new AbortController().signal)
     await hasAtt.inspectTree(targetRef, new AbortController().signal)
-    fakes.handlers.set('uia', async () => makeRawSnapshot({ password: true, named: false }))
+    fakes.handlers.set('uia', async op => op === 'uia_capabilities' ? { uia: true } : makeRawSnapshot({ password: true, named: false }))
     await hasAtt.act({ target, action: { type: 'invoke', shortId: '2' }, snapshotId: pwdSnap.snapshotId }, new AbortController().signal)
     expect((await hasAtt.observeShadow(targetRef, new AbortController().signal)).dirtyPct).toBe(0)
-    fakes.handlers.set('uia', async () => ({
-      snapshotId: 'empty', windowHandle: '101', processId: 42, truncated: false, reasons: [],
-      windowBounds: { left: 0, top: 0, width: 800, height: 600 }, nodes: [],
-    }))
+    fakes.handlers.set('uia', async op => op === 'uia_capabilities'
+      ? { uia: true }
+      : {
+        snapshotId: 'empty', windowHandle: '101', processId: 42, truncated: false, reasons: [],
+        windowBounds: { left: 0, top: 0, width: 800, height: 600 }, nodes: [],
+      })
     const emptySnap = await hasAtt.inspectTree({ deviceId: WIN32_DEVICE_ID, targetId: target.targetId }, new AbortController().signal)
     await hasAtt.act({ target, action: { type: 'window_op', op: 'focus' }, snapshotId: emptySnap.snapshotId }, new AbortController().signal)
     await expect(hasAtt.dispose()).rejects.toBeInstanceOf(AggregateError)
@@ -599,7 +609,7 @@ describe('Win32DeviceProvider', () => {
     })
     const uiaFakes = createFakeWorkers()
     uiaFakes.handlers.set('windows', async () => makeWindowList())
-    uiaFakes.handlers.set('uia', async () => makeRawSnapshot())
+    uiaFakes.handlers.set('uia', async op => op === 'uia_capabilities' ? { uia: true } : makeRawSnapshot())
     const uiaShadow = new Win32DeviceProvider({
       config: resolveDeviceWin32Config({ capture: { enabled: false } }),
       getGatewayConfig: () => resolveDeviceControlConfig({}),
@@ -610,7 +620,7 @@ describe('Win32DeviceProvider', () => {
     expect((await uiaShadow.observeShadow({ deviceId: WIN32_DEVICE_ID, targetId: target.targetId }, new AbortController().signal)).seamContinuity).toBe('initial')
     await uiaShadow.inspectTree({ deviceId: WIN32_DEVICE_ID, targetId: target.targetId }, new AbortController().signal)
     expect((await uiaShadow.observeShadow({ deviceId: WIN32_DEVICE_ID, targetId: target.targetId }, new AbortController().signal)).seamContinuity).toBe('aligned')
-    uiaFakes.handlers.set('uia', async () => makeRawSnapshot({ named: false }))
+    uiaFakes.handlers.set('uia', async op => op === 'uia_capabilities' ? { uia: true } : makeRawSnapshot({ named: false }))
     expect((await uiaShadow.observeShadow({ deviceId: WIN32_DEVICE_ID, targetId: target.targetId }, new AbortController().signal)).seamContinuity).toBe('external_drift_detected')
     // observeShadow updates lastHash, so a repeated unchanged snapshot is now aligned.
     expect((await uiaShadow.observeShadow({ deviceId: WIN32_DEVICE_ID, targetId: target.targetId }, new AbortController().signal)).seamContinuity).toBe('aligned')
@@ -637,10 +647,14 @@ describe('Win32DeviceProvider', () => {
     const winCtx = new Context()
     await winCtx.plugin(DeviceControlService)
     await winCtx.plugin(FakeSubprocess, { platform: 'windows', hostNode: true })
+    const subprocess = winCtx.subprocess as FakeSubprocess
     await winCtx.plugin(DeviceWin32, { desktopDrive: true })
     expect(winCtx.deviceControl.listDevices()).toHaveLength(1)
+    // apply() registers win32:local without eagerly spawning UIA or capture workers.
+    expect(subprocess.spawns).toHaveLength(0)
     expect(winCtx.deviceControl.config.enableMutations).toBe(false)
     await winCtx.deviceControl.listTargets(WIN32_DEVICE_ID, new AbortController().signal)
+    expect(subprocess.spawns.length).toBeGreaterThan(0)
     await winCtx.deviceControl.inspect({ deviceId: WIN32_DEVICE_ID, targetId: TargetId('101') }, new AbortController().signal)
     await winCtx.deviceControl.observeShadow({ deviceId: WIN32_DEVICE_ID, targetId: TargetId('101') }, new AbortController().signal)
     await expect(winCtx.deviceControl.capture({ deviceId: WIN32_DEVICE_ID, targetId: TargetId('101') }, new AbortController().signal))
@@ -652,6 +666,58 @@ describe('Win32DeviceProvider', () => {
     await winNoDrive.plugin(FakeSubprocess, { platform: 'windows', hostNode: true })
     await winNoDrive.plugin(DeviceWin32, { desktopDrive: false })
     expect(winNoDrive.deviceControl.listDevices()).toHaveLength(1)
+    expect((winNoDrive.subprocess as FakeSubprocess).spawns).toHaveLength(0)
     await winNoDrive.fiber.dispose()
+  })
+
+  it('deduplicates concurrent lazy probes, handles probe abort/retry, and prunes expired target states', async () => {
+    const fakes = createFakeWorkers()
+    const probeGate = Promise.withResolvers<Record<string, JsonValue>>()
+    let failFirstProbe = true
+    let now = 1_000
+    let activeWindows = makeWindowList()
+    fakes.handlers.set('windows', async () => activeWindows)
+    fakes.handlers.set('uia', async (op) => {
+      if (op === 'uia_capabilities') {
+        if (failFirstProbe) return probeGate.promise
+        return { uia: true }
+      }
+      return makeRawSnapshot()
+    })
+    fakes.handlers.set('capture', async op => op === 'capture_capabilities' ? { capture: true } : makeBurst())
+
+    const provider = new Win32DeviceProvider({
+      config: resolveDeviceWin32Config({ capture: { enabled: true }, uia: { snapshotTtlMs: 5_000 } }),
+      getGatewayConfig: () => resolveDeviceControlConfig({}),
+      getAttachments: () => undefined,
+      createWorker: fakes.createWorker,
+      now: () => now,
+    })
+
+    // Two concurrent first operations share one singleflight probe; caller abort rejects only that caller.
+    const abortFirst = new AbortController()
+    const first = provider.listTargets(abortFirst.signal)
+    const second = provider.listTargets(new AbortController().signal)
+    abortFirst.abort(new Error('caller cancelled'))
+    await expect(first).rejects.toThrow('caller cancelled')
+
+    // A failed probe clears singleflight state so a subsequent retry succeeds.
+    probeGate.resolve({ uia: false })
+    await expect(second).rejects.toMatchObject({ code: 'DEVICE_PROTOCOL_ERROR' })
+    expect(fakes.calls.filter(c => c.operation === 'uia_capabilities')).toHaveLength(1)
+
+    failFirstProbe = false
+    await expect(provider.listTargets(new AbortController().signal)).resolves.toHaveLength(1)
+    await provider.inspectTree({ deviceId: WIN32_DEVICE_ID, targetId: TargetId('101') }, new AbortController().signal)
+    expect(fakes.calls.filter(c => c.operation === 'uia_capabilities')).toHaveLength(2)
+
+    // Closed window leaves targets; once snapshotTtlMs elapses, pruning evicts its retained state.
+    activeWindows = { windows: [] }
+    await provider.listTargets(new AbortController().signal)
+    now += 5_000
+    await expect(provider.inspectTree({ deviceId: WIN32_DEVICE_ID, targetId: TargetId('101') }, new AbortController().signal))
+      .rejects.toMatchObject({ code: 'DEVICE_TARGET_UNAVAILABLE' })
+
+    await provider.dispose()
   })
 })

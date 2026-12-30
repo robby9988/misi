@@ -13,6 +13,17 @@ export const SESSION_QUERY_SQLITE_APPLICATION_ID = 0x44534851
 /** Supported SQLite journal modes. */
 export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
+/** Connection-level SQLite PRAGMA options applied when opening the derived search index. */
+export interface SearchDatabaseOptions {
+  /** SQLite page cache ceiling in KiB (`PRAGMA cache_size = -N`). Defaults to 16000. */
+  readonly cacheSizeKib?: number
+  /** SQLite busy timeout in milliseconds (`PRAGMA busy_timeout = N`). Defaults to 5000. */
+  readonly busyTimeoutMs?: number
+}
+
+const DEFAULT_CACHE_SIZE_KIB = 16_000
+const DEFAULT_BUSY_TIMEOUT_MS = 5_000
+
 const DERIVED_USER_TABLES = new Set([
   'search_state',
   'persisted_sessions',
@@ -41,9 +52,14 @@ async function createDatabaseFile(path: string): Promise<void> {
  * Open, validate, and initialize persistent and connection-local schemas.
  * @param path - dedicated derived-index path or `:memory:`; missing filesystem paths are created owner-only.
  * @param journalMode - validated SQLite journal mode.
+ * @param options - validated SQLite connection tuning pragmas.
  * @returns initialized database handle owned by the search service.
  */
-export async function openSearchDatabase(path: string, journalMode: JournalMode): Promise<DatabaseSync> {
+export async function openSearchDatabase(
+  path: string,
+  journalMode: JournalMode,
+  options: SearchDatabaseOptions = {},
+): Promise<DatabaseSync> {
   const actual = path === ':memory:' ? path : resolve(path)
   if (actual !== ':memory:') {
     await mkdir(dirname(actual), { recursive: true, mode: 0o700 })
@@ -70,6 +86,11 @@ export async function openSearchDatabase(path: string, journalMode: JournalMode)
     db.exec(`PRAGMA journal_mode = ${journalMode.toUpperCase()}`)
     // The disposable index can be reconciled from canonical Session data after power loss.
     if (journalMode === 'wal') db.exec('PRAGMA synchronous = NORMAL')
+    db.exec('PRAGMA temp_store = MEMORY')
+    const busyTimeoutMs = options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS
+    const cacheSizeKib = options.cacheSizeKib ?? DEFAULT_CACHE_SIZE_KIB
+    db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`)
+    db.exec(`PRAGMA cache_size = -${cacheSizeKib}`)
     ensurePersistentSchema(db)
     ensureTemporarySchema(db)
     return db

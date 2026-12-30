@@ -14,9 +14,11 @@ namespace Misi.Native.App;
 internal sealed partial class A2UiView(TranscriptColors colors, NativeMessageRenderer renderer,
     DshRpcClient rpc, string sessionId, A2UiState state, Action<string, string> review) : IDisposable
 {
+    private sealed record StructuralBinding(string[]? DependencyPaths, bool CapturesModelNode, Func<bool> IsUnchanged);
+
     private readonly CancellationTokenSource _lifetime = new();
     private readonly List<Action> _bindings = [];
-    private readonly List<Func<bool>> _structure = [];
+    private readonly List<StructuralBinding> _structure = [];
     private readonly List<Action> _actions = [];
     private readonly TextBlock _notice = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap };
     private readonly Dictionary<string, TextBox> _editors = [];
@@ -27,6 +29,7 @@ internal sealed partial class A2UiView(TranscriptColors colors, NativeMessageRen
     private Dictionary<(string, string?), bool> _expanded => state.Expanded;
     private A2UiSurface _surface = null!;
     private JsonObject _model = new();
+    private bool _modelOwned;
     private ContentDialog? _dialog;
     private bool _busy;
     private bool _invalid;
@@ -73,8 +76,8 @@ internal sealed partial class A2UiView(TranscriptColors colors, NativeMessageRen
 
     private Border Box(UIElement content, bool elevated = false) => new()
     {
-        Child = content, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
-        Padding = new Thickness(12, 8, 12, 8), BorderBrush = colors.Line,
+        Child = content, CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(1),
+        Padding = new Thickness(14, 12, 14, 12), BorderBrush = colors.Line,
         Background = elevated ? colors.Card : colors.Surface,
     };
 
@@ -106,7 +109,7 @@ internal sealed partial class A2UiView(TranscriptColors colors, NativeMessageRen
         Root.BorderBrush = colors.Line;
         var title = Label(_surface.Title, 14);
         title.FontWeight = FontWeights.Medium;
-        var header = new Grid { Padding = new Thickness(16, 8, 16, 8), Background = colors.Card,
+        var header = new Grid { Padding = new Thickness(16, 12, 16, 12), Background = colors.Tint,
             ColumnSpacing = 8, MinHeight = 40, BorderBrush = colors.Line, BorderThickness = new Thickness(0) };
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -120,7 +123,7 @@ internal sealed partial class A2UiView(TranscriptColors colors, NativeMessageRen
         var status = Label(_busy ? "正在提交…" : state, 12, colors.Secondary);
         Grid.SetColumn(status, 1);
         header.Children.Add(status);
-        var body = new StackPanel { Padding = new Thickness(16, 12, 16, 12), Spacing = 12 };
+        var body = new StackPanel { Padding = new Thickness(16), Spacing = 16 };
         var layout = new StackPanel { Children = { header, body } };
         if (_notice.Parent is Panel old) old.Children.Remove(_notice);
         _notice.Margin = new Thickness(16, 0, 16, 10);
@@ -135,7 +138,16 @@ internal sealed partial class A2UiView(TranscriptColors colors, NativeMessageRen
         }
         try
         {
-            _model = _patches.Count == 0 ? _surface.Data : A2UiData.Patch(_surface.Data, _patches.OfType<JsonObject>());
+            if (_patches.Count == 0)
+            {
+                _model = _surface.Data;
+                _modelOwned = false;
+            }
+            else
+            {
+                _model = A2UiData.Patch(_surface.Data, _patches.OfType<JsonObject>());
+                _modelOwned = true;
+            }
             body.Children.Add(Node(_surface.Root, null));
             RefreshBindings();
             if (path != null && _editors.TryGetValue(path, out var editor) && editor.IsEnabled)
@@ -166,13 +178,62 @@ internal sealed partial class A2UiView(TranscriptColors colors, NativeMessageRen
         foreach (var refresh in _actions) refresh();
     }
 
+    private static bool OverlapsAny(StructuralBinding binding, string[] writePaths)
+    {
+        if (binding.DependencyPaths is null) return true;
+        foreach (var dep in binding.DependencyPaths)
+        {
+            for (var i = 0; i < writePaths.Length; i++)
+            {
+                if (A2UiData.PathsOverlap(dep, writePaths[i])) return true;
+            }
+        }
+        return false;
+    }
+
     private void Change(IEnumerable<JsonObject> changes, bool rebuild = true)
     {
         if (_disposed || _busy || _surface.Status == "closed") return;
         try
         {
             var writes = changes.ToArray();
-            _model = A2UiData.Patch(_model, writes);
+            if (writes.Length == 0) return;
+
+            var writePaths = new string[writes.Length];
+            for (var i = 0; i < writes.Length; i++)
+            {
+                var resolved = A2UiData.Resolve((string?)writes[i]["path"]);
+                if (resolved is null or "" or "/") throw new InvalidDataException("数据路径无效");
+                writePaths[i] = resolved;
+            }
+
+            List<StructuralBinding>? affectedStructure = null;
+            var touchesCapturedNode = false;
+            if (!rebuild && _structure.Count > 0)
+            {
+                foreach (var binding in _structure)
+                {
+                    if (!OverlapsAny(binding, writePaths)) continue;
+                    (affectedStructure ??= []).Add(binding);
+                    if (binding.CapturesModelNode) touchesCapturedNode = true;
+                }
+            }
+
+            if (rebuild || touchesCapturedNode)
+            {
+                _model = A2UiData.Patch(_model, writes);
+                _modelOwned = true;
+            }
+            else
+            {
+                if (!_modelOwned)
+                {
+                    _model = _surface.Data.DeepClone().AsObject();
+                    _modelOwned = true;
+                }
+                A2UiData.PatchInPlace(_model, writes);
+            }
+
             foreach (var write in writes)
             {
                 var path = Text(write["path"]);
@@ -184,8 +245,10 @@ internal sealed partial class A2UiView(TranscriptColors colors, NativeMessageRen
                 _patches.Add(write);
             }
             Notice("");
-            if (rebuild || _structure.Any(unchanged => !unchanged())) Rebuild();
-            else RefreshBindings();
+            if (rebuild || (affectedStructure is not null && affectedStructure.Any(binding => !binding.IsUnchanged())))
+                Rebuild();
+            else
+                RefreshBindings();
         }
         catch (InvalidDataException) { Notice("字段已变化，请重新打开会话后再编辑", true); }
     }

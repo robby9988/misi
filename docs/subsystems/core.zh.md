@@ -29,6 +29,20 @@
 
 `pnpm tasks` 逐份审计 v4 录像。解码失败会使命令失败，退役清单中路径和 SHA-256 均匹配的样本单独列出。`pnpm run verify-task-observation` 检查录像集和追踪示例。
 
+### 请求输入
+
+运行 `pnpm tasks snapshots/sdk/command-identity/session.v4.jsonl --inputs`，逐次对比相邻的助手结算记录，包括同一步重试。分叉会话以最后一次继承的结算为基准。[输入查询](../../scripts/task-inputs.ts)按名称比较运行环境各项的值、系统提示各段的正文与顺序，以及声明的工具名。工具授权和实际执行需要另行核验。 模型在运行中可用[工具结果管理](../../packages/compaction/tool-recall/README.zh.md#manage-tool-results)选择下一步需要的正文。
+
+文本列出来源事件序号、变化项和沿用项数量。加上 `--json` 可查看所有条目，省略消息正文。`present` 表示该项缺少可比较的基准，`empty` 表示清单明确为空，`unknown` 表示清单缺失或比较所需的正文已脱敏。移除项指向先前的来源事件。
+
+### 工具反馈
+
+运行 `pnpm tasks snapshots/session/fs-edit/session.v4.jsonl --feedback`，从已提交的助手工具调用块追踪到调用记录、原始结果和下一次有记录的请求。加上 `--json` 可查看轮次、步骤、内容块索引和事件序号。省略文件时统计整个录像集。[反馈查询](../../scripts/task-feedback.ts)排除继承的请求，将有歧义或相互冲突的记录列为证据缺口。
+
+`in-history` 表示下一次请求的会话历史包含该结果。`replaced` 表示在该请求之前结果已被替代。替代序号也会列出更晚发生的变化。`no-next-request` 表示缺少后续请求，无法确认投递。恢复机制补写的结果可能缺少调用记录。工具体是否执行及资源最终状态需要另行核验。
+
+对于 `edit`，查询在有依据时显示工具报告的差异块数量。对于 `load_tools`，查询用结果元数据中发生变化的名称核对前后两份工具声明。常规加载和释放保留原操作。临时组合的 `apply` 和 `rollback` 可同时加载和释放工具，因此每个名称都用 `change` 标明 `load` 或 `release`。预览和验证只查看组合，变更列表为空。声明标记为 null 表示缺少清单。查询省略调用参数和结果正文。
+
 ### 任务生命周期
 
 `pnpm tasks <session.jsonl> --json` 为每个节点提供[生命周期](../../scripts/task-lifecycle.ts)。`history` 按顺序保留每次观察的领域原值、事件和序号。最近一次观察给出阶段 `phase`、执行结果 `outcome`、资源清理 `cleanup`、交付 `delivery` 和目标达成 `objective`。启动记录只说明曾经开始执行。结果缺失或冲突时，执行结果为未知。压缩期间替换已显示的工具结果只算一次执行。
@@ -75,6 +89,12 @@
 <a id="contribution-checks"></a>
 
 ### 验证贡献项架构
+
+运行 `pnpm contributions agent-loop tools tool-recall --architecture` 可一次查询多个包。贡献目录和依赖检查在每个包内共用解析结果。查询按输入顺序列出各包，自动去重，并保留查询范围外的导入方。任一包名未知时整次查询失败。每次运行都重新读取当前工作区。
+
+`consumers` 列出从源码导入该包的使用方。`configuration` 列出引用插件的装配文件，包含嵌套和已禁用的条目。没有源码使用方的插件也可以服务多个预设。
+
+用 `pnpm contributions --architecture` 查看全部工作区包。`pnpm contributions tool-recall --architecture` 列出该包的输入与输出源码、依赖、使用方和贡献 ID。加 `--json` 可导出。检查按 TypeScript 源码中的值导入、转导出及字面量动态导入查找包间环路。包内 `src/input` 和 `src/output` 通过公共模块共享数据，直接跨向引用包括类型引用都会触发检查。运行时插件挂载和当前可见性需另查。
 
 Workflow 的工具目录和贡献目录从插件的 `inject` 读取共享服务。Jobs 控制器只属于后台操作。挂载检查默认采用贡献 ID 中的所属包，Web 委派由 `tool-subagent` 挂载。
 
@@ -531,7 +551,7 @@ pre-step 决策使用与持久 user-role 输入相同、带标识的 `UserMessag
 
 源码：[`packages/core/agent/src/types.ts`](../../packages/core/agent/src/types.ts)
 
-`agent/pre-step` 接收一个 payload，携带独占的已领取批次（`messages`）、拟进入步骤的坐标（`turn`、`step`）与当前轮次的取消 `signal`。首次提案在已打开的轮次内、任何步骤开始前运行；工具 continuation 可以在步骤之间提交空的已领取批次：
+`agent/pre-step` 接收 `PreStepInput`，携带独占的已领取批次（`messages`）、步骤坐标（`turn`、`step`）、取消信号 `signal` 和已捕获的 `modelSelection`。主循环传入组装提示时使用的同一个 `toolStep`。单独调用时若省略该字段，监听器无法从当前注册表推断当步声明。工具续跑可以提交空批次。
 
 它返回 `PreStepDecision`。reject 不会打开步骤。enter 提供在 `step/start` 后追加的完整消息批次；最终决策省略的已领取消息保持已删除，而领取后插入的输入仍留待后续处理：
 
@@ -1184,10 +1204,10 @@ Reject a proposed step or replace the messages that enter it. Calling `next()` p
  * Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.
  * @mode waterfall
  */
-'agent/pre-step'(this: Scoped<Agent>, payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal; modelSelection: Readonly<ModelSelection> }, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
+'agent/pre-step'(this: Scoped<Agent>, payload: PreStepInput, next: () => Promise<PreStepDecision>): Promise<PreStepDecision>
 ```
 
-Types: [Scoped](scope.zh.md) · [UserMessage](session.zh.md)
+Types: [Scoped](scope.zh.md)
 
 Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 

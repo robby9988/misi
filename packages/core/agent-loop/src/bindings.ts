@@ -1,5 +1,6 @@
 /** Host-only evidence for model self-use, assistant requests and mechanical dispatch. @module */
 import { randomUUID } from 'node:crypto'
+import type { Disposable } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { LlmAttemptId, ModelBinding, ToolCallBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionSeq } from '@deepseek-ai/dsh-session'
@@ -78,7 +79,7 @@ export function captureDeclarations(tools: ToolsService, step: ToolStep): void {
  * @param agent - Exact live Agent, excluding siblings, children and subsequent restorations.
  * @returns A drainable local trace owned by the Agent context.
  */
-export function observeTaskBindings(agent: Agent) {
+export function observeTaskBindings(agent: Agent): { drain: () => TaskBinding[]; dispose: Disposable<Promise<void>> } {
   const records: TaskBinding[] = []
   const dispose = agent.ctx.effect(() => {
     const streams = observers.get(agent) ?? new Set<TaskBinding[]>()

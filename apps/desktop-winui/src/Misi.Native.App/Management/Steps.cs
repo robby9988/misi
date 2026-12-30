@@ -26,7 +26,7 @@ internal sealed partial class ManagementPage
         {
             await Api.CancelSessionAsync(_session, Token);
             Notice("已请求停止，请等待任务状态更新");
-        });
+        }, destructive: true);
         pane.Children.Add(_decision);
         pane.Children.Add(_cancelTask);
         pane.Children.Add(_steps);
@@ -60,9 +60,9 @@ internal sealed partial class ManagementPage
             row.Children.Add(new FontIcon
             {
                 Glyph = call.IsError ? "\uE783" : call.IsCompleted ? "\uE73E" : "\uE823",
-                Foreground = call.IsCompleted && !call.IsError ? Secondary : AccentText, FontSize = 14,
+                Foreground = call.IsError ? Danger : call.IsCompleted ? Success : Amber, FontSize = 14,
             });
-            Add(row, Label($"{name}  ·  {status}", 13, call.IsCompleted ? Secondary : AccentText), 1);
+            Add(row, Label($"{name}  ·  {status}", 13, call.IsError ? Danger : call.IsCompleted ? Secondary : Primary), 1);
             _steps.Children.Add(row);
         }
     }
@@ -73,12 +73,13 @@ internal sealed partial class ManagementPage
         _decision.Children.Clear();
         var request = _owner.PendingOperations.FirstOrDefault(r => r.AgentId == _session);
         if (request == null) return;
-        _decision.Children.Add(Label(request.EventName, 14, AccentText, true));
+        _decision.Children.Add(Label(request.EventName, 14, Amber, true));
         var detail = Label(request.Request.ToString(), 13);
         detail.TextWrapping = TextWrapping.Wrap;
+        detail.IsTextSelectionEnabled = true;
         _decision.Children.Add(new ScrollViewer { Content = detail, MaxHeight = 130 });
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        buttons.Children.Add(Command("允许一次", () => _owner.RespondApprovalAsync("allowed-once", request.EventId), true));
+        buttons.Children.Add(Command("允许一次", () => _owner.RespondApprovalAsync("allowed-once", request.EventId), primary: true));
         buttons.Children.Add(Command("拒绝", () => _owner.RespondApprovalAsync("rejected", request.EventId)));
         _decision.Children.Add(buttons);
     }

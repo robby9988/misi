@@ -433,3 +433,90 @@ it('reports every process-global service published by a preset', async () => {
   await declare(ctx, { id: 'leaks', plugins: [{ name: 'cordis:leaks' }] })
   expect((await ctx.agentPresets.resolve('leaks')).broken).toContain('presetAlpha, presetZulu')
 })
+
+describe('lazy mounting of restore-only presets', () => {
+  it('defers mounting restore-only presets at registration and mounts lazily with singleflight on first use', async () => {
+    const ctx = await setup()
+    let restoreMounts = 0
+    let releaseMount!: () => void
+    const gate = new Promise<void>((resolve) => { releaseMount = resolve })
+    let mountEntered!: () => void
+    const entered = new Promise<void>((resolve) => { mountEntered = resolve })
+    ctx.loader.builtins.trackedRestore = {
+      async apply(child: Context) {
+        restoreMounts += 1
+        mountEntered()
+        await gate
+        child.effect(() => () => {})
+      },
+    }
+    ctx.loader.builtins.trackedExclusive = { apply() {} }
+
+    await declare(ctx, { id: 'adaptive', exclusiveForNewSessions: true, plugins: [{ id: 'ex', name: 'cordis:trackedExclusive' }] })
+    const restoreDispose = await declare(ctx, { id: 'legacy-restore', plugins: [{ id: 'res', name: 'cordis:trackedRestore' }] })
+    await declare(ctx, { id: 'malformed-restore', plugins: [{ name: '' }] })
+
+    // Only the exclusive preset mounted eagerly; restore-only presets stayed unmounted.
+    expect(restoreMounts).toBe(0)
+    expect(ctx.agentPresets.inspectCompositions().map(row => row.id)).toEqual(['adaptive'])
+    expect((await ctx.agentPresets.list()).map(row => row.id)).toEqual(['adaptive'])
+    // Structural errors on deferred presets are validated eagerly and visible in inventory without mounting others.
+    const inventory = await ctx.agentPresets.compositionInventory()
+    expect(inventory.find(row => row.id === 'malformed-restore')?.broken).toContain('names no plugin')
+    expect(inventory.find(row => row.id === 'legacy-restore')?.rows).toEqual([
+      { entryId: 'res', moduleName: 'cordis:trackedRestore', enabled: true },
+    ])
+    expect(restoreMounts).toBe(0)
+
+    // Concurrent resolution/acquisition coalesces into one singleflight mount.
+    const resolveCall = ctx.agentPresets.resolve('legacy-restore')
+    const leaseCall = ctx.agentPresets.acquireScope('legacy-restore')
+    await entered
+    expect(restoreMounts).toBe(1)
+    releaseMount()
+    const [resolved, lease] = await Promise.all([resolveCall, leaseCall])
+    expect(resolved).toEqual({ id: 'legacy-restore' })
+    expect(restoreMounts).toBe(1)
+    expect(ctx.agentPresets.inspectCompositions().map(row => row.id).sort()).toEqual(['adaptive', 'legacy-restore'])
+
+    await lease[Symbol.asyncDispose]()
+    await restoreDispose.dispose()
+    expect(ctx.agentPresets.inspectCompositions().map(row => row.id)).toEqual(['adaptive'])
+  })
+
+  it('defers restore-only Loader entries even when registered before the exclusive preset entry', async () => {
+    const ctx = await setup()
+    const { default: Preset } = await import('@deepseek-ai/dsh-agent-preset')
+    let legacyMounts = 0
+    let adaptiveMounts = 0
+    ctx.loader.builtins.preset = Preset
+    ctx.loader.builtins.legacyPlugin = { apply() { legacyMounts += 1 } }
+    ctx.loader.builtins.adaptivePlugin = { apply() { adaptiveMounts += 1 } }
+
+    await ctx.loader.root.update([
+      { id: 'preset-legacy', name: 'cordis:preset', config: { id: 'legacy', plugins: [{ id: 'l', name: 'cordis:legacyPlugin' }] } },
+      { id: 'preset-adaptive', name: 'cordis:preset', config: { id: 'adaptive', exclusiveForNewSessions: true, plugins: [{ id: 'a', name: 'cordis:adaptivePlugin' }] } },
+    ])
+    await ctx.loader.await()
+
+    expect(adaptiveMounts).toBe(1)
+    expect(legacyMounts).toBe(0)
+    expect(ctx.agentPresets.inspectCompositions().map(row => row.id)).toEqual(['adaptive'])
+
+    // Disposing an unmounted restore-only preset cleans up cleanly without ever mounting it.
+    const agent = await agentOn(ctx, 'resumed-legacy', 'legacy')
+    expect(legacyMounts).toBe(1)
+    expect(ctx.agentPresets.composedPreset(agent.ctx)).toBe('legacy')
+  })
+
+  it('disposes an unmounted restore-only preset without triggering activation', async () => {
+    const ctx = await setup()
+    let mounted = 0
+    ctx.loader.builtins.neverRun = { apply() { mounted += 1 } }
+    await declare(ctx, { id: 'adaptive', exclusiveForNewSessions: true, plugins: [] })
+    const restore = await declare(ctx, { id: 'unused-legacy', plugins: [{ id: 'n', name: 'cordis:neverRun' }] })
+    await restore.dispose()
+    expect(mounted).toBe(0)
+    await expect(ctx.agentPresets.resolve('unused-legacy')).rejects.toThrow('Unknown agent preset')
+  })
+})

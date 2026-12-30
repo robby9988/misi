@@ -1,7 +1,45 @@
 using Misi.Native.Core.Experience;
+using System.Buffers;
 using System.Runtime.InteropServices;
 
 namespace Misi.Native.Core.OfficeNative;
+
+/// <summary>Leased <see cref="ArrayPool{T}.Shared"/> pixel buffer returned to the pool on disposal.</summary>
+public sealed class PooledFramePixels : IDisposable
+{
+    private byte[]? _rented;
+
+    /// <summary>Exact valid BGRA payload length in bytes (<c>width * height * 4</c>).</summary>
+    public int ByteLength { get; }
+
+    /// <summary>Slice over the rented backing buffer sized to <see cref="ByteLength"/>.</summary>
+    public ReadOnlyMemory<byte> Memory => _rented is { } buf ? buf.AsMemory(0, ByteLength) : ReadOnlyMemory<byte>.Empty;
+
+    internal PooledFramePixels(byte[] rented, int byteLength)
+    {
+        _rented = rented;
+        ByteLength = byteLength;
+    }
+
+    internal static PooledFramePixels Rent(int byteLength)
+    {
+        if (byteLength <= 0) throw new ArgumentOutOfRangeException(nameof(byteLength));
+        return new PooledFramePixels(ArrayPool<byte>.Shared.Rent(byteLength), byteLength);
+    }
+
+    internal Span<byte> WritableSpan => _rented is { } buf
+        ? buf.AsSpan(0, ByteLength)
+        : throw new ObjectDisposedException(nameof(PooledFramePixels));
+
+    public void Dispose()
+    {
+        var rented = Interlocked.Exchange(ref _rented, null);
+        if (rented is not null)
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+}
 
 /// <summary>Reads DSTX frames on one hardware adapter. Serialize reads and disposal on the owning channel.</summary>
 public sealed class TextureReader : IDisposable
@@ -27,6 +65,26 @@ public sealed class TextureReader : IDisposable
 
     private readonly ComReference device;
     private readonly ComReference context;
+
+    // Cached COM vtable delegates bound once per device/context lifetime.
+    private readonly OpenSharedResource1 _openSharedResource1;
+    private readonly CreateTexture2D _createTexture2D;
+    private readonly CopyResource _copyResource;
+    private readonly Map _map;
+    private readonly Unmap _unmap;
+
+    // Cached vtable delegates for per-frame ID3D11Texture2D / IDXGIKeyedMutex objects.
+    private nint _cachedTextureVtable;
+    private GetDesc? _cachedGetDesc;
+    private nint _cachedMutexVtable;
+    private AcquireSync? _cachedAcquireSync;
+    private ReleaseSync? _cachedReleaseSync;
+
+    // Reusable D3D11_USAGE_STAGING texture keyed by (width, height, format).
+    private ComReference? _stagingTexture;
+    private uint _stagingWidth;
+    private uint _stagingHeight;
+    private uint _stagingFormat;
 
     /// <summary>Host adapter identifier, formatted as unsigned lowercase hexadecimal high:low.</summary>
     public static string FormatAdapterLuid(uint highPart, uint lowPart) => $"{highPart:x}:{lowPart:x}";
@@ -73,6 +131,11 @@ public sealed class TextureReader : IDisposable
 
             device = new ComReference(device1Ptr);
             context = new ComReference(contextPtr);
+            _openSharedResource1 = device.Method<OpenSharedResource1>(48);
+            _createTexture2D = device.Method<CreateTexture2D>(5);
+            _copyResource = context.Method<CopyResource>(47);
+            _map = context.Method<Map>(14);
+            _unmap = context.Method<Unmap>(15);
             AdapterLuid = FormatAdapterLuid(desc.HighPart, desc.LowPart);
             return;
         }
@@ -89,52 +152,110 @@ public sealed class TextureReader : IDisposable
         if (handle == 0 || handle == -1) throw new ArgumentException(AppStrings.Current[AppStringKeys.NativeInvalidTextureHandle], nameof(handle));
         if (width is < 1 or > MaxDimension) throw new ArgumentOutOfRangeException(nameof(width));
         if (height is < 1 or > MaxDimension) throw new ArgumentOutOfRangeException(nameof(height));
-
-        Check(device.Method<OpenSharedResource1>(48)(device.Pointer, handle, Texture2DId, out var sourcePtr),
-            nameof(OpenSharedResource1));
-        byte[] pixels;
-        try
-        {
-            using var source = new ComReference(sourcePtr);
-            source.Method<GetDesc>(10)(sourcePtr, out var desc);
-            using var mutex = (desc.MiscFlags & SharedKeyedMutex) == 0 ? null : Acquire(sourcePtr);
-            bool copied = false;
-            try
-            {
-                if (desc.Width != width || desc.Height != height || desc.Format != (rgba ? Rgba8Unorm : Bgra8Unorm)
-                    || desc.ArraySize != 1 || desc.MipLevels != 1 || desc.SampleCount != 1
-                    || (desc.MiscFlags & SharedNtHandle) == 0)
-                    throw new InvalidDataException(AppStrings.Current[AppStringKeys.NativeDDDimensionsFormatOrFlagsDiffer]);
-                pixels = CopyPixels(sourcePtr, desc);
-                copied = true;
-            }
-            finally
-            {
-                if (mutex != null)
-                {
-                    var result = mutex.Method<ReleaseSync>(9)(mutex.Pointer, 0);
-                    CheckRelease(result, copied);
-                }
-            }
-        }
-        finally
-        {
-            // Retire released shared textures even if the stream goes idle after this frame.
-            context.Method<Flush>(111)(context.Pointer);
-        }
-
-        if (rgba)
-            for (int i = 0; i < pixels.Length; i += 4)
-                (pixels[i], pixels[i + 2]) = (pixels[i + 2], pixels[i]);
+        var pixels = new byte[checked(width * height * 4)];
+        ReadInto(handle, width, height, rgba, pixels);
         return pixels;
     }
 
-    private static ComReference Acquire(nint source)
+    /// <summary>Reads tightly packed BGRA8 into an <see cref="ArrayPool{T}.Shared"/> lease to avoid per-frame LOH allocations.</summary>
+    public PooledFramePixels ReadPooled(IntPtr handle, int width, int height, bool rgba)
+    {
+        ObjectDisposedException.ThrowIf(device.Pointer == 0, this);
+        if (handle == 0 || handle == -1) throw new ArgumentException(AppStrings.Current[AppStringKeys.NativeInvalidTextureHandle], nameof(handle));
+        if (width is < 1 or > MaxDimension) throw new ArgumentOutOfRangeException(nameof(width));
+        if (height is < 1 or > MaxDimension) throw new ArgumentOutOfRangeException(nameof(height));
+
+        var byteCount = checked(width * height * 4);
+        var pooled = PooledFramePixels.Rent(byteCount);
+        try
+        {
+            ReadInto(handle, width, height, rgba, pooled.WritableSpan);
+            return pooled;
+        }
+        catch
+        {
+            pooled.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Copies one shared texture directly into <paramref name="destination"/> as tightly packed BGRA8.</summary>
+    public int ReadInto(IntPtr handle, int width, int height, bool rgba, Span<byte> destination)
+    {
+        ObjectDisposedException.ThrowIf(device.Pointer == 0, this);
+        if (handle == 0 || handle == -1) throw new ArgumentException(AppStrings.Current[AppStringKeys.NativeInvalidTextureHandle], nameof(handle));
+        if (width is < 1 or > MaxDimension) throw new ArgumentOutOfRangeException(nameof(width));
+        if (height is < 1 or > MaxDimension) throw new ArgumentOutOfRangeException(nameof(height));
+        var byteCount = checked(width * height * 4);
+        if (destination.Length < byteCount)
+            throw new ArgumentException("Destination buffer is smaller than the texture frame.", nameof(destination));
+
+        Check(_openSharedResource1(device.Pointer, handle, Texture2DId, out var sourcePtr),
+            nameof(OpenSharedResource1));
+        using var source = new ComReference(sourcePtr);
+        ResolveGetDesc(sourcePtr)(sourcePtr, out var desc);
+        using var mutex = (desc.MiscFlags & SharedKeyedMutex) == 0 ? null : Acquire(sourcePtr);
+        bool copied = false;
+        try
+        {
+            if (desc.Width != width || desc.Height != height || desc.Format != (rgba ? Rgba8Unorm : Bgra8Unorm)
+                || desc.ArraySize != 1 || desc.MipLevels != 1 || desc.SampleCount != 1
+                || (desc.MiscFlags & SharedNtHandle) == 0)
+                throw new InvalidDataException(AppStrings.Current[AppStringKeys.NativeDDDimensionsFormatOrFlagsDiffer]);
+            CopyPixelsInto(sourcePtr, desc, rgba, destination[..byteCount]);
+            copied = true;
+        }
+        finally
+        {
+            if (mutex != null)
+            {
+                var result = ResolveReleaseSync(mutex.Pointer)(mutex.Pointer, 0);
+                CheckRelease(result, copied);
+            }
+        }
+
+        return byteCount;
+    }
+
+    private GetDesc ResolveGetDesc(nint texturePtr)
+    {
+        var vtable = Marshal.ReadIntPtr(texturePtr);
+        if (vtable == _cachedTextureVtable && _cachedGetDesc is not null) return _cachedGetDesc;
+        var fn = Marshal.GetDelegateForFunctionPointer<GetDesc>(Marshal.ReadIntPtr(vtable, 10 * IntPtr.Size));
+        _cachedTextureVtable = vtable;
+        _cachedGetDesc = fn;
+        return fn;
+    }
+
+    private AcquireSync ResolveAcquireSync(nint mutexPtr)
+    {
+        var vtable = Marshal.ReadIntPtr(mutexPtr);
+        if (vtable == _cachedMutexVtable && _cachedAcquireSync is not null) return _cachedAcquireSync;
+        CacheMutexDelegates(vtable);
+        return _cachedAcquireSync!;
+    }
+
+    private ReleaseSync ResolveReleaseSync(nint mutexPtr)
+    {
+        var vtable = Marshal.ReadIntPtr(mutexPtr);
+        if (vtable == _cachedMutexVtable && _cachedReleaseSync is not null) return _cachedReleaseSync;
+        CacheMutexDelegates(vtable);
+        return _cachedReleaseSync!;
+    }
+
+    private void CacheMutexDelegates(nint vtable)
+    {
+        _cachedMutexVtable = vtable;
+        _cachedAcquireSync = Marshal.GetDelegateForFunctionPointer<AcquireSync>(Marshal.ReadIntPtr(vtable, 8 * IntPtr.Size));
+        _cachedReleaseSync = Marshal.GetDelegateForFunctionPointer<ReleaseSync>(Marshal.ReadIntPtr(vtable, 9 * IntPtr.Size));
+    }
+
+    private ComReference Acquire(nint source)
     {
         var iid = KeyedMutexId;
         Check(Marshal.QueryInterface(source, ref iid, out var ptr), "IDXGIKeyedMutex");
         var mutex = new ComReference(ptr);
-        int result = mutex.Method<AcquireSync>(8)(ptr, 0, MutexTimeoutMs);
+        int result = ResolveAcquireSync(ptr)(ptr, 0, MutexTimeoutMs);
         if (result == 0) return mutex;
         mutex.Dispose();
         // WAIT_TIMEOUT and WAIT_ABANDONED are positive values, but neither grants access.
@@ -142,37 +263,112 @@ public sealed class TextureReader : IDisposable
         throw new COMException(AppStrings.Current.Format(AppStringKeys.NativeAcquiresyncFailedXX, result), result);
     }
 
-    private byte[] CopyPixels(nint source, TextureDesc desc)
+    private nint GetOrCreateStagingTexture(TextureDesc desc)
     {
+        if (_stagingTexture is not null
+            && _stagingWidth == desc.Width
+            && _stagingHeight == desc.Height
+            && _stagingFormat == desc.Format)
+        {
+            return _stagingTexture.Pointer;
+        }
+
+        _stagingTexture?.Dispose();
+        _stagingTexture = null;
+
         desc.Usage = Staging;
         desc.BindFlags = 0;
         desc.CpuAccessFlags = CpuRead;
         desc.MiscFlags = 0;
-        Check(device.Method<CreateTexture2D>(5)(device.Pointer, desc, 0, out var targetPtr), nameof(CreateTexture2D));
-        using var target = new ComReference(targetPtr);
-        context.Method<CopyResource>(47)(context.Pointer, targetPtr, source);
-        Check(context.Method<Map>(14)(context.Pointer, targetPtr, 0, MapRead, 0, out var mapped), nameof(Map));
+        Check(_createTexture2D(device.Pointer, desc, 0, out var targetPtr), nameof(CreateTexture2D));
+        _stagingTexture = new ComReference(targetPtr);
+        _stagingWidth = desc.Width;
+        _stagingHeight = desc.Height;
+        _stagingFormat = desc.Format;
+        return targetPtr;
+    }
+
+    private void CopyPixelsInto(nint source, TextureDesc desc, bool rgba, Span<byte> destination)
+    {
+        var targetPtr = GetOrCreateStagingTexture(desc);
+        _copyResource(context.Pointer, targetPtr, source);
+        // Map(D3D11_MAP_READ) implicitly flushes and synchronizes CopyResource on the immediate context.
+        Check(_map(context.Pointer, targetPtr, 0, MapRead, 0, out var mapped), nameof(Map));
         try
         {
-            int rowBytes = checked((int)desc.Width * 4);
-            if (mapped.Data == 0 || mapped.RowPitch < rowBytes)
-                throw new InvalidDataException(AppStrings.Current[AppStringKeys.NativeInvalidDDMappedRowLength]);
-            var pixels = new byte[checked(rowBytes * (int)desc.Height)];
-            for (int row = 0; row < desc.Height; row++)
-            {
-                int offset = checked(row * (int)mapped.RowPitch);
-                Marshal.Copy(mapped.Data + offset, pixels, row * rowBytes, rowBytes);
-            }
-            return pixels;
+            CopyMappedRows(mapped.Data, checked((int)mapped.RowPitch), checked((int)desc.Width), checked((int)desc.Height), rgba, destination);
         }
         finally
         {
-            context.Method<Unmap>(15)(context.Pointer, targetPtr, 0);
+            _unmap(context.Pointer, targetPtr, 0);
+        }
+    }
+
+    internal static unsafe void CopyMappedRows(nint mappedData, int rowPitch, int width, int height, bool rgba, Span<byte> destination)
+    {
+        int rowBytes = checked(width * 4);
+        if (mappedData == 0 || rowPitch < rowBytes)
+            throw new InvalidDataException(AppStrings.Current[AppStringKeys.NativeInvalidDDMappedRowLength]);
+        int mappedBytes = checked(rowPitch * (height - 1) + rowBytes);
+        CopyRowsFromSpan(new ReadOnlySpan<byte>((void*)mappedData, mappedBytes), rowPitch, width, height, rgba, destination);
+    }
+
+    /// <summary>Copies padded or tightly packed GPU rows into tightly packed BGRA8, swapping RGBA→BGRA in one pass.</summary>
+    internal static void CopyRowsFromSpan(ReadOnlySpan<byte> source, int rowPitch, int width, int height, bool rgba, Span<byte> destination)
+    {
+        int rowBytes = checked(width * 4);
+        int totalBytes = checked(rowBytes * height);
+        if (rowPitch < rowBytes || source.Length < checked(rowPitch * (height - 1) + rowBytes))
+            throw new InvalidDataException(AppStrings.Current[AppStringKeys.NativeInvalidDDMappedRowLength]);
+        if (destination.Length < totalBytes)
+            throw new ArgumentException("Destination buffer is too small.", nameof(destination));
+
+        if (rowPitch == rowBytes)
+        {
+            if (rgba) SwapRgbaToBgra(source[..totalBytes], destination[..totalBytes]);
+            else source[..totalBytes].CopyTo(destination[..totalBytes]);
+            return;
+        }
+
+        for (int row = 0; row < height; row++)
+        {
+            var srcRow = source.Slice(row * rowPitch, rowBytes);
+            var dstRow = destination.Slice(row * rowBytes, rowBytes);
+            if (rgba) SwapRgbaToBgra(srcRow, dstRow);
+            else srcRow.CopyTo(dstRow);
+        }
+    }
+
+    /// <summary>Converts RGBA8 pixels to BGRA8 using 32-bit word lane swaps.</summary>
+    internal static void SwapRgbaToBgra(ReadOnlySpan<byte> source, Span<byte> destination)
+    {
+        var srcPixels = MemoryMarshal.Cast<byte, uint>(source);
+        var dstPixels = MemoryMarshal.Cast<byte, uint>(destination);
+        if (BitConverter.IsLittleEndian)
+        {
+            for (int i = 0; i < srcPixels.Length; i++)
+            {
+                uint px = srcPixels[i];
+                dstPixels[i] = (px & 0xFF00FF00u) | ((px & 0x00FF0000u) >> 16) | ((px & 0x000000FFu) << 16);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < source.Length; i += 4)
+            {
+                byte r = source[i];
+                destination[i] = source[i + 2];
+                destination[i + 1] = source[i + 1];
+                destination[i + 2] = r;
+                destination[i + 3] = source[i + 3];
+            }
         }
     }
 
     public void Dispose()
     {
+        _stagingTexture?.Dispose();
+        _stagingTexture = null;
         context.Dispose();
         device.Dispose();
     }
@@ -243,5 +439,4 @@ public sealed class TextureReader : IDisposable
     private delegate void CopyResource(nint context, nint target, nint source);
     private delegate int Map(nint context, nint resource, uint index, uint access, uint flags, out MappedResource mapped);
     private delegate void Unmap(nint context, nint resource, uint index);
-    private delegate void Flush(nint context);
 }

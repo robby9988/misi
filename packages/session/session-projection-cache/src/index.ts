@@ -18,7 +18,7 @@
 
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
+import { deepFreeze, isJsonValue, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import { SessionLogOffset } from '@deepseek-ai/dsh-session/types'
 import type {
   Session,
@@ -56,6 +56,20 @@ type CurrentCheckpointIdentity = CheckpointIdentity & {
 }
 
 const PREDECESSOR_TITLE_KEY = 'title' as Extract<keyof SessionProjectionMap, string>
+const PREDECESSOR_TITLE_KEYS: readonly [Extract<keyof SessionProjectionMap, string>] = [PREDECESSOR_TITLE_KEY]
+
+/** Per-key validated wire result cached against an immutable stored checkpoint record. */
+type CachedRowView =
+  | { readonly valid: true; readonly value: unknown }
+  | { readonly valid: false }
+
+/** In-memory validated view cache attached weakly to one immutable {@link CheckpointRecord}. */
+interface RecordViewCache {
+  token: symbol
+  readonly byKey: Map<string, CachedRowView>
+  all: ProjectionSnapshot | null | undefined
+  summary: ProjectionSnapshot | null | undefined
+}
 
 export { checkpointIdentity, checkpointRecord, checkpointRow, projectionCacheDomainSpec } from './spec.ts'
 export type { CheckpointIdentity, CheckpointRecord } from './spec.ts'
@@ -109,6 +123,7 @@ export class SessionProjectionCache extends Service {
 
   private table?: KvTable<SessionId, CheckpointRecord>
   private readonly dirty = new Map<Session, DirtyState>()
+  private readonly viewCache = new WeakMap<CheckpointRecord, RecordViewCache>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'sessionProjectionCache')
@@ -188,7 +203,7 @@ export class SessionProjectionCache extends Service {
     const expected = lifecycleIdentityOf(meta)
     const record = this.requireTable().get(meta.id)
     if (record === undefined || !predecessorIdentityMatches(record.identity, expected)) return undefined
-    return this.viewRecord(record, [PREDECESSOR_TITLE_KEY])
+    return this.viewRecord(record, PREDECESSOR_TITLE_KEYS)
   }
 
   /**
@@ -197,18 +212,70 @@ export class SessionProjectionCache extends Service {
    * number is the record's own; whether a consumer may compare it with a
    * live Session's seqs is decided by the face that serves the block, not
    * here.
+   *
+   * Validated wire views are cached weakly against the immutable stored
+   * {@link CheckpointRecord} reference and invalidated whenever the record is
+   * replaced/deleted or the projection registry's live registration epoch
+   * advances. Returned snapshots and their values are frozen so cached objects
+   * stay immutable across reads.
    */
   private viewRecord(
     record: CheckpointRecord,
     keys?: ProjectionKeySelection,
   ): ProjectionSnapshot | undefined {
-    const values = this.ctx.sessionProjections.viewCheckpoint(record.rows, keys)
+    const registry = this.ctx.sessionProjections
+    const token = registry.registrationToken
+    let entry = this.viewCache.get(record)
+    if (entry === undefined) {
+      entry = { token, byKey: new Map(), all: undefined, summary: undefined }
+      this.viewCache.set(record, entry)
+    } else if (entry.token !== token) {
+      entry.token = token
+      entry.byKey.clear()
+      entry.all = undefined
+      entry.summary = undefined
+    }
+    if (keys === undefined && entry.all !== undefined) {
+      return entry.all ?? undefined
+    }
+    const isSummary = keys instanceof Set && keys === registry.summaryKeys()
+    if (isSummary && entry.summary !== undefined) {
+      return entry.summary ?? undefined
+    }
+    const requestedKeys: Iterable<string> = keys === undefined ? Object.keys(record.rows) : keys
+    let missing: Extract<keyof SessionProjectionMap, string>[] | undefined
+    for (const key of requestedKeys) {
+      if (!Object.hasOwn(record.rows, key)) continue
+      if (entry.byKey.has(key)) continue
+      missing ??= []
+      missing.push(key as Extract<keyof SessionProjectionMap, string>)
+    }
+    if (missing !== undefined) {
+      const viewed = registry.viewCheckpoint(record.rows, missing)
+      for (const key of missing) {
+        if (Object.hasOwn(viewed, key)) {
+          entry.byKey.set(key, { valid: true, value: deepFreeze(viewed[key]) })
+        } else {
+          entry.byKey.set(key, { valid: false })
+        }
+      }
+    }
+    const values: Record<string, unknown> = {}
     let asOfSeq: ProjectionSnapshot['asOfSeq'] | undefined
-    for (const [key, row] of Object.entries(record.rows)) {
-      if (!Object.hasOwn(values, key)) continue
+    for (const key of requestedKeys) {
+      const row = Object.hasOwn(record.rows, key) ? record.rows[key] : undefined
+      if (row === undefined) continue
+      const cached = entry.byKey.get(key)
+      if (cached === undefined || !cached.valid) continue
+      values[key] = cached.value
       if (asOfSeq === undefined || row.seq < asOfSeq) asOfSeq = row.seq
     }
-    return asOfSeq === undefined ? undefined : { asOfSeq, values }
+    const snapshot = asOfSeq === undefined
+      ? null
+      : Object.freeze({ asOfSeq, values: Object.freeze(values) })
+    if (keys === undefined) entry.all = snapshot
+    else if (isSummary) entry.summary = snapshot
+    return snapshot ?? undefined
   }
 
   /**
@@ -269,6 +336,7 @@ export class SessionProjectionCache extends Service {
       session.id,
       identityOf(session.header, session.inheritedEventCount),
       rows,
+      true,
     )
   }
 
@@ -386,9 +454,16 @@ export class SessionProjectionCache extends Service {
     }
   }
 
-  /** Replace one session's stored record with its log identity and a detached snapshot of `rows`. */
-  private async put(id: SessionId, identity: CheckpointIdentity, rows: ProjectionCheckpoint): Promise<void> {
-    const detached = snapshotJsonValue(rows)
+  /** Replace one session's stored record with its log identity and lossless JSON `rows`. */
+  private async put(
+    id: SessionId,
+    identity: CheckpointIdentity,
+    rows: ProjectionCheckpoint,
+    alreadyDetached = false,
+  ): Promise<void> {
+    const detached = alreadyDetached
+      ? (isJsonValue(rows) ? rows : undefined)
+      : snapshotJsonValue(rows)
     if (detached === undefined) {
       throw new TypeError('projection checkpoint is not losslessly JSON-serializable (a unit state violates the plain-JSON contract)')
     }

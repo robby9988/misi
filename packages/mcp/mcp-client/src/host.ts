@@ -11,7 +11,7 @@ import * as McpClient from './index.ts'
 import type { Config, StreamableHttpConfig } from './index.ts'
 import { hasOAuthWithAuthorizationHeader, SERVER_NAME_PATTERN, StdioSchema, StreamableHttpSchema } from './config.ts'
 import type { ConfigInput } from './config.ts'
-import { resolveReconnectPolicy } from './connection.ts'
+import { resolveIdleDisconnectMs, resolveReconnectPolicy } from './connection.ts'
 import { templatedFields } from './credentials.ts'
 import { McpOAuthAuthorization } from './oauth.ts'
 import type { McpOAuthConfig } from './oauth-options.ts'
@@ -79,6 +79,7 @@ export class McpClientHost extends Service {
       for (const [value, field] of templatedFields(config)) assertTemplateSyntax(value, `${where}.${field}`)
     }
     resolveReconnectPolicy(config.reconnect, `${where}.reconnect`)
+    resolveIdleDisconnectMs(config, `${where}.idleDisconnectMs`)
     return config
   }
 

@@ -9,7 +9,7 @@ namespace Misi.Native.App;
 
 internal sealed partial class AutomationParityView
 {
-    private sealed record EditorForm(FrameworkElement View, Func<ScheduleDraft> Collect, Action<string> ShowError);
+    private sealed record EditorForm(FrameworkElement View, FrameworkElement Actions, Func<ScheduleDraft> Collect, Action<string> ShowError);
 
     private async Task EditLatestAsync(string id)
     {
@@ -100,10 +100,78 @@ internal sealed partial class AutomationParityView
         var ruleIndex = ruleKinds.IndexOf(draft.Kind);
         rule.SelectedIndex = ruleIndex >= 0 ? ruleIndex : 0;
 
-        var after = Input("延后秒数（秒）", draft.AfterSeconds, "延迟多少秒后执行一次，例如 60");
-        var every = Input("固定间隔秒数（最少 60）", draft.EverySeconds, "例如 3600 表示每小时执行一次");
+        TextBox DurationInput(string label, string value, string placeholder)
+        {
+            var box = Input(label, value, placeholder);
+            void UpdateHeader()
+            {
+                box.Header = long.TryParse(box.Text, out var seconds) && seconds >= 60
+                    ? $"{label} · {AutomationFormat.DurationLabel(seconds)}"
+                    : label;
+            }
+            box.TextChanged += (_, _) => UpdateHeader();
+            UpdateHeader();
+            return box;
+        }
+
+        var after = DurationInput("延后执行（秒）", draft.AfterSeconds, "例如 60 表示一分钟后执行");
+        var every = DurationInput("重复间隔（秒，至少 60）", draft.EverySeconds, "例如 3600 表示每小时执行一次");
         var at = Input("绝对时间（UTC，RFC 3339）", draft.AtUtc, "例如 2026-12-31T09:00:00Z，必须晚于当前时间");
-        var time = Input("执行时刻（HH:mm 或 HH:mm:ss）", draft.LocalTime, "24 小时制，例如 09:00 或 09:00:00");
+        var time = new TextBox
+        {
+            Text = draft.LocalTime,
+            PlaceholderText = "09:00",
+            FontSize = 24,
+            MinWidth = 0,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        AutomationProperties.SetName(time, "执行时间，24 小时制，例如 09:00 或 09:00:00");
+        ToolTipService.SetToolTip(time, "24 小时制，例如 09:00 或 09:00:00");
+
+        var clockControls = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var hours = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var minutes = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        clockControls.Children.Add(hours);
+        clockControls.Children.Add(minutes);
+        void StepButton(StackPanel group, string label, Action step)
+        {
+            var button = ActionButton(label, step);
+            button.MinHeight = 34;
+            button.Padding = new(6, 4, 6, 4);
+            button.MinWidth = 58;
+            group.Children.Add(button);
+        }
+        StepButton(hours, "−1 小时", () => time.Text = ClockTimeStepper.StepHours(time.Text, -1));
+        StepButton(hours, "+1 小时", () => time.Text = ClockTimeStepper.StepHours(time.Text, 1));
+        StepButton(minutes, "−5 分钟", () => time.Text = ClockTimeStepper.StepMinutes(time.Text, -5));
+        StepButton(minutes, "+5 分钟", () => time.Text = ClockTimeStepper.StepMinutes(time.Text, 5));
+
+        var clockGrid = new Grid { ColumnSpacing = 12 };
+        clockGrid.ColumnDefinitions.Add(new());
+        clockGrid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        clockGrid.Children.Add(time);
+        Add(clockGrid, clockControls, 1);
+        clockGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        clockGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        clockGrid.RowSpacing = 6;
+        clockGrid.SizeChanged += (_, e) =>
+        {
+            bool stacked = e.NewSize.Width < 420;
+            clockControls.Orientation = e.NewSize.Width < 268 ? Orientation.Vertical : Orientation.Horizontal;
+            Grid.SetColumnSpan(time, stacked ? 2 : 1);
+            Grid.SetRow(clockControls, stacked ? 1 : 0);
+            Grid.SetColumn(clockControls, stacked ? 0 : 1);
+            Grid.SetColumnSpan(clockControls, stacked ? 2 : 1);
+        };
+        var clockCard = new Border
+        {
+            Background = Muted,
+            BorderBrush = Stroke,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 10, 14, 10),
+            Child = clockGrid,
+        };
         var weekdays = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         var days = new List<Microsoft.UI.Xaml.Controls.Primitives.ToggleButton>();
         var selectedDays = draft.Weekdays.Split(',', StringSplitOptions.TrimEntries);
@@ -119,15 +187,15 @@ internal sealed partial class AutomationParityView
             days.Add(toggle);
         }
         var dayPicker = Horizontal(weekdays);
-        var timeZone = Input("时区（UTC 或 Area/Location）", draft.TimeZone, "例如 UTC 或 Asia/Shanghai");
+        var timeZone = Input("时区（例如新加坡 Asia/Singapore）", draft.TimeZone, "例如 UTC 或上海的 Asia/Shanghai");
         var cron = Input("Cron 表达式", draft.CronExpression, "例如 0 9 * * *");
         var rrule = Input("重复规则", draft.Rrule, "RRULE 文本，例如 FREQ=DAILY");
 
         var targetKinds = new[] { "new_once", "new", "session" };
-        var target = new ComboBox { Header = "投递目标", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var target = new ComboBox { Header = "将任务发到哪个会话？", HorizontalAlignment = HorizontalAlignment.Stretch };
         target.Items.Add("首次新建会话，之后复用");
         target.Items.Add("每次执行都新建会话");
-        target.Items.Add("投递到已有会话");
+        target.Items.Add("使用已有会话");
         var targetIndex = Array.IndexOf(targetKinds, draft.TargetKind);
         target.SelectedIndex = targetIndex >= 0 ? targetIndex : 0;
 
@@ -154,11 +222,11 @@ internal sealed partial class AutomationParityView
 
         var sessionHint = Label("当前没有可选会话；可先返回工作区创建会话，或选择“首次新建会话”/“每次新建会话”。", 12, Secondary);
         var cwd = Input("新建会话目录（可选）", draft.CreateCwd, "留空使用默认工作目录");
-        var preset = Input("智能体预设（可选）", draft.CreateAgentPreset, "留空使用默认智能体预设");
+        var preset = Input("智能体预设（可选）", draft.CreateAgentPreset, "填写负责执行任务的智能体预设名称，留空使用默认设置");
 
         var error = new TextBlock
         {
-            FontSize = 12, Foreground = Accent, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed,
+            FontSize = 12, Foreground = Danger, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed,
         };
 
         void UpdateVisibility()
@@ -167,7 +235,7 @@ internal sealed partial class AutomationParityView
             SetVisible(after, kind == ScheduleRuleKind.After);
             SetVisible(every, kind == ScheduleRuleKind.Every);
             SetVisible(at, kind == ScheduleRuleKind.At);
-            SetVisible(time, kind is ScheduleRuleKind.Daily or ScheduleRuleKind.Weekly);
+            SetVisible(clockCard, kind is ScheduleRuleKind.Daily or ScheduleRuleKind.Weekly);
             SetVisible(dayPicker, kind == ScheduleRuleKind.Weekly);
             SetVisible(timeZone, kind is ScheduleRuleKind.Daily or ScheduleRuleKind.Weekly or ScheduleRuleKind.Cron);
             SetVisible(cron, kind == ScheduleRuleKind.Cron);
@@ -209,17 +277,21 @@ internal sealed partial class AutomationParityView
             };
         }
 
-        var form = new StackPanel { Spacing = 12, MaxWidth = 688, HorizontalAlignment = HorizontalAlignment.Stretch };
-        form.Children.Add(Label(_editingTask is null ? "新建定时任务" : "编辑定时任务", 18, heading: true));
+        var form = new StackPanel { Spacing = 12, HorizontalAlignment = HorizontalAlignment.Stretch };
         StackPanel Stage(string icon, string caption)
         {
             var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            line.Children.Add(new Border { Background = Tint, CornerRadius = new(8), Width = 32, Height = 32,
-                Child = new FontIcon { Glyph = icon, FontSize = 15, Foreground = AccentText } });
-            line.Children.Add(Label(caption, 15, heading: true));
-            return line;
+            line.Children.Add(IconTile(icon, 28, 14, 8));
+            line.Children.Add(Label(caption, 17, heading: true));
+            var section = new StackPanel
+            {
+                Background = Card, BorderBrush = Stroke, BorderThickness = new(1),
+                Padding = new(16), CornerRadius = new(14), Spacing = 12, Children = { line },
+            };
+            form.Children.Add(section);
+            return section;
         }
-        form.Children.Add(Stage("\uE823", "何时执行"));
+        var timing = Stage("\uE823", "何时执行");
         var shortcuts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         void Timing(string caption, ScheduleRuleKind kind, string hour)
         {
@@ -235,41 +307,37 @@ internal sealed partial class AutomationParityView
         Timing("一小时后", ScheduleRuleKind.After, "");
         Timing("每天早上", ScheduleRuleKind.Daily, "09:00");
         Timing("工作日傍晚", ScheduleRuleKind.Weekly, "17:30");
-        form.Children.Add(Horizontal(shortcuts));
-        form.Children.Add(rule);
-        form.Children.Add(after);
-        form.Children.Add(every);
-        form.Children.Add(at);
-        form.Children.Add(time);
-        form.Children.Add(dayPicker);
-        form.Children.Add(timeZone);
-        form.Children.Add(cron);
-        form.Children.Add(rrule);
-        form.Children.Add(Stage("\uE8A5", "执行内容"));
-        form.Children.Add(title);
-        form.Children.Add(prompt);
-        form.Children.Add(Stage("\uE724", "发送到"));
-        form.Children.Add(target);
-        form.Children.Add(sessionBox);
-        form.Children.Add(sessionHint);
-        form.Children.Add(cwd);
-        form.Children.Add(preset);
+        timing.Children.Add(Horizontal(shortcuts));
+        timing.Children.Add(rule);
+        timing.Children.Add(after);
+        timing.Children.Add(every);
+        timing.Children.Add(at);
+        timing.Children.Add(clockCard);
+        timing.Children.Add(dayPicker);
+        timing.Children.Add(timeZone);
+        timing.Children.Add(cron);
+        timing.Children.Add(rrule);
+        var content = Stage("\uE8A5", "执行内容");
+        content.Children.Add(title);
+        content.Children.Add(prompt);
+        var delivery = Stage("\uE724", "发送到");
+        delivery.Children.Add(target);
+        delivery.Children.Add(sessionBox);
+        delivery.Children.Add(sessionHint);
+        delivery.Children.Add(cwd);
+        delivery.Children.Add(preset);
         form.Children.Add(error);
 
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         buttons.Children.Add(ActionButton(_editingTask is null ? "创建任务" : "保存修改", () => _ = SaveEditorAsync(), primary: true));
         buttons.Children.Add(ActionButton("取消", CancelEditor));
-        form.Children.Add(buttons);
 
-        var view = new Border
-        {
-            Background = Card, BorderBrush = Stroke, BorderThickness = new(1), CornerRadius = new(12),
-            Padding = new(16), HorizontalAlignment = HorizontalAlignment.Stretch, Child = form,
-        };
-        return new EditorForm(Tray(view), Collect, message =>
+        form.MaxWidth = 760;
+        return new EditorForm(form, buttons, Collect, message =>
         {
             error.Text = message;
             error.Visibility = Visibility.Visible;
+            error.StartBringIntoView();
         });
     }
 

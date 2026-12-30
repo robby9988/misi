@@ -224,16 +224,18 @@ export function quoteFtsData(query: string): string {
   return `"${query.replaceAll('"', '""')}"`
 }
 
+const HAS_RESERVED_FTS_CHAR_RE = /[\0\uFDD0\uFDD1]/
+const RESERVED_FTS_CHAR_RE = /[\0\uFDD0\uFDD1]/g
+const HAS_SURROGATE_PAIR_RE = /[\uD800-\uDBFF][\uDC00-\uDFFF]/
+
 /**
  * Remove reserved marker collisions before text enters FTS5 or MATCH.
  * @param text - extracted document text or normalized caller query.
  * @returns text with reserved noncharacters mapped to replacement characters.
  */
 export function sanitizeFtsText(text: string): string {
-  return text
-    .replaceAll('\0', '\uFFFD')
-    .replaceAll(FTS_HIGHLIGHT_START, '\uFFFD')
-    .replaceAll(FTS_HIGHLIGHT_END, '\uFFFD')
+  if (!HAS_RESERVED_FTS_CHAR_RE.test(text)) return text
+  return text.replace(RESERVED_FTS_CHAR_RE, '\uFFFD')
 }
 
 /**
@@ -266,11 +268,20 @@ export function requestFingerprint(request: NormalizedSessionRequest | Normalize
  * @returns Unicode code points, including one for each unpaired surrogate.
  */
 export function countCodePoints(text: string): number {
-  let count = 0
-  for (let index = 0; index < text.length; count++) {
-    index += (text.codePointAt(index) as number) > 0xffff ? 2 : 1
+  if (!HAS_SURROGATE_PAIR_RE.test(text)) return text.length
+  let pairs = 0
+  const last = text.length - 1
+  for (let index = 0; index < last; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(index + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        pairs += 1
+        index += 1
+      }
+    }
   }
-  return count
+  return text.length - pairs
 }
 
 /**

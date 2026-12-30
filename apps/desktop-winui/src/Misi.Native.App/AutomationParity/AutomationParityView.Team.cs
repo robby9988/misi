@@ -105,8 +105,6 @@ internal sealed partial class AutomationParityView
 
     private void RenderTeam()
     {
-        _content.Children.Add(Label("智能体与团队", 18, heading: true));
-
         if (_sessions.Length == 0)
         {
             _content.Children.Add(EmptyPanel("没有可查看的会话", _sessionsError ?? "请先回到工作区创建会话。", "刷新", () => _ = RefreshAsync()));
@@ -114,7 +112,7 @@ internal sealed partial class AutomationParityView
             return;
         }
 
-        var picker = new ComboBox { Header = "团队所在会话", HorizontalAlignment = HorizontalAlignment.Stretch, MaxWidth = 560 };
+        var picker = new ComboBox { Header = "团队所在会话", HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var session in _sessions)
         {
             var label = session.Title.Length > 0 ? session.Title : AutomationFormat.ShortId(session.SessionId);
@@ -127,7 +125,17 @@ internal sealed partial class AutomationParityView
         {
             if (!Busy && picker.SelectedIndex >= 0) SelectTeamSession(picker.SelectedIndex);
         };
-        _content.Children.Add(picker);
+        var controls = new Grid
+        {
+            Background = Card, BorderBrush = Stroke, BorderThickness = new(1),
+            CornerRadius = new(14), Padding = new(16), ColumnSpacing = 16,
+        };
+        controls.ColumnDefinitions.Add(new());
+        controls.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        controls.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        controls.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        controls.Children.Add(picker);
+        _content.Children.Add(controls);
         if (_sessionsError is not null) _content.Children.Add(Label($"会话列表读取失败：{_sessionsError}", 12, Secondary));
 
         var team = _projection?.Team;
@@ -142,7 +150,15 @@ internal sealed partial class AutomationParityView
         {
             if (toggle.IsEnabled && !Busy) _ = ToggleTeamAsync(toggle.IsOn);
         };
-        _content.Children.Add(toggle);
+        Add(controls, toggle, 1);
+        controls.SizeChanged += (_, e) =>
+        {
+            bool narrow = e.NewSize.Width < 480;
+            controls.RowSpacing = narrow ? 12 : 0;
+            Grid.SetColumnSpan(picker, narrow ? 2 : 1);
+            Grid.SetColumn(toggle, narrow ? 0 : 1);
+            Grid.SetRow(toggle, narrow ? 1 : 0);
+        };
 
         if (!_projectionLoaded)
         {
@@ -205,7 +221,7 @@ internal sealed partial class AutomationParityView
             {
                 var cards = new StackPanel { Spacing = 8 };
                 foreach (var task in tasks) cards.Children.Add(TeamTaskCard(task));
-                _content.Children.Add(Tray(cards));
+                _content.Children.Add(cards);
             }
         }
 
@@ -224,7 +240,7 @@ internal sealed partial class AutomationParityView
         {
             var cards = new StackPanel { Spacing = 8 };
             foreach (var item in subagents) cards.Children.Add(SubagentCard(item));
-            _content.Children.Add(Tray(cards));
+            _content.Children.Add(cards);
         }
 
         AddTeamLimitation();
@@ -232,9 +248,7 @@ internal sealed partial class AutomationParityView
 
     private void AddTeamLimitation()
     {
-        _content.Children.Add(EmptyPanel(
-            "管理权限",
-            "此页可以切换团队模式，团队任务与子智能体仅供查看。"));
+        _content.Children.Add(Label("此页可以切换团队模式，团队任务与子智能体仅供查看。", 13, MutedText));
     }
 
     private FrameworkElement TeamTaskCard(TeamTaskItem task)
@@ -256,13 +270,13 @@ internal sealed partial class AutomationParityView
         var owner = task.OwnerName ?? task.OwnerId;
         var meta = $"版本 {task.Revision}";
         if (!string.IsNullOrEmpty(owner)) meta += $" · 负责人 {owner}";
-        meta += task.Ready ? " · 就绪" : " · 未就绪";
+        if (task.Status == "pending") meta += task.Ready ? " · 就绪" : " · 等待前置任务";
         ToolTipService.SetToolTip(top, task.Id);
         panel.Children.Add(Label(meta, 12, Secondary));
         if (task.Description.Length > 0) panel.Children.Add(Label(Preview(task.Description, 260), 12));
         if (task.BlockedBy.Length > 0)
         {
-            panel.Children.Add(Label($"被阻塞：{string.Join("、", task.BlockedBy.Select(id => AutomationFormat.ShortId(id)).ToArray())}", 12, Secondary));
+            panel.Children.Add(Label($"前置任务：{string.Join("、", task.BlockedBy.Select(id => AutomationFormat.ShortId(id)).ToArray())}", 12, Secondary));
         }
 
         if (task.WriteScopes.Length > 0)

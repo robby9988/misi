@@ -86,6 +86,8 @@ await handle.agent.whenIdle()
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
+`PreStepInput` 携带步骤开始时的模型选择。工具插件通过声明合并提供 `toolStep`，准入监听器可核对组装提示时使用的同一份声明。
+
 <details>
 <summary>实现细节——点击展开</summary>
 

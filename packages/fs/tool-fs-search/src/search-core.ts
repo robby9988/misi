@@ -153,12 +153,15 @@ function classifyRunFailure(toolName: string, exitCode: number, stderrText: stri
 function completeStdout(toolName: string, stdout: SubprocessOutputRead, rawOutputMaxBytes: number): string {
   const narrow = 'narrow pattern, path, or include and retry'
   if (!stdout.lossy) {
-    const inlineBytes = Buffer.byteLength(stdout.text, 'utf8')
-    if (inlineBytes > rawOutputMaxBytes) {
-      throw new SearchError(
-        `${toolName} produced ${inlineBytes} bytes of raw output, over the ${rawOutputMaxBytes}-byte cap; ${narrow}`,
-        'SEARCH_RAW_OUTPUT_OVERFLOW',
-      )
+    // Each UTF-16 code unit encodes to at most 3 UTF-8 bytes, so skip scanning short outputs.
+    if (stdout.text.length * 3 > rawOutputMaxBytes) {
+      const inlineBytes = Buffer.byteLength(stdout.text, 'utf8')
+      if (inlineBytes > rawOutputMaxBytes) {
+        throw new SearchError(
+          `${toolName} produced ${inlineBytes} bytes of raw output, over the ${rawOutputMaxBytes}-byte cap; ${narrow}`,
+          'SEARCH_RAW_OUTPUT_OVERFLOW',
+        )
+      }
     }
     return stdout.text
   }

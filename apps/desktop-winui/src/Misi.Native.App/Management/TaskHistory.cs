@@ -12,8 +12,8 @@ internal sealed partial class ManagementPage
     {
         if (!HasSession()) return;
         var address = new { kind = "session", sessionId = _session };
-        var title = Label("", 16, heading: true);
-        var status = Label("", 13, Secondary);
+        var title = Label("当前任务", 15, Primary, heading: true);
+        var status = Label("正在读取历史记录…", 12.5, MutedText);
         var panel = new StackPanel { Spacing = 8 };
         long? cursor = null;
         long? before = null;
@@ -21,10 +21,16 @@ internal sealed partial class ManagementPage
         long titleSeq = -1;
         Button earlier = null!;
         earlier = Command(AppStrings.Current[AppStringKeys.NativeViewEarlierRecords], ReadPage);
-        Body.Children.Add(title);
-        Body.Children.Add(status);
-        Body.Children.Add(earlier);
-        Body.Children.Add(panel);
+        earlier.Visibility = Visibility.Collapsed;
+
+        var summaryHeader = new Grid { ColumnSpacing = 12 };
+        summaryHeader.ColumnDefinitions.Add(new());
+        summaryHeader.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        summaryHeader.Children.Add(new StackPanel { Spacing = 2, Children = { title, status } });
+        Add(summaryHeader, earlier, 1);
+        Body.Children.Add(SurfaceCard(summaryHeader));
+        Body.Children.Add(Tray(panel));
+
         ObserveWhileVisible(status, ct => Api.SessionObserveEventAsync(new { request = new { address } }, ct),
             frame =>
             {
@@ -56,7 +62,7 @@ internal sealed partial class ManagementPage
                 ? new { address, maxMessages = 30, beforeSeq = before.Value, throughSeq = cursor }
                 : new { address, maxMessages = 30 };
             var page = await Api.SessionPageAsync(new { request }, Token);
-            if (Token.IsCancellationRequested || !Body.Children.Contains(panel)) return;
+            if (Token.IsCancellationRequested || !Body.Children.Any()) return;
             cursor ??= page.GetProperty("cursor").GetInt64();
             var messages = new List<NativeConversationMessage>();
             long? first = null;
@@ -69,19 +75,44 @@ internal sealed partial class ManagementPage
             var block = new StackPanel { Spacing = 8 };
             foreach (var message in messages.Where(m => !string.IsNullOrWhiteSpace(m.RawText)))
             {
-                var body = Label(message.RawText);
-                body.IsTextSelectionEnabled = true;
-                block.Children.Add(Label(message.Role switch
+                var (roleLabel, glyph) = message.Role switch
                 {
-                    MessageRole.User => AppStrings.Current[AppStringKeys.NativeYou], MessageRole.Assistant => AppStrings.Current[AppStringKeys.NativeAssistant], _ => AppStrings.Current[AppStringKeys.NativeSystem]
-                }, 13, Secondary));
-                block.Children.Add(body);
+                    MessageRole.User => (AppStrings.Current[AppStringKeys.NativeYou], "\uE77B"),
+                    MessageRole.Assistant => (AppStrings.Current[AppStringKeys.NativeAssistant], "\uE8BD"),
+                    _ => (AppStrings.Current[AppStringKeys.NativeSystem], "\uE946"),
+                };
+                var body = Label(message.RawText, 13.5, Primary);
+                body.IsTextSelectionEnabled = true;
+                var entryCard = new StackPanel { Spacing = 6 };
+                entryCard.Children.Add(new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 8,
+                    Children = { IconTile(glyph, 22, 11, 6), Label(roleLabel, 12.5, Secondary, heading: true) },
+                });
+                entryCard.Children.Add(body);
+                block.Children.Add(SurfaceCard(entryCard));
             }
             if (block.Children.Count > 0) panel.Children.Insert(0, block);
             var more = page.GetProperty("hasMore").GetBoolean() && first != null && (before == null || first < before);
             before = first;
             earlier.Visibility = more ? Visibility.Visible : Visibility.Collapsed;
-            status.Text = latest > cursor ? AppStrings.Current[AppStringKeys.NativeRefreshForNewRecords] : panel.Children.Count == 0 ? AppStrings.Current[AppStringKeys.NativeNoConversationsHere] : "";
+            if (panel.Children.Count == 0)
+            {
+                panel.Children.Add(EmptyCard(
+                    "\uE81C",
+                    AppStrings.Current[AppStringKeys.NativeNoConversationsHere],
+                    "返回工作区发送首条消息后，完整任务对话记录将归档在此处。",
+                    "返回工作区",
+                    _close));
+                status.Text = AppStrings.Current[AppStringKeys.NativeNoConversationsHere];
+            }
+            else
+            {
+                status.Text = latest > cursor
+                    ? AppStrings.Current[AppStringKeys.NativeRefreshForNewRecords]
+                    : "可自由划选复制任意历史消息内容";
+            }
         }
     }
 }

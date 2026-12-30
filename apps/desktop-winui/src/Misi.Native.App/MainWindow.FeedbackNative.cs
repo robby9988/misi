@@ -18,7 +18,11 @@ public sealed partial class MainWindow
 
         var token = _followLifetime.Token;
         var client = new FeedbackClient(_api.Rpc, sessionId);
-        var button = new Button { Content = AppStrings.Current[AppStringKeys.NativeRateMessage], FontSize = 12, Padding = new Thickness(10, 4, 10, 4) };
+        var button = NativeStyles.ApplyGhost(new Button
+        {
+            Content = AppStrings.Current[AppStringKeys.NativeRateMessage],
+            Foreground = _secondaryBrush, FontSize = 12, Padding = new Thickness(10, 4, 10, 4),
+        });
         button.Click += async (_, _) =>
         {
             button.IsEnabled = false;

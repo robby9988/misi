@@ -14,6 +14,8 @@ const catalogSchema = z.object({
   properties: z.object({ tools: z.object({ items: z.object({ enum: z.array(z.string()) }) }) }),
 })
 const loadResult = z.object({
+  action: z.enum(['load', 'release', 'apply', 'rollback']).optional(),
+  expiresAt: z.number().int().nullable().optional(),
   loadedTools: z.array(z.string()).optional(),
   releasedTools: z.array(z.string()).optional(),
 })
@@ -37,24 +39,52 @@ function toolDetails(
   const parsed = catalogSchema.safeParse(loader?.parameters)
   const catalog = new Set(parsed.data?.properties.tools.items.enum)
   const model = new Set<string>()
+  let temporary: { expiresAt: number; loaded: Set<string>; hidden: Set<string> } | undefined
   // Resume starts a fresh Agent. A removal also ends the earlier activation of that name.
   if (catalog.size) {
     // A released tool may be activated automatically before the next request reuses its header.
     const cutoff = Math.max(header.seq, events.findLastIndex(event => event.type === 'step/start'))
     for (const event of events) {
+      if (event.type === 'step/start' && temporary && event.time >= temporary.expiresAt) temporary = undefined
       if (event.type === 'request/header') {
-        if (event.data.reason === 'resume') model.clear()
+        if (event.data.reason === 'resume') {
+          model.clear()
+          temporary = undefined
+        }
+        const declared = new Set(event.data.header.tools?.map(tool => tool.name))
         for (const name of model) {
-          if (!event.data.header.tools?.some(tool => tool.name === name)) model.delete(name)
+          if (!declared.has(name) && !temporary?.hidden.has(name)) model.delete(name)
+        }
+        if (temporary) {
+          for (const name of temporary.loaded) {
+            if (!declared.has(name)) temporary.loaded.delete(name)
+          }
         }
       } else if (event.type === 'tool/result' && !event.data.message.isError && toolNames.get(event.seq) === 'load_tools') {
-        const result = loadResult.safeParse(event.data.meta)
-        for (const name of result.data?.loadedTools ?? []) model.add(name)
-        for (const name of result.data?.releasedTools ?? []) model.delete(name)
+        const result = loadResult.safeParse(event.data.meta).data
+        if (result?.action === 'apply') {
+          if (result.expiresAt != null && result.loadedTools && result.releasedTools) {
+            temporary = { expiresAt: result.expiresAt, loaded: new Set(result.loadedTools), hidden: new Set(result.releasedTools) }
+          }
+        } else if (result?.action === 'rollback') {
+          // Restored names retain their pre-selection attribution, including automatic loads.
+          temporary = undefined
+        } else {
+          for (const name of result?.loadedTools ?? []) {
+            temporary?.hidden.delete(name)
+            model.add(name)
+          }
+          for (const name of result?.releasedTools ?? []) {
+            temporary?.loaded.delete(name)
+            model.delete(name)
+          }
+        }
       }
       if (event.seq === cutoff) break
     }
   }
+  for (const name of temporary?.hidden ?? []) model.delete(name)
+  for (const name of temporary?.loaded ?? []) model.add(name)
   const declarations = tools.map((tool): RequestToolDeclaration => ({
     ...sizeTool(tool),
     loading: !catalog.has(tool.name) ? 'eager' : model.has(tool.name) ? 'model' : 'auto',

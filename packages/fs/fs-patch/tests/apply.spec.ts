@@ -3,7 +3,7 @@
  * file_update_tests.rs, and lib.rs (Apache-2.0; see ../LICENSE).
  */
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyHunks, parsePatch } from '../src/index.ts'
 import type { HunkApplyFailure, PatchHunk } from '../src/index.ts'
 
@@ -13,7 +13,12 @@ function update(...body: string[]): PatchHunk[] {
   return operation.hunks
 }
 
-describe('applyHunks', () => {
+describe.each(['automatic', 'TypeScript'])('applyHunks (%s)', (mode) => {
+  beforeEach(() => {
+    if (mode === 'TypeScript') vi.stubEnv('FAST_ANYTHING_DISABLE', '1')
+  })
+  afterEach(() => { vi.unstubAllEnvs() })
+
   it.each([
     // Upstream: test_multiple_update_chunks_apply_to_single_file; test_unified_diff.
     { name: 'multiple hunks search the original text', before: 'foo\nbar\nbaz\nqux\n', body: ['@@', ' foo', '-bar', '+BAR', '@@', ' baz', '-qux', '+QUX'], after: 'foo\nBAR\nbaz\nQUX\n' },
@@ -88,6 +93,7 @@ describe('applyHunks', () => {
   })
 
   it.each<{ name: string; before: string; body: string[]; failure: HunkApplyFailure }>([
+    { name: 'only the first pattern line fits at the last candidate', before: 'a\nb\n', body: ['-b', '-c'], failure: { hunkLineNumber: 3, stage: 'oldLines', searchStart: 0, pattern: ['b', 'c'] } },
     // Upstream: test_pattern_longer_than_input_returns_none.
     { name: 'pattern longer than the file', before: 'one\n', body: ['-too', '-many', '-lines'], failure: { hunkLineNumber: 3, stage: 'oldLines', searchStart: 0, pattern: ['too', 'many', 'lines'] } },
     { name: 'anchor not found', before: 'a\n', body: ['@@ missing', '-a', '+b'], failure: { hunkLineNumber: 3, stage: 'context', searchStart: 0, pattern: ['missing'] } },

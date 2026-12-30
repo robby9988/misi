@@ -66,13 +66,13 @@ Electron starts the private Desktop Host in Electron Node mode. The Host invokes
 
 ## Model input and output
 
-The [driver](../packages/core/agent-loop/README.md#model-io) schedules steps, retries and cancellation. [Runtime bindings](../packages/core/agent-loop/README.md#runtime-bindings) distinguish model choices from mechanical dispatch.
+The [driver](../packages/core/agent-loop/README.md#model-io) shares `toolStep` across prompt assembly, admission and inspection. [Bindings](../packages/core/agent-loop/README.md#runtime-bindings) require observation before dispatch.
 
 | Direction | Owners |
 |---|---|
-| Input | The inbox, [prompt contributors](subsystems/system-prompt.md), tool declarations and Session history supply one immutable request. |
+| Input | Inbox, [prompts](subsystems/system-prompt.md), tool declarations and Session history form immutable requests. Appends reuse frozen prefixes. |
 | Output | [Adapters](subsystems/llm-streaming.md) decode blocks. The loop commits replies and dispatches structured calls through [tools](subsystems/tools.md). |
-| Next input | The Session supplies committed replies and tool results. Additional context enters through the inbox. |
+| Next input | Tool feedback starts another step. Session supplies results and the inbox adds context. |
 
 <a id="events"></a>
 

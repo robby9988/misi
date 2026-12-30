@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.IO.Pipes;
 using System.Text.Json;
 using Misi.Native.Core.OfficeNative;
+using Misi.Native.Core.Protocol;
 using Xunit;
 
 namespace Misi.Native.Tests;
@@ -16,7 +17,8 @@ public partial class TextureReaderTests
         var token = timeout.Token;
         await using var server = new TextureIngress(".", output.WriteLine);
         server.Bind(Environment.ProcessId);
-        var endpoint = JsonSerializer.SerializeToElement(server.Options).GetProperty("endpoint").GetString()!;
+        var endpoint = JsonSerializer.SerializeToElement(server.Options, MisiJsonContext.Default.TextureIngressOptions)
+            .GetProperty("endpoint").GetString()!;
         using var client = new NamedPipeClientStream(".", Path.GetFileName(endpoint), PipeDirection.InOut, PipeOptions.Asynchronous);
         await client.ConnectAsync(token);
         client.ReadMode = PipeTransmissionMode.Message;

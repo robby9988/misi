@@ -85,7 +85,7 @@ public sealed class ExperienceTests : IDisposable
         Assert.NotEqual(zh.HomeHeading, en.HomeHeading);
         Assert.NotEqual(zh.Send, en.Send);
         Assert.NotEqual(zh.OnboardingTitle, en.OnboardingTitle);
-        Assert.Equal("Done", en.OnboardingDone);
+        Assert.Equal("Close guide", en.OnboardingDone);
         Assert.Equal("Maybe later", en.OnboardingLater);
     }
 

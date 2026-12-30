@@ -2,7 +2,7 @@
 
 import { createUserMessage, type MessageSource } from '@deepseek-ai/dsh-llm/message'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
-import type { Repeat } from '../output/repeats.ts'
+import type { Repeat } from '../types.ts'
 
 const REMINDER_SOURCE: MessageSource = { kind: 'repeat-tool-reminder' }
 

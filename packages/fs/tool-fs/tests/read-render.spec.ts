@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { languageForPath } from '@deepseek-ai/dsh-util-code-language'
-import { buildWindow, langFromPath, readMetaFromMeta, READ_MAX_BYTES, READ_MAX_LINE_LENGTH } from '../src/read-render.ts'
+import { buildWindow, buildWindowFromBytes, langFromPath, readMetaFromMeta, READ_MAX_BYTES, READ_MAX_LINE_LENGTH } from '../src/read-render.ts'
 import type { ReadWindow } from '../src/read-render.ts'
 
 const DEFAULT_CAPS = { maxLineLength: READ_MAX_LINE_LENGTH, maxBytes: READ_MAX_BYTES }
@@ -130,6 +130,56 @@ describe('buildWindow', () => {
       const result = await buildWindow(chunked('one\ntwo\n', 3), READ_ALL, 'f')
       expect(result.lines.map(l => l.text)).toEqual(['one', 'two'])
     })
+
+    it('skips prefix chunks ending on a newline cleanly before offset', async () => {
+      const result = await buildWindow(['one\n', 'two\n', 'three\n'], { offset: 3, limit: 1, ...DEFAULT_CAPS }, 'f')
+      expect(result).toEqual({ lines: [{ number: 3, text: 'three' }], totalLines: 3, truncatedByBytes: false })
+    })
+  })
+})
+
+describe('buildWindowFromBytes', () => {
+  const utf8 = (text: string): Uint8Array => new TextEncoder().encode(text)
+
+  it('matches buildWindow across LF, CRLF, BOM, empty files, and offset/limit windows', async () => {
+    const cases: Array<[Uint8Array, ReadWindow]> = [
+      [Buffer.from('one\ntwo\nthree'), READ_ALL],
+      [utf8('one\r\ntwo\r\nthree\r\n'), { offset: 2, limit: 1, ...DEFAULT_CAPS }],
+      [utf8('\uFEFFalpha\nbeta\ngamma\ndelta'), { offset: 2, limit: 2, ...DEFAULT_CAPS }],
+      [Buffer.from('\uFEFF'), READ_ALL],
+      [new Uint8Array(0), READ_ALL],
+      [utf8('a\r\nb\r\nc'), { offset: 1, limit: 2, ...DEFAULT_CAPS }],
+      [utf8('aaaa\nbbbb\ncccc\ndddd'), { offset: 1, limit: 10, maxLineLength: 2000, maxBytes: 9 }],
+    ]
+    for (const [bytes, request] of cases) {
+      const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+      const expected = await buildWindow([decoded], request, 'f')
+      expect(buildWindowFromBytes(bytes, request, 'f')).toEqual(expected)
+    }
+  })
+
+  it('truncates long ASCII, multi-byte UTF-8, and astral lines identically to buildWindow', async () => {
+    const cases: Array<[string, ReadWindow]> = [
+      ['x'.repeat(3000), READ_ALL],
+      // Landing on a UTF-8 continuation byte backs off to a valid code-point boundary.
+      [`a${'中'.repeat(20)}\nnext`, { offset: 1, limit: 10, maxLineLength: 5, maxBytes: READ_MAX_BYTES }],
+      [`${'😀'.repeat(12)}\nnext`, { offset: 1, limit: 10, maxLineLength: 5, maxBytes: READ_MAX_BYTES }],
+      ['abcd😀z', { offset: 1, limit: 10, maxLineLength: 5, maxBytes: READ_MAX_BYTES }],
+      ['abcde\rXYZ\nnext', { offset: 1, limit: 10, maxLineLength: 5, maxBytes: READ_MAX_BYTES }],
+    ]
+    for (const [content, request] of cases) {
+      const expected = await buildWindow([content], request, 'f')
+      expect(buildWindowFromBytes(Buffer.from(content, 'utf8'), request, 'f')).toEqual(expected)
+    }
+  })
+
+  it('rejects offset past EOF, binary NUL prefix, and invalid UTF-8', () => {
+    expect(() => buildWindowFromBytes(utf8('one\ntwo'), { offset: 9, limit: 1, ...DEFAULT_CAPS }, 'f'))
+      .toThrow(expect.objectContaining({ code: 'FS_NOT_FOUND' }))
+    expect(() => buildWindowFromBytes(Buffer.from([0x68, 0x00, 0x69]), READ_ALL, 'f'))
+      .toThrow(expect.objectContaining({ code: 'FS_NOT_TEXT' }))
+    expect(() => buildWindowFromBytes(Buffer.from([0x68, 0xff, 0x69]), READ_ALL, 'f'))
+      .toThrow(expect.objectContaining({ code: 'FS_NOT_TEXT' }))
   })
 })
 

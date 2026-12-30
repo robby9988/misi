@@ -489,6 +489,25 @@ describe('agent loop', () => {
     expect(messages[2]!.content).toEqual([{ type: 'text', text: 'hello there' }])
   })
 
+  it('keeps a tool-shaped text reply as conversation history with no business tools', async () => {
+    const literal = '{"type":"tool-call","name":"lookup","arguments":"{}"}'
+    const adapter = new MockAdapter([textResponse(literal), textResponse('done')])
+    const ctx = await harness(adapter)
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('text-only'), { provider: 'mock', model: 'mock' })
+
+    send(agent, 'show an example')
+    await waitForIdle(ctx, agent)
+    send(agent, 'explain it')
+    await waitForIdle(ctx, agent)
+
+    expect(adapter.requests).toHaveLength(2)
+    expect(adapter.requests[0]!.tools ?? []).toEqual([])
+    expect(adapter.requests[1]!.messages.filter(message => message.role === 'assistant')).toMatchObject([
+      { content: [{ type: 'text', text: literal }] },
+    ])
+    expect(agent.session.snapshotEvents().filter(event => event.type === 'tool/call' || event.type === 'tool/result')).toEqual([])
+  })
+
   it('round-trips tool calls: model requests tool → executes → result in next request', async () => {
     const adapter = new MockAdapter([
       toolCallResponse('c1', 'echo', { text: 'ping' }, 'calling echo'),
@@ -1500,6 +1519,42 @@ describe('agent loop', () => {
     // A max-token step is sticky: the later completed step must not
     // downgrade the turn outcome.
     expect(reasons).toEqual([{ kind: 'max-tokens' }])
+  })
+
+  it('returns tool feedback before stopping a turn continued after truncation', async () => {
+    const adapter = new MockAdapter([
+      maxTokensResponse('partial'),
+      toolCallResponse('after-cutoff', 'lookup', {}),
+      textResponse('finished'),
+    ])
+    const ctx = await harness(adapter)
+    ctx.tools.register(defineContentToolFixture({
+      name: 'lookup',
+      description: 'look up a value',
+      parameters: {},
+      async execute() {
+        return [{ type: 'text', text: 'found' }]
+      },
+    }))
+    const agent = await ctx.agentLoop.create(brandString<SessionId>('after-cutoff'), { provider: 'mock', model: 'mock' })
+    const stopping: number[] = []
+    ctx.on('agent/turn-stopping', () => {
+      stopping.push(adapter.requests.length)
+      if (stopping.length === 1) {
+        agent.steer(createUserMessage({ content: [{ type: 'text', text: 'continue' }], source: { kind: 'max-tokens-test' } }))
+      }
+    })
+
+    send(agent, 'start')
+    await waitForIdle(ctx, agent)
+
+    expect(adapter.requests).toHaveLength(3)
+    expect(stopping).toEqual([1, 3])
+    expect(adapter.requests[2]!.messages.filter(message => message.role === 'tool')).toMatchObject([
+      { toolCallId: 'after-cutoff', content: [{ type: 'text', text: 'found' }] },
+    ])
+    const endings = agent.session.snapshotEvents().filter(event => event.type === 'turn/end')
+    expect(endings.map(event => event.data.reason)).toEqual([{ kind: 'max-tokens' }])
   })
 
   it('a completed step after no max-tokens keeps the turn completed (max-tokens does not leak across turns)', async () => {

@@ -23,7 +23,7 @@ import { SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent, SessionHeader, SessionId, UserMessage } from '@deepseek-ai/dsh-session'
 import { SessionQueryError, type SessionObservation } from '@deepseek-ai/dsh-session-query'
 import { SessionTitleInvalidError } from '@deepseek-ai/dsh-session-title'
-import { assertNever } from '@deepseek-ai/dsh-util-values'
+import { assertNever, deepFreeze } from '@deepseek-ai/dsh-util-values'
 import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import type { Workspace } from '@deepseek-ai/dsh-workspace'
 import {
@@ -54,6 +54,20 @@ import type {
   SessionUpdateQueueValue,
   SessionRequestId,
 } from './types.ts'
+
+const SHARED_FROZEN_SEED_KEY = Symbol.for('deepseek-harness.shared-frozen-seed')
+
+type GlobalWithSharedFrozenSeeds = typeof globalThis & {
+  [key: symbol]: WeakSet<readonly SessionEvent[]> | undefined
+}
+
+/** Register one frozen fork seed whose events are already deeply frozen lossless JSON. */
+function markSharedFrozenSeed(seed: readonly SessionEvent[]): void {
+  const host = globalThis as GlobalWithSharedFrozenSeeds
+  const registry = host[SHARED_FROZEN_SEED_KEY] ??= new WeakSet<readonly SessionEvent[]>()
+  Object.freeze(seed)
+  registry.add(seed)
+}
 
 type PromptContentCandidate =
   | SessionPromptRequest['content'][number]
@@ -280,6 +294,19 @@ export class SessionCommandController {
       )
     }
     const seed = buildForkSeed(source.events, boundary)
+    let allFrozen = true
+    for (let index = 0; index <= boundary; index += 1) {
+      if (!Object.isFrozen(seed[index])) {
+        allFrozen = false
+        break
+      }
+    }
+    if (allFrozen) {
+      for (let index = boundary + 1; index < seed.length; index += 1) {
+        deepFreeze(seed[index])
+      }
+      markSharedFrozenSeed(seed)
+    }
     const endSeq = SessionLogOffset(Math.min(boundary + 1, source.persistedEventCount ?? boundary + 1))
     let workspace: Workspace | undefined
     try {

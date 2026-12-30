@@ -924,4 +924,79 @@ describe('session.search', () => {
     expect(failed.error.code).toBe('gateway/internal')
     expect(failed.error.message).toContain('database unavailable')
   })
+
+  it('reuses persisted search visibility across list() and repeated search() within TTL, overlays live sessions, and invalidates on dispose or expiry', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const ctx = await baseContext()
+      const cold = header('cold-cached', '/cold')
+      const persistedList = vi.fn(() => Promise.resolve([cold]))
+      ctx.provide('sessionPersistence', testSessionPersistence(ctx, {
+        list: persistedList,
+      }) as never)
+      const searchSessions = vi.fn(() => Promise.resolve({
+        items: [hit('cold-cached', 0), hit('live-added', 1), hit('live-subagent', 2)],
+      }))
+      await installSearchQuery(ctx, searchSessions)
+      const remote = await createSessionTestRemote(ctx, { ...defaults, searchVisibilityCacheTtlMs: 5_000 })
+
+      // list() populates the persisted visibility cache; subsequent search() skips a duplicate persistence.list().
+      const listed = await remote.list({}, new AbortController().signal)
+      expect(listed.ok).toBe(true)
+      expect(persistedList).toHaveBeenCalledTimes(1)
+
+      // Live sessions created after list() are overlaid immediately without re-scanning persistence.
+      const liveOwner = await ctx.plugin(Object.assign((inner: Context) => {
+        inner.sessions.create(sid('live-added'), { meta: header('live-added', '/live') })
+        inner.sessions.create(sid('live-subagent'), { meta: { ...header('live-subagent', '/live'), origin: 'subagent' } })
+      }, { inject: ['sessions'] }))
+
+      const firstSearch = await remote.search(request('hello'), new AbortController().signal)
+      expect(firstSearch).toEqual({
+        ok: true,
+        value: {
+          items: [
+            { sessionId: 'cold-cached', snippet: 'match 0' },
+            { sessionId: 'live-added', snippet: 'match 1' },
+          ],
+          hasMore: false,
+        },
+      })
+      expect(persistedList).toHaveBeenCalledTimes(1)
+
+      // Another search within TTL still hits the visibility cache.
+      await remote.search(request('hello again'), new AbortController().signal)
+      expect(persistedList).toHaveBeenCalledTimes(1)
+
+      // Disposing a live session invalidates the visibility cache so the next search refreshes.
+      await liveOwner.dispose()
+      await remote.search(request('after dispose'), new AbortController().signal)
+      expect(persistedList).toHaveBeenCalledTimes(2)
+
+      // Advancing past TTL expires the visibility cache so the next search refreshes.
+      vi.advanceTimersByTime(5_001)
+      await remote.search(request('after ttl'), new AbortController().signal)
+      expect(persistedList).toHaveBeenCalledTimes(3)
+      await ctx.fiber.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('disables search visibility caching when searchVisibilityCacheTtlMs is 0', async () => {
+    const ctx = await baseContext()
+    const cold = header('cold-uncached', '/cold')
+    const persistedList = vi.fn(() => Promise.resolve([cold]))
+    ctx.provide('sessionPersistence', testSessionPersistence(ctx, {
+      list: persistedList,
+    }) as never)
+    const searchSessions = vi.fn(() => Promise.resolve({ items: [] }))
+    await installSearchQuery(ctx, searchSessions)
+    const remote = await createSessionTestRemote(ctx, { ...defaults, searchVisibilityCacheTtlMs: 0 })
+
+    await remote.list({}, new AbortController().signal)
+    await remote.search(request('uncached'), new AbortController().signal)
+    expect(persistedList).toHaveBeenCalledTimes(2)
+    await ctx.fiber.dispose()
+  })
 })

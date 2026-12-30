@@ -101,6 +101,18 @@ export interface ProjectionDefinition<K extends string, S> {
    * @returns the next state (same reference when the event is not the unit's).
    */
   apply(state: NoInfer<S>, event: SessionEvent): NoInfer<S>
+  /**
+   * Optional batch transition for contiguous replay (`buildCell`,
+   * `advanceCell`, `restore`). Must produce the exact same final state as
+   * folding {@link apply} over `events.slice(startIndex)` one event at a time,
+   * without mutating `state`. Return the same `state` reference when no event
+   * changes state.
+   * @param state - the state covering all prior events.
+   * @param events - contiguous committed events in sequence order.
+   * @param startIndex - first index in `events` to fold (default `0`).
+   * @returns the next state after folding `events.slice(startIndex)`.
+   */
+  applyBatch?: (state: NoInfer<S>, events: readonly SessionEvent[], startIndex?: number) => NoInfer<S>
   /** Client view. Omit for host-only units. */
   wire?: K extends keyof SessionProjectionMap ? {
     /** Validates the wire payload before it leaves the host. */
@@ -216,6 +228,7 @@ interface ErasedDefinition {
   stateSchema: { parse(value: unknown): unknown }
   init(header: SessionHeader, inheritedEventCount: SessionLogOffset): unknown
   apply(state: unknown, event: SessionEvent): unknown
+  applyBatch?: (state: unknown, events: readonly SessionEvent[], startIndex: number) => unknown
   wire: {
     viewSchema: { parse(value: unknown): unknown }
     view(state: unknown): unknown
@@ -283,6 +296,8 @@ export class SessionProjectionRegistry extends Service {
   private readonly registrations = new Map<string, Registration>()
   /** Stable summary key set; dropped whenever the key table changes. */
   private summaryKeySet: ReadonlySet<Extract<keyof SessionProjectionMap, string>> | undefined
+  /** Unique token rotated whenever live registrations change; immune to Cordis service proxies. */
+  private _registrationToken: symbol = Symbol('sessionProjections.registration')
   private readonly listeners = new Set<ProjectionChangeListener>()
   private readonly eventListeners = new Set<ProjectionEventChangeListener>()
   /** Keys whose deprecated registry-level read has already been reported. */
@@ -385,11 +400,18 @@ export class SessionProjectionRegistry extends Service {
       view(state: S): unknown
       summary?: boolean
     } | undefined
+    const applyBatch = definition.applyBatch
     const erased: ErasedDefinition = {
       key: definition.key,
       stateSchema: definition.stateSchema,
       init: (header, inheritedEventCount) => definition.init(header, inheritedEventCount),
       apply: (state, event) => definition.apply(state as S, event),
+      ...(applyBatch === undefined
+        ? {}
+        : {
+          applyBatch: (state: unknown, events: readonly SessionEvent[], startIndex: number) =>
+            applyBatch(state as S, events, startIndex),
+        }),
       // The summary mark has no runtime representation: `wire.view` and
       // `viewSchema` are already typed with the mark stripped, so this erase
       // only widens the state type. `summary` carries the declared membership
@@ -410,6 +432,7 @@ export class SessionProjectionRegistry extends Service {
         registration = { def: erased, cells: new WeakMap(), refs: 1 }
         this.registrations.set(key, registration)
         this.summaryKeySet = undefined
+        this._registrationToken = Symbol('sessionProjections.registration')
       } else {
         if (existing.def.stateVersion !== erased.stateVersion) {
           throw new Error(`session projection key ${JSON.stringify(key)} is already registered at stateVersion ${String(existing.def.stateVersion)}; refusing to share it with stateVersion ${String(erased.stateVersion)}`)
@@ -424,6 +447,7 @@ export class SessionProjectionRegistry extends Service {
         registration.refs -= 1
         if (registration.refs === 0) {
           this.summaryKeySet = undefined
+          this._registrationToken = Symbol('sessionProjections.registration')
         }
       }
     }, 'sessionProjections.register()')
@@ -556,6 +580,16 @@ export class SessionProjectionRegistry extends Service {
       }
     }
     return asOfSeq === undefined ? undefined : { asOfSeq, values }
+  }
+
+  /**
+   * Unique token rotated whenever a unit enters or leaves the live
+   * registration table. Cache layers compare this symbol to invalidate cached
+   * checkpoint views whenever unit definitions or the registry instance change.
+   * @returns the current live-registration token.
+   */
+  get registrationToken(): symbol {
+    return this._registrationToken
   }
 
   /**
@@ -739,13 +773,24 @@ export class SessionProjectionRegistry extends Service {
         : def.init(header, inheritedEventCount)
       const from = usable ? row.seq : beforeBase
       const startIndex = from - baseSeq + 1
-      for (let index = startIndex; index < events.length; index++) {
-        const event = events[index]
-        const expectedSeq = SessionSeq(baseSeq + index)
-        if (event === undefined || event.seq !== expectedSeq) {
-          throw new Error(`session projection ${JSON.stringify(def.key)} cannot restore across missing seq ${String(expectedSeq)}`)
+      if (def.applyBatch !== undefined && startIndex < events.length) {
+        for (let index = startIndex; index < events.length; index++) {
+          const event = events[index]
+          const expectedSeq = SessionSeq(baseSeq + index)
+          if (event === undefined || event.seq !== expectedSeq) {
+            throw new Error(`session projection ${JSON.stringify(def.key)} cannot restore across missing seq ${String(expectedSeq)}`)
+          }
         }
-        state = def.apply(state, event)
+        state = def.applyBatch(state, events, startIndex)
+      } else {
+        for (let index = startIndex; index < events.length; index++) {
+          const event = events[index]
+          const expectedSeq = SessionSeq(baseSeq + index)
+          if (event === undefined || event.seq !== expectedSeq) {
+            throw new Error(`session projection ${JSON.stringify(def.key)} cannot restore across missing seq ${String(expectedSeq)}`)
+          }
+          state = def.apply(state, event)
+        }
       }
       if (def.wire !== undefined) values[def.key] = def.wire.viewSchema.parse(def.wire.view(state))
       refreshed[def.key] = { ver: def.stateVersion, seq: endSeq, val: state }
@@ -831,7 +876,11 @@ export class SessionProjectionRegistry extends Service {
     events: readonly SessionEvent[],
   ): UnitCell {
     let state = def.init(header, inheritedEventCount)
-    for (const event of events) state = def.apply(state, event)
+    if (def.applyBatch !== undefined) {
+      state = def.applyBatch(state, events, 0)
+    } else {
+      for (const event of events) state = def.apply(state, event)
+    }
     return { state, observedSeq: (events.at(-1)?.seq ?? -1), views: [undefined, undefined] }
   }
 
@@ -861,6 +910,28 @@ export class SessionProjectionRegistry extends Service {
     throughSeq: SessionSeqCursor,
   ): void {
     if (cell.observedSeq >= throughSeq) return
+    const count = throughSeq - cell.observedSeq
+    if (def.applyBatch !== undefined && count > 1) {
+      const startOffset = SessionLogOffset(cell.observedSeq + 1)
+      // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
+      const slice = session.snapshotEvents(startOffset, SessionLogOffset(throughSeq + 1))
+      for (let index = 0; index < count; index++) {
+        const seq = cell.observedSeq + 1 + index
+        const event = slice[index]
+        /* v8 ignore next 3 -- throughSeq never exceeds the committed log, whose seqs are contiguous by the Session invariant. */
+        if (event === undefined || event.seq !== seq) {
+          throw new Error(`session projection ${JSON.stringify(def.key)} cannot advance across missing seq ${String(seq)}`)
+        }
+      }
+      const next = def.applyBatch(cell.state, slice, 0)
+      if (!Object.is(next, cell.state)) {
+        cell.views[0] = undefined
+        cell.views[1] = undefined
+      }
+      cell.state = next
+      cell.observedSeq = throughSeq
+      return
+    }
     for (let seq = cell.observedSeq + 1; seq <= throughSeq; seq++) {
       // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
       const event = session.eventAt(SessionSeq(seq))

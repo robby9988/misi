@@ -40,6 +40,7 @@ interface HarnessOptions {
   liveSessions?: SessionHeader[]
   sessionStore?: boolean
   backend?: StorageBackend
+  appReady?: { onReady(listener: () => void): () => void }
 }
 
 /** Boot the real storage/domain/registry composition over controllable header-only peers. */
@@ -67,6 +68,10 @@ async function harness(options: HarnessOptions = {}) {
       get: (id: SessionId) => live.get(id),
       list: () => [...live.values()],
     } as never)
+  }
+
+  if (options.appReady !== undefined) {
+    ctx.provide('appReady', options.appReady)
   }
 
   const changes: DomainChanged[] = []
@@ -1600,5 +1605,145 @@ describe('archive follow-up lifecycle', () => {
       expect(storedState(result.pool).archivedSessionIds).toEqual(['cleanup-error'])
       expect(warning).toHaveBeenCalled()
     } finally { await result.ctx.fiber.dispose() }
+  })
+})
+
+describe('deferred startup header indexing with appReady', () => {
+  function createDeferredReady() {
+    const listeners = new Set<() => void>()
+    let committed = false
+    return {
+      service: {
+        onReady(listener: () => void): () => void {
+          if (committed) {
+            listener()
+            return () => {}
+          }
+          listeners.add(listener)
+          return () => { listeners.delete(listener) }
+        },
+      },
+      commit(): void {
+        committed = true
+        for (const listener of [...listeners]) {
+          listeners.delete(listener)
+          listener()
+        }
+      },
+      listenerCount: () => listeners.size,
+    }
+  }
+
+  it('skips sessionPersistence.list() during init when appReady is pending and hydrates consistently on readiness', async () => {
+    const owned = await makeDir('deferred-owned')
+    const elsewhere = await makeDir('deferred-elsewhere')
+    const id = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000101')
+    const pool = storedPool(
+      [[id, record(owned, ['good', 'mismatch', 'missing'])]],
+      { initialized: true, workspaceIds: [id] },
+    )
+    const ready = createDeferredReady()
+    const result = await harness({
+      pool,
+      sessions: [header('good', owned, 200), header('mismatch', elsewhere, 100)],
+      appReady: ready.service,
+    })
+    onTestFinished(() => result.ctx.fiber.dispose())
+
+    // Startup returned without scanning persisted sessions and immediately exposes persisted records.
+    expect(result.list).not.toHaveBeenCalled()
+    const workspace = result.registry.get(id)!
+    expect(result.registry.list()).toEqual([workspace])
+    expect(workspace.sessionIds).toEqual(['good', 'mismatch', 'missing'])
+
+    ready.commit()
+    await vi.waitFor(() => {
+      expect(workspace.sessionIds).toEqual(['good'])
+    })
+    expect(result.list).toHaveBeenCalledTimes(1)
+    expect(workspace.getSessionHeaders()).toEqual([header('good', owned, 200)])
+  })
+
+  it('coalesces singleflight hydration before mutations so valid sessions are never pruned early', async () => {
+    const owned = await makeDir('deferred-mutate-owned')
+    const elsewhere = await makeDir('deferred-mutate-elsewhere')
+    const id = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000102')
+    const pool = storedPool(
+      [[id, record(owned, ['good', 'mismatch'])]],
+      { initialized: true, workspaceIds: [id] },
+    )
+    const ready = createDeferredReady()
+    const releaseList = Promise.withResolvers<SessionPersistenceSnapshot[]>()
+    const result = await harness({ pool, appReady: ready.service })
+    onTestFinished(() => result.ctx.fiber.dispose())
+    result.list.mockImplementationOnce(() => releaseList.promise)
+
+    const workspace = result.registry.get(id)!
+    const rename = workspace.setTitle('Renamed Before Ready')
+    const checkKnown = result.registry.pinSession(brandString<SessionId>('good'))
+    ready.commit()
+
+    releaseList.resolve([
+      { header: header('good', owned, 200), revision: brandString<SessionPersistenceRevision>('rev-good') },
+      { header: header('mismatch', elsewhere, 100), revision: brandString<SessionPersistenceRevision>('rev-mismatch') },
+    ])
+    await Promise.all([rename, checkKnown])
+
+    expect(result.list).toHaveBeenCalledTimes(1)
+    expect(workspace.title).toBe('Renamed Before Ready')
+    expect(workspace.sessionIds).toEqual(['good'])
+    expect(storedRecord(pool, id).sessionIds).toEqual(['good'])
+    expect(result.registry.pinnedSessionIds).toEqual(['good'])
+  })
+
+  it('contains background hydration failures, retries cleanly on demand, and cancels on disposal', async () => {
+    const owned = await makeDir('deferred-retry-owned')
+    const id = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000103')
+    const pool = storedPool([[id, record(owned, ['good'])]], { initialized: true, workspaceIds: [id] })
+    const ready = createDeferredReady()
+    const result = await harness({ pool, sessions: [header('good', owned, 100)], appReady: ready.service })
+    onTestFinished(() => result.ctx.fiber.dispose())
+    const warn = vi.spyOn(result.ctx.logger, 'warn').mockImplementation(() => {})
+    result.list.mockRejectedValueOnce(new Error('transient disk fault'))
+
+    ready.commit()
+    await vi.waitFor(() => {
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('transient disk fault'))
+    })
+    const workspace = result.registry.get(id)!
+    // Failed background hydration never wipes persisted candidates.
+    expect(workspace.sessionIds).toEqual(['good'])
+    // Subsequent mutation retries cleanly and succeeds.
+    await workspace.setTitle('Recovered')
+    expect(result.list).toHaveBeenCalledTimes(2)
+    expect(workspace.sessionIds).toEqual(['good'])
+    expect(workspace.getSessionHeaders()).toEqual([header('good', owned, 100)])
+
+    // Disposal before readiness cancels pending listener without scanning persistence.
+    const cancelReady = createDeferredReady()
+    const disposedRun = await harness({ pool, sessions: [header('good', owned, 100)], appReady: cancelReady.service })
+    expect(cancelReady.listenerCount()).toBe(1)
+    await disposedRun.ctx.fiber.dispose()
+    expect(cancelReady.listenerCount()).toBe(0)
+    cancelReady.commit()
+    expect(disposedRun.list).not.toHaveBeenCalled()
+  })
+
+  it('deduplicates realpath lookups across sessions sharing the same cwd', async () => {
+    const shared = await makeDir('dedup-shared')
+    const id = brandString<WorkspaceId>('00000000-0000-4000-8000-000000000104')
+    const pool = storedPool(
+      [[id, record(shared, ['s1', 's2', 's3', 's4'])]],
+      { initialized: true, workspaceIds: [id] },
+    )
+    const spy = vi.spyOn(workspacePaths, 'realpathNormalize')
+    onTestFinished(() => { spy.mockRestore() })
+    const result = await harness({
+      pool,
+      sessions: [header('s1', shared, 1), header('s2', shared, 2), header('s3', shared, 3), header('s4', shared, 4)],
+    })
+    onTestFinished(() => result.ctx.fiber.dispose())
+    expect(result.registry.get(id)!.sessionIds).toEqual(['s1', 's2', 's3', 's4'])
+    expect(spy).toHaveBeenCalledTimes(1)
   })
 })

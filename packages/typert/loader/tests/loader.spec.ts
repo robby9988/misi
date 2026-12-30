@@ -475,6 +475,81 @@ describe('typert loader', () => {
     }, { timeout: 10_000 })
     expect(ctx.typert.getPackage('@fixture/steady-failure')).toBeUndefined()
   })
+
+  it('defers non-configured Loader-entry ./typert imports until appReady commits and drains in bounded batches', LOADER_TEST_TIMEOUT, async () => {
+    root = await mkdtemp(join(tmpdir(), 'dsh-typert-loader-'))
+    await linkZod(root)
+    await writePackage(root, '@fixture/eager', { typertSource: typertSource('@fixture/eager', 'Eager') })
+    await writePackage(root, '@fixture/defer-a', { typertSource: typertSource('@fixture/defer-a', 'DeferA') })
+    await writePackage(root, '@fixture/defer-b', { typertSource: typertSource('@fixture/defer-b', 'DeferB') })
+    await writePackage(root, '@fixture/defer-c', { typertSource: typertSource('@fixture/defer-c', 'DeferC') })
+    const ctx = await boot()
+    const listeners = new Set<() => void>()
+    ctx.provide('appReady', {
+      onReady(listener: () => void): () => void {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
+    })
+
+    await ctx.loader.create({ name: '@fixture/defer-a' })
+    await ctx.loader.create({ name: '@fixture/defer-b' })
+    await ctx.loader.await()
+
+    const fiber = mountTypertLoader(ctx, { packages: ['@fixture/eager'], deferredBatchSize: 1 })
+    await fiber
+
+    // Configured startup packages are registered immediately; discovered entries wait for readiness.
+    expect(ctx.typert.get('@fixture/eager#Eager')).toBeDefined()
+    expect(ctx.typert.get('@fixture/defer-a#DeferA')).toBeUndefined()
+    expect(ctx.typert.get('@fixture/defer-b#DeferB')).toBeUndefined()
+
+    // Entries mounted before readiness join the deferred queue rather than blocking startup.
+    await ctx.loader.create({ name: '@fixture/defer-c' })
+    await ctx.loader.await()
+    expect(ctx.typert.get('@fixture/defer-c#DeferC')).toBeUndefined()
+
+    for (const listener of [...listeners]) listener()
+    await vi.waitFor(() => {
+      expect(ctx.typert.get('@fixture/defer-a#DeferA')).toBeDefined()
+      expect(ctx.typert.get('@fixture/defer-b#DeferB')).toBeDefined()
+      expect(ctx.typert.get('@fixture/defer-c#DeferC')).toBeDefined()
+    }, { timeout: 10_000 })
+
+    await fiber.dispose()
+    expect(ctx.typert.getPackage('@fixture/defer-a')).toBeUndefined()
+    expect(ctx.typert.getPackage('@fixture/eager')).toBeUndefined()
+  })
+
+  it('cancels deferred ./typert imports when disposed before appReady and supports eager discoveryMode', LOADER_TEST_TIMEOUT, async () => {
+    root = await mkdtemp(join(tmpdir(), 'dsh-typert-loader-'))
+    await linkZod(root)
+    await writePackage(root, '@fixture/deferred', { typertSource: typertSource('@fixture/deferred', 'Deferred') })
+    const ctx = await boot()
+    const listeners = new Set<() => void>()
+    ctx.provide('appReady', {
+      onReady(listener: () => void): () => void {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      },
+    })
+    await ctx.loader.create({ name: '@fixture/deferred' })
+    await ctx.loader.await()
+
+    const deferredFiber = mountTypertLoader(ctx, { discoveryMode: 'ready' })
+    await deferredFiber
+    expect(listeners.size).toBe(1)
+    expect(ctx.typert.get('@fixture/deferred#Deferred')).toBeUndefined()
+    await deferredFiber.dispose()
+    expect(listeners.size).toBe(0)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(ctx.typert.get('@fixture/deferred#Deferred')).toBeUndefined()
+
+    const eagerFiber = mountTypertLoader(ctx, { discoveryMode: 'eager' })
+    await eagerFiber
+    expect(ctx.typert.get('@fixture/deferred#Deferred')).toBeDefined()
+    await eagerFiber.dispose()
+  })
 })
 
 describe('validateTypertManifest', () => {

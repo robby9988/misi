@@ -8,20 +8,23 @@ import type {
   TypertRemoteEventSource,
 } from '@deepseek-ai/dsh-api-gateway'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { apply, inject } from '../src/index.ts'
 
 interface GatewayProbe {
   source: TypertRemoteEventSource | undefined
   host: RemoteEventHostInfo | undefined
   removals: number
+  subscribers: boolean
+  maxRemoteEventQueueSize: number
+  hasEventSubscribers(): boolean
   registerRemoteEvents(
     source: TypertRemoteEventSource,
     host: RemoteEventHostInfo,
   ): () => Promise<void>
 }
 
-async function setup(): Promise<{
+async function setup(options: { readonly maxRemoteEventQueueSize?: number } = {}): Promise<{
   readonly ctx: Context
   readonly gateway: GatewayProbe
   readonly fiber: Fiber
@@ -31,6 +34,9 @@ async function setup(): Promise<{
     source: undefined,
     host: undefined,
     removals: 0,
+    subscribers: true,
+    maxRemoteEventQueueSize: options.maxRemoteEventQueueSize ?? 4_096,
+    hasEventSubscribers: () => gateway.subscribers,
     registerRemoteEvents(source, host) {
       gateway.source = source
       gateway.host = host
@@ -304,6 +310,83 @@ describe('Remote event Host source', () => {
 
     await rejected
     await expect(delivery).resolves.toEqual({ done: true, value: undefined })
+    await fiber.dispose()
+    await ctx.fiber.dispose()
+  })
+
+  it('skips JSON validation and queueing for emit events when no Client is subscribed while still forwarding waterfalls', async () => {
+    const { ctx, gateway, fiber } = await setup()
+    const abort = new AbortController()
+    const iterator = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
+    gateway.subscribers = false
+
+    // Non-JSON arguments do not even enter assertJsonArgs or the queue when 0 clients subscribe.
+    expect(() => { emitRaw(ctx, 'settings/document-updated', ['ui-theme', 1n]) }).not.toThrow()
+    emitRaw(ctx, 'commands/change', [])
+
+    // Scoped waterfalls still forward so a connecting owner Client can answer them.
+    const agent = { id: 'agent-1', ctx: ctx.extend() }
+    const pending = waterfallRaw(
+      ctx,
+      scopeTarget(ctx, agent),
+      'user-questions/request',
+      [{ questions: [], agent }],
+      () => Promise.resolve('host fallback'),
+    )
+    const first = invocationOf((await iterator.next()).value)
+    expect(first.event).toBe('user-questions/request')
+    first.resolve({ kind: 'next' })
+    await expect(pending).resolves.toBe('host fallback')
+
+    // Once a subscriber connects, emit events resume forwarding and validating normally.
+    gateway.subscribers = true
+    emitRaw(ctx, 'commands/change', [])
+    await expect(iterator.next()).resolves.toEqual({
+      done: false,
+      value: { event: 'commands/change', args: [] },
+    })
+
+    abort.abort()
+    await fiber.dispose()
+    await ctx.fiber.dispose()
+  })
+
+  it('bounds queued emit notifications to maxRemoteEventQueueSize, logs once per overflow episode, and preserves waterfalls', async () => {
+    const { ctx, gateway, fiber } = await setup({ maxRemoteEventQueueSize: 2 })
+    const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => {})
+    const abort = new AbortController()
+    const iterator = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
+
+    emitRaw(ctx, 'settings/document-updated', ['a', 1])
+    emitRaw(ctx, 'settings/document-updated', ['b', 2])
+    emitRaw(ctx, 'settings/document-updated', ['c', 3])
+    emitRaw(ctx, 'settings/document-updated', ['d', 4])
+    expect(warn).toHaveBeenCalledTimes(1)
+
+    // Scoped waterfalls bypass the emit cap and are never dropped.
+    const agent = { id: 'agent-overflow', ctx: ctx.extend() }
+    const pending = waterfallRaw(
+      ctx,
+      scopeTarget(ctx, agent),
+      'user-questions/request',
+      [{ questions: [], agent }],
+      () => Promise.resolve('fallback'),
+    )
+
+    await expect(iterator.next()).resolves.toEqual({ done: false, value: { event: 'settings/document-updated', args: ['a', 1] } })
+    await expect(iterator.next()).resolves.toEqual({ done: false, value: { event: 'settings/document-updated', args: ['b', 2] } })
+    const wf = invocationOf((await iterator.next()).value)
+    wf.resolve({ kind: 'next' })
+    await expect(pending).resolves.toBe('fallback')
+
+    // After draining below the cap, a fresh overflow episode logs a new warning.
+    emitRaw(ctx, 'settings/document-updated', ['e', 5])
+    emitRaw(ctx, 'settings/document-updated', ['f', 6])
+    emitRaw(ctx, 'settings/document-updated', ['g', 7])
+    expect(warn).toHaveBeenCalledTimes(2)
+
+    abort.abort()
+    warn.mockRestore()
     await fiber.dispose()
     await ctx.fiber.dispose()
   })

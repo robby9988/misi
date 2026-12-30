@@ -161,39 +161,60 @@ export function exclusivePlaneRowIds(rows: unknown): Set<string> {
 }
 
 function validateEntry(value: unknown, file: string, path: string): void {
-  if (!isRecord(value)) {
-    errors.push(`${file}${path}: entry must be an object`)
-    return
-  }
-  recordPlugin(value, file)
-  validateMetadata(value, file, path)
-  if (isCordisGroupEntry(value)) {
-    for (let index = 0; index < value.config.length; index++) {
-      validateEntry(value.config[index], file, `${path}.config[${index}]`)
+  visitEntry(value, path, (entry, location) => {
+    if (!isRecord(entry)) {
+      errors.push(`${file}${location}: entry must be an object`)
+      return
     }
+    recordPlugin(entry, file)
+    validateMetadata(entry, file, location)
+  })
+}
+
+function visitEntry(value: unknown, path: string, visit: (entry: unknown, location: string) => void): void {
+  visit(value, path)
+  if (!isRecord(value)) return
+  function children(entries: unknown[], field: string): void {
+    for (const [index, entry] of entries.entries()) visitEntry(entry, `${field}[${index}]`, visit)
   }
-  if (isAgentPresetEntry(value)) {
-    for (let index = 0; index < value.config.plugins.length; index++) validateEntry(value.config.plugins[index], file, `${path}.config.plugins[${index}]`)
-  }
-  if (isUnknownArray(value.insert)) {
-    for (let index = 0; index < value.insert.length; index++) {
-      validateEntry(value.insert[index], file, `${path}.insert[${index}]`)
-    }
-  }
+  if (isCordisGroupEntry(value)) children(value.config, path + '.config')
+  if (isAgentPresetEntry(value)) children(value.config.plugins, path + '.config.plugins')
+  if (isUnknownArray(value.insert)) children(value.insert, path + '.insert')
   if (value.name !== '@deepseek-ai/cordis-plugin-include') return
   const config = value.config
   if (!isRecord(config) || !isUnknownArray(config.patches)) return
-  for (let index = 0; index < config.patches.length; index++) {
-    const patch = config.patches[index]
-    const patchPath = `${path}.config.patches[${index}]`
+  for (const [index, patch] of config.patches.entries()) {
     if (!isRecord(patch)) continue
-    recordPlugin(patch, file)
-    validateMetadata(patch, file, patchPath)
-    if (!isUnknownArray(patch.insert)) continue
-    for (let insertIndex = 0; insertIndex < patch.insert.length; insertIndex++) {
-      validateEntry(patch.insert[insertIndex], file, `${patchPath}.insert[${insertIndex}]`)
+    const patchPath = `${path}.config.patches[${index}]`
+    visit(patch, patchPath)
+    if (isUnknownArray(patch.insert)) children(patch.insert, patchPath + '.insert')
+  }
+}
+
+/**
+ * Index literal plugin names in manifest-declared bundle patches, including disabled entries.
+ * @param repoRoot - Repository root containing the package manifests.
+ * @returns Static package references, independent of live profile selection.
+ */
+export function bundlePluginReferences(repoRoot: string): PluginReference[] {
+  const references: PluginReference[] = []
+  for (const manifest of bundleManifestPaths(repoRoot)) {
+    const bundle = readManifest(manifest, repoRoot).dsh?.bundle
+    if (!bundle) continue
+    for (const path of bundlePatchPaths(dirname(manifest), bundle)) {
+      const file = path.replaceAll('\\', '/')
+      const document = loadCordisYaml(readFileSync(resolve(repoRoot, file), 'utf8'))
+      if (!isUnknownArray(document)) throw new Error(`${file}: expected Loader entry array`)
+      for (const [index, value] of document.entries()) {
+        visitEntry(value, `[${index}]`, (entry) => {
+          if (!isRecord(entry) || typeof entry.name !== 'string') return
+          const name = packageNameFromSpecifier(entry.name)
+          if (name) references.push({ file, name })
+        })
+      }
     }
   }
+  return references
 }
 
 function recordPlugin(entry: Record<string, unknown>, file: string): void {

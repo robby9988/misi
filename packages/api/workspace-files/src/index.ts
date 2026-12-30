@@ -35,7 +35,11 @@ import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { Remote, RemoteError, TypertRemoteService, type TypertLookup } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { WorkspaceChangeFeed } from './changes.ts'
+import {
+  DEFAULT_COALESCE_WINDOW_MS,
+  DEFAULT_MAX_PENDING_CHANGES,
+  WorkspaceChangeFeed,
+} from './changes.ts'
 import { workspaceDescent } from './descent.ts'
 import { searchWorkspace, type SearchLimits } from './search.ts'
 import type {
@@ -118,6 +122,10 @@ export interface Config {
   readonly maxEntries: number
   /** Budgets on one search's matches, listed files, deadline and ripgrep process. */
   readonly search: SearchLimits
+  /** Burst coalescing window in milliseconds for change-feed invalidations; `0` disables coalescing. @default 50 */
+  readonly coalesceWindowMs?: number
+  /** Maximum queued invalidations per change stream before collapsing excess into one refresh. @default 4096 */
+  readonly maxPendingChanges?: number
 }
 
 /** One page cut from a decoded text stream. */
@@ -231,6 +239,8 @@ export class WorkspaceFiles extends TypertRemoteService {
       timeoutMs: z.number().step(1).min(1).max(2147483647).default(30000),
       stderrMaxBytes: z.number().step(1).min(1).default(65536),
     }),
+    coalesceWindowMs: z.number().step(1).min(0).max(2147483647).default(DEFAULT_COALESCE_WINDOW_MS),
+    maxPendingChanges: z.number().step(1).min(1).default(DEFAULT_MAX_PENDING_CHANGES),
   })
 
   private readonly feed: WorkspaceChangeFeed
@@ -241,7 +251,10 @@ export class WorkspaceFiles extends TypertRemoteService {
    */
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'workspaceFiles')
-    this.feed = new WorkspaceChangeFeed(ctx)
+    this.feed = new WorkspaceChangeFeed(ctx, {
+      coalesceWindowMs: config.coalesceWindowMs ?? DEFAULT_COALESCE_WINDOW_MS,
+      maxPendingChanges: config.maxPendingChanges ?? DEFAULT_MAX_PENDING_CHANGES,
+    })
     ctx.inject(['sessions', 'typert'], (scope) => {
       scope.typert.lookups.register('workspaceFileScope', {
         parameter: 'workspaceFileScope',

@@ -115,6 +115,18 @@ function hasNamedNonRootNode(nodes: readonly UiNode[]): boolean {
   return nodes.some(node => node.parentShortId !== undefined && node.name.trim().length > 0)
 }
 
+async function waitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted()
+  const cancelled = Promise.withResolvers<never>()
+  const onAbort = (): void => { cancelled.reject(signal.reason) }
+  signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    return await Promise.race([promise, cancelled.promise])
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+  }
+}
+
 /**
  * Windows 11 `DeviceProvider` registering `win32:local` with isolated UIA, WGC/OCR, input/overlay,
  * and window-enumeration workers.
@@ -131,6 +143,8 @@ export class Win32DeviceProvider implements DeviceProvider {
   private readonly now: () => number
   private readonly activeInputAborts = new Set<AbortController>()
   private segmentSeq = 0
+  private probed = false
+  private probing: Promise<void> | undefined
 
   constructor(private readonly deps: Win32DeviceProviderDeps) {
     this.now = deps.now ?? (() => Date.now())
@@ -158,8 +172,8 @@ export class Win32DeviceProvider implements DeviceProvider {
   }
 
   /**
-   * Verify required native worker capabilities during plugin startup.
-   * @param signal - startup cancellation signal.
+   * Verify required native worker capabilities.
+   * @param signal - cancellation signal.
    */
   async probe(signal: AbortSignal): Promise<void> {
     const combined = AbortSignal.any([signal, this.lifecycle.signal])
@@ -180,11 +194,34 @@ export class Win32DeviceProvider implements DeviceProvider {
         throw new DeviceControlError('Local OCR requires package identity and an installed Windows OCR language.', 'DEVICE_UNAVAILABLE')
       }
     }
+    this.probed = true
+  }
+
+  private async ensureProbed(signal: AbortSignal): Promise<void> {
+    if (this.probed) return
+    if (this.probing === undefined) {
+      const pending = this.probe(this.lifecycle.signal)
+      this.probing = pending
+      void pending.then(
+        () => { this.probing = undefined },
+        () => { this.probing = undefined },
+      )
+    }
+    await waitWithAbort(this.probing, signal)
+  }
+
+  private pruneExpiredStates(): void {
+    const current = this.now()
+    for (const [targetId, state] of this.states) {
+      if (current >= state.expiresAtMs) this.states.delete(targetId)
+    }
   }
 
   /** @inheritdoc */
   async listTargets(signal: AbortSignal): Promise<readonly DeviceTarget[]> {
     const combined = AbortSignal.any([signal, this.lifecycle.signal])
+    this.pruneExpiredStates()
+    await this.ensureProbed(combined)
     const response = await this.worker('windows').request('list_windows', {}, combined)
     if (!Array.isArray(response.windows)) {
       throw new DeviceControlError('Invalid window list returned by Windows enumeration helper.', 'DEVICE_PROTOCOL_ERROR')
@@ -254,9 +291,12 @@ export class Win32DeviceProvider implements DeviceProvider {
   /** @inheritdoc */
   async inspectTree(request: DeviceInspectRequest, signal: AbortSignal): Promise<UiTreeSnapshot> {
     const combined = AbortSignal.any([signal, this.lifecycle.signal])
+    this.pruneExpiredStates()
     const target = this.requireTarget(request.targetId)
+    await this.ensureProbed(combined)
     const previous = this.states.get(target.targetId)
     const captured = await this.captureUiaSnapshot(target, combined, previous?.lastHash)
+    this.pruneExpiredStates()
     this.states.set(target.targetId, {
       target,
       snapshotId: captured.snapshot.snapshotId,
@@ -281,11 +321,13 @@ export class Win32DeviceProvider implements DeviceProvider {
     if (attachments === undefined) {
       throw new DeviceControlError('Window capture requires the attachment service.', 'DEVICE_UNAVAILABLE')
     }
+    this.pruneExpiredStates()
     const target = this.requireTarget(request.targetId)
+    await this.ensureProbed(combined)
     const meta = this.requireWin32Meta(target)
     const gatewayConfig = this.deps.getGatewayConfig()
     let state = this.states.get(target.targetId)
-    if (state?.lastSnapshot === undefined || this.now() >= state.expiresAtMs) {
+    if (state?.lastSnapshot === undefined) {
       await this.inspectTree({ deviceId: request.deviceId, targetId: target.targetId }, combined)
       state = this.states.get(target.targetId)
     }
@@ -549,11 +591,11 @@ export class Win32DeviceProvider implements DeviceProvider {
   async act(request: DeviceProviderActRequest, signal: AbortSignal): Promise<DeviceProviderActOutcome> {
     const combined = AbortSignal.any([signal, this.lifecycle.signal])
     const requestMeta = this.requireWin32Meta(request.target)
+    this.pruneExpiredStates()
     const state = this.states.get(request.target.targetId)
     if (state === undefined
       || state.snapshotId !== request.snapshotId
-      || state.nativeSnapshotId === undefined
-      || this.now() >= state.expiresAtMs) {
+      || state.nativeSnapshotId === undefined) {
       throw new DeviceControlError('The planned snapshot is stale or expired. Inspect the target again before acting.', 'DEVICE_STALE_SNAPSHOT')
     }
     const tracked = state.target
@@ -592,10 +634,12 @@ export class Win32DeviceProvider implements DeviceProvider {
   /** @inheritdoc */
   async observeShadow(request: DeviceShadowRequest, signal: AbortSignal): Promise<ShadowObservation> {
     const combined = AbortSignal.any([signal, this.lifecycle.signal])
+    this.pruneExpiredStates()
     const target = this.requireTarget(request.targetId)
+    await this.ensureProbed(combined)
     let state = this.states.get(target.targetId)
     if (this.deps.config.capture.enabled) {
-      if (state?.lastSnapshot === undefined || this.now() >= state.expiresAtMs) {
+      if (state?.lastSnapshot === undefined) {
         await this.inspectTree({ deviceId: request.deviceId, targetId: target.targetId }, combined)
         state = this.states.get(target.targetId)
       }

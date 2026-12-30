@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { encodeMessage, MessageDecoder } from '../src/framing.ts'
 
 /** Frame a message the way a server would, for decoder round-trips. */
@@ -78,5 +78,52 @@ describe('MessageDecoder', () => {
   it('rejects a non-JSON body', () => {
     const decoder = new MessageDecoder(1_000)
     expect(() => decoder.push(frame('not json'))).toThrow(expect.objectContaining({ name: 'LspError', code: 'LSP_PROTOCOL_ERROR', message: expect.stringMatching(/not valid JSON/) as string }))
+  })
+
+  it('reassembles a large multi-chunk body with O(1) Buffer.concat calls and preserves trailing messages', () => {
+    const decoder = new MessageDecoder(512 * 1024)
+    const largeBody = JSON.stringify({ id: 1, data: '🚀'.repeat(40_000) })
+    const secondBody = JSON.stringify({ id: 2, ok: true })
+    const combined = Buffer.concat([frame(largeBody), frame(secondBody)])
+    const concatSpy = vi.spyOn(Buffer, 'concat')
+    try {
+      const out: unknown[] = []
+      expect(decoder.push(Buffer.alloc(0))).toEqual([])
+      // Feed uneven 3,001-byte chunks so multi-byte UTF-8 and the message boundary split mid-chunk.
+      for (let offset = 0; offset < combined.length; offset += 3_001) {
+        out.push(...decoder.push(combined.subarray(offset, Math.min(offset + 3_001, combined.length))))
+      }
+      expect(out).toEqual([JSON.parse(largeBody), { id: 2, ok: true }])
+      // One concat for the multi-chunk first body; second message fits in the trailing remainder without quadratic concat.
+      expect(concatSpy.mock.calls.length).toBeLessThanOrEqual(2)
+    } finally {
+      concatSpy.mockRestore()
+    }
+  })
+
+  it('handles header separators, false-start CRLFs, empty bodies, and UTF-8 split across 1-byte chunks', () => {
+    const decoder = new MessageDecoder(1_000)
+    // Header containing \r\r, \r\n\r\r, and \r\n\n exercises every DFA transition across chunk splits.
+    const body = '{"text":"中文🚀"}'
+    const raw = Buffer.from(
+      `X-A: a\r\rb\r\nX-B: c\r\n\r\rd\r\n\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+      'utf8',
+    )
+    const decoded: unknown[] = []
+    for (let i = 0; i < raw.length; i++) {
+      decoded.push(...decoder.push(raw.subarray(i, i + 1)))
+    }
+    expect(decoded).toEqual([{ text: '中文🚀' }])
+
+    // Split `\r\n\r\n` where the last chunk carries both `\r\n` and the body, plus a Content-Length: 0 check.
+    const splitHeader = [
+      Buffer.from('Content-Length: 7\r\n', 'ascii'),
+      Buffer.from('\r\n{"a":1}', 'utf8'),
+    ]
+    expect(decoder.push(splitHeader[0]!)).toEqual([])
+    expect(decoder.push(splitHeader[1]!)).toEqual([{ a: 1 }])
+
+    expect(() => decoder.push(Buffer.from('Content-Length: 0\r\n\r\n', 'ascii')))
+      .toThrow(expect.objectContaining({ name: 'LspError', code: 'LSP_PROTOCOL_ERROR' }))
   })
 })

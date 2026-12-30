@@ -45,7 +45,7 @@
 | `@deepseek-ai/dsh-tool-lsp` | `lsp` | `ctx.workingDirectory`、`ctx.tools`、`ctx.lsp`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，因此其模型可见 schema 在更换提供方时保持稳定。运行时要求已注册提供方，例如 `@deepseek-ai/dsh-lsp-stdio`；如果没有提供方，查询会返回结构化 `LSP_UNAVAILABLE` 错误，而不会改变 schema。 |
 | `@deepseek-ai/dsh-tool-memory` | `memory_delete`、`memory_read`、`memory_search`、`memory_write` | `ctx.agents`、`ctx.memory`、`ctx.tools`、`ctx.systemPrompt`、`ctx.sessionProjections`、`ctx.workingDirectory`、`ctx.llm + ctx.sessionQuery (optional background auto-extraction)` | `tool/call`、`tool/result`、`user/message (memory-baseline once per session and after compaction)`、`persistent Markdown memory files and memory_ledger domain` | - | 为 `memory_search`、`memory_read`、`memory_write` 与 `memory_delete` 暴露静态 schema，使对话中途不会触发 KV 缓存前缀失效；在会话首步与压缩后各注入一次冻结的 `MEMORY.md` 基线，并按压缩和空闲轮次间隔运行可选双轨自动提取。 |
 | `@deepseek-ai/dsh-tool-ralph` | `ralph` | `ctx.tools`、`ctx.workflowEngine`、`ctx.subagents`、`ctx.systemPrompt`、`a calling Agent (exec.agent parents every fresh round)` | `tool/call`、`tool/result`、`workflow and child session events during execution` | - | 固定的前台工作流会在每个 Round 启动一个全新的结构化子级；模型只能选择不可变目标和可选的 Round 上限。 |
-| `@deepseek-ai/dsh-tool-recall` | `history_read`、`history_search` | `ctx.tools`、`ctx.systemPrompt`、`ctx.sessionQuery`、`a calling Agent` | `tool/call`、`tool/result` | - | 只读的 `history_read` 与 `history_search` 工具，用于按原文召回已压缩的遮蔽片段（含被取代状态检查点后的片段）；仅通过 `ctx.sessionQuery.readSession()` 读取，即使 SQLite FTS 检索关闭（`openAt: never`）也能正常工作。 |
+| `@deepseek-ai/dsh-tool-recall` | `context_hide`、`context_list`、`context_manage`、`context_read`、`context_search`、`history_read`、`history_search` | `ctx.tools`、`ctx.systemPrompt`、`ctx.sessionQuery`、`ctx.sessions`、`a calling Agent` | `tool/call`、`tool/result`、`compaction/prune` | - | 检查点回查通过 `ctx.sessionQuery.readSession()` 获取原始记录。启用 `manageContext` 后可搜索会话输入、收起和恢复符合条件的条目、按轮保护内容及复用命名选择。 |
 | `@deepseek-ai/dsh-tool-skill` | `skill` | `ctx.workingDirectory`、`ctx.tools`、`ctx.agents`、`ctx.skills` | `tool/call`、`tool/result`、`user/message replacement catalogs via agent.inject()` | - | - |
 | `@deepseek-ai/dsh-tool-session-list` | `list_session`、`list_workspace` | `ctx.tools`、`ctx.sessions`、`ctx.sessionQuery`、`ctx.workspaceRegistry`、`ctx.sessionProjections` | `tool/call`、`tool/result` | - | 选择启用后，可读取已挂载运行时中全部 Workspace 和 Session 的列表元数据。冷会话的标题和活动时间使用可选的投影缓存；值缺失时，标题为 null，最近活动时间取创建时间。不会激活 Agent。 |
 | `@deepseek-ai/dsh-tool-session-query` | `session_event_read`、`session_event_search`、`session_event_trace`、`session_search`、`session_trace` | `ctx.tools`、`ctx.systemPrompt`、`ctx.sessionQuery`、`ctx.agents`、`a calling Agent for workspace authority` | `tool/call`、`tool/result` | - | 这 5 个只读工具会隐藏提供方游标，并根据不可变的调用 agent 会话为每个结果授权。该包需要选择启用；需要强制截止时间或限制行内输出的组合还会挂载通用超时或 spill 策略。 |
@@ -1219,7 +1219,7 @@ Desktop 标准模式、创造模式和 SDK profile 提供一个只读运行时�
 
 ### `read`
 
-读取 UTF-8 文本文件，并返回带行号的内容。
+读取 UTF-8 文件。启用 `readQuery` 和结果管理后，传入 `query` 可在下一次模型输入中获取指定范围内的匹配行，并用 `context_read` 回查原始结果。
 
 ```json
 {
@@ -1236,6 +1236,14 @@ Desktop 标准模式、创造模式和 SDK profile 提供一个只读运行时�
     "limit": {
       "type": "number",
       "description": "Maximum number of lines to return. Defaults to 2000."
+    },
+    "query": {
+      "type": "string",
+      "description": "Case-insensitive literal on one line. Only searches the recorded window."
+    },
+    "contextLines": {
+      "type": "integer",
+      "description": "Nearby lines on either side of each hit, subject to the excerpt budget. Requires query."
     }
   },
   "required": [
@@ -2066,6 +2074,205 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 <a id="deepseek-aidsh-tool-recall"></a>
 
 ## `@deepseek-ai/dsh-tool-recall`
+
+### `context_hide`
+
+只收起 canHide 为真的条目，保留需要的证据。工作区规则和显式调用的技能受保护。用 context_read 取回已记录的正文。文件、持久记忆和已安装技能均保留。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "description": "Original context number from context_list."
+    }
+  },
+  "required": [
+    "seq"
+  ]
+}
+```
+
+来源： [`packages/compaction/tool-recall/src/output/controls.ts`](../packages/compaction/tool-recall/src/output/controls.ts)
+
+### `context_list`
+
+按时间倒序列出已记录的上下文，用 source 筛选。tokens、lines 和 readPages 描述每条原文。readPageChars 按 Unicode 码点计，searchPageHits 为每页命中上限。收起前检查 canHide。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "source": {
+      "type": "string",
+      "description": "Limit to one source. Omit for all.",
+      "enum": [
+        "tool",
+        "skill-catalog",
+        "skill-invocation",
+        "memory-baseline",
+        "agent-instructions"
+      ]
+    },
+    "before": {
+      "type": "integer",
+      "description": "Continue with nextBefore and the same source."
+    }
+  }
+}
+```
+
+来源： [`packages/compaction/tool-recall/src/output/controls.ts`](../packages/compaction/tool-recall/src/output/controls.ts)
+
+### `context_manage`
+
+查看估算量和保护状态。以原始编号恢复条目、按轮保护、解除保护或保存命名选择。应用选择可恢复原文。预算操作从最早的可管理消息开始收起，估算范围只包含目录中的消息，包括受保护内容和引用。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "inspect",
+        "restore",
+        "keep",
+        "release",
+        "budget",
+        "save",
+        "apply",
+        "delete",
+        "autoFold",
+        "stopFold"
+      ]
+    },
+    "seqs": {
+      "type": "array",
+      "description": "Distinct original numbers from context_list.",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "source": {
+      "type": "string",
+      "description": "autoFold folds new entries after their first step. stopFold cancels the policy for this source.",
+      "enum": [
+        "skill-catalog",
+        "memory-baseline"
+      ]
+    },
+    "turns": {
+      "type": "integer",
+      "description": "Positive duration for keep or autoFold, including this turn."
+    },
+    "maxTokens": {
+      "type": "integer",
+      "description": "Nonnegative target for one budget operation."
+    },
+    "name": {
+      "type": "string",
+      "description": "Session-local selection name."
+    }
+  },
+  "required": [
+    "action"
+  ]
+}
+```
+
+来源： [`packages/compaction/tool-recall/src/output/controls.ts`](../packages/compaction/tool-recall/src/output/controls.ts)
+
+### `context_read`
+
+按历史快照读取记录。行号从 1 起算。长片段可用 nextOffset 续读相同范围。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "seq": {
+      "type": "integer",
+      "description": "Original context number from context_list."
+    },
+    "line": {
+      "type": "integer",
+      "description": "First line, default 1."
+    },
+    "lines": {
+      "type": "integer",
+      "description": "Maximum line count, default through end."
+    },
+    "offset": {
+      "type": "integer",
+      "description": "Unicode code point offset within the selected range."
+    }
+  },
+  "required": [
+    "seq"
+  ]
+}
+```
+
+来源： [`packages/compaction/tool-recall/src/output/controls.ts`](../packages/compaction/tool-recall/src/output/controls.ts)
+
+### `context_search`
+
+按时间倒序逐行检索历史上下文。按字面匹配，忽略大小写。用相同查询和筛选条件将 next 传给 cursor 续查。用 context_read 读取更多内容。使用旧片段前请核对当前指令。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "source": {
+      "type": "string",
+      "description": "Limit to one source. Omit for all.",
+      "enum": [
+        "tool",
+        "skill-catalog",
+        "skill-invocation",
+        "memory-baseline",
+        "agent-instructions"
+      ]
+    },
+    "query": {
+      "type": "string",
+      "description": "Single-line literal text."
+    },
+    "seq": {
+      "type": "integer",
+      "description": "Restrict to one original result."
+    },
+    "contextLines": {
+      "type": "integer",
+      "description": "Nearby lines on each side, subject to the excerpt budget. Default 0."
+    },
+    "cursor": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "description": "Original context number from context_list."
+        },
+        "line": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "seq",
+        "line"
+      ]
+    }
+  },
+  "required": [
+    "query"
+  ]
+}
+```
+
+来源： [`packages/compaction/tool-recall/src/output/controls.ts`](../packages/compaction/tool-recall/src/output/controls.ts)
 
 ### `history_read`
 

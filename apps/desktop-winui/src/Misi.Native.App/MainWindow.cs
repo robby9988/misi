@@ -14,6 +14,7 @@ using Microsoft.UI.Xaml.Media;
 using Misi.Native.Core.Experience;
 using Misi.Native.Core.Host;
 using Misi.Native.Core.Interaction;
+using Misi.Native.Core.Kernel;
 using Misi.Native.Core.Protocol;
 using Misi.Native.Core.Rendering;
 using Misi.Native.Core.Terminal;
@@ -30,6 +31,9 @@ namespace Misi.Native.App;
 public sealed partial class MainWindow : Window
 {
     private static readonly FontFamily MonoFont = new("Cascadia Code, Consolas, Courier New");
+    private readonly SolidColorBrush _statusConnectedBrush = new(Color.FromArgb(255, 34, 197, 94));
+    private readonly SolidColorBrush _statusDisconnectedBrush = new(Color.FromArgb(255, 239, 68, 68));
+    private bool _updatingSessions;
 
     private readonly AppStartupOptions _options;
     private HostProcessManager _hostManager = new();
@@ -60,6 +64,7 @@ public sealed partial class MainWindow : Window
     private long _windowReadyMs;
     private bool _sidebarVisible = true;
     private bool _terminalVisible;
+    private bool _terminalAwaitingHost;
     private bool _isStreaming;
     private string? _pendingApprovalEventId;
     private readonly Dictionary<string, RemoteWaterfallRequest> _approvals = [];
@@ -96,12 +101,15 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(AppStartupOptions options)
     {
-        Activated += (_, args) => _sessionWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
+        Activated += (_, args) => _windowActivationGate.SetActive(args.WindowActivationState != WindowActivationState.Deactivated);
         _options = options;
+        if (options.NativeChat)
+            _nativeHostPromoter = new LazyHostPromoter(StartDesktopHostAsync, () => _sending || !_nativeWorker.IsCompleted);
         Title = "Misi";
 
         ApplyWindows11Chrome();
         AppWindow.Closing += OnSystemIntegrationWindowClosing;
+        if (_nativeChatMode) AppWindow.Closing += OnNativeChatClosing;
         LoadUiPreferences();
         BuildLayout();
         ApplyShellLanguage();
@@ -152,6 +160,14 @@ public sealed partial class MainWindow : Window
         _transcriptScroll.HorizontalScrollMode = ScrollMode.Disabled;
         _transcriptPanel.SizeChanged += (_, change) =>
         {
+            if (_suppressTranscriptAutoScroll)
+            {
+                _suppressTranscriptAutoScroll = false;
+                var delta = change.NewSize.Height - change.PreviousSize.Height;
+                if (delta > 0)
+                    _transcriptScroll.ChangeView(null, _transcriptScroll.VerticalOffset + delta, null, true);
+                return;
+            }
             var previousBottom = change.PreviousSize.Height - _transcriptScroll.ViewportHeight;
             if (previousBottom - _transcriptScroll.VerticalOffset < 24)
                 _transcriptScroll.ChangeView(0, change.NewSize.Height, null, true);
@@ -162,27 +178,55 @@ public sealed partial class MainWindow : Window
 
         // Native approval / interaction bar (collapsed until Host sends waterfall)
         _approvalBar.Visibility = Visibility.Collapsed;
-        _approvalBar.Padding = new Thickness(16, 8, 16, 8);
-        _approvalBar.Background = new SolidColorBrush(Color.FromArgb(40, 245, 158, 11));
-        _approvalBar.BorderThickness = new Thickness(0, 1, 0, 1);
-        _approvalBar.BorderBrush = new SolidColorBrush(Color.FromArgb(120, 245, 158, 11));
-        var approvalGrid = new Grid { ColumnSpacing = 8 };
+        _approvalBar.Margin = new Thickness(16, 4, 16, 8);
+        _approvalBar.Padding = new Thickness(14, 10, 14, 10);
+        _approvalBar.CornerRadius = new CornerRadius(12);
+        _approvalBar.Background = _cardBrush;
+        _approvalBar.BorderThickness = new Thickness(4, 1, 1, 1);
+        _approvalBar.BorderBrush = _orangeIcon;
+        var approvalGrid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+        approvalGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        approvalGrid.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        approvalGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         approvalGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         approvalGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        approvalGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        approvalGrid.Children.Add(NativeMotion.CreateDuotoneIconTile("\uEA18", _orangeIcon, _orangeTint, null, 28, 14, 8));
         _approvalText.TextWrapping = TextWrapping.Wrap;
         _approvalText.IsTextSelectionEnabled = true;
         _approvalText.VerticalAlignment = VerticalAlignment.Center;
-        _approvalText.FontSize = 12;
-        var allowBtn = _allow;
+        _approvalText.Foreground = _inkBrush;
+        _approvalText.FontSize = 12.5;
+        var allowBtn = NativeStyles.ApplyPrimary(_allow);
+        allowBtn.FontSize = 12;
+        allowBtn.MinHeight = 30;
+        allowBtn.CornerRadius = new CornerRadius(8);
+        allowBtn.Padding = new Thickness(12, 5, 12, 5);
         allowBtn.Click += (_, _) => _ = RespondApprovalAsync("allowed-once");
-        var denyBtn = _deny;
+        var denyBtn = NativeStyles.ApplySecondary(_deny);
+        denyBtn.FontSize = 12;
+        denyBtn.MinHeight = 30;
+        denyBtn.CornerRadius = new CornerRadius(8);
+        denyBtn.Padding = new Thickness(12, 5, 12, 5);
         denyBtn.Click += (_, _) => _ = RespondApprovalAsync("rejected");
-        Grid.SetColumn(allowBtn, 1);
-        Grid.SetColumn(denyBtn, 2);
-        approvalGrid.Children.Add(new ScrollViewer { Content = _approvalText, MaxHeight = 120 });
-        approvalGrid.Children.Add(allowBtn);
-        approvalGrid.Children.Add(denyBtn);
+        var approvalTextScroll = new ScrollViewer { Content = _approvalText, MaxHeight = 120 };
+        Grid.SetColumn(approvalTextScroll, 1);
+        var decisions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right,
+            Children = { allowBtn, denyBtn },
+        };
+        Grid.SetColumn(decisions, 2);
+        approvalGrid.SizeChanged += (_, e) =>
+        {
+            bool narrow = e.NewSize.Width < 480;
+            Grid.SetColumnSpan(approvalTextScroll, narrow ? 2 : 1);
+            Grid.SetRow(decisions, narrow ? 1 : 0);
+            Grid.SetColumn(decisions, narrow ? 0 : 2);
+            Grid.SetColumnSpan(decisions, narrow ? 3 : 1);
+            approvalGrid.RowSpacing = narrow ? 8 : 0;
+        };
+        approvalGrid.Children.Add(approvalTextScroll);
+        approvalGrid.Children.Add(decisions);
         _approvalBar.Child = approvalGrid;
         var interactions = new StackPanel();
         interactions.Children.Add(_approvalBar);
@@ -215,18 +259,32 @@ public sealed partial class MainWindow : Window
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var header = new Grid { ColumnSpacing = 12 };
+        header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new());
+        header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         header.Children.Add(new TextBlock
         {
             Text = "终端",
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            CharacterSpacing = 80,
-            Opacity = 0.72,
+            FontSize = 14,
+            FontWeight = FontWeights.Medium,
+            CharacterSpacing = 40,
+            Foreground = _secondaryBrush,
             VerticalAlignment = VerticalAlignment.Center,
         });
-        var newTermBtn = new Button { Content = "连接终端", FontSize = 11, Padding = new Thickness(8, 2, 8, 2) };
+        var newTermBtn = NativeStyles.ApplySecondary(new Button
+        {
+            Content = "连接终端",
+            FontSize = 11.5,
+            MinHeight = 26,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 2, 10, 2),
+        });
         newTermBtn.Click += (_, _) => _ = AttachSessionTerminalAsync();
+        _terminalStatus.Foreground = _mutedBrush;
+        _terminalStatus.TextTrimming = TextTrimming.CharacterEllipsis;
+        Grid.SetColumn(_terminalStatus, 1);
+        Grid.SetColumn(newTermBtn, 2);
         header.Children.Add(newTermBtn);
         header.Children.Add(_terminalStatus);
         AppWindow.Closing += OnTerminalWindowClosing;
@@ -239,19 +297,21 @@ public sealed partial class MainWindow : Window
 
         _terminalInput.PlaceholderText = "输入命令，按 Enter 执行";
         _terminalInput.FontFamily = MonoFont;
-        _terminalInput.FontSize = 12;
+        _terminalInput.FontSize = 13;
+        _terminalInput.CornerRadius = new CornerRadius(10);
         _terminalInput.PreviewKeyDown += OnTerminalInputKeyDown;
         Grid.SetRow(_terminalInput, 2);
         grid.Children.Add(_terminalInput);
 
         _terminalPane.BorderThickness = new Thickness(0, 1, 0, 0);
-        _terminalPane.BorderBrush = new SolidColorBrush(Color.FromArgb(40, 128, 128, 128));
-        _terminalPane.Background = new SolidColorBrush(Color.FromArgb(30, 0, 0, 0));
+        _terminalPane.BorderBrush = _lineBrush;
+        _terminalPane.Background = _trayBrush;
         _terminalPane.Child = grid;
     }
 
     private void RegisterKeyboardShortcuts()
     {
+        _rootGrid.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         _rootGrid.KeyboardAccelerators.Add(MakeAccel(VirtualKey.N, VirtualKeyModifiers.Control, () => _ = CreateAndSelectSessionAsync()));
         _rootGrid.KeyboardAccelerators.Add(MakeAccel(VirtualKey.K, VirtualKeyModifiers.Control, () =>
         {
@@ -259,7 +319,11 @@ public sealed partial class MainWindow : Window
         }));
         _rootGrid.KeyboardAccelerators.Add(MakeAccel(VirtualKey.B, VirtualKeyModifiers.Control, ToggleSidebar));
         _rootGrid.KeyboardAccelerators.Add(MakeAccel(VirtualKey.J, VirtualKeyModifiers.Control, ToggleTerminal));
-        _rootGrid.KeyboardAccelerators.Add(MakeAccel(VirtualKey.Escape, VirtualKeyModifiers.None, () => _ = CancelActiveTurnAsync()));
+        _rootGrid.KeyboardAccelerators.Add(MakeAccel(VirtualKey.Escape, VirtualKeyModifiers.None, () =>
+        {
+            if (_taskDrawer.IsPaneOpen) CloseTaskDrawer();
+            else _ = CancelActiveTurnAsync();
+        }));
     }
 
     private static KeyboardAccelerator MakeAccel(VirtualKey key, VirtualKeyModifiers mods, Action action)
@@ -279,10 +343,28 @@ public sealed partial class MainWindow : Window
         if (_documentVisible) CloseDocument();
         _terminalVisible = !_terminalVisible;
         _terminalRow.Height = _terminalVisible ? new GridLength(220) : new GridLength(0);
+        if (_terminalVisible) NativeMotion.AnimateDrawerOpen(_terminalPane, 18f);
         _ = AttachSessionTerminalAsync();
     }
 
     private async Task InitializeHostAndConnectAsync()
+    {
+        if (_nativeChatMode)
+        {
+            await InitializeNativeChatModeAsync();
+            return;
+        }
+        await ConnectToDesktopHostAsync(new HostLaunchOptions
+        {
+            AttachUrl = _options.AttachUrl,
+            AttachSecret = _options.AttachSecret,
+            RepoRoot = _options.RepoRoot,
+            ProfileDir = _options.ProfileDir,
+            HomeDir = _options.HomeDir,
+        }, isPromotion: false);
+    }
+
+    private async Task ConnectToDesktopHostAsync(HostLaunchOptions launch, bool isPromotion)
     {
         try
         {
@@ -291,20 +373,16 @@ public sealed partial class MainWindow : Window
                 throw new HostAttachException(_options.AttachStartupError);
             }
 
-            var conn = await _hostManager.StartAsync(new HostLaunchOptions
-            {
-                AttachUrl = _options.AttachUrl,
-                AttachSecret = _options.AttachSecret,
-                RepoRoot = _options.RepoRoot,
-                ProfileDir = _options.ProfileDir,
-                HomeDir = _options.HomeDir,
-            }, _windowLifetime.Token);
+            if (!isPromotion && launch.AttachUrl == null && !_options.SmokeExit && _sessionListApi == null)
+                _ = WarmSessionListAsync(launch);
+            _hostStartRequested = true;
+            var conn = await _hostManager.StartAsync(launch, _windowLifetime.Token);
             _windowLifetime.Token.ThrowIfCancellationRequested();
 
             RegisterHostSecret(conn.Secret);
             _rpc = new DshRpcClient(conn.BaseUri, conn.Secret);
             _mux = new RemoteMuxClient(conn.BaseUri, conn.Secret);
-            _mux.Disconnected += HandleMuxDisconnected;
+            if (!isPromotion) _mux.Disconnected += HandleMuxDisconnected;
             _mux.WaterfallRequested += req => DispatcherQueue.TryEnqueue(() => HandleWaterfall(req));
             _mux.WaterfallCancelled += id => DispatcherQueue.TryEnqueue(() =>
             {
@@ -313,24 +391,30 @@ public sealed partial class MainWindow : Window
             });
             _mux.ReadyReceived += _ => DispatcherQueue.TryEnqueue(ResetDeliveries);
             _api = new DshApiClient(_rpc, _mux);
+            ClearWarmPreview();
             _questions = new UserQuestionClient(_api);
 
             var ready = await _mux.ConnectAsync(_windowLifetime.Token);
             _windowLifetime.Token.ThrowIfCancellationRequested();
+            if (isPromotion) _workspaces.Clear();
             SetStartupLabel(AppStringKeys.StartupLoadingWorkspace);
 
             var hostMs = _hostManager.StartupMilliseconds ?? 0;
             var totalMs = Program.ProcessStopwatch.ElapsedMilliseconds;
-            var proc = Process.GetCurrentProcess();
-            var wsMiB = proc.WorkingSet64 / (1024.0 * 1024.0);
-            var privMiB = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
+            double wsMiB;
+            double privMiB;
+            using (var proc = Process.GetCurrentProcess())
+            {
+                wsMiB = proc.WorkingSet64 / (1024.0 * 1024.0);
+                privMiB = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
+            }
 
-            SetLocalizedStatus(connected: true, AppStringKeys.StatusConnected, $"UI {_windowReadyMs}ms · Host {hostMs}ms · {wsMiB:F1} MiB");
+            SetLocalizedStatus(connected: true, AppStringKeys.StatusConnected, $"UI {_windowReadyMs}ms · Host {hostMs}ms · {wsMiB:F1} MiB{_warmMetrics}");
 
             // Load initial workspaces, model catalog, and sessions in parallel
             var catalogTask = SafeLoadCatalogAsync();
             var sessionsTask = SafeLoadSessionsAsync();
-            _ = WatchSessionTitlesAsync(_api, _windowLifetime.Token);
+            EnsureSessionControlHub(_api);
             var wsStreamTask = StartWorkspaceFollowAsync();
             await Task.WhenAll(catalogTask, sessionsTask, wsStreamTask, LoadAppearanceAsync());
             _windowLifetime.Token.ThrowIfCancellationRequested();
@@ -353,6 +437,13 @@ public sealed partial class MainWindow : Window
                 _workspaceCombo.SelectedIndex = 0;
             }
 
+            if (isPromotion)
+            {
+                _windowLifetime.Token.ThrowIfCancellationRequested();
+                _mux.Disconnected += HandleMuxDisconnected;
+                if (!_mux.IsConnected) throw new IOException("桌面服务连接已断开");
+                await AdoptNativeSessionAsync();
+            }
             _ready = true;
             UpdateRecoveryBanner(_recovery.OnConnected());
             var workspaceReadyMs = Program.ProcessStopwatch.ElapsedMilliseconds;
@@ -371,14 +462,16 @@ public sealed partial class MainWindow : Window
             }
             _ = MaybeShowOnboardingAsync();
             _themeButton.IsEnabled = true;
-            if (_options.SmokeExit)
+            if (!isPromotion && _options.SmokeExit)
             {
-                var loadedModules = proc.Modules.Cast<ProcessModule>()
-                    .Select(m => m.ModuleName)
-                    .ToList();
-                var hasWebView2Module = loadedModules.Any(m =>
-                    m.Contains("WebView2", StringComparison.OrdinalIgnoreCase)
-                    || m.Contains("msedge", StringComparison.OrdinalIgnoreCase));
+                bool hasWebView2Module;
+                using (var proc = Process.GetCurrentProcess())
+                {
+                    hasWebView2Module = proc.Modules.Cast<ProcessModule>()
+                        .Select(m => m.ModuleName)
+                        .Any(m => m.Contains("WebView2", StringComparison.OrdinalIgnoreCase)
+                            || m.Contains("msedge", StringComparison.OrdinalIgnoreCase));
+                }
                 var report = new
                 {
                     ok = true,
@@ -406,14 +499,15 @@ public sealed partial class MainWindow : Window
                 Close();
             }
         }
-        catch (Exception) when (_windowLifetime.IsCancellationRequested)
+        catch (Exception) when (!isPromotion && _windowLifetime.IsCancellationRequested)
         {
             // The window closed during startup.
             return;
         }
         catch (Exception ex)
         {
-            if (_reconnectingHost) throw;
+            ClearWarmPreview();
+            if (isPromotion || _reconnectingHost) throw;
             _startupProgress.IsActive = false;
             _startupProgress.Visibility = Visibility.Collapsed;
             SetStartupLabel(AppStringKeys.StartupConnectionFailed);
@@ -467,6 +561,106 @@ public sealed partial class MainWindow : Window
     }
 
     private List<SessionSummaryItem> _allSessions = [];
+    private string _warmMetrics = "";
+    private int _warmRequest;
+    private string? _warmPreviewSessionId;
+    private ContentControl? _warmPreviewPanel;
+
+    private void ClearWarmPreview()
+    {
+        ++_warmRequest;
+        if (_warmPreviewSessionId == null) return;
+        _warmPreviewSessionId = null;
+        if (_warmPreviewPanel?.Parent is Grid grid) grid.Children.Remove(_warmPreviewPanel);
+        _warmPreviewPanel = null;
+        UpdateConversationLayout();
+    }
+
+    private void ShowWarmPreview(SessionSummaryItem item, List<NativeConversationMessage> messages)
+    {
+        if (messages.Count == 0 || _transcriptScroll.Content is not Grid grid) return;
+        // Keep the Host transcript, selection and draft independent of the temporary cards.
+        var panel = new StackPanel
+        {
+            MaxWidth = _transcriptPanel.MaxWidth, Padding = _transcriptPanel.Padding,
+            Spacing = _transcriptPanel.Spacing,
+        };
+        panel.Children.Add(new TextBlock
+        {
+            Text = SessionLabel(item), FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
+        });
+        for (var i = 0; i < messages.Count; i++)
+        {
+            var first = i == 0 || messages[i - 1].Role != MessageRole.Assistant;
+            panel.Children.Add(_messageRenderer.BuildMessageCard(messages[i], _conversationSize, first));
+        }
+        _warmPreviewSessionId = item.SessionId;
+        _warmPreviewPanel = new ContentControl
+        {
+            Content = panel, IsEnabled = false, IsHitTestVisible = false,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        };
+        grid.Children.Add(_warmPreviewPanel);
+        _historyRow.Height = new GridLength(1, GridUnitType.Star);
+        _inputRow.Height = GridLength.Auto;
+        _transcriptScroll.Visibility = Visibility.Visible;
+        _intro.Visibility = Visibility.Collapsed;
+        _homeActions.Visibility = Visibility.Collapsed;
+    }
+
+    private async Task WarmSessionListAsync(HostLaunchOptions launch)
+    {
+        try
+        {
+            var elapsed = Stopwatch.StartNew();
+            var request = ++_warmRequest;
+            var token = _windowLifetime.Token;
+            bool CanPreview() => request == _warmRequest && _warmPreviewSessionId == null &&
+                _promptInput.Text.Length == 0 && _attachments.Count == 0 &&
+                WarmSessionPreview.CanShow(token.IsCancellationRequested, _api != null, _sessionListApi != null,
+                    _activeSessionId, _messages.Count);
+            var scan = await Task.Run(() =>
+            {
+                if (!DshKernelClient.TryCreate(out var kernel)) return null;
+                var root = DshKernelClient.SessionsRoot(launch);
+                if (!Directory.Exists(root)) return null;
+                var cache = new SessionProjectionCacheReader(DshKernelClient.ResolveHomeDir(launch));
+                var roots = kernel.ListLocalSessions(root).Items
+                    .Where(item => item.Header.ParentSession == null)
+                    .OrderByDescending(item => item.UpdatedAt)
+                    .DistinctBy(item => item.Header.Id)
+                    .ToList();
+                if (roots.Count == 0) return null;
+                var items = new List<SessionSummaryItem>(roots.Count);
+                foreach (var item in roots)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var title = cache.ReadTitle(item.Header) ?? item.Header.Id;
+                    items.Add(item.ToSessionSummaryItem() with { Title = title });
+                }
+                return new { Kernel = kernel, Latest = roots[0], Items = items };
+            }, token);
+            if (scan == null || request != _warmRequest || token.IsCancellationRequested ||
+                _api != null || _sessionListApi != null || _sessions.Count != 0) return;
+            _allSessions = scan.Items;
+            RefreshFilteredSessionList();
+            _warmMetrics = $" · Kernel {elapsed.ElapsedMilliseconds}ms";
+            _metricsText.Text += _warmMetrics;
+            if (!CanPreview()) return;
+            var preview = await Task.Run(() =>
+            {
+                var snapshot = scan.Kernel.ReadLocalSessionTailIndexed(scan.Latest.SessionFile, DshKernelClient.IndexCacheDir(launch), tailEvents: 120);
+                return snapshot.Header.Id == scan.Latest.Header.Id && snapshot.Header.ParentSession == null &&
+                    snapshot.Header.CreatedAt == scan.Latest.Header.CreatedAt
+                    ? WarmSessionPreview.BuildPreviewMessages(snapshot) : [];
+            }, token);
+            if (CanPreview()) ShowWarmPreview(scan.Items[0], preview);
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"Local session warmup skipped ({ex.GetType().Name})");
+        }
+    }
     private int _sessionListRequest;
 
     private async Task SafeLoadSessionsAsync()
@@ -492,7 +686,7 @@ public sealed partial class MainWindow : Window
     private void RefreshFilteredSessionList()
     {
         var filter = _sessionSearchBox.Text.Trim();
-        _sessions.Clear();
+        var desired = new List<SessionSummaryItem>(_allSessions.Count);
         foreach (var s in _allSessions)
         {
             if (string.IsNullOrEmpty(filter)
@@ -500,10 +694,24 @@ public sealed partial class MainWindow : Window
                 || s.Title.Contains(filter, StringComparison.OrdinalIgnoreCase)
                 || s.SessionId.Contains(filter, StringComparison.OrdinalIgnoreCase))
             {
-                _sessions.Add(s);
+                desired.Add(s);
             }
         }
-        _sessionListView.SelectedItem = _sessions.FirstOrDefault(s => s.SessionId == _activeSessionId);
+
+        _updatingSessions = true;
+        try
+        {
+            SessionListDiff.Reconcile(_sessions, desired);
+            var target = _sessions.FirstOrDefault(s => s.SessionId == _activeSessionId);
+            if (!ReferenceEquals(_sessionListView.SelectedItem, target))
+            {
+                _sessionListView.SelectedItem = target;
+            }
+        }
+        finally
+        {
+            _updatingSessions = false;
+        }
     }
 
     private async Task StartWorkspaceFollowAsync()
@@ -527,6 +735,7 @@ public sealed partial class MainWindow : Window
                             var parsed = arr.EnumerateArray().Select(DshApiClient.ParseWorkspace).ToList();
                             DispatcherQueue.TryEnqueue(() =>
                             {
+                                if (!ReferenceEquals(stream, _workspaceStream)) return;
                                 var selected = _activeWorkspace?.WorkspaceId;
                                 _workspaces.Clear();
                                 foreach (var ws in parsed.DistinctBy(w => w.WorkspaceId)) _workspaces.Add(ws);
@@ -541,7 +750,7 @@ public sealed partial class MainWindow : Window
                             var ws = DshApiClient.ParseWorkspace(wsEl);
                             DispatcherQueue.TryEnqueue(() =>
                             {
-                                UpdateWorkspace(ws);
+                                if (ReferenceEquals(stream, _workspaceStream)) UpdateWorkspace(ws);
                             });
                         }
                     }
@@ -555,6 +764,8 @@ public sealed partial class MainWindow : Window
 
     private async Task<string?> CreateAndSelectSessionAsync(bool transferDraft = false)
     {
+        if (_nativeChatMode) return CreateNativeSession(transferDraft);
+        ClearWarmPreview();
         if (!_ready || _api == null) { LocalizedShellNotice(AppStringKeys.ServiceNotConnected); return null; }
         if (_creating) return null;
         int generation = _conversationGeneration;
@@ -578,6 +789,8 @@ public sealed partial class MainWindow : Window
 
     private Task SelectSessionAsync(string sessionId, bool record = true, bool transferDraft = false)
     {
+        if (_nativeChatMode) return SelectNativeSessionAsync(sessionId, record);
+        ClearWarmPreview();
         if (_api == null) return Task.CompletedTask;
         CloseWorkspacePage();
         if (_narrow) _workspaceView.IsPaneOpen = false;
@@ -610,8 +823,8 @@ public sealed partial class MainWindow : Window
     {
         bool finished = _isStreaming && !running;
         _isStreaming = running;
-        if (_preferenceSurface is ManagementPage management) management.UpdateSteps(_activeSessionId, running, _messages);
-        _sendButton.Visibility = running ? Visibility.Collapsed : Visibility.Visible;
+        if (_preferenceSurface is ToolCenter center) center.Preview?.UpdateSteps(_activeSessionId, running, _messages);
+        UpdateComposerActions();
         _stopButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;
         if (finished && !_windowLifetime.IsCancellationRequested) _ = SafeLoadSessionsAsync();
     }
@@ -625,8 +838,6 @@ public sealed partial class MainWindow : Window
         {
             while (!ct.IsCancellationRequested)
             {
-                using var observation = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                var updates = Task.CompletedTask;
                 try
                 {
                     if (!api.Mux.IsConnected)
@@ -637,7 +848,7 @@ public sealed partial class MainWindow : Window
                     }
                     ct.ThrowIfCancellationRequested();
                     await using var follow = await api.FollowSessionAsync(sessionId, ct);
-                    updates = ObserveQuestionsAsync(sessionId, observation.Token);
+                    using var questionSubscription = SubscribeSessionQuestions(api, sessionId);
                     while (await follow.Reader.WaitToReadAsync(ct))
                     {
                         await Task.Delay(33, ct);
@@ -653,7 +864,7 @@ public sealed partial class MainWindow : Window
                         SetRunning(transcript.Running);
                         if (previousTitle != transcript.TitleSequence && !(wasRunning && !transcript.Running))
                             _ = SafeLoadSessionsAsync();
-                        RedrawTranscript();
+                        RedrawTranscript(transcript.SnapshotVersion, transcript.StructuralVersion);
                         if (failures > 0) SetLocalizedStatus(true, AppStringKeys.StatusConnected, "");
                         failures = 0;
                     }
@@ -663,11 +874,6 @@ public sealed partial class MainWindow : Window
                         or RemoteError { Code: "gateway/carrier-lost" })
                 {
                     SetLocalizedStatus(false, AppStringKeys.StatusReconnecting, "");
-                }
-                finally
-                {
-                    observation.Cancel();
-                    await updates;
                 }
                 if (++failures > 5) throw new IOException("Session follow unavailable.");
                 await Task.Delay(250 * failures, ct);
@@ -688,6 +894,11 @@ public sealed partial class MainWindow : Window
 
     private async Task CancelActiveTurnAsync()
     {
+        if (_nativeChatMode)
+        {
+            CancelNativeTurn();
+            return;
+        }
         if (_api is null || _activeSessionId is null || !_isStreaming) return;
         try
         {
@@ -703,6 +914,16 @@ public sealed partial class MainWindow : Window
     {
         if (_closingTerminals) return;
         int generation = ++_terminalGeneration;
+        if (_nativeChatMode)
+        {
+            if (!_terminalVisible) return;
+            _terminalAwaitingHost = true;
+            try
+            {
+                if (!await EnsureDesktopHostPromotedAsync() || generation != _terminalGeneration) return;
+            }
+            finally { _terminalAwaitingHost = false; }
+        }
         var previous = _terminal;
         _terminal = null;
         _terminalOutput.Bind(null);
@@ -855,7 +1076,7 @@ public sealed partial class MainWindow : Window
         _pendingSummary.Text = _approvals.Count == 0 ? "暂无待确认操作" : $"{_approvals.Count} 项操作待确认";
         var current = _approvals.Values.FirstOrDefault();
         _pendingApprovalEventId = current?.EventId;
-        if (_preferenceSurface is ManagementPage management) management.UpdateDecision();
+        if (_preferenceSurface is ToolCenter center) center.Preview?.UpdateDecision();
         _approvalBar.Visibility = current == null ? Visibility.Collapsed : Visibility.Visible;
         if (current == null) return;
         var owner = _allSessions.FirstOrDefault(s => s.SessionId == current.AgentId);
@@ -907,8 +1128,7 @@ public sealed partial class MainWindow : Window
         };
         if (_conversationSize == appearance.FontSize) return;
         _conversationSize = appearance.FontSize;
-        _rendered.Clear();
-        RedrawTranscript();
+        RebuildTranscript();
     }
 
     private Task ShowSettingsAsync(bool account = false)
@@ -919,7 +1139,7 @@ public sealed partial class MainWindow : Window
 
     private async Task ShowCommandPaletteAsync()
     {
-        var input = new TextBox { PlaceholderText = "任务名称、新任务、设置、登录、终端或侧边栏" };
+        var input = new TextBox { PlaceholderText = "输入功能名称、任务名称或命令" };
         var dialog = new ContentDialog
         {
             Title = "命令面板",
@@ -931,7 +1151,29 @@ public sealed partial class MainWindow : Window
         var res = await dialog.ShowAsync();
         if (res != ContentDialogResult.Primary) return;
         var cmd = input.Text.Trim().ToLowerInvariant();
-        if (cmd is "登录" or "login" or "account") await ShowSettingsAsync(account: true);
+        if (cmd.Length == 0) return;
+        if (_nativeChatMode && cmd is "启用桌面服务" or "enable desktop host")
+        {
+            await EnsureDesktopHostPromotedAsync();
+            return;
+        }
+        var destination = _railGlyphs.Keys.FirstOrDefault(name =>
+            LocalizedRailName(name).Equals(cmd, StringComparison.OrdinalIgnoreCase));
+        if (_activeSessionId != null && cmd.Equals(T(AppStringKeys.TaskDetails), StringComparison.OrdinalIgnoreCase))
+        {
+            CloseWorkspacePage();
+            OpenTaskDrawer();
+        }
+        else if (_activeSessionId != null && cmd.Equals(T(AppStringKeys.TaskQueue), StringComparison.OrdinalIgnoreCase))
+        {
+            CloseWorkspacePage();
+            OpenTaskDrawer("任务控制");
+        }
+        else if (destination != null) NavigateRail(destination);
+        else if (ManagementPage.Destinations.FirstOrDefault(tab =>
+            tab.Title.Equals(cmd, StringComparison.OrdinalIgnoreCase)) is { } matchTab)
+            await OpenSurfaceAsync(matchTab.Group, requestedTab: matchTab.Title);
+        else if (cmd is "登录" or "账号与登录" or "login" or "account") await ShowSettingsAsync(account: true);
         else if (cmd is "设置" or "settings") await ShowSettingsAsync();
         else if (cmd is "新任务" or "new" or "new session") await CreateAndSelectSessionAsync();
         else if (cmd is "终端" or "terminal" or "term") ToggleTerminal();
@@ -940,6 +1182,7 @@ public sealed partial class MainWindow : Window
         {
             var match = _allSessions.FirstOrDefault(s => SessionLabel(s).Contains(cmd, StringComparison.OrdinalIgnoreCase));
             if (match is not null) await SelectSessionAsync(match.SessionId);
+            else ShellNotice("没有匹配的任务或功能，可在“更多”中搜索功能名称");
         }
     }
 
@@ -953,9 +1196,7 @@ public sealed partial class MainWindow : Window
     private void SetStatus(bool connected, string text, string metrics)
     {
         _statusKey = null;
-        _statusDot.Foreground = connected
-            ? new SolidColorBrush(Color.FromArgb(255, 34, 197, 94))
-            : new SolidColorBrush(Color.FromArgb(255, 239, 68, 68));
+        _statusDot.Foreground = connected ? _statusConnectedBrush : _statusDisconnectedBrush;
         if (!connected) ShellNotice(text);
         _statusText.Text = text;
         _metricsText.Text = metrics;
@@ -964,17 +1205,35 @@ public sealed partial class MainWindow : Window
     private async Task TeardownAsync()
     {
         if (_windowLifetime.IsCancellationRequested) return;
+        if (_nativeChatMode) CancelNativeTurn();
         TeardownSystemIntegration();
         DisposeMultimodal();
         ResetInteractiveSurfaces();
         if (_documentVisible) CloseDocument();
         _windowLifetime.Cancel();
+        if (_nativeHostPromoter != null)
+            await _nativeHostPromoter.ActiveTask.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        // SendNativePromptAsync owns error reporting. Shutdown only waits for the native handle to close.
+        if (_nativeChatMode)
+            await _nativeWorker.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
         await _followTask;
+        await DisposeSessionControlHubAsync();
         if (_workspaceStream is not null) await _workspaceStream.DisposeAsync();
         await ReleaseTerminalsAsync();
-        if (_mux is not null) await _mux.DisposeAsync();
-        _rpc?.Dispose();
-        await _hostManager.DisposeAsync();
+        await DisposeHostTransportAsync();
+    }
+
+    private async Task DisposeHostTransportAsync()
+    {
+        try
+        {
+            if (_mux is not null) await _mux.DisposeAsync();
+        }
+        finally
+        {
+            _rpc?.Dispose();
+            await _hostManager.DisposeAsync();
+        }
     }
 
     private void OnWindowClosed(object sender, WindowEventArgs args)

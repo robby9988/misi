@@ -142,9 +142,16 @@ internal sealed partial class ManagementPage
                 menu.Items.Add(GoalItem("标为完成", () => Change("complete"), "完成后将停止自动执行，且无法恢复此目标。"));
             menu.Items.Add(GoalItem("清除目标", () => Change("clear"), "清除当前目标后可以创建新目标。"));
             card.Children.Add(GoalRow(Label(goal.Objective, 17, heading: true), GoalMenu("目标操作", menu)));
-            card.Children.Add(Label($"{state} · 已启动 {goal.RoundsStarted} / {goal.MaxGoalRounds} 轮", 13, Secondary));
+            var metricRow = new Grid { ColumnSpacing = 12 };
+            metricRow.ColumnDefinitions.Add(new());
+            metricRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            metricRow.Children.Add(NativeMotion.CreateOpticalNumeral(
+                $"{goal.RoundsStarted} / {goal.MaxGoalRounds} 轮", 22, Primary, MutedText, lightCore: false));
+            Add(metricRow, Label(state, 12.5, goal.Phase == "complete" ? Success : MutedText), 1);
+            card.Children.Add(metricRow);
             card.Children.Add(new ProgressBar { Maximum = goal.MaxGoalRounds,
-                Value = Math.Min(goal.RoundsStarted, goal.MaxGoalRounds), Foreground = AccentText });
+                Value = Math.Min(goal.RoundsStarted, goal.MaxGoalRounds),
+                Foreground = goal.Phase == "complete" ? Success : PrimaryAction });
             if (goal.BlockReason != null) card.Children.Add(Label(goal.BlockReason, 13, Amber));
             if (goal.RoundsStarted >= goal.MaxGoalRounds && goal.Phase != "complete")
                 card.Children.Add(Label("已达到执行上限，请提高轮数后恢复", 13, Secondary));

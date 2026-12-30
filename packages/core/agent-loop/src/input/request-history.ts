@@ -1,10 +1,32 @@
 /** Request headers, tool updates, context metadata, and the immutable history sent to the adapter. @module */
-import { createDeveloperMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
-import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
+import { callConfigEquals, createDeveloperMessage, markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall, ToolSchema } from '@deepseek-ai/dsh-llm'
 import { canonicalHeader, headerEquals } from '@deepseek-ai/dsh-session'
 import type { EpochHeader, RequestContext, Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import { deepFreeze } from '@deepseek-ai/dsh-util-values'
 import type { ModelAttempt, StepPosition } from '../step.ts'
+
+/** Fast equality when every tool schema carries the exact already-frozen parameter reference. */
+function sameToolSchemasByRef(
+  a: readonly ToolSchema[] | undefined,
+  b: readonly ToolSchema[] | undefined,
+): boolean {
+  if (a === b) return true
+  const left = a ?? []
+  const right = b ?? []
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    const leftTool = left[index] as ToolSchema
+    const rightTool = right[index] as ToolSchema
+    if (
+      leftTool.name !== rightTool.name
+      || leftTool.description !== rightTool.description
+      || leftTool.deferLoading !== rightTool.deferLoading
+      || leftTool.parameters !== rightTool.parameters
+    ) return false
+  }
+  return true
+}
 
 /** Remove adapter-derived values before plugins propose the next request config. */
 function requestProposal(header: EpochHeader): LlmCallConfig {
@@ -20,6 +42,14 @@ export class RequestHistory {
   private requestHeaderLogged = false
   private requestSurfaceGeneration: number
   private readonly frozenMessages = new WeakSet<Message>()
+  private readonly frozenParameters = new WeakSet<object>()
+  private frozenPrefix?: { generation: number; length: number }
+  private lastHeader?: {
+    readonly baseline: EpochHeader
+    readonly config: LlmCallConfig
+    readonly adapterDefaults: EpochHeader['adapterDefaults']
+    readonly tools: ToolSchema[] | undefined
+  }
 
   constructor(private readonly session: Session) {
     this.requestSurfaceGeneration = session.surface.contentGeneration
@@ -64,6 +94,13 @@ export class RequestHistory {
     const baseline = session.requestHeader()
     const startsSeries = startsRequestSeries
       || this.requestSurfaceGeneration !== surfaceGeneration
+    const matchedLast = baseline !== undefined
+      && this.lastHeader !== undefined
+      && this.lastHeader.baseline === baseline
+      && callConfigEquals(this.lastHeader.config, header.config)
+      && this.lastHeader.adapterDefaults?.reasoningEffort === header.adapterDefaults?.reasoningEffort
+      && this.lastHeader.adapterDefaults?.maxTokens === header.adapterDefaults?.maxTokens
+      && sameToolSchemasByRef(this.lastHeader.tools, header.tools)
     let headerSeq: SessionSeq | undefined
     if (!this.requestHeaderLogged) {
       // Compaction during the first resumed pre-step must still mark a new series.
@@ -73,7 +110,7 @@ export class RequestHistory {
         ...startsSeries ? { startsSeries: true } : {},
       }).seq
       this.requestHeaderLogged = true
-    } else if (baseline === undefined || !headerEquals(baseline, header)) {
+    } else if (baseline === undefined || (!matchedLast && !headerEquals(baseline, header))) {
       headerSeq = session.append('request/header', {
         header,
         reason: 'change',
@@ -117,19 +154,52 @@ export class RequestHistory {
     signal.throwIfAborted()
 
     // canonicalHeader is shallow; append logs a detached snapshot, not these local values.
-    deepFreeze(header)
+    deepFreeze(header.config)
+    if (header.adapterDefaults !== undefined) deepFreeze(header.adapterDefaults)
+    let frozenTools: ToolSchema[] | undefined
+    if (header.tools !== undefined) {
+      if (matchedLast && this.lastHeader?.tools !== undefined) {
+        frozenTools = this.lastHeader.tools
+      } else {
+        for (const tool of header.tools) {
+          if (!this.frozenParameters.has(tool.parameters)) {
+            deepFreeze(tool.parameters)
+            this.frozenParameters.add(tool.parameters)
+          }
+          Object.freeze(tool)
+        }
+        Object.freeze(header.tools)
+        frozenTools = header.tools
+      }
+    }
+    const currentBaseline = session.requestHeader()
+    /* v8 ignore else -- a header was committed above or already existed in the session */
+    if (currentBaseline !== undefined) {
+      this.lastHeader = {
+        baseline: currentBaseline,
+        config: header.config,
+        adapterDefaults: header.adapterDefaults,
+        tools: frozenTools,
+      }
+    }
+    // Session extends the derived array within a generation. Empty surface nodes consume no message slot.
+    const generation = session.surface.contentGeneration
     const boundaryMessages = session.deriveMessages()
-    for (const message of boundaryMessages) {
+    const start = this.frozenPrefix?.generation === generation ? this.frozenPrefix.length : 0
+    for (let index = start; index < boundaryMessages.length; index++) {
+      // oxlint-disable-next-line typescript/no-non-null-assertion -- derived histories are dense
+      const message = boundaryMessages[index]!
       if (this.frozenMessages.has(message)) continue
       deepFreeze(message)
       this.frozenMessages.add(message)
     }
     Object.freeze(boundaryMessages)
+    this.frozenPrefix = { generation, length: boundaryMessages.length }
     return markAgentLoopRequest(Object.freeze({
       ...header.config,
       messages: boundaryMessages,
       toolHistory: session.toolHistory(),
-      ...header.tools !== undefined ? { tools: header.tools } : {},
+      ...frozenTools !== undefined ? { tools: frozenTools } : {},
       sessionId: session.id,
       signal,
     }))

@@ -215,13 +215,53 @@ async function main(): Promise<void> {
       json: { type: 'boolean' }, from: { type: 'string' }, to: { type: 'string' },
       actor: { type: 'string' }, role: { type: 'string' },
       bindings: { type: 'boolean' }, 'binding-gaps': { type: 'boolean' },
+      feedback: { type: 'boolean' },
+      inputs: { type: 'boolean' },
     },
   })
   const [file] = positionals
   const query = values.from ?? values.to
   const filtered = values.actor !== undefined || values.role !== undefined
-  if (positionals.length > 1 || (values.from !== undefined && values.to !== undefined) || ((query !== undefined || filtered) && !file)) {
-    throw new Error('Usage: pnpm tasks [session.jsonl [--from ref | --to ref] [--actor id] [--role role]] [--bindings | --binding-gaps] [--json]')
+  if (values.inputs) {
+    if (!file || positionals.length !== 1 || query !== undefined || filtered || values.feedback || values.bindings || values['binding-gaps']) {
+      throw new Error('Usage: pnpm tasks <session.jsonl> --inputs [--json]')
+    }
+    const { taskInputs, inputLines } = await import('./task-inputs.ts')
+    const { id, events, inheritedEventCount } = decode(readFileSync(file, 'utf8'))
+    const rows = taskInputs(events, inheritedEventCount)
+    if (values.json) console.log(JSON.stringify({ session: id, rows }, null, 2))
+    else {
+      console.log(`Session ${id} · ${rows.length} recorded requests`)
+      for (const row of rows) console.log(inputLines(row))
+    }
+    return
+  }
+  if (positionals.length > 1 || (values.from !== undefined && values.to !== undefined) || ((query !== undefined || filtered) && !file)
+    || (values.feedback && (query !== undefined || filtered || values.bindings || values['binding-gaps']))) {
+    throw new Error('Usage: pnpm tasks [session.jsonl [--from ref | --to ref] [--actor id] [--role role]] [--bindings | --binding-gaps | --feedback] [--json]')
+  }
+  if (values.feedback) {
+    const { taskFeedback, feedbackLine } = await import('./task-feedback.ts')
+    if (file) {
+      const { id, events, inheritedEventCount } = decode(readFileSync(file, 'utf8'))
+      const rows = taskFeedback(events, inheritedEventCount)
+      if (values.json) console.log(JSON.stringify({ session: id, rows }, null, 2))
+      else {
+        console.log(`Session ${id} · ${rows.length} assistant tool requests`)
+        for (const row of rows) console.log(feedbackLine(row))
+      }
+      return
+    }
+    const totals: Record<string, number> = {}
+    const audit = auditTaskCorpus((_path, graph, events) => {
+      for (const row of taskFeedback(events, graph.inheritedEventCount)) {
+        const status = 'gap' in row ? row.gap : row.feedback
+        totals[status] = (totals[status] ?? 0) + 1
+      }
+    })
+    if (audit.rejected.some(row => !row.retired)) process.exitCode = 1
+    console.log(JSON.stringify({ scanned: audit.scanned, decoded: audit.decoded, totals, rejected: audit.rejected }, null, 2))
+    return
   }
   if (values.bindings || values['binding-gaps']) {
     const { collectContributions } = await import('./contributions.ts')

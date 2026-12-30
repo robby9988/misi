@@ -64,10 +64,12 @@ export interface Config {
   maxBackgroundConversions: number
   /** Maximum retained content-addressed outputs. */
   maxCachedEntries: number
-  /** Maximum retained output bytes. */
-  maxCachedBytes: number
+  /** Maximum retained output bytes; omission scales with the host memory profile (`32 / 64 / 128 MiB`). */
+  maxCachedBytes?: number
   /** Maximum retained source-version aliases to cached content. */
   maxSourceEntries: number
+  /** Milliseconds an idle LibreOffice converter slot stays warm before disposal; `0` disables idle disposal. */
+  converterIdleTimeoutMs: number
   /** Absolute directory for converted and recalculated files, with one subdirectory per Session. */
   outputDirectory: string
   /** Milliseconds a converted or recalculated file is kept. */
@@ -125,8 +127,9 @@ export const Config: z<Partial<Config>, Config> = z.object({
   maxSourceBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(104857600),
   maxBackgroundConversions: z.natural().min(0).max(Number.MAX_SAFE_INTEGER).default(1),
   maxCachedEntries: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(8),
-  maxCachedBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(134217728),
+  maxCachedBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER),
   maxSourceEntries: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(64),
+  converterIdleTimeoutMs: z.natural().max(2_147_483_647).default(300_000),
   outputDirectory: z.string().min(1).default(dshHomePath('office-kit', 'outputs')),
   outputRetentionMs: z.natural().min(1).max(2_147_483_647).default(24 * 60 * 60 * 1000),
   maxOutputStoreBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(512 * 1024 * 1024),
@@ -168,6 +171,8 @@ const KIT_INSTALL_HINT = 'This deployment does not provide LibreOffice Kit; inst
 interface Slot {
   busy: boolean
   converter?: Promise<Converter>
+  idleTimer?: NodeJS.Timeout
+  disposing?: Promise<void>
 }
 
 /** A provider lifetime owns all converters, Poppler processes, queued calls, and temporary files. */
@@ -180,6 +185,7 @@ export class OfficeKit extends TypertRemoteService {
   private readonly remoteLifetime = new AbortController()
   private readonly remoteRequests = new Set<Promise<RenderedDocumentBytes>>()
   private readonly slots: Slot[] = []
+  private readonly slotDisposals = new Set<Promise<void>>()
   private readonly queue: ConversionQueue
   private readonly outputs: OutputStore
   private readonly options: Omit<ConverterOptions, 'resolveEnginePackage'>
@@ -215,13 +221,17 @@ export class OfficeKit extends TypertRemoteService {
     ctx.on('session/disposed', (session) => { void this.outputs.release(session.id) })
     ctx.effect(() => async () => {
       this.remoteLifetime.abort()
+      for (const slot of this.slots) this.clearSlotIdleTimer(slot)
       await this.queue.dispose()
       await this.outputs.dispose()
       await Promise.allSettled(this.remoteRequests)
-      const results = await Promise.allSettled(this.slots.map(async (slot) => {
-        const converter = await slot.converter
-        await converter?.dispose()
-      }))
+      const results = await Promise.allSettled([
+        ...this.slots.map(async (slot) => {
+          const converter = await slot.converter
+          await converter?.dispose()
+        }),
+        ...this.slotDisposals,
+      ])
       const failures = results.filter(result => result.status === 'rejected')
       if (failures.length > 0) throw new AggregateError(failures.map((result): unknown => result.reason), 'LibreOffice converter disposal failed.')
     })
@@ -544,8 +554,10 @@ export class OfficeKit extends TypertRemoteService {
     signal.throwIfAborted()
     const { operation } = request
     if (operation.kind === 'images' && operation.renderer === 'poppler') return this.runPoppler(bytes, operation, signal)
-    let slot = this.slots.find(candidate => !candidate.busy)
+    let slot = this.slots.find(candidate => !candidate.busy && candidate.disposing === undefined && candidate.converter !== undefined)
+      ?? this.slots.find(candidate => !candidate.busy && candidate.disposing === undefined)
     if (slot === undefined) { slot = { busy: false }; this.slots.push(slot) }
+    this.clearSlotIdleTimer(slot)
     slot.busy = true
     let directory: string | undefined
     try {
@@ -578,8 +590,49 @@ export class OfficeKit extends TypertRemoteService {
       }
     } finally {
       try { if (directory !== undefined) await rm(directory, { recursive: true, force: true }) }
-      finally { slot.busy = false }
+      finally {
+        slot.busy = false
+        this.armSlotIdleTimer(slot)
+      }
     }
+  }
+
+  private clearSlotIdleTimer(slot: Slot): void {
+    if (slot.idleTimer === undefined) return
+    clearTimeout(slot.idleTimer)
+    delete slot.idleTimer
+  }
+
+  private armSlotIdleTimer(slot: Slot): void {
+    if (this.config.converterIdleTimeoutMs === 0 || this.remoteLifetime.signal.aborted
+      || slot.busy || slot.converter === undefined || slot.disposing !== undefined) {
+      return
+    }
+    this.clearSlotIdleTimer(slot)
+    const timer = setTimeout(() => {
+      if (slot.idleTimer !== timer) return
+      delete slot.idleTimer
+      void this.disposeIdleSlot(slot)
+    }, this.config.converterIdleTimeoutMs)
+    timer.unref()
+    slot.idleTimer = timer
+  }
+
+  private async disposeIdleSlot(slot: Slot): Promise<void> {
+    if (slot.busy || slot.converter === undefined || slot.disposing !== undefined || this.remoteLifetime.signal.aborted) {
+      return
+    }
+    const pending = slot.converter
+    delete slot.converter
+    const disposal = pending.then(converter => converter.dispose()).catch((error: unknown) => {
+      this.ctx.logger.warn(error)
+    }).finally(() => {
+      if (slot.disposing === disposal) delete slot.disposing
+      this.slotDisposals.delete(disposal)
+    })
+    slot.disposing = disposal
+    this.slotDisposals.add(disposal)
+    await disposal
   }
 
   /**

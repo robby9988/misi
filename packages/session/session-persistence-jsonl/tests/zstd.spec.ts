@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader } from '@deepseek-ai/dsh-session'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import {
@@ -944,5 +945,57 @@ describe('JsonlSessionPersistence: encoding selection', () => {
     await expect(handle.append(oneTurnLog())).rejects.toThrow(/uses \.jsonl/)
     await handle.close()
     expect((await readdir(sessionDir(root, header.cwd, header.id))).some(name => name.endsWith('.jsonl.zstd'))).toBe(false)
+  })
+
+  it('chunks large materializations and appends into multiple bounded Zstandard frames and round-trips cleanly', async () => {
+    const root = await freshRoot('dsh-jsonl-zstd-multiframe-')
+    const ctx = await mount(root, 'zstd')
+    const header = meta('multi-frame-zstd', '/work')
+    const payload = 'a'.repeat(40_000)
+    const makeTurns = (startTurn: number, startSeq: number, count: number): SessionEvent[] => {
+      const events: SessionEvent[] = []
+      let seq = startSeq
+      for (let index = 0; index < count; index += 1) {
+        const turn = startTurn + index
+        events.push({ type: 'turn/start', seq: SessionSeq(seq++), time: seq, data: { turn } })
+        events.push({
+          type: 'user/message',
+          seq: SessionSeq(seq++),
+          time: seq,
+          data: createUserMessage({ content: [{ type: 'text', text: `${turn}:${payload}` }], source: { kind: 'user' } }),
+          surfaceOp: 'append',
+        })
+        events.push({ type: 'turn/end', seq: SessionSeq(seq++), time: seq, data: { turn, reason: { kind: 'completed' } } })
+      }
+      return events
+    }
+    const initial = makeTurns(1, 0, 20)
+    const handle = await ctx.sessionPersistence.create(header)
+    try {
+      await handle.append(initial)
+      const path = logPath(root, header.cwd, header.id, 'zstd')
+      const afterMaterialize = await readFile(path)
+      const materializeScan = scanZstdFrames(afterMaterialize)
+      expect(materializeScan.tornStart).toBeUndefined()
+      // 1 header frame + multiple 512 KiB bounded event frames (~800 KiB uncompressed).
+      expect(materializeScan.frames.length).toBeGreaterThanOrEqual(3)
+
+      const extra = makeTurns(21, initial.length, 20)
+      await handle.append(extra)
+      const afterAppend = await readFile(path)
+      const appendScan = scanZstdFrames(afterAppend)
+      expect(appendScan.tornStart).toBeUndefined()
+      expect(appendScan.frames.length).toBeGreaterThanOrEqual(materializeScan.frames.length + 2)
+      expect((await readAll(ctx.sessionPersistence, header.id)).events).toEqual([...initial, ...extra])
+    } finally {
+      await handle.close()
+    }
+
+    // Plaintext encoding also chunks large materializations cleanly.
+    const plainRoot = await freshRoot('dsh-jsonl-plain-multichunk-')
+    const plainCtx = await mount(plainRoot, 'none')
+    const plainHeader = meta('multi-chunk-plain', '/work')
+    await writeLog(plainCtx.sessionPersistence, plainHeader, initial)
+    expect((await readAll(plainCtx.sessionPersistence, plainHeader.id)).events).toEqual(initial)
   })
 })

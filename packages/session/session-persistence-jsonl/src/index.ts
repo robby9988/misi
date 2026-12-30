@@ -38,7 +38,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { SESSION_FORMAT_VERSION, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionId, SessionHeader, SessionOrigin, SessionLogOffset as SessionLogOffsetType } from '@deepseek-ai/dsh-session'
 import {
-  assertNoRetiredHeaderFields, encodeSegment, eventLines, generationLogFilename, generationLogPath, logPath, logSuffix,
+  assertNoRetiredHeaderFields, encodeSegment, eventLine, generationLogFilename, generationLogPath, logPath, logSuffix,
   parseGenerationLogFilename, projectDir, scanLog, sessionDir, SessionLogScanner, toHeaderLine,
   type JsonlCompression,
 } from './format.ts'
@@ -87,6 +87,12 @@ const DEFAULT_COMPRESSION: JsonlCompression = 'zstd'
  * remains an indivisible synchronous decode.
  */
 const ZSTD_DECODE_YIELD_INTERVAL_MS = 500
+/**
+ * Internal framing constant, not deployment configuration: bound the plaintext
+ * serialized per chunk/frame during large materializations and appends so a
+ * fork never builds one multi-megabyte JSONL string or giant Zstandard frame.
+ */
+const EVENT_FRAME_CHUNK_BYTES = 512 * 1024
 
 /** Assert that the independently decodable first frame contains only the header record. */
 function assertZstdHeaderFrame(plaintext: Buffer): void {
@@ -102,7 +108,7 @@ export const JsonlCompressionSchema: z<JsonlCompression> = z.union([
 ]).default(DEFAULT_COMPRESSION)
 
 /** Default maximum listing filesystem operations in flight per backend. */
-const DEFAULT_LIST_CONCURRENCY = 3
+const DEFAULT_LIST_CONCURRENCY = 8
 
 /** Plugin config for the JSONL backend's root, physical encoding, and listing concurrency. */
 export interface Config {
@@ -119,7 +125,7 @@ export interface Config {
   /**
    * Maximum directory, header, and stat reads in flight across all concurrent
    * listings of this backend (`list()`, the root encoding check, and historical
-   * fingerprints). Defaults to 3.
+   * fingerprints). Defaults to 8.
    */
   listConcurrency?: number
 }
@@ -164,23 +170,24 @@ interface PreparedStoredLog extends StoredLogBase {
 /** A validated logical log, either durable current state or prepared historical state. */
 type StoredLog = CurrentStoredLog | PreparedStoredLog
 
-/** Deep-freeze acyclic stored JSON; its arrays contain only indexed JSON values. */
+/** Deep-freeze acyclic stored JSON; skips subtrees already frozen by `adoptSessionEvent`. */
 function freezeStoredEvent(event: SessionEvent): void {
   const pending: object[] = [event]
   while (pending.length > 0) {
     // The non-empty check proves an object remains to visit.
     // oxlint-disable-next-line typescript/no-non-null-assertion
     const current = pending.pop()!
+    if (Object.isFrozen(current)) continue
     Object.freeze(current)
     if (Array.isArray(current)) {
       for (let index = 0; index < current.length; index += 1) {
         const child: unknown = current[index]
-        if (child !== null && typeof child === 'object') pending.push(child)
+        if (child !== null && typeof child === 'object' && !Object.isFrozen(child)) pending.push(child)
       }
     } else {
       for (const key in current) {
         const child = (current as Record<string, unknown>)[key]
-        if (child !== null && typeof child === 'object') pending.push(child)
+        if (child !== null && typeof child === 'object' && !Object.isFrozen(child)) pending.push(child)
       }
     }
   }
@@ -358,6 +365,8 @@ export class JsonlSessionPersistence extends SessionPersistence {
   private listedHeaders = new Map<string, ListedHeader>()
   /** One joinable decode/migration operation per selected historical Session file revision. */
   private readonly migrationPreparations = new Map<SessionId, MigrationPreparation>()
+  /** Monotonic per-session local write counter used to invalidate primed current-generation read handles. */
+  private readonly localWriteVersions = new Map<SessionId, number>()
 
   /**
    * @param ctx - context used for scoped diagnostics and filesystem reads.
@@ -489,6 +498,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
       if (pending !== undefined) {
         return this.tracker.adopt(new JsonlSessionHandle(this, id, pending.header, 'read', { cursor: 0, materialized: false, inheritedEventCount: pending.inheritedEventCount }))
       }
+      const writeVersion = this.localWriteVersionOf(id)
       let stored: StoredLog
       try {
         stored = await this.requireStoredLog(id, options?.signal)
@@ -500,7 +510,8 @@ export class JsonlSessionPersistence extends SessionPersistence {
         cursor: 0,
         materialized: true,
         inheritedEventCount: stored.inheritedEventCount,
-        ...(stored.status === 'prepared' ? { primed: stored } : {}),
+        primed: stored,
+        ...(stored.status === 'current' ? { primedCurrentVersion: writeVersion } : {}),
       }))
     }
     // A pending entry always belongs to an ACTIVE creator handle (close erases
@@ -830,6 +841,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
       inheritedEventCount: stored.inheritedEventCount,
       revision: fileRevision(identity),
     }
+    this.bumpLocalWriteVersion(id)
     this.memoizeStoredLog(id, published)
     return published
   }
@@ -976,6 +988,19 @@ export class JsonlSessionPersistence extends SessionPersistence {
   }
 
   /**
+   * Current local write counter for one session id.
+   * @param id - the session id to inspect.
+   * @returns monotonic write count within this backend instance.
+   */
+  localWriteVersionOf(id: SessionId): number {
+    return this.localWriteVersions.get(id) ?? 0
+  }
+
+  private bumpLocalWriteVersion(id: SessionId): void {
+    this.localWriteVersions.set(id, this.localWriteVersionOf(id) + 1)
+  }
+
+  /**
    * Durably append one validated batch; lazily materializes on the first write.
    * @param header - the session's stored header.
    * @param events - the validated contiguous batch, in seq order.
@@ -988,6 +1013,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     isMaterialized: boolean,
     inheritedEventCount: SessionLogOffsetType,
   ): Promise<void> {
+    this.bumpLocalWriteVersion(header.id)
     this.coldLogMemo.delete(header.id)
     await this.ensureRootEncoding()
     if (isMaterialized) {
@@ -1004,6 +1030,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
    * @param inheritedEventCount - the exact fork-inherited prefix length written into the header line.
    */
   async persistHeader(header: SessionHeader, inheritedEventCount: SessionLogOffsetType): Promise<void> {
+    this.bumpLocalWriteVersion(header.id)
     this.coldLogMemo.delete(header.id)
     await this.ensureRootEncoding()
     await this.materialize(header, inheritedEventCount, [])
@@ -1016,6 +1043,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
    * @param truncateTo - the byte offset the artifact is truncated to.
    */
   async truncateTornTail(header: SessionHeader, truncateTo: number): Promise<void> {
+    this.bumpLocalWriteVersion(header.id)
     this.coldLogMemo.delete(header.id)
     await this.repair(header, truncateTo)
     this.ctx.logger.warn(`${name}: session "${header.id}" recovered from a torn tail; incomplete tail bytes were discarded`)
@@ -1399,7 +1427,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     dir: string,
     finalPath: string,
     id: SessionId,
-    content: Buffer | string,
+    chunks: readonly (Buffer | string)[],
   ): Promise<void> {
     await mkdir(this.root, { recursive: true, mode: 0o700 })
     await this.syncDirPosix(dirname(this.root))
@@ -1408,7 +1436,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     await mkdir(dir, { recursive: true, mode: 0o700 })
     await this.syncDirPosix(project)
     await this.rejectExistingLog(finalPath, id)
-    const tmp = await this.writeSyncedTempFile(finalPath, content)
+    const tmp = await this.writeSyncedTempFile(finalPath, chunks)
     // Publish via link()+unlink(), NOT rename(): link fails with EEXIST if the
     // final path already exists, so two processes materializing the same id
     // concurrently cannot clobber each other. rename() would silently overwrite.
@@ -1443,13 +1471,13 @@ export class JsonlSessionPersistence extends SessionPersistence {
     dir: string,
     finalPath: string,
     id: SessionId,
-    content: Buffer | string,
+    chunks: readonly (Buffer | string)[],
   ): Promise<void> {
     await ensureDurableDirectoryWin32(this.root)
     await ensureDurableDirectoryWin32(project)
     await ensureDurableDirectoryWin32(dir)
     await this.rejectExistingLog(finalPath, id)
-    const tmp = await this.writeSyncedTempFile(finalPath, content)
+    const tmp = await this.writeSyncedTempFile(finalPath, chunks)
     try {
       await publishNewFileWin32(tmp, finalPath)
     } catch (error) {
@@ -1471,11 +1499,11 @@ export class JsonlSessionPersistence extends SessionPersistence {
     }
   }
 
-  private async writeSyncedTempFile(finalPath: string, content: Buffer | string): Promise<string> {
+  private async writeSyncedTempFile(finalPath: string, chunks: readonly (Buffer | string)[]): Promise<string> {
     const tmp = `${finalPath}.${randomBytes(6).toString('hex')}.tmp`
     const handle = await open(tmp, 'wx', 0o600)
     try {
-      await handle.writeFile(content)
+      for (const chunk of chunks) await handle.writeFile(chunk)
       await handle.sync()
     } finally {
       await handle.close()
@@ -1483,27 +1511,46 @@ export class JsonlSessionPersistence extends SessionPersistence {
     return tmp
   }
 
+  /** Encode a non-empty event batch into bounded JSONL chunks or Zstandard frames. */
+  private async encodeEventChunks(events: readonly SessionEvent[]): Promise<readonly (Buffer | string)[]> {
+    const chunks: (Buffer | string)[] = []
+    let lines: string[] = []
+    let chunkBytes = 0
+    const flush = async (): Promise<void> => {
+      const text = lines.join('')
+      lines = []
+      chunkBytes = 0
+      chunks.push(this.compression === 'zstd' ? await compressZstdFrame(text) : text)
+    }
+    for (const event of events) {
+      const line = `${eventLine(event)}\n`
+      const lineBytes = Buffer.byteLength(line)
+      if (chunkBytes > 0 && chunkBytes + lineBytes > EVENT_FRAME_CHUNK_BYTES) {
+        await flush()
+      }
+      lines.push(line)
+      chunkBytes += lineBytes
+    }
+    await flush()
+    return chunks
+  }
+
   /** Encode the header and first batch without combining their frame boundaries. */
   private async encodeMaterialization(
     meta: SessionHeader,
     inheritedEventCount: SessionLogOffsetType,
     events: readonly SessionEvent[],
-  ): Promise<Buffer | string> {
+  ): Promise<readonly (Buffer | string)[]> {
     const header = JSON.stringify(toHeaderLine(meta, meta.isSeeded ? inheritedEventCount : undefined)) + '\n'
-    if (events.length === 0) {
-      return this.compression === 'none' ? header : compressZstdFrame(header)
-    }
-    const body = eventLines(events) + '\n'
-    if (this.compression === 'none') return header + body
-    const headerFrame = await compressZstdFrame(header)
-    const eventFrame = await compressZstdFrame(body)
-    return Buffer.concat([headerFrame, eventFrame])
+    const headerChunk = this.compression === 'none' ? header : await compressZstdFrame(header)
+    if (events.length === 0) return [headerChunk]
+    const eventChunks = await this.encodeEventChunks(events)
+    return [headerChunk, ...eventChunks]
   }
 
   /** Encode one durable append batch in the configured physical representation. */
-  private async encodeEventBatch(events: readonly SessionEvent[]): Promise<Buffer | string> {
-    const body = eventLines(events) + '\n'
-    return this.compression === 'zstd' ? compressZstdFrame(body) : body
+  private encodeEventBatch(events: readonly SessionEvent[]): Promise<readonly (Buffer | string)[]> {
+    return this.encodeEventChunks(events)
   }
 
   /** fsync a POSIX directory so a just-created/renamed entry is crash-durable. */
@@ -1524,7 +1571,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
    * batch; leaving partial bytes would create duplicate sequence numbers.
    */
   private async appendLines(meta: SessionHeader, events: readonly SessionEvent[]): Promise<void> {
-    const content = await this.encodeEventBatch(events)
+    const chunks = await this.encodeEventBatch(events)
     const path = logPath(this.root, meta.cwd, meta.id, this.compression)
     const handle = await open(path, 'a')
     let closed = false
@@ -1537,7 +1584,7 @@ export class JsonlSessionPersistence extends SessionPersistence {
     try {
       const { size: before } = await handle.stat()
       try {
-        await handle.writeFile(content)
+        for (const chunk of chunks) await handle.writeFile(chunk)
         await handle.sync()
       } catch (error) {
         try {

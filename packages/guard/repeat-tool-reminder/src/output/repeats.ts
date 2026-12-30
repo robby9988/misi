@@ -3,14 +3,7 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { Config } from '../index.ts'
-
-/** Full call identity at a reminder threshold, before any display truncation. */
-export interface Repeat {
-  toolName: string
-  count: number
-  canonical: string
-  firstThreshold: boolean
-}
+import type { Repeat } from '../types.ts'
 
 /** One agent's consecutive-repeat chain: the last tracked call's identity key and its run length. */
 interface Chain {

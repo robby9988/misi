@@ -27,7 +27,30 @@ description: "为 WinUI 组合本地 Host 服务与智能体预设。"
 <a id="use-this-package"></a>
 ## 使用
 
+adaptive 预设启用[上下文管理](../../compaction/tool-recall/README.zh.md#manage-tool-results)。读取文件时可给 `read` 传入 `query`，查找已记录的工具结果、技能、记忆和工作区指令时可按需加载 `context_search`。
+
+技能描述共享 8192 个 UTF-16 码元的[目录预算](../../skill/tool-skill/README.zh.md)。按需加载 `cordis_inspect` 后，用 [Agent.contributions](../../extensions/cordis-host-runner/README.zh.md) 查看当前实例或搜索技能完整描述。用 [load_tools](../../core/tool-registry-native/README.zh.md) 预览、限时应用、验证和撤销工具组合。用 `context_manage` 按轮保护记录、保存选择或按估算预算收起内容。
+
 在 desktop 配置中将此包置于 @deepseek-ai/dsh-base 之后。启动器通过 desktopStartup 服务提供回环地址与端口。Windows 上的 adaptive 预设在持久终端中运行 `pwsh`。插件管理需要配置档上下文。
+
+### 临时检查发布日志
+
+模型可按任务选择以下调用。每行是一条工具调用，等待前一步结果后再决定是否继续。把示例编号 42 换成当前会话 `context_list` 返回的可管理编号。
+
+```js
+load_tools({action:"preview", tools:["cordis_inspect","context_list","context_manage"], ttlSeconds:600})
+load_tools({action:"apply", tools:["cordis_inspect","context_list","context_manage"], ttlSeconds:600})
+load_tools({action:"verify"})
+cordis_inspect({query:{platform:"host", provider:"Agent", method:"contributions", input:{kind:"member", name:"skill", query:"deploy"}}})
+read({file_path:"deploy.log", query:"Connection refused", contextLines:1})
+context_list({source:"tool"})
+context_manage({action:"save", name:"deploy", seqs:[42]})
+context_manage({action:"budget", maxTokens:4000})
+context_manage({action:"apply", name:"deploy"})
+load_tools({action:"rollback"})
+```
+
+回滚仅撤销本 Agent 的临时工具选择。命名选择保存在当前会话，`apply` 恢复其中收起的记录。可在回滚前调用 `context_manage({action:"delete", name:"deploy"})` 删除选择。参见[桌面端集成用例](../../../apps/cli/tests/optional-bundle-transitions.e2e.ts)。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现

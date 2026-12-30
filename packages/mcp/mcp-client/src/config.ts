@@ -79,6 +79,7 @@ export const StdioSchema = z.object({
   toolSearchMaxBytes: z.natural().min(256).max(1_048_576).default(DEFAULT_TOOL_SEARCH_MAX_BYTES),
   toolMetadataCacheTtlMs: z.natural().max(MAX_TIMER_DELAY_MS).default(0),
   toolMetadataCacheMaxBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(1_048_576),
+  idleDisconnectMs: z.natural().max(MAX_TIMER_DELAY_MS),
 }) as z<StdioConfigInput, StdioConfig>
 
 /** Schema of {@link StreamableHttpConfig}. */
@@ -102,6 +103,7 @@ export const StreamableHttpSchema = z.object({
   toolSearchMaxBytes: z.natural().min(256).max(1_048_576).default(DEFAULT_TOOL_SEARCH_MAX_BYTES),
   toolMetadataCacheTtlMs: z.natural().max(MAX_TIMER_DELAY_MS).default(0),
   toolMetadataCacheMaxBytes: z.natural().min(1).max(Number.MAX_SAFE_INTEGER).default(1_048_576),
+  idleDisconnectMs: z.natural().max(MAX_TIMER_DELAY_MS),
 }) as z<StreamableHttpConfigInput, StreamableHttpConfig>
 /* jscpd:ignore-end */
 

@@ -24,8 +24,9 @@ import type {
 } from '@deepseek-ai/dsh-agent'
 import { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
 import { errorChain, type ReasoningEffortId } from '@deepseek-ai/dsh-llm'
-import { interruptedTurnClosers, SessionLogOffset, SessionPreparation } from '@deepseek-ai/dsh-session'
-import type { Session, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import { buildSessionHeader, interruptedTurnClosers, SessionLogOffset, SessionPreparation } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
+import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
@@ -36,6 +37,31 @@ import { inboxProjectionDefinition, type InboxProjectionState } from './input/in
 import { DEFAULT_MAX_PARALLEL_TOOL_CALLS } from './constants.ts'
 import { FactoryOwnership, INACTIVE_STATES, raceAbort, raceAbortCall, throwCollectedFailures } from './factory-lifecycle.ts'
 import type {} from './input/runtime-context.ts'
+
+const SHARED_FROZEN_SEED_KEY = Symbol.for('deepseek-harness.shared-frozen-seed')
+const SHARED_FROZEN_EVENTS_KEY = Symbol.for('deepseek-harness.shared-frozen-events')
+
+type GlobalWithSharedFrozenRegistries = typeof globalThis & {
+  [key: symbol]: WeakSet<readonly SessionEvent[]> | undefined
+}
+
+/** Whether a fork seed was marked by a trusted producer after verifying all events are deeply frozen. */
+function isSharedFrozenSeed(seed: readonly SessionEvent[]): boolean {
+  const registry = (globalThis as GlobalWithSharedFrozenRegistries)[SHARED_FROZEN_SEED_KEY]
+  return registry?.has(seed) === true && Object.isFrozen(seed)
+}
+
+/** Register a validated Session event snapshot whose elements are already deeply frozen. */
+function markSharedFrozenEvents(events: readonly SessionEvent[]): readonly SessionEvent[] {
+  if (events.length === 0 || !Object.isFrozen(events)) return events
+  for (let index = 0; index < events.length; index += 1) {
+    if (!Object.isFrozen(events[index])) return events
+  }
+  const host = globalThis as GlobalWithSharedFrozenRegistries
+  const registry = host[SHARED_FROZEN_EVENTS_KEY] ??= new WeakSet<readonly SessionEvent[]>()
+  registry.add(events)
+  return events
+}
 
 /** Reject an output-token cap that cannot be represented exactly on the request wire. */
 function assertAgentOptions(options: AgentOptions): void {
@@ -590,7 +616,7 @@ export class AgentLoop extends Service implements AgentFactory {
     const persistence = this.runtime.ctx.get('sessionPersistence')
     if (persistence === undefined) return undefined
     // oxlint-disable-next-line typescript/no-deprecated -- The stored log includes constructor-generated markers.
-    const stored = parentSource === undefined ? undefined : { ...parentSource, events: session.snapshotEvents() }
+    const stored = parentSource === undefined ? undefined : { ...parentSource, events: markSharedFrozenEvents(session.snapshotEvents()) }
     const handle = await persistence.create(session.header, {
       inheritedEventCount: session.inheritedEventCount,
       ...stored === undefined ? {} : { parentSource: stored },
@@ -607,9 +633,40 @@ export class AgentLoop extends Service implements AgentFactory {
   private async appendUnstoredSuffix(stored: StoredSession | undefined, session: Session): Promise<void> {
     if (stored === undefined) return
     // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
-    const suffix = session.snapshotEvents(SessionLogOffset(stored.storedCount))
+    const suffix = markSharedFrozenEvents(session.snapshotEvents(SessionLogOffset(stored.storedCount)))
     if (suffix.length > 0) await stored.handle.append(suffix)
     stored.storedCount += suffix.length
+  }
+
+  /** Prepare one unpublished Session, adopting a trusted deeply-frozen closed fork seed without cloning. */
+  private prepareAgentSession(options: CreateAgentOptions): Session {
+    const { seed, meta, inheritedEventCount } = options
+    if (
+      seed !== undefined
+      && seed.length > 0
+      && isSharedFrozenSeed(seed)
+      && meta?.isSeeded === true
+      && inheritedEventCount !== undefined
+      && seed.at(-1)?.type === 'session/end-seed'
+      && seed[inheritedEventCount]?.type === 'session/end-seed'
+      && seed[inheritedEventCount].data.inherited === true
+    ) {
+      const metaSnapshot = snapshotJsonValue(meta)
+      if (metaSnapshot === undefined) {
+        throw new Error('session header is not losslessly JSON-serializable')
+      }
+      return this.runtime.ctx.sessions.prepare(options.sessionId, {
+        seed: [...seed],
+        meta: buildSessionHeader(options.sessionId, metaSnapshot),
+        inheritedEventCount,
+        eventState: 'shared-frozen',
+      })
+    }
+    return this.runtime.ctx.sessions.prepare(options.sessionId, {
+      ...seed === undefined ? {} : { seed },
+      ...meta === undefined ? {} : { meta },
+      ...inheritedEventCount === undefined ? {} : { inheritedEventCount },
+    })
   }
 
   /**
@@ -619,11 +676,7 @@ export class AgentLoop extends Service implements AgentFactory {
    * @returns the published handle.
    */
   async createAgent(ownerCtx: Context, options: CreateAgentOptions): Promise<AgentHandle> {
-    const preparation = SessionPreparation.create(this.runtime.ctx.sessions.prepare(options.sessionId, {
-      ...options.seed === undefined ? {} : { seed: options.seed },
-      ...options.meta === undefined ? {} : { meta: options.meta },
-      ...options.inheritedEventCount === undefined ? {} : { inheritedEventCount: options.inheritedEventCount },
-    }))
+    const preparation = SessionPreparation.create(this.prepareAgentSession(options))
     const published = (async () => {
       using ownedPreparation = preparation
       // raceAbortCall closes a handle that finishes creating after cancellation.

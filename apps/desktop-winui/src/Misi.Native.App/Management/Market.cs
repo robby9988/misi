@@ -30,7 +30,7 @@ internal sealed partial class ManagementPage
         header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         header.Children.Add(new Border
         {
-            Background = Muted, CornerRadius = new(14), Padding = new(3),
+            Background = Muted, CornerRadius = new(10), Padding = new(4),
             Child = segments, HorizontalAlignment = HorizontalAlignment.Left,
         });
         Body.Children.Add(header);
@@ -73,7 +73,7 @@ internal sealed partial class ManagementPage
             submit.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
             submit.IsEnabled = source != null;
             results.Children.Clear();
-            Scroller.ChangeView(null, 0, null);
+            StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0 });
         }
 
         async Task Filter()
@@ -165,7 +165,17 @@ internal sealed partial class ManagementPage
                 results.Children.Add(MarketRow(skill.Name, version == null ? state : $"{state} · {version}", manage));
             }
             if (results.Children.Count == 0)
-                results.Children.Add(Label(skills.Length == 0 ? "此范围内还没有安装技能" : "未找到匹配的技能", 14, Secondary));
+            {
+                if (skills.Length == 0)
+                    results.Children.Add(EmptyStateCard("\uE74C", "此范围内还没有安装技能", "可从下方导入本地 SKILL.md 或切换到发现页安装。"));
+                else
+                    results.Children.Add(EmptyStateCard("\uE721", "未找到匹配的已安装技能", $"没有技能名称包含“{installedText.Trim()}”。", "清除搜索", () =>
+                    {
+                        query.Text = "";
+                        installedText = "";
+                        ShowInstalled();
+                    }));
+            }
             results.Children.Add(MarketRow("本地 SKILL.md", Destination(), Command("导入", async () =>
             {
                 var updated = await ImportMarketDocument(market, Destination());
@@ -187,14 +197,39 @@ internal sealed partial class ManagementPage
         async Task SearchPage(int offset)
         {
             results.Children.Clear();
-            Scroller.ChangeView(null, 0, null);
+            StartBringIntoView(new BringIntoViewOptions { VerticalAlignmentRatio = 0 });
             if (source is not { } selected)
             {
                 results.Children.Add(Label("暂无可用技能源", 14, Secondary));
                 return;
             }
-            var page = await market.Search(selected.Id, discoveryText.Trim(), offset, Token);
-            if (page.Entries.Length == 0) results.Children.Add(Label("未找到匹配的技能", 14, Secondary));
+            MarketResults page;
+            try
+            {
+                page = await market.Search(selected.Id, discoveryText.Trim(), offset, Token);
+            }
+            catch (Exception error) when (!Token.IsCancellationRequested)
+            {
+                var detail = error switch
+                {
+                    InvalidDataException or System.Text.Json.JsonException => "返回的技能列表格式有误，请在“筛选”中更换技能源。",
+                    RemoteError { Code: "gateway/invocation-unavailable" or "http/404" } => "当前服务未开放技能搜索。",
+                    _ => "请检查网络后重新搜索，或在“筛选”中更换技能源。",
+                };
+                results.Children.Add(EmptyStateCard("", $"无法读取技能源“{selected.Title ?? selected.Id}”",
+                    detail, "查看已安装技能", () => Select(true)));
+                return;
+            }
+            if (page.Entries.Length == 0)
+                results.Children.Add(EmptyStateCard("\uE721", "未找到匹配的技能",
+                    discoveryText.Trim().Length > 0 ? $"技能源中没有匹配“{discoveryText.Trim()}”的条目。" : "当前技能源暂无可展示条目。",
+                    discoveryText.Trim().Length > 0 ? "清除搜索" : null,
+                    discoveryText.Trim().Length > 0 ? () =>
+                    {
+                        query.Text = "";
+                        discoveryText = "";
+                        _ = RunAsync(() => Request(() => SearchPage(0)));
+                    } : null));
             foreach (var entry in page.Entries)
             {
                 var preview = Command("预览", async () =>
@@ -284,7 +319,7 @@ internal sealed partial class ManagementPage
     private ContentDialog MarketDialog(string title, StackPanel content, string action) => new()
     {
         XamlRoot = XamlRoot, RequestedTheme = ActualTheme, Title = title,
-        Content = new ScrollViewer { Content = content, MaxHeight = Math.Max(160, ActualHeight * 0.55),
+        Content = new ScrollViewer { Content = content, MaxHeight = Math.Max(160, Scroller.ActualHeight * 0.55),
             HorizontalContentAlignment = HorizontalAlignment.Stretch },
         PrimaryButtonText = action, CloseButtonText = "关闭",
     };

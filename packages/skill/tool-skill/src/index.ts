@@ -9,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-working-directory'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { isSkillName } from '@deepseek-ai/dsh-skill'
-import { registerSkillCatalog } from './input/catalog.ts'
+import { registerSkillCatalog, skillDirectory } from './input/catalog.ts'
 import { registerSkillInvocations } from './input/invocation.ts'
 import { registerSkillTool } from './output/skill.ts'
 
@@ -54,6 +54,8 @@ declare module '@deepseek-ai/dsh-llm' {
 export interface Config {
   /** Maximum normalized description length rendered in the session catalog; minimum 3. */
   catalogDescriptionMaxLength?: number
+  /** Shared UTF-16 allowance for normalized descriptions, with a minimum of three per skill. */
+  catalogDescriptionBudget?: number
   /** Exact skill names omitted from this tool's catalog, named loads and user invocations. */
   excludedSkills?: string[]
 }
@@ -61,6 +63,7 @@ export interface Config {
 /** Validate and default the model-facing skill catalog configuration. */
 export const Config: z<Config> = z.object({
   catalogDescriptionMaxLength: z.number().default(DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH),
+  catalogDescriptionBudget: z.number(),
   excludedSkills: z.array(z.string()).default([]),
 })
 
@@ -78,8 +81,10 @@ export function apply(ctx: Context, config: Config = {}): void {
     if (!isSkillName(name)) throw new RangeError(`invalid excluded skill name "${name}"`)
   }
 
-  registerSkillTool(ctx, excludedSkills)
+  if (config.catalogDescriptionBudget !== undefined) assertPositiveInteger('catalogDescriptionBudget', config.catalogDescriptionBudget, 3)
+  const discover = skillDirectory(ctx, excludedSkills)
+  registerSkillTool(ctx, excludedSkills, discover)
   // Both listeners await next(), so the catalog enters the request before the invoked bodies.
   registerSkillInvocations(ctx, excludedSkills)
-  registerSkillCatalog(ctx, excludedSkills, catalogDescriptionMaxLength)
+  registerSkillCatalog(ctx, discover, catalogDescriptionMaxLength, config.catalogDescriptionBudget)
 }

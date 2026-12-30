@@ -11,154 +11,82 @@ internal sealed partial class ManagementPage : PreferenceSurface
     private readonly ManagementClient _management;
     private readonly string? _session;
     private readonly string _profile;
+    private readonly Action _close;
     private readonly Action<string?> _openTerminal;
-    private Func<Task> _load = null!;
-    private readonly List<(string Title, string Glyph, Func<Task> Load)> _tabs = [];
-    private readonly StackPanel _menu = new() { Spacing = 4 };
-    private readonly Grid _compactMenu = new() { ColumnSpacing = 8, Visibility = Visibility.Collapsed };
-    private string _title = "";
-
+    private readonly Func<Task> _load;
+    private readonly string _title;
+    private readonly string _activeGlyph;
     private readonly MainWindow _owner;
-    public ManagementPage(DshApiClient api, string section, string? session, string profile, Action close, Action<string?> openTerminal, MainWindow owner)
-        : base(api, 208, "")
+    private readonly ToolCenter _center;
+
+    internal ManagementPage(DshApiClient api, Destination destination, string? session, string profile,
+        Action close, Action<string?> openTerminal, MainWindow owner, ToolCenter center, ScrollViewer scroller)
+        : base(api, 0, "", scroller)
     {
         _management = new(api, session);
         _session = session;
         _owner = owner;
         _profile = profile;
+        _close = close;
         _openTerminal = openTerminal;
-        var back = Nav("返回工作区", "\uE72B", close);
-        var fullMenu = new StackPanel { Spacing = 16, Children = { back, _menu } };
-        Sidebar.Children.Add(fullMenu);
-        Sidebar.Children.Add(_compactMenu);
-        _compactMenu.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        _compactMenu.ColumnDefinitions.Add(new());
-        _compactMenu.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        _compactMenu.Children.Add(Tool("返回工作区", "\uE72B", close));
-        Add(_compactMenu, Tool("刷新", "\uE72C", () => _ = RefreshAsync()), 2);
-        SizeChanged += (_, _) =>
-        {
-            fullMenu.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
-            _compactMenu.Visibility = Compact ? Visibility.Visible : Visibility.Collapsed;
-            if (Body.Children.FirstOrDefault() is Grid title) title.Visibility = Compact ? Visibility.Collapsed : Visibility.Visible;
-        };
-        Body.Spacing = 12;
-        switch (section)
-        {
-            case "代码与审查":
-                Tab(AppStrings.Current[AppStringKeys.NativeLocalChanges], "\uE943", ForgeLocal);
-                Tab(AppStrings.Current[AppStringKeys.NativeChangeRequests], "\uE8AB", ForgeChanges);
-                Tab(AppStrings.Current[AppStringKeys.NativeCodeReview], "\uE8A1", ForgeReview);
-                break;
-            case "文件与语音":
-                Tab(AppStrings.Current[AppStringKeys.NativeFilesAndReferences], "\uE8B7", FileNative);
-                Tab(AppStrings.Current[AppStringKeys.NativeOfficePreview], "\uE8A5", OfficeNative);
-                Tab(AppStrings.Current[AppStringKeys.NativeVoiceAndNarration], "\uE720", VoiceNative);
-                Tab(AppStrings.Current[AppStringKeys.NativeImportChats], "\uE8B5", ImportChats);
-                break;
-            case "任务记录":
-                Tab(AppStrings.Current[AppStringKeys.NativeTaskHistory], "\uE81C", SessionHistory);
-                Tab(AppStrings.Current[AppStringKeys.NativeMessageFeedbackText], "\uE939", FeedbackNative);
-                Tab(AppStrings.Current[AppStringKeys.NativeRelatedTaskUsage], "\uE9D2", Fleet);
-                Tab(AppStrings.Current[AppStringKeys.NativeAvailableSkills], "\uE74C", SessionSkills);
-                Tab(AppStrings.Current[AppStringKeys.NativeUpcoming], "\uE787", Upcoming);
-                break;
-            case "技能市场":
-            case "插件与 MCP":
-                Tab("扩展版本", "\uE8F1", Bundles);
-                Tab("技能市场", "\uE74C", Market);
-                Tab("单个插件", "\uE74C", Plugins);
-                Tab("插件市场与授权", "\uE8B8", PluginControls);
-                Tab("MCP 服务", "\uE968", Servers);
-                Tab("连接器配置", "\uE71B", Connectors);
-                Tab("动态扩展", "\uE945", DynamicPlugins);
-                Tab(AppStrings.Current[AppStringKeys.NativeExtensionRuntime], "\uE756", DynamicNative);
-                Tab(AppStrings.Current[AppStringKeys.NativeInteractiveComponents], "\uECA5", Catalogs);
-                break;
-            case "任务目标":
-            case "电脑协助":
-                Tab("窗口预览", "\uE7F4", WindowPreview);
-                Tab("任务目标", "\uE7C1", Goals);
-                Tab("任务控制", "\uE9D5", SessionControls);
-                Tab("任务授权", "\uEA18", Permissions);
-                Tab("网页浏览", "\uE774", Browser);
-                Tab("操作记录与截图", "\uE722", Captures);
-                Tab("后台作业", "\uE823", Jobs);
-                Tab("可用命令", "\uE756", Commands);
-                break;
-            case "用量与记忆":
-            case "账户与通知":
-                Tab("用量与费用", "\uE9D2", Overview);
-                Tab("账户与通知", "\uE77B", AccountControls);
-                Tab("上下文与压缩", "\uE8A5", Context);
-                Tab("工作区记忆", "\uE8F1", Memory);
-                Tab(AppStrings.Current[AppStringKeys.NativeSearchAndWebAccess], "\uE774", WebProviders);
-                break;
-            case "终端与分享":
-                Tab("任务终端", "\uE756", Terminals);
-                Tab("SSH 目标", "\uE968", SshTargets);
-                Tab("分享管理", "\uE72D", Shares);
-                break;
-            default: throw new ArgumentOutOfRangeException(nameof(section));
-        }
-        foreach (var tab in _tabs)
-            if (tab.Title == section) (_title, _load) = (tab.Title, tab.Load);
-        UpdateMenu();
+        _center = center;
+        _title = destination.Title;
+        _activeGlyph = destination.Glyph;
+        _load = destination.Bind(this);
     }
 
-    private void Tab(string title, string glyph, Func<Task> load)
-    {
-        if (_title.Length == 0) (_title, _load) = (title, load);
-        _tabs.Add((title, glyph, load));
-    }
+    internal bool HostsPreview => _load == WindowPreview;
+    internal bool HostsBrowser => _load == Browser;
+    internal bool ReleaseWhenHidden => HostsPreview || HostsBrowser || _load == DynamicNative || _load == OfficeNative
+        || _load == SessionControls || _load == FeedbackNative || _load == AccountControls || _load == ForgeReview
+        || _load == ForgeChanges || _load == Goals || _load == PluginControls;
 
-    private Button Tool(string name, string glyph, Action action)
-    {
-        var button = new Button
-        {
-            Content = new FontIcon { Glyph = glyph, FontSize = 16, Foreground = Secondary },
-            Width = 36, Height = 36, Padding = new(0), CornerRadius = new(12),
-            Background = Surface, BorderThickness = new(0)
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
-        ToolTipService.SetToolTip(button, name);
-        button.Click += (_, _) => action();
-        return button;
-    }
+    internal sealed record Destination(string Category, string Group, string Title, string Glyph, Func<ManagementPage, Func<Task>> Bind);
 
-    private void UpdateMenu()
-    {
-        _menu.Children.Clear();
-        var flyout = new MenuFlyout();
-        foreach (var tab in _tabs)
-        {
-            void SelectTab()
-            {
-                if (Busy) return;
-                (_title, _load) = (tab.Title, tab.Load);
-                UpdateMenu();
-                _ = RefreshAsync();
-            }
-            _menu.Children.Add(Nav(tab.Title, tab.Glyph, SelectTab, tab.Title == _title));
-            var item = new MenuFlyoutItem { Text = tab.Title, Icon = new FontIcon { Glyph = tab.Glyph, Foreground = IconTone(tab.Glyph) } };
-            item.Click += (_, _) => SelectTab();
-            flyout.Items.Add(item);
-        }
-        if (_compactMenu.Children.Count > 2) _compactMenu.Children.RemoveAt(2);
-        Add(_compactMenu, new DropDownButton { Content = _title, Flyout = flyout, CornerRadius = new(16),
-            HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 }, 1);
-    }
+    internal static Destination[] Destinations =>
+    [
+        new(AppStringKeys.CodeTools, "代码与审查", AppStrings.Current[AppStringKeys.NativeLocalChanges], "\uE943", page => page.ForgeLocal),
+        new(AppStringKeys.CodeTools, "代码与审查", AppStrings.Current[AppStringKeys.NativeChangeRequests], "\uE8AB", page => page.ForgeChanges),
+        new(AppStringKeys.CodeTools, "代码与审查", AppStrings.Current[AppStringKeys.NativeCodeReview], "\uE8A1", page => page.ForgeReview),
+        new(AppStringKeys.FileTools, "文件与语音", AppStrings.Current[AppStringKeys.NativeFilesAndReferences], "\uE8B7", page => page.FileNative),
+        new(AppStringKeys.FileTools, "文件与语音", AppStrings.Current[AppStringKeys.NativeOfficePreview], "\uE8A5", page => page.OfficeNative),
+        new(AppStringKeys.FileTools, "文件与语音", AppStrings.Current[AppStringKeys.NativeVoiceAndNarration], "\uE720", page => page.VoiceNative),
+        new(AppStringKeys.FileTools, "文件与语音", AppStrings.Current[AppStringKeys.NativeImportChats], "\uE8B5", page => page.ImportChats),
+        new(AppStringKeys.TaskTools, "任务记录", AppStrings.Current[AppStringKeys.NativeTaskHistory], "\uE81C", page => page.SessionHistory),
+        new(AppStringKeys.TaskTools, "任务记录", AppStrings.Current[AppStringKeys.NativeMessageFeedbackText], "\uE939", page => page.FeedbackNative),
+        new(AppStringKeys.AccountTools, "任务记录", AppStrings.Current[AppStringKeys.NativeRelatedTaskUsage], "\uE9D2", page => page.Fleet),
+        new(AppStringKeys.TaskTools, "任务记录", AppStrings.Current[AppStringKeys.NativeAvailableSkills], "\uE74C", page => page.SessionSkills),
+        new(AppStringKeys.TaskTools, "任务记录", AppStrings.Current[AppStringKeys.NativeUpcoming], "\uE787", page => page.Upcoming),
+        new(AppStringKeys.ExtensionTools, "插件与 MCP", "扩展版本", "\uE8F1", page => page.Bundles),
+        new(AppStringKeys.ExtensionTools, "插件与 MCP", "技能市场", "\uE74C", page => page.Market),
+        new(AppStringKeys.ExtensionTools, "插件与 MCP", "单个插件", "\uE74C", page => page.Plugins),
+        new(AppStringKeys.ExtensionTools, "插件与 MCP", "插件市场与授权", "\uE8B8", page => page.PluginControls),
+        new(AppStringKeys.ExtensionTools, "插件与 MCP", "MCP 服务", "\uE968", page => page.Servers),
+        new(AppStringKeys.ExtensionTools, "插件与 MCP", "连接器配置", "\uE71B", page => page.Connectors),
+        new(AppStringKeys.ExtensionTools, "插件与 MCP", "动态扩展", "\uE945", page => page.DynamicPlugins),
+        new(AppStringKeys.ExtensionTools, "插件与 MCP", AppStrings.Current[AppStringKeys.NativeExtensionRuntime], "\uE756", page => page.DynamicNative),
+        new(AppStringKeys.ExtensionTools, "插件与 MCP", AppStrings.Current[AppStringKeys.NativeInteractiveComponents], "\uECA5", page => page.Catalogs),
+        new(AppStringKeys.FileTools, "电脑协助", "窗口预览", "\uE7F4", page => page.WindowPreview),
+        new(AppStringKeys.TaskTools, "电脑协助", "任务目标", "\uE7C1", page => page.Goals),
+        new(AppStringKeys.TaskTools, "电脑协助", "任务控制", "\uE9D5", page => page.SessionControls),
+        new(AppStringKeys.TaskTools, "电脑协助", "任务授权", "\uEA18", page => page.Permissions),
+        new(AppStringKeys.FileTools, "电脑协助", "网页浏览", "\uE774", page => page.Browser),
+        new(AppStringKeys.FileTools, "电脑协助", "操作记录与截图", "\uE722", page => page.Captures),
+        new(AppStringKeys.TaskTools, "电脑协助", "后台作业", "\uE823", page => page.Jobs),
+        new(AppStringKeys.TaskTools, "电脑协助", "可用命令", "\uE756", page => page.Commands),
+        new(AppStringKeys.AccountTools, "用量与记忆", "用量与费用", "\uE9D2", page => page.Overview),
+        new(AppStringKeys.AccountTools, "用量与记忆", "账户与通知", "\uE77B", page => page.AccountControls),
+        new(AppStringKeys.AccountTools, "用量与记忆", "上下文与压缩", "\uE8A5", page => page.Context),
+        new(AppStringKeys.AccountTools, "用量与记忆", "工作区记忆", "\uE8F1", page => page.Memory),
+        new(AppStringKeys.AccountTools, "用量与记忆", AppStrings.Current[AppStringKeys.NativeSearchAndWebAccess], "\uE774", page => page.WebProviders),
+        new(AppStringKeys.CodeTools, "终端与分享", "任务终端", "\uE756", page => page.Terminals),
+        new(AppStringKeys.CodeTools, "终端与分享", "SSH 目标", "\uE968", page => page.SshTargets),
+        new(AppStringKeys.CodeTools, "终端与分享", "分享管理", "\uE72D", page => page.Shares),
+    ];
 
     protected override async Task LoadAsync()
     {
         Body.Children.Clear();
-        var heading = new Grid { Visibility = Compact ? Visibility.Collapsed : Visibility.Visible, Margin = new(0, 0, 0, 8) };
-        heading.ColumnDefinitions.Add(new());
-        heading.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        heading.Children.Add(Label(_title, 20, heading: true));
-        Add(heading, Tool("刷新", "\uE72C", () => _ = RefreshAsync()), 1);
-        Body.Children.Add(heading);
-        Scroller.ChangeView(null, 0, null);
         try
         {
             if (_load == ForgeLocal || _load == ForgeChanges || _load == ForgeReview)
@@ -172,6 +100,7 @@ internal sealed partial class ManagementPage : PreferenceSurface
                 }
             }
             await _load();
+            NativeMotion.AnimateEnter(Body, 6f);
         }
         catch (RemoteError e) when (e.Code is "http/404" or "gateway/invocation-unavailable")
         {
@@ -199,10 +128,10 @@ internal sealed partial class ManagementPage : PreferenceSurface
 
     private void Line(string text)
     {
-        var label = Label(text, 14);
+        var label = Label(text, 13.5, Secondary);
         label.IsTextSelectionEnabled = true;
         label.TextWrapping = TextWrapping.Wrap;
-        Body.Children.Add(label);
+        Body.Children.Add(SurfaceCard(label));
     }
 
     private void ActionButton(string title, Func<Task> action) => Body.Children.Add(Command(title, action));
@@ -227,7 +156,14 @@ internal sealed partial class ManagementPage : PreferenceSurface
     private bool HasSession()
     {
         if (_session != null) return true;
-        Line("请先打开一个任务");
+        Body.Children.Add(EmptyCard(
+            _activeGlyph,
+            "请先打开一个任务",
+            $"「{_title}」需要关联具体任务上下文。你可以立即新建任务，或返回工作区切换至已有任务后再查看。",
+            "新建任务",
+            () => _owner.StartNewSessionFromManagement(),
+            "返回工作区",
+            _close));
         return false;
     }
 }

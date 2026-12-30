@@ -5,6 +5,19 @@ import type { ToolDefinition } from './contracts.ts'
 import type { ToolRegistry } from './registry.ts'
 import { resolveToolList } from './entries.ts'
 
+declare module '@deepseek-ai/dsh-agent' {
+  interface PreStepInput {
+    /** Same captured declarations as prompt assembly. Absent for standalone admissions. */
+    readonly toolStep?: ToolStep
+  }
+}
+
+/** The live subset of a captured step, before approval and execution checks. */
+export interface StepTools {
+  readonly direct: readonly ToolDefinition[]
+  readonly catalog?: ToolDefinition['loadingCatalog']
+}
+
 /**
  * The root entries one model step declares to its model. Calls from that step
  * execute only the exact declared entries; a PTC registry also pins the
@@ -49,6 +62,19 @@ export class ToolStep {
    */
   remaining(resolve: (name: string) => ToolDefinition | undefined): readonly ToolDefinition[] {
     return this.declarations.filter(entry => resolve(entry.name) === entry)
+  }
+
+  /**
+   * Recheck the loader and its advertised definitions in the same scope as direct entries.
+   * @param resolve - Current root lookup for this step's Agent.
+   * @returns Live declarations and the loader's remaining exact candidates.
+   */
+  available(resolve: (name: string) => ToolDefinition | undefined): StepTools {
+    const direct = this.remaining(resolve)
+    const catalog = direct.find(tool => tool.name === 'load_tools')?.loadingCatalog
+    if (!catalog) return { direct }
+    const entries = catalog.entries.filter(tool => resolve(tool.name) === tool)
+    return { direct, catalog: { entries, release: catalog.release } }
   }
 
   /**

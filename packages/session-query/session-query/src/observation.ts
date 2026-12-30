@@ -10,8 +10,48 @@ import type {
 } from '@deepseek-ai/dsh-session-persistence'
 import type { ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
-import { SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE, SessionQueryError } from './config.ts'
+import {
+  SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
+  SessionQueryError,
+  defaultPreparedSessionCacheMaxBytes,
+} from './config.ts'
 import { readColdSessionLog, type ColdSessionLog } from './cold-read.ts'
+
+const PREPARED_SESSION_BASE_BYTES = 1024
+const OBJECT_OVERHEAD_BYTES = 64
+const PROPERTY_OVERHEAD_BYTES = 16
+const PRIMITIVE_SLOT_BYTES = 8
+const STRING_OVERHEAD_BYTES = 32
+
+/**
+ * Estimate the retained JavaScript heap footprint of one prepared Session's immutable log.
+ * Walks the acyclic event tree iteratively without allocating serialized string copies.
+ * @param events - balanced immutable event log retained by a prepared observation.
+ * @returns positive estimated byte size.
+ */
+export function estimatePreparedSessionBytes(events: readonly SessionEvent[]): number {
+  let bytes = PREPARED_SESSION_BASE_BYTES + events.length * PRIMITIVE_SLOT_BYTES
+  const stack: unknown[] = []
+  for (let i = 0; i < events.length; i += 1) stack.push(events[i])
+  while (stack.length > 0) {
+    const value = stack.pop()
+    if (typeof value === 'string') {
+      bytes += STRING_OVERHEAD_BYTES + value.length * 2
+    } else if (value === null || typeof value !== 'object') {
+      bytes += PRIMITIVE_SLOT_BYTES
+    } else if (Array.isArray(value)) {
+      bytes += OBJECT_OVERHEAD_BYTES + value.length * PRIMITIVE_SLOT_BYTES
+      for (let i = 0; i < value.length; i += 1) stack.push(value[i])
+    } else {
+      bytes += OBJECT_OVERHEAD_BYTES
+      for (const key in value) {
+        bytes += PROPERTY_OVERHEAD_BYTES + key.length * 2
+        stack.push((value as Record<string, unknown>)[key])
+      }
+    }
+  }
+  return bytes
+}
 
 /** One exact immutable Session cut retained for the caller's read lifetime. */
 export interface SessionObservation extends Disposable {
@@ -69,6 +109,8 @@ interface PreparedEntry {
   readonly session: Session
   /** Immutable balanced log (stored events plus in-memory interrupted-turn closers). */
   readonly events: readonly SessionEvent[]
+  /** Estimated retained JavaScript heap footprint for byte-budget LRU eviction. */
+  readonly estimatedBytes: number
   /** Active observation leases pin this entry against capacity eviction. */
   refs: number
 }
@@ -79,22 +121,26 @@ interface PreparedEntry {
  * Cold reads are cached per session id, keyed by the persistence instance and
  * the `stat` revision observed before the log read: an unchanged revision
  * reuses the restored Session without re-reading the log. The cache is bounded
- * (least-recently-used unpinned entries are evicted past the capacity), and
- * entries pinned by active leases survive eviction and replacement — a lease's
- * cut stays valid for the lease lifetime even after a newer revision lands.
+ * by both entry count and estimated retained bytes (least-recently-used unpinned
+ * entries are evicted past either limit), and entries pinned by active leases
+ * survive eviction and replacement — a lease's cut stays valid for the lease
+ * lifetime even after a newer revision lands.
  */
 export class SessionObservationReader {
   private readonly cache = new Map<SessionId, PreparedEntry>()
+  private cachedBytes = 0
 
   /**
    * @param ctx - context carrying Session and optional persistence/projection services.
    * @param cacheCapacity - maximum unpinned cold observations retained for reuse.
+   * @param cacheMaxBytes - maximum estimated retained bytes across cold observations (`0` disables retaining unpinned entries).
    */
   constructor(
     private readonly ctx: Context,
     private readonly cacheCapacity: number = SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
+    private readonly cacheMaxBytes: number = defaultPreparedSessionCacheMaxBytes(),
   ) {
-    this.ctx.on('session/created', (session) => { this.cache.delete(session.id) })
+    this.ctx.on('session/created', (session) => { this.deleteFromCache(session.id) })
   }
 
   /**
@@ -150,12 +196,14 @@ export class SessionObservationReader {
             { cause: error },
           )
         }
+        const frozenEvents = Object.freeze(seed)
         entry = {
           persistedEventCount: loaded.persistedEventCount,
           persistenceIdentity: persistence.identity,
           revision: snapshot.revision,
           session,
-          events: Object.freeze(seed),
+          events: frozenEvents,
+          estimatedBytes: estimatePreparedSessionBytes(frozenEvents),
           refs: 0,
         }
         this.store(sessionId, entry)
@@ -204,27 +252,41 @@ export class SessionObservationReader {
     return cached
   }
 
-  /** Insert or replace the entry for one id, then evict past the capacity. */
+  /** Remove one cached entry and subtract its tracked byte footprint. */
+  private deleteFromCache(sessionId: SessionId): void {
+    const existing = this.cache.get(sessionId)
+    if (existing === undefined) return
+    this.cache.delete(sessionId)
+    this.cachedBytes -= existing.estimatedBytes
+  }
+
+  /** Whether retained entries exceed either the count ceiling or the byte budget. */
+  private isOverBudget(): boolean {
+    return this.cache.size > this.cacheCapacity || this.cachedBytes > this.cacheMaxBytes
+  }
+
+  /** Insert or replace the entry for one id, then evict past the count and byte budgets. */
   private store(sessionId: SessionId, entry: PreparedEntry): void {
     // Replacing a stale revision only drops the map's reference; live leases
     // keep the old entry alive through their own references.
-    this.cache.delete(sessionId)
+    this.deleteFromCache(sessionId)
     this.cache.set(sessionId, entry)
+    this.cachedBytes += entry.estimatedBytes
     this.evictPastCapacity(entry)
   }
 
   /**
-   * Evict oldest unpinned entries until the cache fits its capacity again.
+   * Evict oldest unpinned entries until the cache fits its count and byte budgets again.
    * Runs on store and whenever a lease release unpins an entry, so leases
    * that pinned every candidate cannot leave the cache over budget for good.
    * @param keep - the entry being stored, about to be leased; never evicted.
    */
   private evictPastCapacity(keep?: PreparedEntry): void {
-    if (this.cache.size <= this.cacheCapacity) return
+    if (!this.isOverBudget()) return
     for (const [id, candidate] of this.cache) {
       if (candidate === keep || candidate.refs > 0) continue
-      this.cache.delete(id)
-      if (this.cache.size <= this.cacheCapacity) return
+      this.deleteFromCache(id)
+      if (!this.isOverBudget()) return
     }
   }
 
@@ -267,7 +329,7 @@ export class SessionObservationReader {
     projectionMode: NonNullable<SessionObservationOptions['projectionMode']>,
   ): SessionObservation {
     // An entered Session is visible to readers before its creation announcement.
-    this.cache.delete(session.id)
+    this.deleteFromCache(session.id)
     // The cut is the log length now. The log only appends, so the prefix
     // below `seq` is the same array whenever a consumer first reads `events`.
     const seq = session.seq

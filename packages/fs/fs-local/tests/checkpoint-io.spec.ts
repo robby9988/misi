@@ -255,6 +255,30 @@ describe('same-length rewrites that preserve every metadata field', () => {
     expect(await t.text()).toBe('after!')
   })
 
+  it('computes checkpoint hashes in a single copy pass without redundant re-reads while preserving tamper detection', async () => {
+    const t = await setup('before')
+    t.fs.checkpointInternals.clone = async () => 'unsupported'
+    vi.mocked(open).mockClear()
+    const { checkpoint } = await t.fs.captureChanges(t.owner, () => t.fs.writeText(t.target, 'after!'))
+    if (!checkpoint) throw new Error('Expected a retained checkpoint')
+
+    // Source is opened for read at most twice (overwrite diff basis + single streaming copy/hash);
+    // backup is never re-opened for a redundant SHA-256 verification pass.
+    const sourceReads = vi.mocked(open).mock.calls.filter(([path, flags]) => path === t.path && flags === 'r')
+    const backupReads = vi.mocked(open).mock.calls.filter(([path, flags]) => String(path).includes('.dsh-checkpoint-') && flags === 'r')
+    expect(sourceReads.length).toBeLessThanOrEqual(2)
+    expect(backupReads).toHaveLength(0)
+
+    // Same-length rewrite with pinned metadata is still detected on rollback.
+    const published = await actualFsio.probe(t.path)
+    const times = await stat(t.path, { bigint: true })
+    if (!published) throw new Error('Expected the published file')
+    await writeFile(t.path, 'other!')
+    utimesSync(t.path, times.atime, times.mtime)
+    await pinMetadata(t.path, published)
+    await expect(t.fs.rollbackCheckpoint(t.owner, checkpoint.id)).rejects.toMatchObject({ code: 'FS_CHECKPOINT_CONFLICT' })
+  })
+
   it('refuses a later write in the same capture after a rewrite with identical metadata', async () => {
     const t = await setup('before')
     t.fs.checkpointInternals.clone = async () => 'unsupported'

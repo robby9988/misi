@@ -889,6 +889,13 @@ interface LlmCallConfigAdapterDefaults {
 ```ts type-equiv
 /** One model call whose config and adapter registration were resolved together. */
 interface PreparedLlmCall {
+  /** Detached registration at selection and at actual adapter entry, if reached. */
+  readonly binding?: ModelBinding
+  /**
+   * Observe tool choices before stream middleware for the remainder of this prepared call.
+   * @returns A reader of detached tool identities, excluding arguments and model text.
+   */
+  observeRequests?(): () => readonly Pick<ToolCallBlock, 'id' | 'name'>[]
   /** Detached, deep-frozen config with any adapter-owned default materialized. */
   readonly config: LlmCallConfig
   /** Immutable retry policy captured with the adapter registration. */

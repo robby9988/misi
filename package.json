@@ -149,6 +149,7 @@
     "gen-tool-catalog": "tsx scripts/gen-tool-catalog.ts",
     "contributions": "node --import tsx/esm scripts/contributions.ts",
     "tasks": "node --import tsx/esm scripts/tasks.ts",
+    "agent:eval": "node --import tsx/esm scripts/agent-eval/cli.ts",
     "verify-task-observation": "vitest run --maxWorkers=1 scripts/task-observation.spec.ts",
     "verify-contribution-architecture": "vitest run --maxWorkers=1 scripts/contribution-architecture.spec.ts scripts/contribution-model.spec.ts scripts/contribution-resolver.spec.ts scripts/contribution-participation.spec.ts",
     "gen-workflow-guest": "tsx scripts/gen-workflow-guest.ts",

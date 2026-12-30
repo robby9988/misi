@@ -58,7 +58,18 @@ function preview(content: MessageContent, limit: number): string {
   return unread ? `${normalized}…` : normalized
 }
 
-const turnOutlineEntriesSchema: ZodType<readonly TurnOutlineEntry[]> = z.array(z.object({
+/**
+ * Frozen `turns` arrays that already satisfy {@link strictTurnOutlineEntriesSchema}
+ * by prior validation or inductive construction. Membership lets `wire.viewSchema`
+ * skip O(T) re-validation on every live transition and snapshot read.
+ */
+const validatedTurnArrays = new WeakSet<readonly TurnOutlineEntry[]>()
+
+function isNonNegativeSafeInt(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0 && !Object.is(value, -0)
+}
+
+const strictTurnOutlineEntriesSchema: ZodType<readonly TurnOutlineEntry[]> = z.array(z.object({
   turn: z.number().int().nonnegative(),
   seq: z.number().int().nonnegative().transform(SessionSeq),
   prompt: z.string().max(PROMPT_PREVIEW_LIMIT),
@@ -72,14 +83,31 @@ const turnOutlineEntriesSchema: ZodType<readonly TurnOutlineEntry[]> = z.array(z
     }
     previous = entry.turn
   }
+}).transform((turns) => {
+  for (const entry of turns) Object.freeze(entry)
+  Object.freeze(turns)
+  validatedTurnArrays.add(turns)
+  return turns
 })
 
+const validatedTurnOutlineEntriesSchema = z.custom<readonly TurnOutlineEntry[]>(
+  value => Array.isArray(value) && validatedTurnArrays.has(value),
+)
+
+const turnOutlineViewSchema: ZodType<readonly TurnOutlineEntry[]> = z.union([
+  validatedTurnOutlineEntriesSchema,
+  strictTurnOutlineEntriesSchema,
+])
+
 const turnOutlineStateSchema: ZodType<TurnOutlineState> = z.object({
-  turns: turnOutlineEntriesSchema,
+  turns: strictTurnOutlineEntriesSchema,
   draft: z.string().max(RESPONSE_PREVIEW_LIMIT),
 }).strict()
 
-const EMPTY_OUTLINE: TurnOutlineState = { turns: [], draft: '' }
+const EMPTY_TURNS: readonly TurnOutlineEntry[] = Object.freeze([])
+validatedTurnArrays.add(EMPTY_TURNS)
+
+const EMPTY_OUTLINE: TurnOutlineState = { turns: EMPTY_TURNS, draft: '' }
 
 /** The `turnOutline` unit registered on `ctx.sessionProjections` (exported for the unit spec). */
 export const turnOutlineProjectionDefinition = {
@@ -98,10 +126,21 @@ export const turnOutlineProjectionDefinition = {
         // the outline sorted, and a retried turn's previews land on the
         // standing entry.
         if (last !== undefined && event.data.turn <= last.turn) return state
-        return {
-          turns: [...state.turns, { turn: event.data.turn, seq: event.seq, prompt: '', response: '' }],
-          draft: '',
+        const turns = state.turns.slice()
+        const entry: TurnOutlineEntry = Object.freeze({
+          turn: event.data.turn,
+          seq: event.seq,
+          prompt: '',
+          response: '',
+        })
+        turns.push(entry)
+        Object.freeze(turns)
+        if (validatedTurnArrays.has(state.turns)
+          && isNonNegativeSafeInt(entry.turn)
+          && isNonNegativeSafeInt(entry.seq)) {
+          validatedTurnArrays.add(turns)
         }
+        return { turns, draft: '' }
       }
       case 'user/message': {
         // Only the newest turn can still be waiting for its opening human
@@ -112,7 +151,11 @@ export const turnOutlineProjectionDefinition = {
         if (last === undefined || last.prompt !== '') return state
         const prompt = preview(event.data.content, PROMPT_PREVIEW_LIMIT)
         if (prompt === '') return state
-        return { turns: [...state.turns.slice(0, -1), { ...last, prompt }], draft: state.draft }
+        const turns = state.turns.slice()
+        turns[turns.length - 1] = Object.freeze({ ...last, prompt })
+        Object.freeze(turns)
+        if (validatedTurnArrays.has(state.turns)) validatedTurnArrays.add(turns)
+        return { turns, draft: state.draft }
       }
       case 'assistant/message': {
         // Newest text-bearing message wins; the buffer commits at turn/end.
@@ -124,14 +167,92 @@ export const turnOutlineProjectionDefinition = {
         if (state.draft === '') return state
         const last = state.turns.at(-1)
         if (last === undefined || last.response === state.draft) return { turns: state.turns, draft: '' }
-        return { turns: [...state.turns.slice(0, -1), { ...last, response: state.draft }], draft: '' }
+        const turns = state.turns.slice()
+        turns[turns.length - 1] = Object.freeze({ ...last, response: state.draft })
+        Object.freeze(turns)
+        if (validatedTurnArrays.has(state.turns) && state.draft.length <= RESPONSE_PREVIEW_LIMIT) {
+          validatedTurnArrays.add(turns)
+        }
+        return { turns, draft: '' }
       }
       default:
         return state
     }
   },
+  applyBatch: (state, events, startIndex = 0) => {
+    let turns: TurnOutlineEntry[] | undefined
+    let draft = state.draft
+    let changed = false
+    let validated = validatedTurnArrays.has(state.turns)
+    for (let index = startIndex; index < events.length; index++) {
+      const event = events[index]
+      /* v8 ignore next -- index stays within events.length. */
+      if (event === undefined) continue
+      const currentTurns = turns ?? state.turns
+      switch (event.type) {
+        case 'turn/start': {
+          const last = currentTurns.at(-1)
+          if (last !== undefined && event.data.turn <= last.turn) break
+          turns ??= state.turns.slice()
+          const entry: TurnOutlineEntry = Object.freeze({
+            turn: event.data.turn,
+            seq: event.seq,
+            prompt: '',
+            response: '',
+          })
+          if (validated && (!isNonNegativeSafeInt(entry.turn) || !isNonNegativeSafeInt(entry.seq))) {
+            validated = false
+          }
+          turns.push(entry)
+          draft = ''
+          changed = true
+          break
+        }
+        case 'user/message': {
+          if (event.data.source.kind !== 'user') break
+          const last = currentTurns.at(-1)
+          if (last === undefined || last.prompt !== '') break
+          const prompt = preview(event.data.content, PROMPT_PREVIEW_LIMIT)
+          if (prompt === '') break
+          turns ??= state.turns.slice()
+          turns[turns.length - 1] = Object.freeze({ ...last, prompt })
+          changed = true
+          break
+        }
+        case 'assistant/message': {
+          const nextDraft = preview(event.data.message.content, RESPONSE_PREVIEW_LIMIT)
+          if (nextDraft === '' || nextDraft === draft) break
+          draft = nextDraft
+          changed = true
+          break
+        }
+        case 'turn/end': {
+          if (draft === '') break
+          const last = currentTurns.at(-1)
+          if (last === undefined || last.response === draft) {
+            draft = ''
+            changed = true
+            break
+          }
+          if (validated && draft.length > RESPONSE_PREVIEW_LIMIT) validated = false
+          turns ??= state.turns.slice()
+          turns[turns.length - 1] = Object.freeze({ ...last, response: draft })
+          draft = ''
+          changed = true
+          break
+        }
+        default:
+          break
+      }
+    }
+    if (!changed) return state
+    if (turns === undefined) return draft === state.draft ? state : { turns: state.turns, draft }
+    Object.freeze(turns)
+    if (validated) validatedTurnArrays.add(turns)
+    return { turns, draft }
+  },
   wire: {
-    viewSchema: turnOutlineEntriesSchema,
+    viewSchema: turnOutlineViewSchema,
     view: state => state.turns,
     summary: false,
   },

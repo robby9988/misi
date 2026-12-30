@@ -1,5 +1,5 @@
 /** Application-owned profiles share the named profile launch lifecycle. */
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -174,6 +174,59 @@ describe('runProfile with an application-owned profile', () => {
     } finally {
       await ctx.fiber.dispose()
       process.exitCode = oldExitCode
+    }
+  })
+
+  it('skips rewriting cordis.yml when the empty root config is already unchanged', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-root-config-noop-'))
+    homes.push(home)
+    mkdirSync(join(home, 'runtime'))
+    writeFileSync(join(home, 'runtime/package.json'), '{"name":"test-runtime","version":"1.0.0"}')
+    writeFileSync(join(home, 'package.json'), '{"name":"test-bundle","version":"1.0.0"}')
+    vi.stubEnv('DSH_HOME', home)
+    vi.spyOn(process, 'on').mockReturnValue(process)
+    const contexts: Context[] = []
+    vi.mocked(installProxyFromEnvironment).mockResolvedValue(async () => {})
+    vi.mocked(boot).mockImplementation(async (_name, _root, _patches, setup) => {
+      const ctx = new Context()
+      ctx.provide('loader', { create: vi.fn() })
+      ctx.provide('hmr', {})
+      contexts.push(ctx)
+      await setup?.(ctx)
+      return ctx
+    })
+    const profile: Profile = {
+      skippedBundles: [],
+      name: 'desktop',
+      dir: home,
+      patchPath: join(home, 'cordis.patch.yml'),
+      patches: [],
+      layers: [],
+    }
+    const runtime = { profile, installAnchor: join(home, 'runtime/package.json') }
+    const rootPath = join(home, 'cordis.yml')
+    try {
+      await runProfile({
+        environment: createLaunchEnvironmentSnapshot([]),
+        profile: 'desktop',
+        resolvedProfile: runtime,
+        patchFiles: [],
+        args: [],
+      })
+      const past = new Date(Date.now() - 60_000)
+      utimesSync(rootPath, past, past)
+      const beforeMtime = statSync(rootPath).mtimeMs
+
+      await runProfile({
+        environment: createLaunchEnvironmentSnapshot([]),
+        profile: 'desktop',
+        resolvedProfile: runtime,
+        patchFiles: [],
+        args: [],
+      })
+      expect(statSync(rootPath).mtimeMs).toBe(beforeMtime)
+    } finally {
+      for (const ctx of contexts) await ctx.fiber.dispose()
     }
   })
 })

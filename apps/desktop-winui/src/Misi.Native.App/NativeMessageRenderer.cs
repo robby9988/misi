@@ -16,7 +16,12 @@ internal sealed record TranscriptColors(Brush Ink, Brush Secondary, Brush Surfac
 internal sealed class NativeMessageRenderer(TranscriptColors colors)
 {
     internal sealed record ToolSnapshot(ToolCallBlock[] Calls);
+    private const int LargeDiffLineThreshold = 100;
     private static readonly FontFamily MonoFont = new("Cascadia Code, Consolas, Courier New");
+    private readonly SolidColorBrush _diffAddedBg = new(Color.FromArgb(30, 45, 119, 94));
+    private readonly SolidColorBrush _diffRemovedBg = new(Color.FromArgb(30, 168, 77, 69));
+    private readonly SolidColorBrush _transparentBrush = new(Colors.Transparent);
+    private readonly Dictionary<string, Microsoft.UI.Xaml.Media.Imaging.BitmapImage?> _brandMarkCache = new(StringComparer.OrdinalIgnoreCase);
 
     public Border BuildMessageCard(NativeConversationMessage message, int fontSize, bool first,
         FrameworkElement? surface = null)
@@ -27,11 +32,11 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
         {
             HorizontalAlignment = user ? HorizontalAlignment.Right : HorizontalAlignment.Stretch,
             MaxWidth = user ? 580 : double.PositiveInfinity,
-            Padding = user ? new Thickness(16, 8, 16, 8) : new Thickness(0),
+            Padding = user ? new Thickness(18, 12, 18, 12) : new Thickness(0),
             Background = user ? colors.Tint : null,
-            CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(16, 16, 4, 16),
         };
-        var stack = new StackPanel { Spacing = 10 };
+        var stack = new StackPanel { Spacing = 12 };
         if (surface is not null) stack.Children.Add(surface);
         else if (message.IsStreaming && message.ToolCalls.Count == 0)
         {
@@ -59,20 +64,29 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
         return root;
     }
 
+    private Microsoft.UI.Xaml.Media.Imaging.BitmapImage? GetBrandMarkBitmap(bool dark)
+    {
+        var name = dark ? "misi-dark.png" : "misi-light.png";
+        if (_brandMarkCache.TryGetValue(name, out var cached)) return cached;
+        var asset = Path.Combine(AppContext.BaseDirectory, "Assets", "Brand", name);
+        var bitmap = File.Exists(asset) ? new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(asset)) : null;
+        _brandMarkCache[name] = bitmap;
+        return bitmap;
+    }
+
     private FrameworkElement AgentMark()
     {
         var mark = new Grid { Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 2, 0, 0) };
         var image = new Image();
-        var fallback = new TextBlock { Text = "M", FontSize = 17, FontWeight = FontWeights.SemiBold,
+        var fallback = new TextBlock { Text = "M", FontSize = 17, FontWeight = FontWeights.Medium,
             HorizontalAlignment = HorizontalAlignment.Center, Foreground = colors.Accent };
         mark.Children.Add(image);
         mark.Children.Add(fallback);
         void Refresh()
         {
-            var name = mark.ActualTheme == ElementTheme.Dark ? "misi-dark.png" : "misi-light.png";
-            var asset = Path.Combine(AppContext.BaseDirectory, "Assets", "Brand", name);
-            image.Source = File.Exists(asset) ? new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(asset)) : null;
-            fallback.Visibility = image.Source == null ? Visibility.Visible : Visibility.Collapsed;
+            var bitmap = GetBrandMarkBitmap(mark.ActualTheme == ElementTheme.Dark);
+            image.Source = bitmap;
+            fallback.Visibility = bitmap == null ? Visibility.Visible : Visibility.Collapsed;
         }
         mark.Loaded += (_, _) => Refresh();
         mark.ActualThemeChanged += (_, _) => Refresh();
@@ -82,9 +96,12 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
     /// <summary>Append runs in place until the durable message supplies the complete Markdown.</summary>
     internal sealed class LiveContent
     {
+        private const int MaxRunChars = 4096;
         private readonly Paragraph _reasoning = new();
         private readonly Paragraph _answer = new();
         private readonly Expander _details;
+        private Run? _reasoningTail;
+        private Run? _answerTail;
         private int _reasoningLength;
         private int _answerLength;
 
@@ -111,14 +128,40 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
             if (reasoning.Length > 0)
             {
                 _details.Visibility = Visibility.Visible;
-                _reasoning.Inlines.Add(new Run { Text = reasoning });
+                AppendChunked(_reasoning, ref _reasoningTail, reasoning);
                 _reasoningLength += reasoning.Length;
             }
             var answer = message.ReadDelta(_answerLength, reasoning: false);
             if (answer.Length > 0)
             {
-                _answer.Inlines.Add(new Run { Text = answer });
+                AppendChunked(_answer, ref _answerTail, answer);
                 _answerLength += answer.Length;
+            }
+        }
+
+        private static void AppendChunked(Paragraph paragraph, ref Run? tail, string delta)
+        {
+            var offset = 0;
+            while (offset < delta.Length)
+            {
+                if (tail is null || tail.Text.Length >= MaxRunChars)
+                {
+                    var take = Math.Min(MaxRunChars, delta.Length - offset);
+                    if (offset + take < delta.Length && take > 1 && char.IsHighSurrogate(delta[offset + take - 1]))
+                        take--;
+                    tail = new Run { Text = offset == 0 && take == delta.Length ? delta : delta.Substring(offset, take) };
+                    paragraph.Inlines.Add(tail);
+                    offset += take;
+                }
+                else
+                {
+                    var space = MaxRunChars - tail.Text.Length;
+                    var take = Math.Min(space, delta.Length - offset);
+                    if (offset + take < delta.Length && take > 1 && char.IsHighSurrogate(delta[offset + take - 1]))
+                        take--;
+                    tail.Text += offset == 0 && take == delta.Length ? delta : delta.Substring(offset, take);
+                    offset += take;
+                }
             }
         }
     }
@@ -159,7 +202,7 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
         return new TextBlock
         {
             Text = heading.Text,
-            FontSize = heading.Level switch { 1 => 19, 2 => 16.5, 3 => 15, _ => 14 },
+            FontSize = heading.Level switch { 1 => 22, 2 => 18, 3 => 16, _ => 14 },
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
             IsTextSelectionEnabled = true,
@@ -194,21 +237,22 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
         return rtb;
     }
 
-    private static UIElement RenderCodeBlock(CodeBlock code)
+    private UIElement RenderCodeBlock(CodeBlock code)
     {
         var container = new Border
         {
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(44, 128, 128, 128)),
-            Background = new SolidColorBrush(Color.FromArgb(26, 0, 0, 0)),
+            BorderBrush = colors.Line,
+            Background = colors.Card,
         };
 
         var outer = new StackPanel();
         var topBar = new Grid
         {
-            Padding = new Thickness(10, 4, 6, 4),
-            Background = new SolidColorBrush(Color.FromArgb(20, 128, 128, 128)),
+            Padding = new Thickness(14, 8, 8, 8),
+            BorderBrush = colors.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
         };
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -218,16 +262,19 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
             Text = string.IsNullOrWhiteSpace(code.Language) ? "text" : code.Language,
             FontFamily = MonoFont,
             FontSize = 11,
-            Opacity = 0.7,
+            Foreground = colors.Secondary,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var copyBtn = new Button
+        var copyBtn = NativeStyles.ApplySecondary(new Button
         {
             Content = "复制",
             FontSize = 11,
+            MinHeight = 24,
+            CornerRadius = new CornerRadius(6),
             Padding = new Thickness(8, 2, 8, 2),
-        };
-        copyBtn.Click += (_, _) => CopyText(code.Code);
+        });
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(copyBtn, "复制代码");
+        copyBtn.Click += async (_, _) => await CopyWithFeedbackAsync(copyBtn, "复制", code.Code);
         Grid.SetColumn(copyBtn, 1);
         topBar.Children.Add(langLabel);
         topBar.Children.Add(copyBtn);
@@ -245,6 +292,7 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
                 Text = numbered,
                 FontFamily = MonoFont,
                 FontSize = 12,
+                Foreground = colors.Ink,
                 IsTextSelectionEnabled = true,
             },
         };
@@ -253,21 +301,22 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
         return container;
     }
 
-    private static UIElement RenderDiffBlock(DiffBlock diff)
+    private UIElement RenderDiffBlock(DiffBlock diff)
     {
         var container = new Border
         {
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = new CornerRadius(10),
             BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(52, 128, 128, 128)),
-            Background = new SolidColorBrush(Color.FromArgb(26, 0, 0, 0)),
+            BorderBrush = colors.Line,
+            Background = colors.Card,
         };
 
         var outer = new StackPanel();
         var topBar = new Grid
         {
-            Padding = new Thickness(10, 4, 6, 4),
-            Background = new SolidColorBrush(Color.FromArgb(24, 128, 128, 128)),
+            Padding = new Thickness(14, 8, 8, 8),
+            BorderBrush = colors.Line,
+            BorderThickness = new Thickness(0, 0, 0, 1),
         };
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         topBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -276,42 +325,94 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
             Text = $"DIFF · {diff.Header}",
             FontFamily = MonoFont,
             FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            Opacity = 0.8,
+            FontWeight = FontWeights.Medium,
+            Foreground = colors.Secondary,
             VerticalAlignment = VerticalAlignment.Center,
         });
-        var copyBtn = new Button { Content = "复制差异", FontSize = 11, Padding = new Thickness(8, 2, 8, 2) };
-        copyBtn.Click += (_, _) => CopyText(string.Join('\n', diff.Lines.Select(l => l.Text)));
+        var copyBtn = NativeStyles.ApplySecondary(new Button
+        {
+            Content = "复制差异",
+            FontSize = 11,
+            MinHeight = 24,
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 2, 8, 2),
+        });
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(copyBtn, "复制差异");
+        copyBtn.Click += async (_, _) => await CopyWithFeedbackAsync(copyBtn, "复制差异", string.Join('\n', diff.Lines.Select(l => l.Text)));
         Grid.SetColumn(copyBtn, 1);
         topBar.Children.Add(copyBtn);
         outer.Children.Add(topBar);
+
+        if (diff.Lines.Count > LargeDiffLineThreshold)
+        {
+            var rtb = new RichTextBlock
+            {
+                FontFamily = MonoFont,
+                FontSize = 12,
+                IsTextSelectionEnabled = true,
+                TextWrapping = TextWrapping.NoWrap,
+                Padding = new Thickness(10, 6, 10, 6),
+            };
+            var paragraph = new Paragraph();
+            var sb = new System.Text.StringBuilder();
+            DiffLineKind? currentKind = null;
+
+            void FlushRun()
+            {
+                if (sb.Length == 0 || !currentKind.HasValue) return;
+                paragraph.Inlines.Add(new Run
+                {
+                    Text = sb.ToString(),
+                    Foreground = DiffForeground(currentKind.Value),
+                });
+                sb.Clear();
+            }
+
+            for (var i = 0; i < diff.Lines.Count; i++)
+            {
+                var line = diff.Lines[i];
+                if (currentKind.HasValue && currentKind.Value != line.Kind)
+                {
+                    FlushRun();
+                }
+                currentKind = line.Kind;
+                sb.Append(line.Text);
+                if (i + 1 < diff.Lines.Count) sb.Append('\n');
+            }
+            FlushRun();
+            rtb.Blocks.Add(paragraph);
+
+            outer.Children.Add(new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                MaxHeight = 560,
+                Content = rtb,
+            });
+            container.Child = outer;
+            return container;
+        }
 
         var linesStack = new StackPanel { Padding = new Thickness(0, 4, 0, 4) };
         foreach (var line in diff.Lines)
         {
             var bg = line.Kind switch
             {
-                DiffLineKind.Added => new SolidColorBrush(Color.FromArgb(46, 34, 197, 94)),
-                DiffLineKind.Removed => new SolidColorBrush(Color.FromArgb(46, 239, 68, 68)),
-                DiffLineKind.HunkHeader => new SolidColorBrush(Color.FromArgb(34, 59, 130, 246)),
-                _ => new SolidColorBrush(Colors.Transparent),
+                DiffLineKind.Added => _diffAddedBg,
+                DiffLineKind.Removed => _diffRemovedBg,
+                DiffLineKind.HunkHeader => colors.Tint,
+                _ => _transparentBrush,
             };
-            var fg = line.Kind switch
-            {
-                DiffLineKind.Added => new SolidColorBrush(Color.FromArgb(255, 74, 222, 128)),
-                DiffLineKind.Removed => new SolidColorBrush(Color.FromArgb(255, 248, 113, 113)),
-                DiffLineKind.HunkHeader => new SolidColorBrush(Color.FromArgb(255, 96, 165, 250)),
-                _ => null,
-            };
+            var fg = DiffForeground(line.Kind);
 
             var tb = new TextBlock
             {
                 Text = line.Text,
                 FontFamily = MonoFont,
                 FontSize = 12,
+                Foreground = fg,
                 IsTextSelectionEnabled = true,
             };
-            if (fg is not null) tb.Foreground = fg;
             linesStack.Children.Add(new Border
             {
                 Background = bg,
@@ -330,6 +431,14 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
         return container;
     }
 
+    private Brush DiffForeground(DiffLineKind kind) => kind switch
+    {
+        DiffLineKind.Added => colors.Success,
+        DiffLineKind.Removed => colors.Danger,
+        DiffLineKind.HunkHeader => colors.Accent,
+        _ => colors.Ink,
+    };
+
     private UIElement RenderToolCard(ToolCallBlock tool)
     {
         var statusText = tool.ToolName switch
@@ -342,7 +451,7 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
         var details = new StackPanel { Spacing = 6 };
         if (!string.IsNullOrWhiteSpace(tool.ArgumentsPreview))
         {
-            details.Children.Add(new TextBlock { Text = "输入", FontSize = 10, FontWeight = FontWeights.SemiBold, Opacity = 0.6 });
+            details.Children.Add(new TextBlock { Text = "输入", FontSize = 11, FontWeight = FontWeights.Medium, Foreground = colors.Secondary });
             details.Children.Add(new TextBlock
             {
                 Text = Truncate(tool.ArgumentsPreview, 2000),
@@ -354,7 +463,7 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
         }
         if (!string.IsNullOrWhiteSpace(tool.OutputPreview))
         {
-            details.Children.Add(new TextBlock { Text = "输出", FontSize = 10, FontWeight = FontWeights.SemiBold, Opacity = 0.6 });
+            details.Children.Add(new TextBlock { Text = "输出", FontSize = 11, FontWeight = FontWeights.Medium, Foreground = colors.Secondary });
             details.Children.Add(new TextBlock
             {
                 Text = Truncate(tool.OutputPreview, 4000),
@@ -374,10 +483,23 @@ internal sealed class NativeMessageRenderer(TranscriptColors colors)
                 FontSize = 12, Foreground = tool.IsError ? colors.Danger : colors.Secondary },
         };
         details.Visibility = Visibility.Collapsed;
-        toggle.Click += (_, _) => details.Visibility = toggle.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        toggle.Click += (_, _) =>
+        {
+            var opening = toggle.IsChecked == true;
+            details.Visibility = opening ? Visibility.Visible : Visibility.Collapsed;
+            if (opening) NativeMotion.AnimateEnter(details, 6f);
+        };
         panel.Children.Add(toggle);
         panel.Children.Add(details);
         return panel;
+    }
+
+    private static async Task CopyWithFeedbackAsync(Button button, string originalLabel, string text)
+    {
+        CopyText(text);
+        button.Content = "已复制";
+        await Task.Delay(1500);
+        if (Equals(button.Content, "已复制")) button.Content = originalLabel;
     }
 
     private static void CopyText(string text)

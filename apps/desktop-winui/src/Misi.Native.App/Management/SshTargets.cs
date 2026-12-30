@@ -64,6 +64,12 @@ internal sealed partial class ManagementPage
             HorizontalContentAlignment = Microsoft.UI.Xaml.HorizontalAlignment.Stretch };
         Body.Children.Add(Tray(form));
         if (!File.Exists(executable)) Notice("请在 Windows 可选功能中安装 OpenSSH 客户端");
+        if (targets.Count == 0)
+        {
+            Body.Children.Add(EmptyCard("\uE968", "暂无已保存的 SSH 目标", "展开上方表单填写主机与端口后，即可一键通过 Windows OpenSSH 独立终端连接。"));
+            return;
+        }
+        var targetList = new StackPanel { Spacing = 8 };
         foreach (var target in targets)
         {
             var label = target.User.Length == 0 ? target.Host : $"{target.User}@{target.Host}";
@@ -77,11 +83,9 @@ internal sealed partial class ManagementPage
                 using var process = Process.Start(start);
                 Notice("请在终端中核对主机指纹和连接结果");
                 return Task.CompletedTask;
-            });
+            }, primary: true);
             connect.IsEnabled = File.Exists(executable);
-            var actions = new StackPanel { Orientation = Microsoft.UI.Xaml.Controls.Orientation.Horizontal, Spacing = 8 };
-            actions.Children.Add(connect);
-            actions.Children.Add(Command("编辑", () =>
+            var editBtn = Command("编辑", () =>
             {
                 editing = target;
                 host.Text = target.Host;
@@ -91,9 +95,10 @@ internal sealed partial class ManagementPage
                 form.IsExpanded = true;
                 form.StartBringIntoView();
                 return Task.CompletedTask;
-            }));
-            actions.Children.Add(ConfirmButton("移除", $"移除 {label}？", () => Save(targets.Where(t => t != target).ToList())));
-            Body.Children.Add(Feature("\uE968", label, $"SSH · {target.Port}", actions));
+            });
+            var removeBtn = ConfirmButton("移除", $"移除 {label}？", () => Save(targets.Where(t => t != target).ToList()), destructive: true);
+            targetList.Children.Add(Feature("\uE968", label, $"SSH · 端口 {target.Port}", ActionBar(connect, editBtn, removeBtn)));
         }
+        Body.Children.Add(SectionTray($"已保存目标 · {targets.Count} 台", null, targetList));
     }
 }

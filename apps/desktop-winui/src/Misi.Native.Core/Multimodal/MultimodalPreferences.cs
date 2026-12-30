@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Misi.Native.Core.Protocol;
 
 namespace Misi.Native.Core.Multimodal;
 
@@ -24,7 +25,7 @@ public sealed record MultimodalPreferences
     public string SnapAccelerator { get; init; } = DefaultSnapAccelerator;
 
     [JsonPropertyName("win32PttEnabled")]
-    public bool Win32PttEnabled { get; init; } = true;
+    public bool Win32PttEnabled { get; init; } = false;
 
     [JsonPropertyName("win32PttKey")]
     public string Win32PttKey { get; init; } = "right_alt";
@@ -32,7 +33,23 @@ public sealed record MultimodalPreferences
     [JsonIgnore]
     public PttKey ResolvedPttKey => ParsePttKey(Win32PttKey);
 
+    [JsonIgnore]
+    public ParsedShortcut? ResolvedPttComboShortcut => TryParseComboPttKey(Win32PttKey);
+
     public static MultimodalPreferences Default => new();
+
+    public static ParsedShortcut? TryParseComboPttKey(string? raw)
+    {
+        var trimmed = raw?.Trim();
+        if (string.IsNullOrEmpty(trimmed)
+            || string.Equals(trimmed, "right_alt", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "right_ctrl", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        var parsed = ShortcutParser.Parse(trimmed);
+        return parsed.Success ? parsed.Shortcut : null;
+    }
 
     public static PttKey ParsePttKey(string? raw) =>
         string.Equals(raw?.Trim(), "right_ctrl", StringComparison.OrdinalIgnoreCase)
@@ -73,12 +90,13 @@ public sealed record MultimodalPreferences
             snap = DefaultSnapAccelerator;
         }
 
+        var comboPtt = TryParseComboPttKey(Win32PttKey);
         return new MultimodalPreferences
         {
             VoiceToggleAccelerator = voice.Length > 0 ? ShortcutParser.Parse(voice).Shortcut!.Canonical : string.Empty,
             SnapAccelerator = snap.Length > 0 ? ShortcutParser.Parse(snap).Shortcut!.Canonical : string.Empty,
             Win32PttEnabled = Win32PttEnabled,
-            Win32PttKey = FormatPttKey(ParsePttKey(Win32PttKey)),
+            Win32PttKey = comboPtt is not null ? comboPtt.Canonical : FormatPttKey(ParsePttKey(Win32PttKey)),
         };
     }
 }
@@ -86,12 +104,6 @@ public sealed record MultimodalPreferences
 /// <summary>Atomic JSON reader/writer for <see cref="MultimodalPreferences"/> under the app profile directory.</summary>
 public static class MultimodalPreferencesStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
-    {
-        WriteIndented = true,
-        PropertyNameCaseInsensitive = true,
-    };
-
     public static string GetFilePath(string profileDirectory)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(profileDirectory);
@@ -113,8 +125,8 @@ public static class MultimodalPreferencesStore
 
         try
         {
-            var raw = File.ReadAllText(path);
-            var parsed = JsonSerializer.Deserialize<MultimodalPreferences>(raw, JsonOptions);
+            using var stream = File.OpenRead(path);
+            var parsed = JsonSerializer.Deserialize(stream, MisiIndentedJsonContext.Default.MultimodalPreferences);
             return parsed is null ? MultimodalPreferences.Default : parsed.Sanitize();
         }
         catch (Exception)
@@ -134,7 +146,7 @@ public static class MultimodalPreferencesStore
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            var json = JsonSerializer.Serialize(sanitized, JsonOptions) + Environment.NewLine;
+            var json = JsonSerializer.Serialize(sanitized, MisiIndentedJsonContext.Default.MultimodalPreferences) + Environment.NewLine;
             File.WriteAllText(temp, json);
             File.Move(temp, path, overwrite: true);
         }

@@ -154,6 +154,51 @@ describe('optional Everything filename index', () => {
     expect(await f.run()).toBeUndefined()
   })
 
+  it('returns undefined without inspecting when every candidate is filtered out', async () => {
+    const f = await fixture()
+    let inspected = 0
+    f.host.inspect = async () => { inspected += 1; return { file: true, symlink: false, modified: 0 } }
+    f.process.text = 'C:\\work\\.git\\hidden.ts\nC:\\work\\UPPER.TS\n'
+    expect(await f.run('*.ts')).toBeUndefined()
+    expect(inspected).toBe(0)
+  })
+
+  it('validates many candidates with bounded concurrency while preserving exact sorted order', async () => {
+    const f = await fixture()
+    const total = 24
+    const wideOptions = { ...options, maxCandidates: 50 }
+    f.process.text = Array.from({ length: total }, (_, idx) => `C:\\work\\file-${String(idx).padStart(2, '0')}.ts`).join('\r\n') + '\r\n'
+    let inFlight = 0
+    let peak = 0
+    f.host.inspect = async (path) => {
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      inFlight -= 1
+      const num = Number(/file-(\d+)\.ts$/.exec(path)?.[1] ?? 0)
+      // Give the last two candidates identical mtime to exercise lexical tie-breaking.
+      return { file: true, symlink: false, modified: num >= total - 2 ? 0 : total - num }
+    }
+    const result = await tryEverythingGlob(f.ctx, f.exec, { pattern: '*.ts' }, caps, wideOptions, f.host)
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThanOrEqual(16)
+    expect(result).toEqual([
+      `file-${String(total - 2).padStart(2, '0')}.ts`,
+      `file-${String(total - 1).padStart(2, '0')}.ts`,
+      ...Array.from({ length: total - 2 }, (_, idx) => `file-${String(total - 3 - idx).padStart(2, '0')}.ts`),
+    ])
+  })
+
+  it('falls back when the deadline expires during candidate inspection', async () => {
+    const f = await fixture()
+    f.process.text = 'C:\\work\\slow.ts\n'
+    f.host.inspect = async () => {
+      await new Promise(resolve => setTimeout(resolve, 25))
+      return { file: true, symlink: false, modified: 1 }
+    }
+    expect(await tryEverythingGlob(f.ctx, f.exec, { pattern: '*.ts' }, caps, { ...options, timeoutMs: 5 }, f.host)).toBeUndefined()
+  })
+
   it('waits for deadline termination before requesting fallback and preserves caller cancellation', async () => {
     const f = await fixture()
     f.process.pending = true

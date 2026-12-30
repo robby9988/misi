@@ -13,6 +13,7 @@ public sealed class WorkspaceParityErrorsTests
     [Fact]
     public void Describe_MapsKnownCodesToChineseText()
     {
+        Assert.Equal("请先完成一轮对话，再创建分支", WorkspaceParityErrors.Describe(Error("session/fork-unavailable", "{}"), "fallback"));
         Assert.Equal("目录不存在或无法用作工作区", WorkspaceParityErrors.Describe(Error("workspace/invalid-path", "{}"), "fallback"));
         Assert.Equal("已有同名工作区，请换一个名称", WorkspaceParityErrors.Describe(Error("workspace/name-conflict", "{}"), "fallback"));
         Assert.Equal("会话仍在运行，需先停止活动再归档", WorkspaceParityErrors.Describe(Error("workspace/session-active", "{}"), "fallback"));

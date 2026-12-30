@@ -35,6 +35,9 @@
       "path": "../gateway"
     },
     {
+      "path": "../../util/memory-profile"
+    },
+    {
       "path": "../../util/timeout"
     },
     {

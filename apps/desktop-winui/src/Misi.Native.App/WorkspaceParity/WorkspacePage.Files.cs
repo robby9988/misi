@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Misi.Native.Core.Protocol;
 using Misi.Native.Core.WorkspaceParity;
 using Windows.Storage.Streams;
 
@@ -69,7 +70,7 @@ internal sealed partial class WorkspacePage
         panes.ColumnDefinitions.Add(right);
         var rows = new StackPanel { Spacing = 4 };
         _treePane = Tray(new ScrollViewer { Content = rows, HorizontalContentAlignment = HorizontalAlignment.Stretch });
-        _preview = new StackPanel { Spacing = 8, Padding = new(8), Background = Card, CornerRadius = new(12) };
+        _preview = new StackPanel { Spacing = 12, Padding = new(14), Background = Card, CornerRadius = new(14), BorderBrush = Stroke, BorderThickness = new(1) };
         _preview.Children.Add(Label("选择文件以预览", 14, Secondary));
         _previewPane = Tray(new ScrollViewer { Content = _preview, HorizontalContentAlignment = HorizontalAlignment.Stretch });
         panes.Children.Add(_treePane);
@@ -79,7 +80,7 @@ internal sealed partial class WorkspacePage
         {
             if (panes.Parent != Body) return;
             _wide = e.NewSize.Width >= 680;
-            panes.ColumnSpacing = _wide ? 8 : 0;
+            panes.ColumnSpacing = _wide ? 16 : 0;
             left.Width = new(_wide ? Math.Clamp(e.NewSize.Width * .4, 300, 416) : 1,
                 _wide ? GridUnitType.Pixel : GridUnitType.Star);
             right.Width = new(_wide ? 1 : 0, _wide ? GridUnitType.Star : GridUnitType.Pixel);
@@ -184,17 +185,11 @@ internal sealed partial class WorkspacePage
     {
         if (IsImage(extension) || extension is ".docx" or ".xlsx" or ".pptx")
         {
-            var bytes = await _client.ReadBytesAsync(id, path, Token);
+            var bytes = await _client.ReadMemoryAsync(id, path, Token);
             if (IsImage(extension))
             {
-                using var stream = new InMemoryRandomAccessStream();
-                using (var writer = new DataWriter(stream))
-                {
-                    writer.WriteBytes(bytes);
-                    await writer.StoreAsync();
-                    writer.DetachStream();
-                }
-                stream.Seek(0);
+                using var backing = DshRpcClient.OpenReadOnlyMemoryStream(bytes);
+                using var stream = backing.AsRandomAccessStream();
                 var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
                 var bitmap = new BitmapImage();
                 if (decoder.PixelWidth >= decoder.PixelHeight)
@@ -232,15 +227,20 @@ internal sealed partial class WorkspacePage
             if (offsets.Count > 1) tools.Children.Add(Action("上一页", () => Page(offsets.ElementAt(1))));
             if (!file.Eof && file.Lines > 0) tools.Children.Add(Action("下一页", () => Page(checked(offset + file.Lines))));
             var range = file.Lines == 0 ? "空文件" : $"第 {offset}–{offset + file.Lines - 1} 行";
-            ShowFile(path, new StackPanel { Spacing = 8, Children = { Label(range, 12, Secondary), tools, Selectable(file.Text) } });
+            ShowFile(path, new StackPanel { Spacing = 8, Children = { Label(range, 12, MutedText), tools, Selectable(file.Text, mono: true) } });
         }
         await Page(1);
     }
 
-    private TextBlock Selectable(string text)
+    private TextBlock Selectable(string text, bool mono = false)
     {
         var block = Label(text);
         block.IsTextSelectionEnabled = true;
+        if (mono)
+        {
+            block.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Cascadia Code, Consolas, Courier New");
+            block.FontSize = 12;
+        }
         return block;
     }
 
@@ -253,12 +253,15 @@ internal sealed partial class WorkspacePage
         {
             _showPreview = false;
             _preview.Children.Clear();
-            _preview.Children.Add(Label("选择文件以预览", 14, Secondary));
+            _preview.Children.Add(Label("选择文件以预览", 14, MutedText));
             UpdatePanes();
             return Task.CompletedTask;
         }));
-        _preview.Children.Add(Label(path, 14, heading: true));
+        var title = Label(path, 14, heading: true);
+        title.IsTextSelectionEnabled = true;
+        _preview.Children.Add(title);
         _preview.Children.Add(content);
+        NativeMotion.AnimateEnter(content, 6f);
         _showPreview = true;
         UpdatePanes();
         if (_previewPane?.Child is ScrollViewer scroll) scroll.ChangeView(null, 0, null);

@@ -3,8 +3,10 @@ import { globSync, readFileSync } from 'node:fs'
 import { posix, resolve } from 'node:path'
 import ts from 'typescript'
 import type { contributionGraph } from './contribution-model.ts'
+import type { collectContributions } from './contributions.ts'
 import { collectSourceFileUses } from './source-parse-uses.ts'
 import { checkParticipants, participants } from './contribution-participation.ts'
+import { bundlePluginReferences } from './verify-cordis-config.ts'
 
 type Graph = ReturnType<typeof contributionGraph>
 const prefix = '@deepseek-ai/dsh-'
@@ -45,8 +47,9 @@ function rootNames(source: ts.SourceFile, root: string): string[] {
  */
 export function checkRootImports(owner: string, sources: readonly ts.SourceFile[]): string[] {
   const errors: string[] = []
+  const imports = sources.map(file => ({ file, specifiers: collectSourceFileUses(file, true, 'specifier') }))
   for (const [root, values] of helpers) {
-    const sites = sources.filter(file => collectSourceFileUses(file, true, 'specifier').has(root))
+    const sites = imports.filter(item => item.specifiers.has(root)).map(item => item.file)
     if (!sites.length) continue
     const names = sites.flatMap(file => rootNames(file, root))
     const isolated = root === llm && (owner === 'agent' || owner === 'session')
@@ -151,46 +154,151 @@ export function modelSites(owner: string, source: ts.SourceFile) {
 }
 
 /**
- * Verify catalog coverage against package sources before evaluating composition scenarios.
- * @param graph - collected workspace catalog.
- * @param root - checkout root.
- * @returns actionable violations in stable order.
+ * Index package imports and check the direction of local input/output dependencies.
+ * @param owner - Workspace package short name.
+ * @param dir - Repository-relative package directory.
+ * @param sources - Implementation modules in that directory.
+ * @param owners - Workspace package short names.
+ * @returns Source locations, value imports and direct input/output crossings.
  */
-export function architectureViolations(graph: Graph, root: string): string[] {
-  const read = (file: string) => readFileSync(resolve(root, file), 'utf8')
+export function packageArchitecture(owner: string, dir: string, sources: readonly ts.SourceFile[], owners: ReadonlySet<string>) {
+  const dependencies = new Set<string>()
+  const input: string[] = []
+  const output: string[] = []
+  const errors: string[] = []
+  for (const file of sources) {
+    for (const specifier of collectSourceFileUses(file, true, 'package')) {
+      if (!specifier.startsWith(prefix)) continue
+      const target = specifier.slice(prefix.length)
+      if (target !== owner && owners.has(target)) dependencies.add(target)
+    }
+    const local = posix.relative(dir, file.fileName)
+    const side = local.split('/')[1]
+    if (side !== 'input' && side !== 'output') continue
+    const opposite = side === 'input' ? 'output' : 'input'
+    const files = side === 'input' ? input : output
+    files.push(file.fileName)
+    for (const specifier of collectSourceFileUses(file, false, 'local')) {
+      const target = posix.join(posix.dirname(local), specifier)
+      if (target.startsWith('src/' + opposite + '/')) {
+        errors.push(`${file.fileName} imports ${specifier}. Share data through the package's common modules.`)
+      }
+    }
+  }
+  return { owner, dir, files: sources.length, input: input.sort(), output: output.sort(), dependencies: [...dependencies].sort(), errors }
+}
+
+/**
+ * Find runtime import cycles across package owners.
+ * @param imports - Package short names and their internal value imports.
+ * @returns Each back edge with a reproducible path to its owner.
+ */
+export function packageCycles(imports: ReadonlyMap<string, readonly string[]>): string[] {
+  const errors: string[] = []
+  const visited = new Set<string>()
+  const path: string[] = []
+  function visit(owner: string): void {
+    const index = path.indexOf(owner)
+    if (index >= 0) {
+      errors.push('Package import cycle: ' + [...path.slice(index), owner].join(' → '))
+      return
+    }
+    if (visited.has(owner)) return
+    visited.add(owner)
+    path.push(owner)
+    for (const dependency of imports.get(owner) ?? []) visit(dependency)
+    path.pop()
+  }
+  for (const owner of imports.keys()) visit(owner)
+  return errors
+}
+
+/**
+ * Check each package during catalog construction, retaining only facts and the entries needed for mount checks.
+ * @param collect - Workspace catalog builder that visits each package's implementation sources.
+ * @param root - Checkout root for protocol and configuration validation.
+ * @returns The catalog and its architecture report in the same stable package order.
+ */
+export async function workspaceArchitecture(collect: typeof collectContributions, root: string) {
   const errors: string[] = []
   const entries = new Map<string, ts.SourceFile>()
   const providers = new Set<string>()
   const calls = new Set<string>()
+  const mounted = new Set(mountOwners.values())
+  const indexed = new Map<string, ReturnType<typeof packageArchitecture>>()
+  const graph = await collect((owner, dir, sources, owners) => {
+    for (const module of sources) {
+      const { fileName, text } = module
+      if (fileName === dir + '/src/index.ts' && mounted.has(owner)) entries.set(owner, module)
+      const sites = modelSites(owner, module)
+      for (const id of sites.providers) providers.add(id)
+      if (sites.invokes) calls.add(fileName)
+      if (text.includes('registerParticipation') && !Object.hasOwn(participants, owner)) {
+        checkParticipants(owner, fileName, text)
+      }
+    }
+    errors.push(...checkRootImports(owner, sources))
+    indexed.set(owner, packageArchitecture(owner, dir, sources, owners))
+  })
+
+  const read = (file: string) => readFileSync(resolve(root, file), 'utf8')
   const protocols = graph.definitions.filter(item => item.kind === 'protocol')
   for (const id of ['llm:protocol:message', 'llm:protocol:types', 'llm:protocol:call-config-equals', 'session:protocol:types']) {
     if (!protocols.some(item => item.id === id)) errors.push(`Missing protected protocol: ${id}`)
   }
   for (const item of protocols) errors.push(...checkProtocol(item.source, read))
   const packages = graph.definitions.filter(item => item.kind === 'package')
-  for (const { owner, source } of packages) {
-    const dir = posix.dirname(source)
-    const sources: ts.SourceFile[] = []
-    for (const path of globSync('src/**/*.{ts,tsx,mts}', { cwd: resolve(root, dir) })) {
-      if (path.endsWith('.d.ts')) continue
-      const file = dir + '/' + path.replaceAll('\\', '/')
-      const text = read(file)
-      if (!/dsh-(llm|session)|\bllm\b|registerParticipation/u.test(text) && file !== dir + '/src/index.ts') continue
-      const module = ts.createSourceFile(file, text, ts.ScriptTarget.Latest)
-      if (file === dir + '/src/index.ts') entries.set(owner, module)
-      sources.push(module)
-      const sites = modelSites(owner, module)
-      for (const id of sites.providers) providers.add(id)
-      if (sites.invokes) calls.add(file)
-      if (text.includes('registerParticipation') && !Object.hasOwn(participants, owner)) {
-        checkParticipants(owner, file, text)
-      }
+  const patches = Map.groupBy(bundlePluginReferences(root), ref => ref.name)
+  const discovered = globSync('packages/*/*/package.json', { cwd: root })
+  const manifests = new Set(packages.map(item => item.source))
+  for (const file of discovered) {
+    const path = file.replaceAll('\\', '/')
+    if (!manifests.has(path)) errors.push(`Missing workspace package: ${path}`)
+  }
+  const importers = new Map<string, string[]>()
+  for (const { owner, dependencies } of indexed.values()) {
+    for (const dependency of dependencies) {
+      const consumers = importers.get(dependency) ?? []
+      consumers.push(owner)
+      importers.set(dependency, consumers)
     }
-    errors.push(...checkRootImports(owner, sources))
+  }
+  const definitions = Map.groupBy(graph.definitions.filter(item => item.kind !== 'package'), item => item.owner)
+  const rows = packages.map(({ owner }) => {
+    const record = indexed.get(owner)
+    if (!record) throw new Error(`Missing package source scan: ${owner}`)
+    const { errors: crossings, ...row } = record
+    errors.push(...crossings)
+    const configuration = [...new Set(patches.get(prefix + owner)?.map(ref => ref.file))].sort()
+    const consumers = importers.get(owner)?.sort() ?? []
+    const contributions = definitions.get(owner)?.map(item => item.id) ?? []
+    return { ...row, configuration, consumers, contributions }
+  })
+  const imports = new Map(rows.map(row => [row.owner, row.dependencies]))
+  errors.push(...packageCycles(imports))
+  if (!rows.some(row => row.input.length && row.output.length) || !rows.some(row => row.dependencies.length)) {
+    errors.push('Expected package dependencies and input/output modules in workspace sources')
   }
   errors.push(...checkCompositions(graph, entries))
   errors.push(...checkModelCoverage(graph, calls, providers))
-  return errors.sort()
+  return { graph, packages: rows, violations: errors.sort() }
+}
+
+/**
+ * Select a batch after checking the entire workspace so consumers outside the batch stay visible.
+ * @param rows - Complete architecture index in catalog order.
+ * @param owners - Requested package short names, or none for all packages.
+ * @returns Distinct packages in request order.
+ * @throws If any requested name is unknown.
+ */
+export function selectPackages(rows: Awaited<ReturnType<typeof workspaceArchitecture>>['packages'], owners: readonly string[]) {
+  if (!owners.length) return rows
+  const byOwner = new Map(rows.map(row => [row.owner, row]))
+  return [...new Set(owners)].map((owner) => {
+    const row = byOwner.get(owner)
+    if (!row) throw new Error(`Unknown package: ${owner}`)
+    return row
+  })
 }
 
 /**

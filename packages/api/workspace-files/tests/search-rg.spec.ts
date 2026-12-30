@@ -311,7 +311,19 @@ it('fills every search default when the search group is omitted', () => {
     maxLines: 5000,
     maxEntries: 7,
     search: { maxResults: 512, maxEntries: 100000, graceMs: 3000, timeoutMs: 30000, stderrMaxBytes: 65536 },
+    coalesceWindowMs: 50,
+    maxPendingChanges: 4096,
   })
+  expect(parseConfig({ coalesceWindowMs: 0, maxPendingChanges: 1 })).toMatchObject({
+    coalesceWindowMs: 0,
+    maxPendingChanges: 1,
+  })
+  for (const coalesceWindowMs of [-1, 1.5, 2147483648]) {
+    expect(() => parseConfig({ coalesceWindowMs })).toThrow()
+  }
+  for (const maxPendingChanges of [0, 1.5]) {
+    expect(() => parseConfig({ maxPendingChanges })).toThrow()
+  }
 })
 
 it('fills the remaining search defaults when the search group is partial', () => {

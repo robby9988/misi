@@ -102,6 +102,46 @@ function usageOutputTokens(usage: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
 }
 
+/**
+ * Shared lazy wire-view slot linked across internal-only state transitions so
+ * `wire.view` returns the exact same frozen object reference (`Object.is`) when
+ * no public total changed, without persisting extra fields in state.
+ */
+interface ViewSlot {
+  view: Readonly<SessionStatsTotals> | undefined
+}
+
+const viewSlots = new WeakMap<SessionStatsState, ViewSlot>()
+
+function slotOf(state: SessionStatsState): ViewSlot {
+  let slot = viewSlots.get(state)
+  if (slot === undefined) {
+    slot = { view: undefined }
+    viewSlots.set(state, slot)
+  }
+  return slot
+}
+
+function shareView(previous: SessionStatsState, next: SessionStatsState): SessionStatsState {
+  viewSlots.set(next, slotOf(previous))
+  return next
+}
+
+function viewOf(state: SessionStatsState): Readonly<SessionStatsTotals> {
+  const slot = slotOf(state)
+  slot.view ??= Object.freeze({
+    turns: state.turns,
+    steps: state.steps,
+    llmMs: state.llmMs,
+    toolMs: state.toolMs,
+    ttftMs: state.ttftMs,
+    ttftSteps: state.ttftSteps,
+    decodeMs: state.decodeMs,
+    decodeTokens: state.decodeTokens,
+  })
+  return slot.view
+}
+
 /** The `sessionStats` unit registered on `ctx.sessionProjections` (exported for the unit spec). */
 export const sessionStatsProjectionDefinition = {
   key: 'sessionStats',
@@ -122,18 +162,20 @@ export const sessionStatsProjectionDefinition = {
   }),
   apply: (state, event) => {
     // Every uninteresting event returns the same reference (Object.is gates the change feed).
+    // Internal-only transitions share the previous wire-view slot so `wire.view` preserves
+    // Object.is identity and suppresses spurious wire publications.
     switch (event.type) {
       case 'step/start':
-        return {
+        return shareView(state, {
           ...state,
           openStep: { turn: event.data.turn, step: event.data.step, startTime: event.time, firstTokenTime: null },
-        }
+        })
       case 'assistant/attempt': {
         const open = state.openStep
         if (open === null || open.turn !== event.data.turn || open.step !== event.data.step) return state
         const first = assistantStreamFirstTokenTime(event.data.stream) ?? null
         if (open.firstTokenTime !== null || first === null) return state
-        return { ...state, openStep: { ...open, firstTokenTime: first } }
+        return shareView(state, { ...state, openStep: { ...open, firstTokenTime: first } })
       }
       case 'assistant/message': {
         const open = state.openStep
@@ -155,10 +197,15 @@ export const sessionStatsProjectionDefinition = {
             next.decodeTokens += outputTokens
           }
         }
-        return next
+        const totalsChanged = next.llmMs !== state.llmMs
+          || next.ttftMs !== state.ttftMs
+          || next.ttftSteps !== state.ttftSteps
+          || next.decodeMs !== state.decodeMs
+          || next.decodeTokens !== state.decodeTokens
+        return totalsChanged ? next : shareView(state, next)
       }
       case 'tool/call':
-        return { ...state, pendingCalls: { ...state.pendingCalls, [event.data.callId]: event.time } }
+        return shareView(state, { ...state, pendingCalls: { ...state.pendingCalls, [event.data.callId]: event.time } })
       case 'tool/result': {
         // Own-key check: callId is provider-minted (model/tool JSON boundary),
         // so a prototype property name ('constructor', 'toString') on a result
@@ -170,7 +217,9 @@ export const sessionStatsProjectionDefinition = {
         const pendingCalls = Object.fromEntries(
           Object.entries(state.pendingCalls).filter(([id]) => id !== callId),
         )
-        return { ...state, toolMs: state.toolMs + Math.max(0, event.time - dispatched), pendingCalls }
+        const nextToolMs = state.toolMs + Math.max(0, event.time - dispatched)
+        const next: SessionStatsState = { ...state, toolMs: nextToolMs, pendingCalls }
+        return nextToolMs !== state.toolMs ? next : shareView(state, next)
       }
       case 'step/end':
         return {
@@ -184,23 +233,16 @@ export const sessionStatsProjectionDefinition = {
         // A call whose result never landed belongs to a cancelled or failed
         // turn; results always land within their turn, so drop the leftovers
         // instead of growing persisted state forever.
-        return Object.keys(state.pendingCalls).length === 0 ? state : { ...state, pendingCalls: {} }
+        return Object.keys(state.pendingCalls).length === 0
+          ? state
+          : shareView(state, { ...state, pendingCalls: {} })
       default:
         return state
     }
   },
   wire: {
     viewSchema: sessionStatsSchema,
-    view: state => ({
-      turns: state.turns,
-      steps: state.steps,
-      llmMs: state.llmMs,
-      toolMs: state.toolMs,
-      ttftMs: state.ttftMs,
-      ttftSteps: state.ttftSteps,
-      decodeMs: state.decodeMs,
-      decodeTokens: state.decodeTokens,
-    }),
+    view: state => viewOf(state),
     summary: false,
   },
 } satisfies ProjectionDefinition<'sessionStats', SessionStatsState>

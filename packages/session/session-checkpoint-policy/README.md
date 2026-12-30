@@ -1,5 +1,5 @@
 ---
-description: "Semantic session durability checkpoints for users and maintainers deploying persisted agents that must not lose a model request or tool side effect on crash."
+description: "Session checkpoints persist model requests and tool intent before dispatch and let agents recover interrupted calls after a crash."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use this package with a session persistence backend to make work durable before a model request, before a top-level tool can cause external effects, and before the next agent step begins. After each checkpoint, work can resume after a crash from stored requests, tool calls, responses, and results without loss. Checkpoint failures are fail-closed: a model adapter or top-level tool body does not run until the durable write succeeds. The package has no configuration and adds no prompt or tool schema; unfinished Assistant streams remain transient, and interrupted tool calls recover with an unknown outcome instead of an automatic retry.
+Use this package with a session persistence backend to save model requests and top-level tool calls before dispatch, then save responses and results before the next step. A failed checkpoint blocks the corresponding dispatch or step. After a crash, recovery marks unmatched calls as unknown and leaves them for verification. Unfinished Assistant streams remain transient. The package has no configuration and adds no prompt or tool schema.
 
 ## Table of Contents
 
@@ -25,7 +25,7 @@ Use this package with a session persistence backend to make work durable before 
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount this plugin in any composition that persists sessions and must survive a crash without redoing or losing work. Persistence and checkpoint scheduling are separate plugins: a backend stores the event log, and this policy decides when the store must be flushed.
+Mount this plugin alongside a session persistence backend to recover recorded calls after a crash. The backend stores the event log and this policy decides when to flush it.
 
 ### When to choose it
 
@@ -111,9 +111,9 @@ The repair result is appended after the reusable prefix, so it does not invalida
 
 These limits define where the policy's durability guarantee stops. They are current package constraints, not a task backlog.
 
-- **Durable execution intent, not exactly-once effects** — the policy records that a call was dispatched, not that its external effect completed. Side-effecting tools should forward `exec.callId` as an idempotency key when their provider supports one.
+- **External effects** — the checkpoint records intent before dispatch. If the receiver accepts a write and its acknowledgement is lost, check the receiver by business key or ask the user before repeating the write. Providers that support idempotency keys can deduplicate a repeated `exec.callId`, but a new submission in another turn may have a different ID.
 - **No checkpoint inside an active model attempt** — a hard crash may lose transient Assistant frames that have not reached their durable `assistant/message` or `assistant/attempt` settlement.
-- **Unknown outcome, not automatic retry** — a persisted call without a result cannot prove whether its external effect completed, so recovery records an unknown outcome instead of retrying.
+- **Nested writes** — recovery marks the unmatched outer call as `TOOL_OUTCOME_UNKNOWN`. Resuming the session again retains that result without dispatching either call.
 
 <a id="dev-note"></a>
 ### Dev Note

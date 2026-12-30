@@ -26,7 +26,7 @@ internal sealed partial class A2UiView
         if (fields.Length == 0 || data == null) return Label("暂无表格数据", 12, colors.Secondary);
         if (!_tables.TryGetValue(key, out var state)) _tables[key] = state = new TableState();
         var panel = new StackPanel { Spacing = 8 };
-        var grid = new Grid { RowSpacing = 4 };
+        var grid = new Grid { RowSpacing = 1 };
         foreach (var field in fields) grid.ColumnDefinitions.Add(new ColumnDefinition { MinWidth = 110 });
         var editable = !string.IsNullOrEmpty(rowsPath) && !_busy && _surface.Status == "awaiting_action";
         if (editable) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -83,9 +83,9 @@ internal sealed partial class A2UiView
         {
             var cell = new Border
             {
-                CornerRadius = new CornerRadius(4),
+                BorderBrush = colors.Line, BorderThickness = new Thickness(0, 0, 0, 1),
                 Padding = new Thickness(8, 4, 8, 4), MinHeight = 40, MaxWidth = 360,
-                Background = row % 2 == 0 ? colors.Card : colors.Surface, Child = content,
+                Background = row == 0 ? colors.Tint : row % 2 == 0 ? colors.Card : colors.Surface, Child = content,
             };
             Grid.SetColumn(cell, column);
             Grid.SetRow(cell, row);
@@ -102,11 +102,12 @@ internal sealed partial class A2UiView
                 var name = Text(field["key"]);
                 var caption = Text(field["label"] ?? field["key"]);
                 var heading = Label(caption);
-                heading.FontWeight = FontWeights.Medium;
+                heading.FontWeight = FontWeights.SemiBold;
                 if (Truth(field["sortable"]))
                 {
                     if (state.Sort == name) heading.Text += state.Descending ? " ↓" : " ↑";
                     var sort = new Button { Content = heading, Padding = new Thickness(4, 2, 4, 2) };
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(sort, $"按{caption}排序");
                     sort.Click += (_, _) =>
                     {
                         state.Descending = state.Sort == name && !state.Descending;
@@ -160,7 +161,33 @@ internal sealed partial class A2UiView
         if (searchable)
         {
             var search = new TextBox { PlaceholderText = "搜索表格", Text = state.Search };
-            search.TextChanged += (_, _) => { state.Search = search.Text; Draw(); };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(search, "搜索表格");
+            var tableGeneration = _generation;
+            var debounceTimer = Root.DispatcherQueue?.CreateTimer();
+            if (debounceTimer is not null)
+            {
+                debounceTimer.Interval = TimeSpan.FromMilliseconds(150);
+                debounceTimer.IsRepeating = false;
+                debounceTimer.Tick += (_, _) =>
+                {
+                    if (_disposed || tableGeneration != _generation) return;
+                    Draw();
+                };
+                search.Unloaded += (_, _) => debounceTimer.Stop();
+            }
+            search.TextChanged += (_, _) =>
+            {
+                state.Search = search.Text;
+                if (debounceTimer is not null)
+                {
+                    debounceTimer.Stop();
+                    debounceTimer.Start();
+                }
+                else
+                {
+                    Draw();
+                }
+            };
             panel.Children.Add(search);
         }
         panel.Children.Add(viewport);

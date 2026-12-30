@@ -37,6 +37,7 @@ import {
   type SessionSearchRequest,
 } from '@deepseek-ai/dsh-session-query'
 import { SQLITE_FTS5_OUTER_PREDICATE_LIMIT, SQLITE_PORTABLE_VARIABLE_LIMIT } from '../src/query.ts'
+import { openSearchDatabase } from '../src/schema.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -105,6 +106,7 @@ class TestHandle implements SessionHandle {
     if (entry === undefined) throw new SessionPersistenceNotFoundError(this.id)
     await TestPersistence.readEffect?.(entry, options?.signal)
     TestPersistence.readEffect = undefined
+    await TestPersistence.readHook?.(entry, options?.signal)
     return { eventState: 'detached', events: structuredClone(entry.events) }
   }
 
@@ -142,6 +144,10 @@ class TestPersistence extends SessionPersistence {
     entry: { meta: SessionHeader; events: SessionEvent[] },
     signal?: AbortSignal,
   ) => void | Promise<void>) | undefined
+  static readHook: ((
+    entry: { meta: SessionHeader; events: SessionEvent[] },
+    signal?: AbortSignal,
+  ) => void | Promise<void>) | undefined
   static listGate: Promise<void> | undefined
   static listStarted: (() => void) | undefined
   static listEffect: ((signal?: AbortSignal) => void | Promise<void>) | undefined
@@ -155,6 +161,7 @@ class TestPersistence extends SessionPersistence {
     this.readSignals = []
     this.listSignals = []
     this.readEffect = undefined
+    this.readHook = undefined
     for (const entry of entries) this.set(entry)
     this.listGate = undefined
     this.listStarted = undefined
@@ -722,8 +729,14 @@ describe('SQLite session search', () => {
       { path: ':memory:', snippetChars: 0 },
       { path: ':memory:', persistedReadConcurrency: 0 },
       { path: ':memory:', persistedReadConcurrency: Number.MAX_SAFE_INTEGER + 1 },
+      { path: ':memory:', indexBatchSize: 0 },
+      { path: ':memory:', indexBatchSize: Number.MAX_SAFE_INTEGER + 1 },
+      { path: ':memory:', sqliteCacheSizeKib: 0 },
+      { path: ':memory:', sqliteCacheSizeKib: 2_000_000 },
       { path: ':memory:', preparedSessionCacheSize: 0 },
       { path: ':memory:', preparedSessionCacheSize: Number.MAX_SAFE_INTEGER + 1 },
+      { path: ':memory:', preparedSessionCacheMaxBytes: -1 },
+      { path: ':memory:', preparedSessionCacheMaxBytes: Number.MAX_SAFE_INTEGER + 1 },
       { path: ':memory:', defaultLimit: 3, maxLimit: 2 },
       { path: ':memory:', openAt: 'later' },
       { path: ':memory:', journalMode: 'memory' },
@@ -1644,7 +1657,7 @@ describe('SQLite schema, cancellation, and real persistence integration', () => 
       { meta: first, events: messageEvents('first needle') },
       { meta: second, events: messageEvents('second needle') },
     ])
-    const ctx = await liveContext()
+    const ctx = await liveContext({ path: ':memory:', persistedReadConcurrency: 1 })
     await ctx.plugin(TestPersistence)
     const started = Promise.withResolvers<AbortSignal>()
     const cleanup = Promise.withResolvers<undefined>()
@@ -1913,5 +1926,284 @@ describe('SQLite schema, cancellation, and real persistence integration', () => 
         }
       }
     }), { numRuns: 3, examples: [[['alpha', 'alpha', 'bravo', 'alpha']]] })
+  })
+
+  it('applies SQLite performance pragmas and memory-tier cache sizing on open', async () => {
+    const path = await temporaryPath('pragmas.db')
+    const db = await openSearchDatabase(path, 'wal', { cacheSizeKib: 8_000, busyTimeoutMs: 5_000 })
+    try {
+      expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' })
+      expect(db.prepare('PRAGMA synchronous').get()).toEqual({ synchronous: 1 })
+      // SQLite PRAGMA temp_store = MEMORY reports 2.
+      expect(db.prepare('PRAGMA temp_store').get()).toEqual({ temp_store: 2 })
+      expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5_000 })
+      expect(db.prepare('PRAGMA cache_size').get()).toEqual({ cache_size: -8_000 })
+    } finally {
+      db.close()
+    }
+
+    const originalTier = process.env.DSH_MEMORY_TIER
+    try {
+      for (const [tier, expectedKib] of [['low', 8_000], ['balanced', 16_000], ['high', 32_000]] as const) {
+        process.env.DSH_MEMORY_TIER = tier
+        const tierCtx = await liveContext()
+        expect((tierCtx.sessionQuery as SqliteSessionQueryEngine).config.sqliteCacheSizeKib).toBe(expectedKib)
+        await tierCtx.fiber.dispose()
+      }
+      process.env.DSH_MEMORY_TIER = 'not-a-tier'
+      const fallbackCtx = await liveContext()
+      expect([8_000, 16_000, 32_000]).toContain(
+        (fallbackCtx.sessionQuery as SqliteSessionQueryEngine).config.sqliteCacheSizeKib,
+      )
+      await fallbackCtx.fiber.dispose()
+    } finally {
+      if (originalTier === undefined) delete process.env.DSH_MEMORY_TIER
+      else process.env.DSH_MEMORY_TIER = originalTier
+    }
+  })
+
+  it('reads changed persisted sessions with bounded concurrency and streams batch commits', async () => {
+    const path = await temporaryPath('streamed.db')
+    const entries = Array.from({ length: 7 }, (_, index) => ({
+      meta: header(`batch-${index}`, 10 + index),
+      events: messageEvents(`streamed needle item ${index}`, 10 + index),
+    }))
+    TestPersistence.reset(entries)
+    const ctx = await liveContext({ path, persistedReadConcurrency: 3, indexBatchSize: 2 })
+    await ctx.plugin(TestPersistence)
+
+    let active = 0
+    let maxActive = 0
+    const batchRowCounts: number[] = []
+    const observer = new DatabaseSync(path)
+    try {
+      TestPersistence.readHook = async () => {
+        active += 1
+        maxActive = Math.max(maxActive, active)
+        await new Promise<void>(resolve => setTimeout(resolve, 10))
+        const row = observer.prepare('SELECT COUNT(*) AS count FROM persisted_sessions').get() as { count: number }
+        batchRowCounts.push(row.count)
+        active -= 1
+      }
+      const page = await ctx.sessionQuery.searchSessions({ query: 'streamed needle', limit: 10 })
+      expect(page.items).toHaveLength(7)
+      expect(maxActive).toBe(3)
+      // Earlier batches commit to SQLite before later reads finish.
+      expect(Math.max(...batchRowCounts)).toBeGreaterThanOrEqual(2)
+      expect(observer.prepare('SELECT COUNT(*) AS count FROM persisted_sessions').get()).toEqual({ count: 7 })
+    } finally {
+      observer.close()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('reuses already-streamed batches on retry when a concurrent mutation triggers stability retry', async () => {
+    const entries = Array.from({ length: 5 }, (_, index) => ({
+      meta: header(`retry-batch-${index}`, 10 + index),
+      events: messageEvents(`retry needle ${index}`, 10 + index),
+    }))
+    const added = header('retry-batch-added', 99)
+    TestPersistence.reset(entries)
+    const ctx = await liveContext({ path: ':memory:', persistedReadConcurrency: 1, indexBatchSize: 2 })
+    await ctx.plugin(TestPersistence)
+
+    let listCalls = 0
+    TestPersistence.listEffect = () => {
+      listCalls += 1
+      if (listCalls === 1) {
+        TestPersistence.set({ meta: added, events: messageEvents('retry needle added', 99) })
+      }
+    }
+
+    const page = await ctx.sessionQuery.searchSessions({ query: 'retry needle', limit: 10 })
+    expect(page.items).toHaveLength(6)
+    // First 4 sessions were committed in 2 streamed batches of 2 during attempt 0 and reused in attempt 1.
+    expect(TestPersistence.reads.get(entries[0]!.meta.id)).toBe(1)
+    expect(TestPersistence.reads.get(entries[1]!.meta.id)).toBe(1)
+    expect(TestPersistence.reads.get(entries[2]!.meta.id)).toBe(1)
+    expect(TestPersistence.reads.get(entries[3]!.meta.id)).toBe(1)
+    // The uncommitted remainder (5th session) was re-read on retry alongside the newly added session.
+    expect(TestPersistence.reads.get(entries[4]!.meta.id)).toBe(2)
+    expect(TestPersistence.reads.get(added.id)).toBe(1)
+    await ctx.fiber.dispose()
+  })
+
+  it('skips the redundant second persistence.list() scan when no persisted sessions changed or disappeared', async () => {
+    const durable = header('steady-state', 10)
+    TestPersistence.reset([{ meta: durable, events: messageEvents('steady needle') }])
+    const ctx = await liveContext()
+    await ctx.plugin(TestPersistence)
+
+    await expect(ctx.sessionQuery.searchSessions({ query: 'steady' })).resolves.toMatchObject({
+      items: [{ header: durable }],
+    })
+    // First search reads the unindexed session, so it lists before + after to verify stability.
+    expect(TestPersistence.listSignals).toHaveLength(2)
+
+    TestPersistence.listSignals = []
+    await expect(ctx.sessionQuery.searchSessions({ query: 'needle' })).resolves.toMatchObject({
+      items: [{ header: durable }],
+    })
+    // Second search finds 0 changed and 0 removed persisted sessions -> single list() call.
+    expect(TestPersistence.listSignals).toHaveLength(1)
+    expect(TestPersistence.reads.get(durable.id)).toBe(1)
+    await ctx.fiber.dispose()
+  })
+
+  it('indexes live tail appends incrementally and falls back to full replace on surface replacement', async () => {
+    const ctx = await liveContext()
+    try {
+      const session = ctx.sessions.create(brandString<SessionId>('incremental-live'), {
+        seed: [
+          {
+            type: 'user/message',
+            seq: SessionSeq(0),
+            time: 10,
+            data: createUserMessage({ content: [{ type: 'text', text: 'alpha original' }], source: { kind: 'user' } }),
+            surfaceOp: 'append',
+          },
+        ],
+      })
+      await expect(ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'alpha' })).resolves.toMatchObject({
+        items: [{ seq: SessionSeq(0), surface: 'current' }],
+      })
+
+      const snapshotSpy = vi.spyOn(session, 'snapshotEvents')
+      const baseSeq = session.seq
+      const appended = session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'beta appended' }], source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      // Also append a non-searchable event to exercise the empty-text skip path.
+      session.append('turn/start', { turn: 2 })
+      // And a log-only searchable event (turn/end error) to exercise log-only incremental surface classification.
+      const errored = session.append('turn/end', {
+        turn: 2,
+        reason: { kind: 'error', error: { message: 'gamma failure', code: 'UNKNOWN' } },
+      })
+      // Projection listeners can read the prefix synchronously during append.
+      snapshotSpy.mockClear()
+
+      const betaPage = await ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'beta' })
+      expect(betaPage.items).toMatchObject([{ seq: appended.seq, surface: 'current', snippet: 'beta appended' }])
+      // Only the newly appended slice [baseSeq, session.seq) was snapshotted, not the full log from 0.
+      expect(snapshotSpy).toHaveBeenCalledTimes(1)
+      expect(snapshotSpy).toHaveBeenCalledWith(baseSeq, session.seq)
+
+      const gammaPage = await ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'gamma' })
+      expect(gammaPage.items).toMatchObject([{ seq: errored.seq, surface: 'log-only' }])
+      // Unchanged on next search -> zero snapshotEvents calls.
+      expect(snapshotSpy).toHaveBeenCalledTimes(1)
+
+      // Now perform a positional surface replacement -> increments contentGeneration -> full replace reclassifies seq 0 as shadowed!
+      const replaced = session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'alpha compacted' }], source: { kind: 'test' },
+      }), {
+        surfaceOp: { op: 'replace', startSeq: SessionSeq(0), endSeq: SessionSeq(0) },
+        sourceEventSeqs: [SessionSeq(0)],
+      })
+      snapshotSpy.mockClear()
+      const afterReplace = await ctx.sessionQuery.searchEvents({ sessionId: session.id, query: 'alpha' })
+      expect(snapshotSpy).toHaveBeenCalledTimes(1)
+      expect(snapshotSpy).toHaveBeenCalledWith()
+      expect(afterReplace.items).toContainEqual(expect.objectContaining({ seq: SessionSeq(0), surface: 'shadowed' }))
+      expect(afterReplace.items).toContainEqual(expect.objectContaining({ seq: replaced.seq, surface: 'current' }))
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('preserves exact Top-K ranking and highlights only the returned page rows', async () => {
+    const persistedEntries = Array.from({ length: 10 }, (_, index) => {
+      const repeats = index === 3 ? 'needle needle needle' : index === 7 ? 'needle needle' : `needle filler ${'word '.repeat(index + 5)}`
+      return {
+        meta: header(`rank-p-${index}`, 10 + index),
+        events: messageEvents(repeats, 10 + index),
+      }
+    })
+    TestPersistence.reset(persistedEntries)
+    const ctx = await liveContext({ path: ':memory:', defaultLimit: 2, maxLimit: 10 })
+    await ctx.plugin(TestPersistence)
+    const live = ctx.sessions.create(brandString<SessionId>('rank-live'), {
+      seed: messageEvents('needle needle needle needle', 5),
+      meta: { createdAt: 5 },
+    })
+
+    const page1 = await ctx.sessionQuery.searchSessions({ query: 'needle', limit: 3 })
+    expect(page1.items.map(item => item.header.id)).toEqual([
+      live.id,
+      brandString<SessionId>('rank-p-3'),
+      brandString<SessionId>('rank-p-7'),
+    ])
+    expect(page1.items[0]!.bestMatch.snippet).toBe('needle needle needle needle')
+    expect(page1.items[1]!.bestMatch.snippet).toBe('needle needle needle')
+    expect(page1.items[2]!.bestMatch.snippet).toBe('needle needle')
+    expect(page1.nextCursor).toBeDefined()
+
+    const page2 = await ctx.sessionQuery.searchSessions({
+      query: 'needle',
+      limit: 3,
+      cursor: page1.nextCursor!,
+    })
+    expect(page2.items).toHaveLength(3)
+    expect(page2.items[0]!.header.id).toBe(brandString<SessionId>('rank-p-0'))
+    await ctx.fiber.dispose()
+  })
+
+  it('drains started concurrent persisted inspections on abort without starting queued sessions', async () => {
+    const entries = Array.from({ length: 6 }, (_, index) => ({
+      meta: header(`abort-pool-${index}`, 10 + index),
+      events: messageEvents(`pool needle ${index}`, 10 + index),
+    }))
+    TestPersistence.reset(entries)
+    const ctx = await liveContext({ path: ':memory:', persistedReadConcurrency: 2 })
+    await ctx.plugin(TestPersistence)
+    const controller = new AbortController()
+    const releases: Array<() => void> = []
+    let startedCount = 0
+    const twoStarted = Promise.withResolvers<undefined>()
+    TestPersistence.readHook = async () => {
+      startedCount += 1
+      if (startedCount === 2) twoStarted.resolve(undefined)
+      await new Promise<void>((resolve) => { releases.push(resolve) })
+    }
+
+    const pending = ctx.sessionQuery.searchSessions({ query: 'needle' }, { signal: controller.signal })
+    await twoStarted.promise
+    controller.abort(new Error('cancel bounded pool'))
+    for (const release of releases) release()
+
+    await expect(pending).rejects.toThrow(expectCode('SESSION_QUERY_ABORTED'))
+    expect(TestPersistence.reads.size).toBe(2)
+    expect(TestPersistence.reads.get(entries[2]!.meta.id)).toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
+  it('recovers incremental live indexing when an earlier commit rolls back and another event appends before retry', async () => {
+    const ctx = await liveContext()
+    try {
+      const live = ctx.sessions.create(brandString<SessionId>('live-rollback-delta'), {
+        seed: messageEvents('initial base'),
+      })
+      await expect(ctx.sessionQuery.searchEvents({ sessionId: live.id, query: 'initial' }))
+        .resolves.toMatchObject({ items: [{ seq: SessionSeq(0) }] })
+
+      const db = (ctx.sessionQuery as { _db?: DatabaseSync })._db!
+      db.exec('PRAGMA query_only = ON')
+      const firstAppend = live.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'rolledback one' }], source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      await expect(ctx.sessionQuery.searchEvents({ sessionId: live.id, query: 'rolledback' }))
+        .rejects.toThrow(expectCode('SESSION_QUERY_INDEX_FAILED'))
+
+      const secondAppend = live.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: 'rolledback two' }], source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      db.exec('PRAGMA query_only = OFF')
+
+      const page = await ctx.sessionQuery.searchEvents({ sessionId: live.id, query: 'rolledback' })
+      expect(page.items.map(item => item.seq).sort((a, b) => a - b)).toEqual([firstAppend.seq, secondAppend.seq])
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 })

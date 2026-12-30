@@ -81,6 +81,11 @@ export async function verifyMcpBrowser(
     await ctx.loader.await()
     const owner = await ctx.agents.create({ sessionId: brandString<SessionId>('browser-upstream'), meta: { cwd: root } })
     await owner.agent.whenIdle()
+    const connected = await executeToolFixture(ctx, {
+      agent: owner.agent, name: `mcp__${namespace}__connect`, arguments: {},
+      callId: brandString<ToolCallId>('connect'), signal: new AbortController().signal,
+    })
+    expect(connected.isError, JSON.stringify(connected.content)).toBe(false)
     await ctx.systemPrompt.assemble({ agent: owner.agent, scope: owner.agent, signal: new AbortController().signal })
     const schemas = ctx.tools.getAll(owner.agent)
     expect(schemas.length).toBeGreaterThan(5)

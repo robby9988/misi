@@ -8,21 +8,37 @@ namespace Misi.Native.App;
 
 internal sealed partial class ManagementPage
 {
+    private WebView2? _activeBrowser;
+
+    /// <summary>Suspends the active WebView2 renderer when the main window hides to the system tray.</summary>
+    internal async Task TrySuspendBrowserAsync()
+    {
+        var core = _activeBrowser?.CoreWebView2;
+        if (core is null) return;
+        try
+        {
+            await core.TrySuspendAsync();
+        }
+        catch (Exception)
+        {
+            // Best-effort suspend while hiding to tray; WebView2 may already be suspended or closing.
+        }
+    }
+
     private Task Browser()
     {
-        var address = new TextBox { PlaceholderText = "输入网址", Header = "网页地址" };
-        Body.Children.Add(address);
-        var viewport = new Border { BorderThickness = new(1), BorderBrush = Stroke, CornerRadius = new(10),
-            Height = Math.Clamp(ActualHeight - 240, 300, 900), Visibility = Visibility.Collapsed };
-        WebView2? view = null;
-        var back = new Button { Content = "后退", IsEnabled = false };
-        var forward = new Button { Content = "前进", IsEnabled = false };
-        var reload = new Button { Content = "刷新网页", IsEnabled = false };
-        var close = new Button { Content = "关闭网页", IsEnabled = false };
-        var bar = new Grid { ColumnSpacing = 4, RowSpacing = 5 };
+        var address = new TextBox { PlaceholderText = "输入 HTTP 或 HTTPS 网址", Header = "网页地址" };
+        var viewport = new Border { BorderThickness = new(1), BorderBrush = Stroke, CornerRadius = new(12),
+            Height = Math.Clamp(Scroller.ActualHeight - 280, 300, 900), Visibility = Visibility.Collapsed };
+        var guard = new WebViewLifecycleGuard<WebView2>(target => target.Close());
+        var back = new Button { Content = "后退", IsEnabled = false, CornerRadius = new(8) };
+        var forward = new Button { Content = "前进", IsEnabled = false, CornerRadius = new(8) };
+        var reload = new Button { Content = "刷新网页", IsEnabled = false, CornerRadius = new(8) };
+        var close = new Button { Content = "关闭网页", IsEnabled = false, CornerRadius = new(8) };
+        var bar = new Grid { ColumnSpacing = 6, RowSpacing = 6 };
         bar.RowDefinitions.Add(new() { Height = GridLength.Auto });
         bar.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        var open = new Button { Content = "前往", Background = AccentText, Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White) };
+        var open = new Button { Content = "前往", CornerRadius = new(8), Background = PrimaryAction, BorderThickness = new(0), Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.White) };
         foreach (var button in new[] { open, back, forward, reload, close })
         {
             bar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -36,26 +52,25 @@ internal sealed partial class ManagementPage
             Grid.SetRow(reload, small ? 1 : 0);
             Grid.SetColumn(reload, small ? 0 : 3);
         };
-        Body.Children.Add(bar);
+        Body.Children.Add(SurfaceCard(new StackPanel { Spacing = 10, Children = { address, bar } }));
         Body.Children.Add(viewport);
-        var intro = Feature("\uE774", "浏览网页", "输入 HTTP 或 HTTPS 网址并前往。关闭网页后释放浏览器。");
+        var intro = EmptyCard("\uE774", "内置隔离网页视图", "在上方输入 HTTP 或 HTTPS 网址并按 Enter 前往。关闭网页后会自动释放 WebView2 实例。");
         Body.Children.Add(intro);
 
         void Release()
         {
-            var previous = view;
-            view = null;
+            var previous = guard.ReleaseActive();
+            if (ReferenceEquals(_activeBrowser, previous)) _activeBrowser = null;
             viewport.Child = null;
             viewport.Visibility = Visibility.Collapsed;
             intro.Visibility = Visibility.Visible;
             close.IsEnabled = back.IsEnabled = forward.IsEnabled = reload.IsEnabled = false;
-            previous?.Close();
         }
         bar.Unloaded += (_, _) => Release();
         close.Click += (_, _) => Release();
-        back.Click += (_, _) => view?.GoBack();
-        forward.Click += (_, _) => view?.GoForward();
-        reload.Click += (_, _) => view?.Reload();
+        back.Click += (_, _) => guard.Active?.GoBack();
+        forward.Click += (_, _) => guard.Active?.GoForward();
+        reload.Click += (_, _) => guard.Active?.Reload();
 
         async Task Navigate()
         {
@@ -68,61 +83,79 @@ internal sealed partial class ManagementPage
             }
             var text = url.AbsoluteUri;
             Notice("");
-            if (view == null)
+            if (guard.Active == null)
             {
                 var browser = new WebView2();
-                view = browser;
+                guard.Begin(browser);
+                _activeBrowser = browser;
                 viewport.Visibility = Visibility.Visible;
                 viewport.Child = browser;
                 intro.Visibility = Visibility.Collapsed;
                 close.IsEnabled = true;
-                var environment = await Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateWithOptionsAsync(
-                    null, Path.Combine(_profile, "Browser"), null);
-                if (view != browser) return;
-                await browser.EnsureCoreWebView2Async(environment);
-                if (view != browser) return;
-                var core = browser.CoreWebView2;
-                core.Settings.IsWebMessageEnabled = false;
-                core.Settings.AreHostObjectsAllowed = false;
-                core.Settings.AreDevToolsEnabled = false;
-                core.Settings.IsStatusBarEnabled = false;
-                core.Settings.AreDefaultScriptDialogsEnabled = false;
-                core.Settings.IsPasswordAutosaveEnabled = false;
-                core.Settings.IsGeneralAutofillEnabled = false;
-                core.NewWindowRequested += (_, e) => e.Handled = true;
-                core.PermissionRequested += (_, e) =>
+                try
                 {
-                    e.State = DesktopBoundarySecurity.ShouldAllowWebViewPermission(e.PermissionKind.ToString())
-                        ? CoreWebView2PermissionState.Allow
-                        : CoreWebView2PermissionState.Deny;
-                    e.Handled = true;
-                };
-                core.DownloadStarting += (_, e) =>
-                {
-                    e.Cancel = true;
-                    e.Handled = true;
-                };
-                core.NavigationStarting += (_, e) =>
-                {
-                    if (!DesktopBoundarySecurity.ValidateWebViewNavigationUri(e.Uri, allowAboutBlank: false, blockedHostOrigin: _owner.CurrentHostBaseUri).IsValid)
+                    var environment = await Microsoft.Web.WebView2.Core.CoreWebView2Environment.CreateWithOptionsAsync(
+                        null, Path.Combine(_profile, "Browser"), null);
+                    if (!guard.EnsureCurrentOrClose(browser, Token.IsCancellationRequested))
+                    {
+                        if (ReferenceEquals(_activeBrowser, browser)) _activeBrowser = null;
+                        return;
+                    }
+                    await browser.EnsureCoreWebView2Async(environment);
+                    if (!guard.EnsureCurrentOrClose(browser, Token.IsCancellationRequested))
+                    {
+                        if (ReferenceEquals(_activeBrowser, browser)) _activeBrowser = null;
+                        return;
+                    }
+                    var core = browser.CoreWebView2;
+                    core.Settings.IsWebMessageEnabled = false;
+                    core.Settings.AreHostObjectsAllowed = false;
+                    core.Settings.AreDevToolsEnabled = false;
+                    core.Settings.IsStatusBarEnabled = false;
+                    core.Settings.AreDefaultScriptDialogsEnabled = false;
+                    core.Settings.IsPasswordAutosaveEnabled = false;
+                    core.Settings.IsGeneralAutofillEnabled = false;
+                    core.NewWindowRequested += (_, e) => e.Handled = true;
+                    core.PermissionRequested += (_, e) =>
+                    {
+                        e.State = DesktopBoundarySecurity.ShouldAllowWebViewPermission(e.PermissionKind.ToString())
+                            ? CoreWebView2PermissionState.Allow
+                            : CoreWebView2PermissionState.Deny;
+                        e.Handled = true;
+                    };
+                    core.DownloadStarting += (_, e) =>
+                    {
                         e.Cancel = true;
-                };
-                core.FrameNavigationStarting += (_, e) =>
+                        e.Handled = true;
+                    };
+                    core.NavigationStarting += (_, e) =>
+                    {
+                        if (!DesktopBoundarySecurity.ValidateWebViewNavigationUri(e.Uri, allowAboutBlank: false, blockedHostOrigin: _owner.CurrentHostBaseUri).IsValid)
+                            e.Cancel = true;
+                    };
+                    core.FrameNavigationStarting += (_, e) =>
+                    {
+                        if (!DesktopBoundarySecurity.ValidateWebViewNavigationUri(e.Uri, allowAboutBlank: true, blockedHostOrigin: _owner.CurrentHostBaseUri).IsValid)
+                            e.Cancel = true;
+                    };
+                    browser.CoreWebView2.NavigationCompleted += (_, e) =>
+                    {
+                        if (!ReferenceEquals(guard.Active, browser)) return;
+                        back.IsEnabled = browser.CanGoBack;
+                        forward.IsEnabled = browser.CanGoForward;
+                        address.Text = browser.Source?.AbsoluteUri ?? text;
+                        if (!e.IsSuccess) Notice("页面未能加载，请检查地址和网络");
+                    };
+                    reload.IsEnabled = true;
+                }
+                catch
                 {
-                    if (!DesktopBoundarySecurity.ValidateWebViewNavigationUri(e.Uri, allowAboutBlank: true, blockedHostOrigin: _owner.CurrentHostBaseUri).IsValid)
-                        e.Cancel = true;
-                };
-                browser.CoreWebView2.NavigationCompleted += (_, e) =>
-                {
-                    if (view != browser) return;
-                    back.IsEnabled = browser.CanGoBack;
-                    forward.IsEnabled = browser.CanGoForward;
-                    address.Text = browser.Source?.AbsoluteUri ?? text;
-                    if (!e.IsSuccess) Notice("页面未能加载，请检查地址和网络");
-                };
-                reload.IsEnabled = true;
+                    guard.Fail(browser);
+                    if (ReferenceEquals(_activeBrowser, browser)) _activeBrowser = null;
+                    throw;
+                }
             }
-            view.Source = url;
+            if (guard.Active is { } current) current.Source = url;
         }
         async Task Visit()
         {

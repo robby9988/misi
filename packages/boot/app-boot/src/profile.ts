@@ -21,8 +21,9 @@
  * @module @deepseek-ai/dsh-app-boot/profile
  */
 
-import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { createRequire, isBuiltin } from 'node:module'
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import type { EntryOptions } from '@deepseek-ai/cordis-plugin-loader'
 import { applyEntryPatches, type PatchOptions } from '@deepseek-ai/cordis-plugin-include'
@@ -344,18 +345,330 @@ function profileDependencyNames(manifest: ProfileManifest): string[] {
     ...Object.keys(manifest.optionalDependencies ?? {})]
 }
 
-/** Resolve the installation packages that the runtime resolver supplies to every profile. */
-function collectInstallationScopePackages(
-  installAnchor: string, skippedBundles: ReadonlySet<string>,
-): {
+/** Schema version for the persisted installation-scope dependency cache. */
+const INSTALL_SCOPE_CACHE_VERSION = 1
+
+/** Directory under the Harness home storing derived startup caches. */
+const CACHE_DIR = '.cache'
+
+/** Single-pass package resolution caches shared across one BFS traversal. */
+interface PackageResolver {
+  realDir(dir: string): string
+  packageDir(anchor: string, packageName: string): string | undefined
+}
+
+/** Create per-pass memoized directory realpath and node_modules lookup helpers. */
+function createPackageResolver(): PackageResolver {
+  const realDirs = new Map<string, string>()
+  const searchPathsByDir = new Map<string, readonly string[]>()
+  const dirExists = new Map<string, boolean>()
+  const manifestExists = new Map<string, boolean>()
+
+  const realDir = (dir: string): string => {
+    let resolved = realDirs.get(dir)
+    if (resolved === undefined) {
+      resolved = realModuleDirectory(dir)
+      realDirs.set(dir, resolved)
+    }
+    return resolved
+  }
+
+  const searchPathsOf = (anchor: string): readonly string[] => {
+    const dir = dirname(anchor)
+    let paths = searchPathsByDir.get(dir)
+    if (paths === undefined) {
+      // Node returns the exact same search path list for every non-builtin bare package name from a given directory.
+      paths = createRequire(anchor).resolve.paths('__dsh_probe__') ?? []
+      searchPathsByDir.set(dir, paths)
+    }
+    return paths
+  }
+
+  const hasDir = (dir: string): boolean => {
+    let exists = dirExists.get(dir)
+    if (exists === undefined) {
+      exists = existsSync(dir)
+      dirExists.set(dir, exists)
+    }
+    return exists
+  }
+
+  const packageDir = (anchor: string, packageName: string): string | undefined => {
+    if (isBuiltin(packageName)) return undefined
+    for (const searchPath of searchPathsOf(anchor)) {
+      if (!hasDir(searchPath)) continue
+      const candidate = join(searchPath, packageName)
+      let exists = manifestExists.get(candidate)
+      if (exists === undefined) {
+        exists = existsSync(join(candidate, 'package.json'))
+        manifestExists.set(candidate, exists)
+      }
+      if (exists) return candidate
+    }
+    return undefined
+  }
+
+  return { realDir, packageDir }
+}
+
+interface FileFingerprint {
+  readonly path: string
+  readonly mtimeMs: number
+  readonly size: number
+}
+
+interface DirFingerprint {
+  readonly path: string
+  readonly mtimeMs: number
+  readonly ctimeMs: number
+}
+
+interface InstallScopeFingerprint {
+  readonly version: number
+  readonly installAnchor: string
+  readonly canonicalAnchor: string
+  readonly skippedBundles: readonly string[]
+  readonly packaged: boolean
+  readonly anchorHash: string
+  readonly anchorStat: FileFingerprint
+  readonly lockfile: FileFingerprint | null
+  readonly modulesYaml: FileFingerprint | null
+  readonly npmPackageLock: FileFingerprint | null
+  readonly workspaceYaml: FileFingerprint | null
+  readonly workspaceManifest: FileFingerprint | null
+  readonly nodeModulesStat: DirFingerprint | null
+  readonly enclosingNodeModulesStat: DirFingerprint | null
+  readonly nodeModulesEntries: readonly string[] | null
+}
+
+interface CachedInstallScopeEntry {
+  readonly name: string
+  readonly packageDir: string
+  readonly declarer: string
+  readonly version: string | null
+}
+
+interface InstallScopeCachePayload {
+  readonly fingerprint: InstallScopeFingerprint
+  readonly entries: readonly CachedInstallScopeEntry[]
+}
+
+interface InstallationScopeResult {
   packageNames: ReadonlySet<string>
   packageDirs: ReadonlyMap<string, string>
   declarers: ReadonlyMap<string, string>
   versions: ReadonlyMap<string, string | undefined>
-} {
+}
+
+function statFileFingerprint(path: string): FileFingerprint | null {
+  try {
+    const info = statSync(path)
+    return info.isFile() ? { path, mtimeMs: info.mtimeMs, size: info.size } : null
+  } catch (error) {
+    // Missing or inaccessible fingerprint files simply do not participate in this environment.
+    void error
+    return null
+  }
+}
+
+function statDirFingerprint(path: string): DirFingerprint | null {
+  try {
+    const info = statSync(path)
+    return info.isDirectory() ? { path, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs } : null
+  } catch (error) {
+    // Missing node_modules directory is represented as null so its creation invalidates the cache.
+    void error
+    return null
+  }
+}
+
+function findNearestFileFingerprint(startDir: string, relativeSegments: readonly string[]): FileFingerprint | null {
+  let current = startDir
+  while (true) {
+    const candidate = statFileFingerprint(join(current, ...relativeSegments))
+    if (candidate !== null) return candidate
+    const parent = dirname(current)
+    if (parent === current) return null
+    current = parent
+  }
+}
+
+/** List direct and scoped package names under a node_modules directory when no lockfile metadata exists. */
+function listNodeModulesEntries(modulesDir: string): string[] | null {
+  try {
+    const names: string[] = []
+    for (const entry of readdirSync(modulesDir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue
+      if (entry.name.startsWith('@') && (entry.isDirectory() || entry.isSymbolicLink())) {
+        try {
+          for (const scoped of readdirSync(join(modulesDir, entry.name), { withFileTypes: true })) {
+            names.push(`${entry.name}/${scoped.name}`)
+          }
+        } catch (error) {
+          // Unreadable scope directory is ignored when fingerprinting bare trees.
+          void error
+        }
+      } else {
+        names.push(entry.name)
+      }
+    }
+    return names.sort()
+  } catch (error) {
+    // Missing or unreadable node_modules yields null so any later directory creation mismatches.
+    void error
+    return null
+  }
+}
+
+function findEnclosingNodeModules(startDir: string): string | null {
+  let current = startDir
+  while (true) {
+    if (basename(current) === 'node_modules') return current
+    const parent = dirname(current)
+    if (parent === current) return null
+    current = parent
+  }
+}
+
+function computeInstallScopeFingerprint(
+  installAnchor: string,
+  canonicalAnchor: string,
+  rawManifest: string,
+  sortedSkipped: readonly string[],
+): InstallScopeFingerprint {
+  const anchorDir = dirname(canonicalAnchor)
+  const anchorStat = statFileFingerprint(canonicalAnchor) ?? { path: canonicalAnchor, mtimeMs: 0, size: rawManifest.length }
+  const lockfile = findNearestFileFingerprint(anchorDir, ['pnpm-lock.yaml'])
+  const modulesYaml = findNearestFileFingerprint(anchorDir, ['node_modules', '.modules.yaml'])
+  const npmPackageLock = findNearestFileFingerprint(anchorDir, ['node_modules', '.package-lock.json'])
+  const workspaceYaml = findNearestFileFingerprint(anchorDir, ['pnpm-workspace.yaml'])
+  const workspaceManifest = workspaceYaml === null ? null : statFileFingerprint(join(dirname(workspaceYaml.path), 'package.json'))
+  const nodeModulesDir = join(anchorDir, 'node_modules')
+  const nodeModulesStat = statDirFingerprint(nodeModulesDir)
+  const enclosingNodeModulesDir = findEnclosingNodeModules(anchorDir)
+  const enclosingNodeModulesStat = enclosingNodeModulesDir === null ? null : statDirFingerprint(enclosingNodeModulesDir)
+  const hasPackageManagerMeta = lockfile !== null || modulesYaml !== null || npmPackageLock !== null
+  let nodeModulesEntries: string[] | null = null
+  if (!hasPackageManagerMeta) {
+    const entries: string[] = []
+    if (nodeModulesStat !== null) {
+      for (const entry of listNodeModulesEntries(nodeModulesDir) ?? []) entries.push(`local:${entry}`)
+    }
+    if (enclosingNodeModulesDir !== null && enclosingNodeModulesStat !== null) {
+      for (const entry of listNodeModulesEntries(enclosingNodeModulesDir) ?? []) entries.push(`enclosing:${entry}`)
+    }
+    if (entries.length > 0) nodeModulesEntries = entries
+  }
+  return {
+    version: INSTALL_SCOPE_CACHE_VERSION,
+    installAnchor,
+    canonicalAnchor,
+    skippedBundles: sortedSkipped,
+    packaged: (process as NodeJS.Process & { pkg?: unknown }).pkg !== undefined,
+    anchorHash: createHash('sha256').update(rawManifest).digest('hex'),
+    anchorStat,
+    lockfile,
+    modulesYaml,
+    npmPackageLock,
+    workspaceYaml,
+    workspaceManifest,
+    nodeModulesStat,
+    enclosingNodeModulesStat,
+    nodeModulesEntries,
+  }
+}
+
+function installScopeCachePath(home: string, installAnchor: string, canonicalAnchor: string, sortedSkipped: readonly string[]): string {
+  const key = createHash('sha256')
+    .update(JSON.stringify([INSTALL_SCOPE_CACHE_VERSION, installAnchor, canonicalAnchor, sortedSkipped]))
+    .digest('hex')
+  return join(home, CACHE_DIR, `install-scope-${key}.json`)
+}
+
+function readCachedInstallScope(cachePath: string, expected: InstallScopeFingerprint): InstallationScopeResult | undefined {
+  let raw: string
+  try {
+    raw = readFileSync(cachePath, 'utf8')
+  } catch (error) {
+    // Missing or unreadable cache file falls back transparently to live BFS.
+    void error
+    return undefined
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    // Corrupt cache JSON falls back transparently to live BFS.
+    void error
+    return undefined
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined
+  const payload = parsed as Partial<InstallScopeCachePayload>
+  if (JSON.stringify(payload.fingerprint) !== JSON.stringify(expected)) return undefined
+  if (!Array.isArray(payload.entries)) return undefined
+  const links = new Map<string, string>()
+  const declarers = new Map<string, string>()
+  const versions = new Map<string, string | undefined>()
+  for (const item of payload.entries) {
+    if (typeof item !== 'object' || item === null) return undefined
+    const entry = item as Partial<CachedInstallScopeEntry>
+    if (typeof entry.name !== 'string' || typeof entry.packageDir !== 'string' || typeof entry.declarer !== 'string') return undefined
+    if (entry.version !== null && entry.version !== undefined && typeof entry.version !== 'string') return undefined
+    links.set(entry.name, entry.packageDir)
+    declarers.set(entry.name, entry.declarer)
+    versions.set(entry.name, entry.version ?? undefined)
+  }
+  return { packageNames: new Set(links.keys()), packageDirs: links, declarers, versions }
+}
+
+function writeCachedInstallScope(
+  cachePath: string,
+  fingerprint: InstallScopeFingerprint,
+  result: InstallationScopeResult,
+): void {
+  const payload: InstallScopeCachePayload = {
+    fingerprint,
+    entries: [...result.packageDirs].map(([name, packageDir]) => ({
+      name,
+      packageDir,
+      declarer: result.declarers.get(name) as string,
+      version: result.versions.get(name) ?? null,
+    })),
+  }
+  const tmpPath = `${cachePath}.${String(process.pid)}.${randomUUID()}.tmp`
+  try {
+    mkdirSync(dirname(cachePath), { recursive: true })
+    writeFileSync(tmpPath, JSON.stringify(payload))
+    renameSync(tmpPath, cachePath)
+  } catch (error) {
+    // Cache persistence is strictly best-effort and must never fail boot on read-only or contended filesystems.
+    void error
+    try { rmSync(tmpPath, { force: true }) } catch (cleanupError) {
+      // Ignoring temporary file cleanup failure after a failed cache write; next boot will overwrite or ignore it.
+      void cleanupError
+    }
+  }
+}
+
+/** Resolve the installation packages that the runtime resolver supplies to every profile. */
+function collectInstallationScopePackages(
+  installAnchor: string,
+  skippedBundles: ReadonlySet<string>,
+  home: string,
+  bypassCache = false,
+): InstallationScopeResult {
   // Real declaring paths keep workspace symlinks under node_modules from disabling tsx path mappings.
-  const canonicalAnchor = join(realModuleDirectory(dirname(installAnchor)), basename(installAnchor))
-  const appManifest = readPackageManifest(canonicalAnchor)
+  const resolver = createPackageResolver()
+  const canonicalAnchor = join(resolver.realDir(dirname(installAnchor)), basename(installAnchor))
+  const rawManifest = readFileSync(canonicalAnchor, 'utf8')
+  const sortedSkipped = [...skippedBundles].sort()
+  const fingerprint = computeInstallScopeFingerprint(installAnchor, canonicalAnchor, rawManifest, sortedSkipped)
+  const cachePath = installScopeCachePath(home, installAnchor, canonicalAnchor, sortedSkipped)
+  if (!bypassCache) {
+    const cached = readCachedInstallScope(cachePath, fingerprint)
+    if (cached !== undefined) return cached
+  }
+  const appManifest = JSON.parse(rawManifest) as ProfileManifest
   const links = new Map<string, string>()
   const declarers = new Map<string, string>()
   const versions = new Map<string, string | undefined>()
@@ -370,18 +683,19 @@ function collectInstallationScopePackages(
   // BFS over the resolvable dependency graph; the visited set is the link
   // map itself (first resolution wins, matching Node's own nearest-wins).
   const queue: { anchor: string; manifest: ProfileManifest }[] = [{ anchor: canonicalAnchor, manifest: appManifest }]
-  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+  for (let index = 0; index < queue.length; index += 1) {
+    const next = queue[index] as { anchor: string; manifest: ProfileManifest }
     // Peer dependencies participate: Service Definition packages (dsh-subprocess,
     // dsh-compaction, ...) are peers of their implementations, never plain
     // dependencies, yet out-of-tree plugins import them directly.
     /* v8 ignore next -- a real app manifest always declares dependencies */
     for (const dep of profileDependencyNames(next.manifest)) {
       if (links.has(dep)) continue
-      const dir = packageDirFromAnchor(next.anchor, dep)
+      const dir = resolver.packageDir(next.anchor, dep)
       // A declared-but-uninstalled dependency cannot be a loader-visible
       // plugin; skip it rather than fail the whole boot.
       if (dir === undefined) continue
-      const manifestPath = join(realModuleDirectory(dir), 'package.json')
+      const manifestPath = join(resolver.realDir(dir), 'package.json')
       let manifest: ProfileManifest
       try {
         manifest = skippedBundles.has(dep) ? readProfileManifest('dsh', dir) : readPackageManifest(manifestPath)
@@ -395,7 +709,9 @@ function collectInstallationScopePackages(
       queue.push({ anchor: manifestPath, manifest })
     }
   }
-  return { packageNames: new Set(links.keys()), packageDirs: links, declarers, versions }
+  const result: InstallationScopeResult = { packageNames: new Set(links.keys()), packageDirs: links, declarers, versions }
+  writeCachedInstallScope(cachePath, fingerprint, result)
+  return result
 }
 
 /** Inputs for {@link createRuntimeResolution}. */
@@ -416,11 +732,18 @@ export interface RuntimeResolutionOptions {
 export async function createRuntimeResolution(
   options: RuntimeResolutionOptions,
 ): Promise<ProfileRuntimeResolution> {
+  return await buildRuntimeResolution(options, false)
+}
+
+async function buildRuntimeResolution(
+  options: RuntimeResolutionOptions,
+  bypassCache: boolean,
+): Promise<ProfileRuntimeResolution> {
   const { installAnchor, profile, home = resolveDshHome() } = options
   const profilesDir = join(home, PROFILES_DIR)
   const manifest = readOptionalProfileManifest(profile)
   const { packageNames, packageDirs, declarers, versions } = collectInstallationScopePackages(
-    installAnchor, new Set(profile?.skippedBundles.map(skipped => skipped.packageName)),
+    installAnchor, new Set(profile?.skippedBundles.map(skipped => skipped.packageName)), home, bypassCache,
   )
   const profileDeclarers = new Map<string, string>()
   const profileVersions = new Map<string, string | undefined>()
@@ -562,10 +885,10 @@ export class ProfileRuntimeResolution implements RuntimeResolution {
    */
   computeLatestResolution(): Promise<ProfileRuntimeResolution> {
     const { installAnchor, home, profileDir } = this.#source
-    return createRuntimeResolution({
+    return buildRuntimeResolution({
       installAnchor, home,
       ...profileDir === undefined ? {} : { profile: loadProfileDirectory('dsh', profileDir, installAnchor) },
-    })
+    }, true)
   }
 }
 
@@ -593,10 +916,11 @@ function dependencyClosure(
   declarers?: Map<string, string>,
   versions?: Map<string, string | undefined>,
 ): Map<string, string> {
+  const resolver = createPackageResolver()
   const links = new Map<string, string>()
   const visited = new Set(reserved)
   for (const anchor of anchors) {
-    const canonicalAnchor = join(realModuleDirectory(dirname(anchor)), basename(anchor))
+    const canonicalAnchor = join(resolver.realDir(dirname(anchor)), basename(anchor))
     const manifest = readPackageManifest(canonicalAnchor)
     /* v8 ignore next -- an installable package manifest always declares its name */
     if (manifest.name === undefined) continue
@@ -607,18 +931,19 @@ function dependencyClosure(
       versions?.set(manifest.name, manifest.version)
     }
     const queue: { anchor: string; manifest: ProfileManifest }[] = [{ anchor: canonicalAnchor, manifest }]
-    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+    for (let index = 0; index < queue.length; index += 1) {
+      const next = queue[index] as { anchor: string; manifest: ProfileManifest }
       // Service Provider packages commonly expose Service Definitions as peers.
       /* v8 ignore next -- an installable package manifest always declares dependencies or peers */
       for (const dep of profileDependencyNames(next.manifest)) {
         if (visited.has(dep)) continue
-        const dir = packageDirFromAnchor(next.anchor, dep)
+        const dir = resolver.packageDir(next.anchor, dep)
         // A declared-but-uninstalled dependency cannot be loader-visible.
         if (dir === undefined) continue
         visited.add(dep)
         links.set(dep, dir)
         declarers?.set(dep, next.anchor)
-        const manifestPath = join(realModuleDirectory(dir), 'package.json')
+        const manifestPath = join(resolver.realDir(dir), 'package.json')
         const dependencyManifest = readPackageManifest(manifestPath)
         versions?.set(dep, dependencyManifest.version)
         queue.push({ anchor: manifestPath, manifest: dependencyManifest })
@@ -764,6 +1089,39 @@ export function resolveBundleDir(
   )
 }
 
+/** Bounded handoff of parsed bundle patches from the most recent `loadProfileDirectory` call per profile/anchor. */
+const loadedBundlePatchesCache = new Map<string, ReadonlyMap<string, readonly PatchOptions[]>>()
+const MAX_LOADED_BUNDLE_CACHE_ENTRIES = 8
+
+function recordLoadedBundlePatches(dir: string, installAnchor: string, layers: readonly ProfileLayer[]): void {
+  const key = `${dir}\0${installAnchor}`
+  loadedBundlePatchesCache.delete(key)
+  const map = new Map<string, readonly PatchOptions[]>()
+  for (const layer of layers) map.set(layer.packageName, layer.patches)
+  loadedBundlePatchesCache.set(key, map)
+  while (loadedBundlePatchesCache.size > MAX_LOADED_BUNDLE_CACHE_ENTRIES) {
+    const oldest = loadedBundlePatchesCache.keys().next().value
+    if (oldest !== undefined) loadedBundlePatchesCache.delete(oldest)
+  }
+}
+
+/**
+ * Consume the parsed bundle patch lists captured by the most recent {@link loadProfileDirectory} call for this
+ * profile and installation anchor so boot consumers can inspect started bundles without re-parsing YAML files.
+ * @param dir - absolute profile directory.
+ * @param installAnchor - absolute installation manifest path.
+ * @returns map of bundle package name to parsed patches, or `undefined` when none was recorded.
+ */
+export function consumeLoadedBundlePatches(
+  dir: string,
+  installAnchor: string,
+): ReadonlyMap<string, readonly PatchOptions[]> | undefined {
+  const key = `${dir}\0${installAnchor}`
+  const patches = loadedBundlePatchesCache.get(key)
+  if (patches !== undefined) loadedBundlePatchesCache.delete(key)
+  return patches
+}
+
 /**
  * Load an already initialized profile directory without resolving it through
  * the shared Harness home. This is used by application-owned profiles whose
@@ -812,6 +1170,7 @@ export function loadProfileDirectory(
   const patches = options.userLayer !== false && existsSync(patchPath)
     ? loadOverlayPatches(binName, patchPath)
     : []
+  recordLoadedBundlePatches(dir, installAnchor, layers)
   return { name: basename(dir), dir, layers, patchPath, patches, skippedBundles }
 }
 

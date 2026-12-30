@@ -16,15 +16,15 @@ public sealed partial class MainWindow
 {
     private readonly TextBlock _heading = new()
     {
-        Text = "", FontWeight = FontWeights.Medium, CharacterSpacing = -15,
-        HorizontalAlignment = HorizontalAlignment.Center, TextWrapping = TextWrapping.Wrap,
+        Text = "", FontWeight = FontWeights.SemiBold, CharacterSpacing = -12,
+        VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap,
     };
     private readonly Button _attachButton = new();
     private readonly Button _permissionButton = new();
     private readonly FontIcon _attachIcon = new() { Glyph = "\uE723", FontSize = 14 };
     private readonly FontIcon _permissionIcon = new() { Glyph = "\uEA18", FontSize = 14 };
     private readonly FontIcon _documentIcon = new() { Glyph = "\uE8A5", FontSize = 15 };
-    private readonly StackPanel _attachLabel = ComposerLabel("\uE723", "添加文件", false);
+    private readonly StackPanel _attachLabel = ComposerLabel("\uE723", "添加文件", true);
     private readonly StackPanel _permissionLabel = ComposerLabel("\uEA18", "模型与权限", true);
     private readonly StackPanel _documentLabel = ComposerLabel("\uE8A5", "打开文档工作区", false);
     private MenuFlyoutItem _pickFilesItem = new();
@@ -32,6 +32,7 @@ public sealed partial class MainWindow
     private Button? _snapButton;
     private Button? _voiceButton;
     private Button? _optionsPendingButton;
+    private Button? _optionsModelsButton;
     private Button? _optionsMultimodalButton;
     private Border? _composerCard;
     private readonly StackPanel _attachmentRow = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
@@ -47,34 +48,57 @@ public sealed partial class MainWindow
     {
         var row = new StackPanel
         {
-            Orientation = Orientation.Horizontal, Spacing = 7,
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
             Children =
             {
-                new FontIcon { Glyph = glyph, FontSize = 13 },
-                new TextBlock { Text = name, FontSize = 12 },
+                new FontIcon { Glyph = glyph, FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center },
+                new TextBlock { Text = name, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center },
             },
         };
-        if (dropdown) row.Children.Add(new FontIcon { Glyph = "\uE70D", FontSize = 10 });
+        if (dropdown)
+        {
+            row.Children.Add(new FontIcon
+            {
+                Glyph = "\uE70D",
+                FontSize = 9.5,
+                Margin = new Thickness(0, 1, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
         return row;
+    }
+
+    private void SetComposerFocused(bool active)
+    {
+        if (_composerCard is null) return;
+        _composerCard.BorderBrush = active ? _focusBrush : _outlineBrush;
+        _composerCard.BorderThickness = new Thickness(active ? 1.5 : 1);
+        _composerCard.Padding = active
+            ? new Thickness(13.5, 11.5, 11.5, 9.5)
+            : new Thickness(14, 12, 12, 10);
     }
 
     private ScrollViewer BuildComposer()
     {
+        _intro.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _intro.ColumnDefinitions.Add(new ColumnDefinition());
         _intro.Children.Add(ShellBrand.Create());
+        Grid.SetColumn(_heading, 1);
         _heading.Foreground = _inkBrush;
         _intro.Children.Add(_heading);
         _composerGroup.Children.Add(_intro);
-        var stack = new StackPanel { Spacing = 4 };
+        var stack = new StackPanel { Spacing = 6 };
+        NativeStyles.ApplyBorderlessTextBox(_promptInput);
         _promptInput.PlaceholderText = T(AppStringKeys.PromptPlaceholder);
         _promptInput.AcceptsReturn = true;
         _promptInput.TextWrapping = TextWrapping.Wrap;
-        _promptInput.MinHeight = 70;
+        _promptInput.MinHeight = 62;
         _promptInput.MaxHeight = 180;
-        _promptInput.BorderThickness = new Thickness(0);
-        _promptInput.Background = _clearBrush;
         _promptInput.Foreground = _inkBrush;
         _promptInput.PlaceholderForeground = _mutedBrush;
-        _promptInput.Padding = new Thickness(2, 4, 2, 4);
+        _promptInput.Padding = new Thickness(4, 2, 4, 6);
         _promptInput.FontSize = 15;
         _promptInput.PreviewKeyDown += OnPromptKeyDown;
         ConfigureComposerDropTarget(_promptInput);
@@ -86,15 +110,25 @@ public sealed partial class MainWindow
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollMode = ScrollMode.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
         });
-        var toolbar = new Grid { ColumnSpacing = 6 };
+        var toolbar = new Grid { ColumnSpacing = 8, VerticalAlignment = VerticalAlignment.Center };
         toolbar.ColumnDefinitions.Add(new ColumnDefinition());
         toolbar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var left = new Grid { ColumnSpacing = 8 };
+        var left = new Grid { ColumnSpacing = 4, VerticalAlignment = VerticalAlignment.Center };
         left.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        left.ColumnDefinitions.Add(new ColumnDefinition { MaxWidth = 180 });
+        left.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         left.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         ShellButton("\uE723", "添加文件", target: _attachButton);
+        _attachButton.Padding = new Thickness(8, 0, 8, 0);
         var files = new MenuFlyout();
+        if (_nativeChatMode)
+        {
+            files.Opened += async (_, _) =>
+            {
+                if (!_nativeChatMode) return;
+                files.Hide();
+                if (await EnsureDesktopHostPromotedAsync()) files.ShowAt(_attachButton);
+            };
+        }
         var pickFiles = new MenuFlyoutItem { Text = T(AppStringKeys.PickFiles) };
         _pickFilesItem = pickFiles;
         var pickFolder = new MenuFlyoutItem { Text = T(AppStringKeys.PickFolder) };
@@ -104,36 +138,39 @@ public sealed partial class MainWindow
         files.Items.Add(pickFiles);
         files.Items.Add(pickFolder);
         var references = new MenuFlyoutItem { Text = AppStrings.Current[AppStringKeys.NativeFileAndSessionReferences] };
-        references.Click += (_, _) => NavigateRail("文件与语音");
+        references.Click += (_, _) =>
+        {
+            if (_activeSessionId == null) NavigateRail("文件与语音");
+            else OpenTaskDrawer(T(AppStringKeys.NativeFilesAndReferences));
+        };
         files.Items.Add(references);
         _attachButton.Flyout = files;
         left.Children.Add(_attachButton);
+        NativeStyles.ApplyToolbarComboBox(_workspaceCombo);
         _workspaceCombo.PlaceholderText = T(AppStringKeys.WorkspacePlaceholder);
-        _workspaceCombo.FontSize = 12;
-        // The toolbar gives this combo a narrow share at small widths, so the selected
-        // workspace has to end in an ellipsis instead of being cut mid-name.
+        _workspaceCombo.FontSize = 12.5;
+        // The toolbar gives this combo a bounded share at small widths, so the selected
+        // workspace ends in an ellipsis instead of being cut mid-name or leaving excess gap.
         _workspaceCombo.ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load("""
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-              <TextBlock Text="{Binding Title}" FontSize="12" VerticalAlignment="Center"
+              <TextBlock Text="{Binding Title}" FontSize="12.5" VerticalAlignment="Center"
                          TextTrimming="CharacterEllipsis" />
             </DataTemplate>
             """);
         _workspaceCombo.ItemsSource = _workspaces;
         _workspaceCombo.SelectionChanged += OnWorkspaceChanged;
-        _workspaceCombo.MinWidth = 0;
-        _workspaceCombo.HorizontalAlignment = HorizontalAlignment.Stretch;
-        Grid.SetColumn(_workspaceCombo, 1);
-        _workspaceCombo.CornerRadius = new CornerRadius(8);
-        _workspaceCombo.BorderBrush = _clearBrush;
-        _workspaceCombo.Background = _clearBrush;
+        _workspaceCombo.HorizontalAlignment = HorizontalAlignment.Left;
+        _workspaceCombo.MaxWidth = 180;
         _workspaceCombo.Foreground = _secondaryBrush;
+        Grid.SetColumn(_workspaceCombo, 1);
         left.Children.Add(_workspaceCombo);
         ShellButton("\uEA18", "操作确认与模型", target: _permissionButton);
+        _permissionButton.Padding = new Thickness(8, 0, 8, 0);
         _permissionButton.Flyout = BuildOptionsFlyout();
         Grid.SetColumn(_permissionButton, 2);
         left.Children.Add(_permissionButton);
         toolbar.Children.Add(left);
-        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         var snap = ShellButton("\uE722", T(AppStringKeys.SnapButton));
         _snapButton = snap;
         snap.Click += (_, _) => TriggerSnapOverlay();
@@ -147,34 +184,59 @@ public sealed partial class MainWindow
             if (_fileSubmission != null && _fileSubmissionSession == _activeSessionId) _fileSubmission.Cancel();
             else _ = CancelActiveTurnAsync();
         }, target: _stopButton);
+        NativeStyles.ApplyDanger(_stopButton);
         _stopButton.Visibility = Visibility.Collapsed;
+        _stopButton.Width = 32;
+        _stopButton.Height = 32;
+        _stopButton.MinHeight = 32;
+        _stopButton.Padding = new Thickness(0);
+        _stopButton.CornerRadius = new CornerRadius(16);
+        _stopButton.Content = new FontIcon { Glyph = "\uE71A", FontSize = 12 };
         ShellButton("\uE74A", T(AppStringKeys.Send), () => _ = SendPromptAsync(), target: _sendButton);
-        foreach (var button in new[] { _sendButton, _stopButton })
+        NativeStyles.ApplyPrimary(_sendButton);
+        _sendButton.Width = 32;
+        _sendButton.Height = 32;
+        _sendButton.MinHeight = 32;
+        _sendButton.Padding = new Thickness(0);
+        _sendButton.CornerRadius = new CornerRadius(16);
+        _sendButton.Content = new FontIcon { Glyph = "\uE74A", FontSize = 14 };
+        _promptInput.TextChanged += (_, _) => UpdateSendVisibility();
+        right.Children.Add(_sendButton);
+        right.Children.Add(_stopButton);
+        toolbar.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        toolbar.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        right.HorizontalAlignment = HorizontalAlignment.Right;
+        toolbar.SizeChanged += (_, e) =>
         {
-            button.CornerRadius = new(16);
-            button.Background = _accentBrush;
-            button.Foreground = new SolidColorBrush(Colors.White);
-            right.Children.Add(button);
-        }
+            bool stacked = e.NewSize.Width < 340;
+            Grid.SetColumnSpan(left, stacked ? 2 : 1);
+            Grid.SetRow(right, stacked ? 1 : 0);
+            Grid.SetColumn(right, stacked ? 0 : 1);
+            Grid.SetColumnSpan(right, stacked ? 2 : 1);
+        };
         Grid.SetColumn(right, 1);
         toolbar.Children.Add(right);
-        stack.Children.Add(toolbar);
+        stack.Children.Add(new Border
+        {
+            BorderBrush = _lineBrush,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(0, 8, 0, 0),
+            Child = toolbar,
+        });
         var card = new Border
         {
             BorderThickness = new Thickness(1), BorderBrush = _outlineBrush, Background = _cardBrush,
-            Padding = new Thickness(14, 12, 14, 12), CornerRadius = new CornerRadius(18),
-            Child = stack, MinHeight = 136, AllowDrop = true,
+            Padding = new Thickness(14, 12, 12, 10), CornerRadius = new CornerRadius(16),
+            Child = stack, AllowDrop = true,
         };
         _composerCard = card;
-        _promptInput.GotFocus += (_, _) => card.BorderBrush = _accentBrush;
-        _promptInput.LostFocus += (_, _) => card.BorderBrush = _outlineBrush;
+        _promptInput.GotFocus += (_, _) => SetComposerFocused(true);
+        _promptInput.LostFocus += (_, _) => SetComposerFocused(false);
         ConfigureComposerDropTarget(card);
         _composerGroup.Children.Add(card);
         _composerGroup.Children.Add(BuildHomeActions());
         _composerViewport.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         _composerViewport.VerticalContentAlignment = VerticalAlignment.Stretch;
-        // The viewport carries an explicit width, so horizontal scrolling would let the
-        // heading and the suggestion row run past it instead of wrapping at that width.
         _composerViewport.HorizontalScrollMode = ScrollMode.Disabled;
         _composerViewport.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
         _composerViewport.Content = _composerGroup;
@@ -192,6 +254,12 @@ public sealed partial class MainWindow
         _effortCombo.SelectionChanged += OnEffortSelectionChanged;
         _modelCombo.HorizontalAlignment = _effortCombo.HorizontalAlignment = HorizontalAlignment.Stretch;
         var flyout = new Flyout();
+        var models = _optionsModelsButton = ShellButton("\uE72E", T(AppStringKeys.MenuModels), () => { flyout.Hide(); NavigateRail("模型与权限"); }, true);
+        RememberLocalized(ShellButton("\uEA18", T(AppStringKeys.TaskAccess), () =>
+        {
+            flyout.Hide();
+            OpenTaskDrawer("任务授权");
+        }, true, _taskAccessButton), AppStringKeys.TaskAccess);
         var pending = _optionsPendingButton = ShellButton("\uEA18", T(AppStringKeys.MenuPending), () => { flyout.Hide(); NavigateRail("待我确认"); }, true);
         var multimodal = _optionsMultimodalButton = ShellButton("\uE720", T(AppStringKeys.MenuMultimodal), () => { flyout.Hide(); _ = OpenMultimodalSettingsDialogAsync(); }, true);
         flyout.Content = new StackPanel
@@ -199,7 +267,9 @@ public sealed partial class MainWindow
             Width = 230, Spacing = 8,
             Children =
             {
-                pending, multimodal, ShellCaption("模型与推理强度"), _modelCombo, _effortCombo,
+                pending, _taskAccessButton, multimodal,
+                models,
+                ShellCaption("模型与推理强度"), _modelCombo, _effortCombo,
                 _statusText, _metricsText,
             },
         };
@@ -216,6 +286,7 @@ public sealed partial class MainWindow
 
     private async Task PickAttachmentsAsync(bool folder)
     {
+        if (_nativeChatMode && !await EnsureDesktopHostPromotedAsync()) return;
         int generation = _conversationGeneration;
         try
         {
@@ -265,11 +336,20 @@ public sealed partial class MainWindow
 
     private void RefreshAttachments()
     {
+        UpdateSendVisibility();
         _attachmentRow.Children.Clear();
         foreach (var path in _attachments)
         {
             var name = Path.GetFileName(path.TrimEnd('/'));
-            var button = new Button { Content = AppStrings.Current.Format(AppStringKeys.NativeAttachmentChip, (path.EndsWith('/') ? AppStrings.Current[AppStringKeys.NativeReference] : AppStrings.Current[AppStringKeys.NativeUpload]), name), FontSize = 12, MaxWidth = 210 };
+            var button = NativeStyles.ApplySecondary(new Button
+            {
+                Content = AppStrings.Current.Format(AppStringKeys.NativeAttachmentChip, (path.EndsWith('/') ? AppStrings.Current[AppStringKeys.NativeReference] : AppStrings.Current[AppStringKeys.NativeUpload]), name),
+                FontSize = 12,
+                MinHeight = 28,
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 3, 8, 3),
+                MaxWidth = 210,
+            });
             LabelShellControl(button, "移除 " + path);
             button.Click += (_, _) =>
             {
@@ -283,6 +363,7 @@ public sealed partial class MainWindow
 
     private void SwitchConversation(string? next, bool transferDraft = false)
     {
+        if (_nativeChatMode && _sending) { ShellNotice("请先停止当前原生对话"); return; }
         if (!string.Equals(_activeSessionId, next, StringComparison.Ordinal))
         {
             // Explicit navigation supersedes any automatic restoration after reconnect.
@@ -318,17 +399,42 @@ public sealed partial class MainWindow
             workspace ??= _workspaces.FirstOrDefault(w => string.Equals(w.Path, session?.Cwd, StringComparison.OrdinalIgnoreCase));
             if (workspace != null) _workspaceCombo.SelectedItem = workspace;
         }
-        if (_terminalVisible) _ = AttachSessionTerminalAsync();
+        if (_terminalVisible && !_terminalAwaitingHost) _ = AttachSessionTerminalAsync();
         _messages.Clear();
         SetRunning(false);
         UpdateConversationLayout();
         RedrawTranscript();
     }
 
+    private void UpdateSendVisibility()
+    {
+        var show = !_isStreaming || (_attachments.Count == 0 && !string.IsNullOrWhiteSpace(_promptInput.Text));
+        _sendButton.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateComposerActions()
+    {
+        UpdateSendVisibility();
+        SetShellButtonText(_sendButton, T(_isStreaming ? AppStringKeys.QueueText : AppStringKeys.Send));
+        SetShellButtonText(_stopButton, T(_taskDrawer.IsPaneOpen ? AppStringKeys.NativeStop : AppStringKeys.Stop));
+    }
+
     private async Task SendPromptAsync()
     {
+        if (_nativeChatMode)
+        {
+            if (_attachments.Count == 0)
+            {
+                if (_nativeHostPromoter?.IsPromoting == true) { ShellNotice("请等待桌面服务启动"); return; }
+                await SendNativePromptAsync();
+                return;
+            }
+            if (!await EnsureDesktopHostPromotedAsync()) return;
+        }
         if (!_ready || _api == null) { ShellNotice("请等待本机服务连接后再发送"); return; }
-        if (_sending || _creating || _isStreaming) return;
+        if (_sending || _creating) return;
+        var queueing = _isStreaming;
+        if (queueing && (_activeSessionId == null || _attachments.Count > 0)) return;
         string text = _promptInput.Text.Trim();
         var files = _attachments.Where(path => !path.EndsWith('/')).ToArray();
         var folders = _attachments.Where(path => path.EndsWith('/')).ToArray();
@@ -351,7 +457,7 @@ public sealed partial class MainWindow
                 if (_explicitModel) await SaveModelAsync();
             }
             if (_activeSessionId != id) return;
-            SetRunning(true);
+            if (!queueing) SetRunning(true);
             if (files.Length == 0) await _api.SendPromptAsync(id, text, ct: _windowLifetime.Token);
             else
             {
@@ -384,7 +490,7 @@ public sealed partial class MainWindow
         }
         catch (Exception) when (!_windowLifetime.IsCancellationRequested)
         {
-            if (_activeSessionId == id) SetRunning(false);
+            if (!queueing && _activeSessionId == id) SetRunning(false);
             ShellNotice(files.Length > 0 ? AppStrings.Current[AppStringKeys.NativeUploadOrDeliveryUnconfirmedYourDraftIs]
                 : AppStrings.Current[AppStringKeys.NativeDeliveryUnconfirmedYourDraftIsSavedCheck]);
         }
@@ -401,8 +507,7 @@ public sealed partial class MainWindow
 
     private void RestoreComposerBorder()
     {
-        if (_composerCard is null) return;
-        _composerCard.BorderBrush = _promptInput.FocusState == FocusState.Unfocused ? _outlineBrush : _accentBrush;
+        SetComposerFocused(_promptInput.FocusState != FocusState.Unfocused);
     }
 
     /// <summary>
@@ -416,7 +521,7 @@ public sealed partial class MainWindow
         {
             if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
             e.AcceptedOperation = DataPackageOperation.Copy;
-            if (_composerCard is not null) _composerCard.BorderBrush = _accentBrush;
+            SetComposerFocused(true);
             e.Handled = true;
         };
         target.DragLeave += (_, _) => RestoreComposerBorder();

@@ -12,7 +12,8 @@
  * @module dsh-llm-pi-ai/catalog
  */
 
-import { builtinProviders, getAllBuiltinModels, getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
+import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 import type { BuiltinProvider } from '@earendil-works/pi-ai/providers/all'
 import type {
   AnthropicMessagesCompat,
@@ -163,7 +164,51 @@ const CHAT_TEMPLATE_VAR_GATE: Record<PiAiChatTemplateVar, true> = {
 /** The request-state placeholders a profile may name. */
 export const CHAT_TEMPLATE_VARS = Object.keys(CHAT_TEMPLATE_VAR_GATE) as readonly PiAiChatTemplateVar[]
 
+type PiAiProvidersAll = typeof import('@earendil-works/pi-ai/providers/all')
+
+const require = createRequire(import.meta.url)
+
+let loadedProvidersAll: PiAiProvidersAll | undefined
+let loadingProvidersAll: Promise<PiAiProvidersAll> | undefined
 let providerIndex: Map<string, Provider> | undefined
+
+/**
+ * Whether `@earendil-works/pi-ai/providers/all` has already been loaded in this module instance.
+ * @returns true once the builtin catalog module has been loaded.
+ */
+export function isPiAiCatalogLoaded(): boolean {
+  return loadedProvidersAll !== undefined
+}
+
+/**
+ * Lazily load `@earendil-works/pi-ai/providers/all` behind a singleflight promise.
+ * @returns the installed pi-ai builtin provider catalog module.
+ */
+export async function loadPiAiProvidersAll(): Promise<PiAiProvidersAll> {
+  if (loadedProvidersAll !== undefined) return loadedProvidersAll
+  if (loadingProvidersAll !== undefined) return await loadingProvidersAll
+  const pending = import('@earendil-works/pi-ai/providers/all')
+  loadingProvidersAll = pending
+  try {
+    const mod = await pending
+    loadedProvidersAll = mod
+    return mod
+  } finally {
+    loadingProvidersAll = undefined
+  }
+}
+
+function getPiAiProvidersAll(): PiAiProvidersAll {
+  if (loadedProvidersAll === undefined) {
+    // pi-ai publishes `./providers/*` under the ESM `"import"` export condition,
+    // so synchronous on-demand callers resolve its file path via `import.meta.resolve`
+    // and load it through Node's `require(esm)` only when actually needed.
+    loadedProvidersAll = require(
+      fileURLToPath(import.meta.resolve('@earendil-works/pi-ai/providers/all')),
+    ) as PiAiProvidersAll
+  }
+  return loadedProvidersAll
+}
 
 /**
  * Whether this adapter serves one installed catalog provider. It dispatches
@@ -174,6 +219,7 @@ let providerIndex: Map<string, Provider> | undefined
  * @returns whether the provider ships a chat model or lists no models.
  */
 function servesChat(provider: Provider): boolean {
+  const { getAllBuiltinModels, getBuiltinModels } = getPiAiProvidersAll()
   const id = provider.id as BuiltinProvider
   return getBuiltinModels(id).length > 0 || getAllBuiltinModels(id).length === 0
 }
@@ -185,7 +231,7 @@ function servesChat(provider: Provider): boolean {
  * @returns the catalog provider index, in catalog order.
  */
 function catalogProviders(): Map<string, Provider> {
-  providerIndex ??= new Map(builtinProviders().filter(servesChat).map(provider => [provider.id, provider]))
+  providerIndex ??= new Map(getPiAiProvidersAll().builtinProviders().filter(servesChat).map(provider => [provider.id, provider]))
   return providerIndex
 }
 
@@ -198,6 +244,17 @@ function catalogProviders(): Map<string, Provider> {
  */
 export function catalogProvider(provider: string): Provider | undefined {
   return catalogProviders().get(provider)
+}
+
+/**
+ * Lazily load the builtin catalog and resolve one installed catalog provider.
+ * @param provider - provider route key.
+ * @returns the catalog provider, or `undefined` for a route pi-ai does not ship
+ *   or ships without a chat model.
+ */
+export async function loadCatalogProvider(provider: string): Promise<Provider | undefined> {
+  await loadPiAiProvidersAll()
+  return catalogProvider(provider)
 }
 
 /**
@@ -216,8 +273,18 @@ export function catalogProviderIds(): readonly string[] {
  */
 export function catalogModels(provider: string): Map<string, Model<Api>> {
   if (!catalogProviders().has(provider)) return new Map()
-  const models = getBuiltinModels(provider as BuiltinProvider) as Model<Api>[]
+  const models = getPiAiProvidersAll().getBuiltinModels(provider as BuiltinProvider) as Model<Api>[]
   return new Map(models.map(model => [model.id, model]))
+}
+
+/**
+ * Lazily load the builtin catalog and return the installed models for one route.
+ * @param provider - provider route key.
+ * @returns catalog models by id; empty for a route {@link catalogProvider} does not return.
+ */
+export async function loadCatalogModels(provider: string): Promise<Map<string, Model<Api>>> {
+  await loadPiAiProvidersAll()
+  return catalogModels(provider)
 }
 
 /**

@@ -1,6 +1,7 @@
 /** Identity, direction and composition rules for source contributions. */
 
 import { describe, expect, it } from 'vitest'
+import ts from 'typescript'
 import { contributionGraph, type Contribution, type ContributionLink } from './contribution-model.ts'
 import { protocolImports, sourceDefinitions } from './contribution-source.ts'
 import { describeContribution } from './contribution-facets.ts'
@@ -16,14 +17,14 @@ const member: ContributionLink = { from: 'shell:composite:inner', relation: 'con
 
 describe('contribution graph', () => {
   it('separates explicit types from named values and keeps original import names', () => {
-    const imports = protocolImports('demo', 'demo.ts', `
+    const imports = protocolImports('demo', ts.createSourceFile('demo.ts', `
       import type { Session } from '@deepseek-ai/dsh-session'
       import { createMessage as create, type MessageSource } from '@deepseek-ai/dsh-llm/message'
       import { createMessage as other } from '@deepseek-ai/dsh-llm/message'
       import { SessionId } from '@deepseek-ai/dsh-session'
       import type {} from '@deepseek-ai/dsh-session'
       import { unrelated } from '@deepseek-ai/dsh-llm-mock'
-    `, new Map([
+    `, ts.ScriptTarget.Latest), new Map([
       ['@deepseek-ai/dsh-session', 'session:package:root'],
       ['@deepseek-ai/dsh-llm/message', 'llm:protocol:message'],
     ]))
@@ -138,9 +139,9 @@ describe('source definitions', () => {
       ctx.commands.register({ name: runtimeName })
       // ctx.commands.register({ name: 'example' })
     `
-    expect(sourceDefinitions('example.ts', source).map(item => [item.kind, item.key])).toEqual([
+    expect(sourceDefinitions(ts.createSourceFile('example.ts', source, ts.ScriptTarget.Latest)).map(item => [item.kind, item.key])).toEqual([
       ['projection', 'goal'], ['command', 'goal'],
     ])
-    expect(sourceDefinitions('empty.ts', 'export {}')).toEqual([])
+    expect(sourceDefinitions(ts.createSourceFile('empty.ts', 'export {}', ts.ScriptTarget.Latest))).toEqual([])
   })
 })

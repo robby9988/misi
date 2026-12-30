@@ -39,10 +39,12 @@ interface Generation {
 interface Definition {
   config: PresetDefinition
   context: Context
-  ready: Promise<void>
+  /** Present once activation starts (eagerly or lazily); coalesces concurrent mounts. */
+  ready?: Promise<void>
   generation?: Generation
-  /** Mount failure; unset while a tree is mounted, whose rows {@link AgentPresetRegistry.diagnostic} re-audits on read. */
+  /** Structural or mount failure; unset while a tree is mounted, whose rows {@link AgentPresetRegistry.diagnostic} re-audits on read. */
   broken?: string
+  disposed: boolean
 }
 interface Binding {
   parent: ScopeParentBinding
@@ -108,9 +110,9 @@ export class AgentPresetRegistry extends TypertRemoteService {
     return this.agentPresetProjectionHandle.stateOf(session)
   }
 
-  /** Register and eagerly load a definition; activation failure remains visible in the roster.
+  /** Register a definition, eagerly mounting selectable presets and deferring restore-only presets until first use.
    * @param definition Parsed configuration supplied by the declaring plugin.
-   * @returns Definition disposer after activation or its diagnostic settles; the declaring plugin owns it.
+   * @returns Definition disposer after registration (and eager activation when applicable) settles; the declaring plugin owns it.
    */
   async register(definition: PresetDefinition): Promise<() => Promise<void>> {
     const context = this.ctx
@@ -119,12 +121,17 @@ export class AgentPresetRegistry extends TypertRemoteService {
     if (definition.exclusiveForNewSessions && this.newSessionPreset !== undefined) {
       throw new Error('Only one agent preset can be exclusive for new sessions')
     }
-    const record: Definition = { config: definition, context, ready: Promise.resolve() }
+    const record: Definition = { config: definition, context, disposed: false }
+    const problem = entryListProblem(definition.plugins)
+    if (problem !== undefined) {
+      record.broken = problem
+      record.ready = Promise.resolve()
+      this.owner.logger.warn(`agent preset ${definition.id}: ${problem}`)
+    }
     this.definitions.set(definition.id, record)
-    let disposed = false
     const unregister = async (): Promise<void> => {
-      if (disposed) return
-      disposed = true
+      if (record.disposed) return
+      record.disposed = true
       this.definitions.delete(definition.id)
       await record.ready
       if (record.generation !== undefined) {
@@ -132,17 +139,44 @@ export class AgentPresetRegistry extends TypertRemoteService {
         await this.collect(record.generation)
       }
     }
-    record.ready = this.activate(record)
-    await record.ready
+    const deferMount = !definition.exclusiveForNewSessions
+      && (this.newSessionPreset !== undefined || this.hasPendingExclusiveEntry(definition.id))
+    if (!deferMount && record.broken === undefined) {
+      await this.ensureActivated(record)
+    }
     return unregister
+  }
+
+  /** Whether another enabled Loader entry declares an exclusive new-session preset that has not registered yet. */
+  private hasPendingExclusiveEntry(excludeId: string): boolean {
+    for (const entry of this.owner.loader.entries()) {
+      try {
+        if (entry.disabled) continue
+      } catch (_error) {
+        // A failing disabled expression is reported by the Loader; do not treat it as an active exclusive preset.
+        continue
+      }
+      const config: unknown = entry.options.config
+      if (typeof config !== 'object' || config === null) continue
+      const candidate = config as { id?: unknown; exclusiveForNewSessions?: unknown }
+      if (candidate.exclusiveForNewSessions === true && candidate.id !== excludeId) return true
+    }
+    return false
+  }
+
+  /** Start or join singleflight activation for a definition that has not been mounted yet. */
+  private ensureActivated(record: Definition): Promise<void> {
+    if (record.broken !== undefined) return Promise.resolve()
+    if (record.ready !== undefined) return record.ready
+    if (record.disposed) return Promise.resolve()
+    record.ready = this.activate(record)
+    return record.ready
   }
 
   private async activate(record: Definition): Promise<void> {
     const key = {}
     const scope = createScope(this.owner, key)
     try {
-      const problem = entryListProblem(record.config.plugins)
-      if (problem !== undefined) throw new Error(problem)
       const context = scope.ctx.extend({ baseUrl: record.context.baseUrl })
       const mount = await mountPreset(context, record.config.id, record.config.plugins)
       const generation: Generation = { scope, key, mount, users: 0, retired: false }
@@ -167,10 +201,12 @@ export class AgentPresetRegistry extends TypertRemoteService {
    * reporting the row as unusable. Callers therefore must not run inside a
    * Host row's own activation, which the settlement would wait on.
    * @param record - the definition to audit.
+   * @param activate - whether an unmounted deferred preset should mount on demand before auditing.
    * @returns one line per unusable row, or undefined when the definition is usable.
    */
-  private async diagnostic(record: Definition): Promise<string | undefined> {
-    await record.ready
+  private async diagnostic(record: Definition, activate = true): Promise<string | undefined> {
+    if (activate) await this.ensureActivated(record)
+    else if (record.ready !== undefined) await record.ready
     if (record.generation === undefined) return record.broken
     const tree = record.generation.mount.tree
     let audit = await auditRows(tree)
@@ -431,7 +467,7 @@ export class AgentPresetRegistry extends TypertRemoteService {
   compositionInventory(): Promise<AgentPresetComposition[]> {
     return Promise.all([...this.definitions.values()].map(async (record) => {
       const { id, name, description } = record.config
-      const broken = await this.diagnostic(record)
+      const broken = await this.diagnostic(record, false)
       const read = definitionComposition(record.config.plugins, () => { throw new Error('Inactive definition') })
       return { id, ...(name === undefined ? {} : { name }), ...(description === undefined ? {} : { description }),
         isDefault: id === this.defaultId,

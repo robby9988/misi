@@ -19,17 +19,18 @@ import { installWindowsOfficeCapabilities } from './windows-office-capabilities.
 import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { DesktopAuthenticationEnd, receiveDesktopSecret } from './authentication.ts'
+import { createParentIpcChannel, type ParentIpcChannel } from './ipc-channel.ts'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
 
-async function main(): Promise<void> {
+async function main(channel: ParentIpcChannel): Promise<void> {
   const runId = randomUUID() as PluginOperationRunId
-  const authentication = receiveDesktopSecret(process)
-  if (process.connected) process.send?.({ type: 'starting', runId }, (error) => {
+  const authentication = receiveDesktopSecret(channel)
+  if (channel.connected) channel.send({ type: 'starting', runId }, (error) => {
     if (error !== null) authentication.dispose()
   })
   const send = (message: object): Promise<void> => new Promise((resolve, reject) => {
-    if (!process.connected || process.send === undefined) { resolve(); return }
-    process.send(message, (error) => { if (error === null) resolve(); else reject(error) })
+    if (!channel.connected) { resolve(); return }
+    channel.send(message, (error) => { if (error === null) resolve(); else reject(error) })
   })
   let secret: string
   try {
@@ -38,20 +39,22 @@ async function main(): Promise<void> {
   } catch (error) {
     if (!(error instanceof DesktopAuthenticationEnd)) throw error
     if (error.kind === 'shutdown') await send({ type: 'shutdown-complete' })
-    if (process.connected) process.disconnect()
+    if (channel.connected) channel.disconnect()
     return
   }
-  const runtimeDir = process.argv[2] as string
-  const projectDir = process.argv[3] as string
-  const { values, positionals: [pnpm, nodeBin] } = parseArgs({
-    args: process.argv.slice(5),
+  const { values, positionals } = parseArgs({
+    args: process.argv.slice(2),
     allowPositionals: true,
-    options: { 'frame-receiver-path': { type: 'string' } },
+    options: {
+      'frame-receiver-path': { type: 'string' },
+      'stdio-ipc': { type: 'boolean', default: false },
+    },
   })
+  const [runtimeDir = '', projectDir = '', primaryRuntimeArg = '', pnpm, nodeBin] = positionals
   const receiverPath = values['frame-receiver-path']
   if (receiverPath !== undefined && !isAbsolute(receiverPath)) throw new Error('--frame-receiver-path must be absolute')
   // Set before the launch-environment snapshot and profile evaluation; empty means the payload sits beside the runtime directory.
-  process.env.DSH_PRIMARY_RUNTIME = process.argv[4] || join(runtimeDir, '..', 'runtime', 'primary-runtime')
+  process.env.DSH_PRIMARY_RUNTIME = primaryRuntimeArg || join(runtimeDir, '..', 'runtime', 'primary-runtime')
   const installAnchor = join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json')
   const profile = loadProfileDirectory('dsh', projectDir, installAnchor)
   reportSkippedBundles('dsh', profile)
@@ -89,12 +92,12 @@ async function main(): Promise<void> {
     const running = await application.catch(() => undefined)
     await running?.shutdown.shutdown(0)
     await send({ type: 'shutdown-complete' })
-    if (process.connected) process.disconnect()
+    if (channel.connected) channel.disconnect()
     // A handle a disposed plugin left open would otherwise keep the Host alive past the shell's graceful
     // deadline; a startup failure keeps its own diagnostic exit.
     if (running !== undefined) process.exit()
   })()
-  process.on('message', (message: unknown) => {
+  channel.on('message', (message: unknown) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return
     if (message.type === 'shutdown') { void stop(); return }
     if (message.type === 'file-drag-cancel') {
@@ -143,9 +146,9 @@ async function main(): Promise<void> {
   const onAuthenticationEnd = (): void => { void stop() }
   authentication.signal.addEventListener('abort', onAuthenticationEnd, { once: true })
   if (authentication.signal.aborted) onAuthenticationEnd()
-  process.once('disconnect', () => { void stop() })
+  channel.once('disconnect', () => { void stop() })
   const { ctx } = await application
-  const canPublish = (): boolean => stopping === undefined && process.connected && !authentication.signal.aborted
+  const canPublish = (): boolean => stopping === undefined && channel.connected && !authentication.signal.aborted
   if (!canPublish()) return
   ctx.effect(() => () => {
     authentication.signal.removeEventListener('abort', onAuthenticationEnd)
@@ -155,9 +158,9 @@ async function main(): Promise<void> {
   control.quitInspection = installDesktopQuitInspection(ctx)
   if (process.platform === 'win32') installWindowsDocuments(ctx)
   if (receiverPath !== undefined) ctx.provide('desktopFrameReceiver', { path: receiverPath })
-  await ctx.plugin(sharedTexture)
+  await ctx.plugin(sharedTexture, { channel })
   installPlatformSessionPublisher(ctx, (session) => {
-    if (process.connected) process.send?.({ type: 'platform-session', session })
+    if (channel.connected) channel.send({ type: 'platform-session', session })
   })
   await ctx.plugin(DesktopAuthentication, { readSecret: () => secret }).await()
   if (!canPublish()) return
@@ -168,19 +171,27 @@ async function main(): Promise<void> {
   const url = `${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}/`
   const injections = ctx.webServer.collectIndexInjections(admission.peer)
   if (!canPublish()) return
-  process.send?.({ type: 'ready', url, injections }, (error) => { if (error !== null) console.error(error) })
+  channel.send({ type: 'ready', url, injections }, (error) => { if (error !== null) console.error(error) })
 }
 
 if (import.meta.main) {
-  main().catch((error: unknown) => {
+  const channel = createParentIpcChannel(process.argv.slice(2))
+  main(channel).catch(async (error: unknown) => {
     const message = error instanceof Error ? error.message : String(error)
     // The shell receives the complete inspected error here, not through stderr:
     // stderr bytes and this IPC message race, and the shell reports the first
     // failure it sees.
     const diagnostic = formatFatalDiagnostic(error)
-    if (process.connected) process.send?.({ type: 'fatal', message, diagnostic }, (error) => { if (error !== null) console.error(error) })
+    if (channel.connected) {
+      await new Promise<void>((resolve) => {
+        channel.send({ type: 'fatal', message, diagnostic }, (sendError) => {
+          if (sendError !== null) console.error(sendError)
+          resolve()
+        })
+      })
+    }
     console.error(error)
     process.exitCode = 1
-    if (process.connected) process.disconnect()
+    if (channel.connected) channel.disconnect()
   })
 }

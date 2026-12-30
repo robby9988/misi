@@ -23,7 +23,7 @@ const acquisitions = new WeakMap<AbortSignal, string>()
  * @param step - Agent step shared with nested program dispatch.
  * @returns The detached records and an idempotent cleanup handle.
  */
-export function traceToolBindings(step: ToolStep) {
+export function traceToolBindings(step: ToolStep): { snapshot: () => ToolBinding[]; [Symbol.dispose](): void } {
   const streams = traces.get(step) ?? new Set<ToolBinding[]>()
   const records: ToolBinding[] = []
   streams.add(records)
@@ -44,7 +44,9 @@ export function traceToolBindings(step: ToolStep) {
  * @param tool - Definition returned by the final lookup.
  * @returns Optional recorder for shared acquisition membership.
  */
-export function recordDispatch(tools: ToolsService, exec: ToolExecution, tool: ToolDefinition) {
+export function recordDispatch(
+  tools: ToolsService, exec: ToolExecution, tool: ToolDefinition,
+): ((signal: AbortSignal, shared: boolean) => void) | undefined {
   const step = exec.toolStep
   if (!step || step.agent !== exec.agent) return
   const streams = traces.get(step)

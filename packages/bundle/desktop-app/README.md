@@ -27,7 +27,30 @@ The desktop profile mounts directory browsing, Session reading marks, live tool 
 <a id="use-this-package"></a>
 ## Use this package
 
+The adaptive preset enables [context management](../../compaction/tool-recall/README.md#manage-tool-results). Pass `query` to `read` for a file or use `context_search` to search recorded tools, skills, memory and workspace instructions.
+
+Skill descriptions share an [8,192 UTF-16 unit allowance](../../skill/tool-skill/README.md). Load `cordis_inspect` and query [Agent.contributions](../../extensions/cordis-host-runner/README.md) for current registrations or full skill descriptions. Use [load_tools](../../core/tool-registry-native/README.md) to preview, apply, verify or roll back a temporary tool selection. Use `context_manage` to protect entries for turns, save selections or fold entries to an estimated budget.
+
 Stack this bundle after @deepseek-ai/dsh-base in the desktop profile. The launcher supplies the loopback address and port through the desktopStartup service. On Windows the adaptive preset runs `pwsh` in a persistent terminal. Plugin management requires a profile context.
+
+### Inspect a deployment log with temporary tools
+
+The model can choose the calls below for a task. Each line represents a separate tool call. Check its result before continuing. Replace 42 with a manageable number from this session’s `context_list`.
+
+```js
+load_tools({action:"preview", tools:["cordis_inspect","context_list","context_manage"], ttlSeconds:600})
+load_tools({action:"apply", tools:["cordis_inspect","context_list","context_manage"], ttlSeconds:600})
+load_tools({action:"verify"})
+cordis_inspect({query:{platform:"host", provider:"Agent", method:"contributions", input:{kind:"member", name:"skill", query:"deploy"}}})
+read({file_path:"deploy.log", query:"Connection refused", contextLines:1})
+context_list({source:"tool"})
+context_manage({action:"save", name:"deploy", seqs:[42]})
+context_manage({action:"budget", maxTokens:4000})
+context_manage({action:"apply", name:"deploy"})
+load_tools({action:"rollback"})
+```
+
+Rollback undoes only this Agent’s temporary tool selection. Named selections remain in the current session. Applying one restores its folded entries. To remove the selection, call `context_manage({action:"delete", name:"deploy"})` before rollback. See the [desktop integration cases](../../../apps/cli/tests/optional-bundle-transitions.e2e.ts).
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

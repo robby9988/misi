@@ -7,7 +7,14 @@ type Catalog = ReturnType<typeof contributionGraph>
 type Header = { seq: number; provider: string; model: string; declarations: { names: string[]; source: string } | undefined }
 type Request = { seq: number; blockIndex: number; name: string; callId: string; header: Header | undefined; step: TaskRef | undefined }
 
-function requestKey(turn: number, step: number, id: string): string {
+/**
+ * Match local requests, calls and results within one Session.
+ * @param turn - Recorded turn.
+ * @param step - Step within that turn.
+ * @param id - Assistant tool call ID.
+ * @returns A key scoped to the recorded step.
+ */
+export function requestKey(turn: number, step: number, id: string): string {
   return JSON.stringify([turn, step, id])
 }
 

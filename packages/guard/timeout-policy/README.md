@@ -45,7 +45,7 @@ The limit is set where the tool is configured. For example, `dsh-tool-web`'s `fe
 
 ### What you get
 
-When the deadline fires, the plugin aborts the derived `exec.signal`. After downstream code honors cancellation and `next()` settles, the model receives `Error: tool call timed out after <ms>ms` as an error result, so it can decide to retry, adjust, or give up. A tool that ignores or slowly handles the signal keeps the caller waiting and produces no timeout result until it settles; calls that finish in time are unchanged.
+When the deadline fires, the plugin aborts the derived `exec.signal`. The caller waits for `next()` to settle before the model receives `Error: tool call timed out after <ms>ms`. With resource scheduling enabled, a slow tool retains its locks during cleanup. Conflicting writes in the same batch wait for dispatch to finish, while writes to disjoint keys can proceed.
 
 -----
 

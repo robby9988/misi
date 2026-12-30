@@ -8,8 +8,28 @@ import type {
   AttachmentStore, FileAttachmentRef, ImageAttachmentRef, ImageMediaType, RequestImageAttachment,
 } from '@deepseek-ai/dsh-attachment'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
+import { isDeeplyFrozen } from './freeze.ts'
 
 export { requiredImageOffload } from './request-images.ts'
+
+const CONTENT_HAS_FILE = 1
+const CONTENT_HAS_IMAGE = 2
+const contentFlagsCache = new WeakMap<readonly ContentBlock[], number>()
+
+function contentFlags(content: readonly ContentBlock[]): number {
+  const cached = contentFlagsCache.get(content)
+  if (cached !== undefined) return cached
+  const knownDeepFrozen = isDeeplyFrozen(content)
+  let cacheable = knownDeepFrozen || Object.isFrozen(content)
+  let flags = 0
+  for (const block of content) {
+    if (block.type === 'file') flags |= CONTENT_HAS_FILE
+    else if (block.type === 'image') flags |= CONTENT_HAS_IMAGE
+    if (cacheable && !knownDeepFrozen && !Object.isFrozen(block)) cacheable = false
+  }
+  if (cacheable) contentFlagsCache.set(content, flags)
+  return flags
+}
 
 /** Execution-world path that model tools can use to read one normalized attachment. */
 export interface ImageAttachmentAccess {
@@ -123,24 +143,22 @@ export function offloadedImageText(
  * True when typed model content contains an image block. This is the one image
  * walk shared by every image policy (capability gating, text-only
  * serialization, compaction survey), so a consumer cannot silently diverge.
+ * Frozen content with frozen blocks caches its scan result; mutable content is rescanned on every call.
  * @param content - typed model content blocks.
  * @returns whether any block is an image.
  */
 export function contentHasImage(content: readonly ContentBlock[]): boolean {
-  return content.some(block => block.type === 'image')
+  return (contentFlags(content) & CONTENT_HAS_IMAGE) !== 0
 }
 
 /**
  * True when typed model content contains a file block.
- * Reads current content on every call without retaining scan results.
+ * Frozen content with frozen blocks caches its scan result; mutable content is rescanned on every call.
  * @param content - typed model content blocks.
  * @returns whether any block is a file.
  */
 export function contentHasFile(content: readonly ContentBlock[]): boolean {
-  for (const block of content) {
-    if (block.type === 'file') return true
-  }
-  return false
+  return (contentFlags(content) & CONTENT_HAS_FILE) !== 0
 }
 
 /**
@@ -165,16 +183,13 @@ function replaceFilesWithHandles(
   blocks: readonly ContentBlock[],
   resolvePath: (ref: FileAttachmentRef) => string | undefined,
 ): ContentBlock[] {
-  let next: ContentBlock[] | undefined
-  for (const [index, block] of blocks.entries()) {
-    if (block.type === 'file') {
-      next ??= blocks.slice(0, index)
-      next.push({ type: 'text', text: fileHandleText(block.attachment, resolvePath(block.attachment)) })
-      continue
-    }
-    next?.push(block)
+  const next: ContentBlock[] = []
+  for (const block of blocks) {
+    next.push(block.type === 'file'
+      ? { type: 'text', text: fileHandleText(block.attachment, resolvePath(block.attachment)) }
+      : block)
   }
-  return next ?? blocks as ContentBlock[]
+  return next
 }
 
 /**
@@ -203,11 +218,18 @@ export function projectFilesToText(
   messages: readonly RequestMessage[],
   resolvePath: (ref: FileAttachmentRef) => string | undefined,
 ): readonly RequestMessage[] {
-  if (!messages.some(message => contentHasFile(message.content))) return messages
-  return messages.map((message) => {
-    const content = replaceFilesWithHandles(message.content, resolvePath)
-    return content === message.content ? message : { ...message, content }
-  })
+  let projected: RequestMessage[] | undefined
+  let index = 0
+  for (const message of messages) {
+    if (!contentHasFile(message.content)) {
+      projected?.push(message)
+    } else {
+      projected ??= messages.slice(0, index)
+      projected.push({ ...message, content: replaceFilesWithHandles(message.content, resolvePath) })
+    }
+    index += 1
+  }
+  return projected ?? messages
 }
 
 /** Replace every offloaded occurrence with its placeholder. */
@@ -253,24 +275,33 @@ export function projectOffloadedImages(
   messages: readonly RequestMessage[],
   placeholder: (ref: ImageAttachmentRef) => string,
 ): readonly RequestMessage[] {
-  return messages.map((message) => {
-    const content = replaceOffloadedImages(message.content, placeholder)
-    return content === message.content ? message : { ...message, content }
-  })
+  let projected: RequestMessage[] | undefined
+  let index = 0
+  for (const message of messages) {
+    if (contentHasImage(message.content)) {
+      const content = replaceOffloadedImages(message.content, placeholder)
+      if (content !== message.content) {
+        projected ??= messages.slice(0, index)
+        projected.push({ ...message, content })
+        index += 1
+        continue
+      }
+    }
+    projected?.push(message)
+    index += 1
+  }
+  return projected ?? messages
 }
 
 /** Replace every image occurrence for a text-only model. */
 function replaceImagesForTextModel(blocks: readonly ContentBlock[]): ContentBlock[] {
-  let next: ContentBlock[] | undefined
-  for (const [index, block] of blocks.entries()) {
-    if (block.type === 'image') {
-      next ??= blocks.slice(0, index)
-      next.push({ type: 'text', text: textOnlyImageText(block.attachment) })
-      continue
-    }
-    next?.push(block)
+  const next: ContentBlock[] = []
+  for (const block of blocks) {
+    next.push(block.type === 'image'
+      ? { type: 'text', text: textOnlyImageText(block.attachment) }
+      : block)
   }
-  return next ?? blocks as ContentBlock[]
+  return next
 }
 
 /**
@@ -286,11 +317,18 @@ export function projectImagesForTextModel(messages: readonly Message[]): readonl
  */
 export function projectImagesForTextModel(messages: readonly RequestMessage[]): readonly RequestMessage[]
 export function projectImagesForTextModel(messages: readonly RequestMessage[]): readonly RequestMessage[] {
-  if (!messages.some(message => contentHasImage(message.content))) return messages
-  return messages.map((message) => {
-    const content = replaceImagesForTextModel(message.content)
-    return content === message.content ? message : { ...message, content }
-  })
+  let projected: RequestMessage[] | undefined
+  let index = 0
+  for (const message of messages) {
+    if (!contentHasImage(message.content)) {
+      projected?.push(message)
+    } else {
+      projected ??= messages.slice(0, index)
+      projected.push({ ...message, content: replaceImagesForTextModel(message.content) })
+    }
+    index += 1
+  }
+  return projected ?? messages
 }
 
 /** Request messages and tools after one route's tool update projection. */
@@ -302,8 +340,29 @@ export interface ProjectedToolUpdates {
 }
 
 function withoutDeveloperMessages(messages: readonly RequestMessage[]): readonly RequestMessage[] {
-  const retained = messages.filter(message => message.role !== 'developer')
-  return retained.length === messages.length ? messages : retained
+  let retained: RequestMessage[] | undefined
+  let index = 0
+  for (const message of messages) {
+    if (message.role === 'developer') {
+      retained ??= messages.slice(0, index)
+    } else {
+      retained?.push(message)
+    }
+    index += 1
+  }
+  return retained ?? messages
+}
+
+function declarationsMatchTools(
+  declarations: ReadonlyMap<string, ToolSchema>,
+  tools: readonly ToolSchema[] | undefined,
+): boolean {
+  if (tools === undefined || declarations.size !== tools.length) return false
+  let index = 0
+  for (const tool of declarations.values()) {
+    if (tool !== tools[index++]) return false
+  }
+  return true
 }
 
 function toolDeclarations(history: ToolHistory): Map<string, ToolSchema> {
@@ -382,7 +441,10 @@ export function projectToolUpdates(
     // Current schemas alone cannot resolve definitions referenced by past updates.
     return { messages: withoutDeveloperMessages(messages), tools }
   }
-  const updates = new Map(messages.flatMap(message => message.role === 'developer' ? [[message.id, message.content] as const] : []))
+  const updates = new Map<MessageId, readonly ContentBlock[]>()
+  for (const message of messages) {
+    if (message.role === 'developer') updates.set(message.id, message.content)
+  }
   if (history.updates.some(update => !updates.has(update.messageId))) {
     // An auxiliary prefix may omit updates needed to activate historical declarations.
     return { messages: withoutDeveloperMessages(messages), tools }
@@ -390,18 +452,28 @@ export function projectToolUpdates(
 
   const projectedHistory = toolUpdate === 'addition-only' ? rebaseAdditionOnlyHistory(history, updates) : history
   const declarations = toolDeclarations(projectedHistory)
+  const projectedTools = declarationsMatchTools(declarations, tools) ? tools : [...declarations.values()]
+  if (updates.size === 0) {
+    return { messages, tools: projectedTools }
+  }
   const updateIds = new Set(history.updates.map(update => update.messageId))
   const retainedUpdateIds = new Set(projectedHistory.updates.map(update => update.messageId))
   // Deferred baseline tools still need their first addition to become available.
   const offered = new Set(projectedHistory.tools.filter(tool => !tool.deferLoading).map(tool => tool.name))
-  const projectedMessages: RequestMessage[] = []
+  let projectedMessages: RequestMessage[] | undefined
+  let index = 0
   for (const message of messages) {
     if (message.role !== 'developer') {
-      projectedMessages.push(message)
+      projectedMessages?.push(message)
+      index += 1
       continue
     }
     // Earlier declaration series do not govern the current tool set.
-    if (!updateIds.has(message.id)) continue
+    if (!updateIds.has(message.id)) {
+      projectedMessages ??= messages.slice(0, index)
+      index += 1
+      continue
+    }
 
     const content = message.content.filter((block) => {
       switch (block.type) {
@@ -420,18 +492,19 @@ export function projectToolUpdates(
           return true
       }
     })
-    if (content.length === 0) continue
-    if (content.length === message.content.length) {
-      projectedMessages.push(message)
+    if (content.length === 0) {
+      projectedMessages ??= messages.slice(0, index)
+    } else if (content.length === message.content.length) {
+      projectedMessages?.push(message)
     } else {
+      projectedMessages ??= messages.slice(0, index)
       projectedMessages.push({ ...message, content })
     }
+    index += 1
   }
 
-  const unchanged = projectedMessages.length === messages.length
-    && projectedMessages.every((message, index) => message === messages[index])
   return {
-    messages: unchanged ? messages : projectedMessages,
-    tools: [...declarations.values()],
+    messages: projectedMessages ?? messages,
+    tools: projectedTools,
   }
 }

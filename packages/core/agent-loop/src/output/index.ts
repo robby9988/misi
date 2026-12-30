@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentEventDispatch, RequestErrorAction } from '@deepseek-ai/dsh-agent'
 import { LlmError } from '@deepseek-ai/dsh-llm'
-import type { ModelAttempt, StepEndReason } from '../step.ts'
+import type { ModelAttempt, StepOutcome } from '../step.ts'
 import { AssistantStreamAttempt } from './assistant-stream.ts'
 import { AttemptPrefetcher } from './prefetch.ts'
 import { executeToolCalls, prefetchToolCall } from './tool-calls.ts'
@@ -22,9 +22,9 @@ export class ModelOutput {
   /**
    * Dispatch the bound request and commit its response before tool execution.
    * @param attempt - request and tool definitions admitted together.
-   * @returns a retry decision, a step ending, or null when tool results need another step.
+   * @returns a same-step retry or the outcome that determines the next input.
    */
-  async consume(attempt: ModelAttempt): Promise<StepEndReason | { kind: 'retry' } | null> {
+  async consume(attempt: ModelAttempt): Promise<StepOutcome | { kind: 'retry' }> {
     const { position, request, preparedCall } = attempt
     const { turn, step } = position
     const { signal } = request

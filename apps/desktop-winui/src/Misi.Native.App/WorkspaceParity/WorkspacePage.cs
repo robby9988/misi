@@ -36,12 +36,24 @@ internal sealed partial class WorkspacePage : PreferenceSurface
         _filter.HorizontalAlignment = HorizontalAlignment.Stretch;
         AutomationProperties.SetName(_filter, "归档筛选");
         _filter.SelectionChanged += (_, _) => Render();
-        Sidebar.Children.Add(_filter);
-        var bar = new Grid { ColumnSpacing = 8, Margin = new(24, 12, 24, 8) };
+        var bar = new Grid { ColumnSpacing = 10, Margin = new(24, 20, 24, 8) };
         bar.ColumnDefinitions.Add(new());
         bar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        bar.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        bar.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        bar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         bar.Children.Add(Search);
+        Add(bar, _filter, 2);
+        bar.SizeChanged += (_, e) =>
+        {
+            bool narrow = e.NewSize.Width < 460;
+            bar.RowSpacing = narrow && _filter.Visibility == Visibility.Visible ? 8 : 0;
+            Grid.SetRow(_filter, narrow ? 1 : 0);
+            Grid.SetColumn(_filter, narrow ? 0 : 2);
+            Grid.SetColumnSpan(_filter, narrow ? 3 : 1);
+        };
         Add(bar, Action("查找", FindAsync), 1);
+        Header.MaxWidth = Scroller.MaxWidth = 1100;
         Header.Children.Add(bar);
         Body.Margin = new(8, 0, 8, 0);
         Body.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -59,7 +71,7 @@ internal sealed partial class WorkspacePage : PreferenceSurface
 
     private Button Action(string label, Func<Task> operation)
     {
-        var button = new Button { Content = label, Padding = new(10, 5, 10, 5), CornerRadius = new(8) };
+        var button = NativeStyles.ApplySecondary(new Button { Content = label, Padding = new(10, 5, 10, 5), CornerRadius = new(8) });
         button.Click += (_, _) => _ = Execute(operation);
         return button;
     }
@@ -90,15 +102,18 @@ internal sealed partial class WorkspacePage : PreferenceSurface
         }
         if (menu != null)
         {
-            var more = new Button { Content = "…", MinWidth = 40, Flyout = menu };
+            var more = NativeMotion.StyleMicroButton(
+                new Button { Content = new FontIcon { Glyph = "\uE712", FontSize = 13, Foreground = Secondary }, Flyout = menu },
+                Card, Stroke, Secondary);
             AutomationProperties.SetName(more, title + "的操作");
+            ToolTipService.SetToolTip(more, "更多操作");
             Add(row, more, row.ColumnDefinitions.Count - 1);
         }
-        if (_scope != null)
+        if (_scope != null || browse != null)
         {
             row.Background = Card;
-            row.CornerRadius = new(12);
-            row.Padding = new(4);
+            row.CornerRadius = new(10);
+            row.Padding = new(8, 6, 8, 6);
             row.BorderBrush = Stroke;
             row.BorderThickness = new(1);
         }
@@ -169,8 +184,10 @@ internal sealed partial class WorkspacePage : PreferenceSurface
         Search.PlaceholderText = "搜索任务标题或内容";
         _filter.Visibility = Visibility.Visible;
         Body.Children.Clear();
-        Body.Children.Add(Label("工作区与文件", 18, heading: true));
-        foreach (var group in WorkspaceParityTree.BuildTree(_snapshot, _sessions, Filter, _current))
+        Body.Children.Add(Label("工作区与文件", 24, heading: true));
+        Body.Children.Add(Label("点击工作区名称在系统中打开文件夹。要在此处浏览文件，请打开或新建任务，再选择任务旁的“浏览文件”。", 13, Secondary));
+        var groups = WorkspaceParityTree.BuildTree(_snapshot, _sessions, Filter, _current);
+        foreach (var group in groups)
         {
             if (group.WorkspaceId is { } id)
             {
@@ -180,13 +197,14 @@ internal sealed partial class WorkspacePage : PreferenceSurface
                     if (_snapshot.WorkspaceAnchorForMove(id, delta) is { } anchor)
                         Option(menu, delta < 0 ? "上移" : "下移", () => Change(_client.InsertWorkspaceBeforeAsync(id, anchor, Token)));
                 Option(menu, "移除工作区", () => Remove(id, group.Title));
-                Row(group.Title, "\uE8B7", () => _client.OpenWorkspacePathAsync(group.Path!, ct: Token), menu);
-                Body.Children.Add(Action("新建任务", async () => await _select(await _client.CreateSessionAsync(id, Token))));
+                var create = Action("新建任务", async () => await _select(await _client.CreateSessionAsync(id, Token)));
+                Row(group.Title, "\uE8B7", () => _client.OpenWorkspacePathAsync(group.Path!, ct: Token), menu, create);
             }
             else Body.Children.Add(Label(group.Title, 15, heading: true));
             foreach (var session in group.Sessions) SessionRow(session, group.WorkspaceId);
         }
-        if (Body.Children.Count == 1) Body.Children.Add(Label("没有符合条件的工作区或任务", 14, Secondary));
+        if (groups.Count == 0)
+            Body.Children.Add(EmptyStateCard("\uE8B7", "没有符合条件的工作区或任务", "可尝试切换归档筛选或添加新文件夹。"));
     }
 
     private void SessionRow(WorkspaceParitySession session, string? workspaceId)
@@ -247,7 +265,12 @@ internal sealed partial class WorkspacePage : PreferenceSurface
             _watch?.Cancel();
             var rows = FilePanes(Action("返回目录", () => Browse(id, _directory)));
             foreach (var match in results.Matches) FileRow(rows, id, match.Path, match.Kind, search: true);
-            if (results.Matches.Count == 0) rows.Children.Add(Label("没有匹配结果", 14, Secondary));
+            if (results.Matches.Count == 0)
+                rows.Children.Add(EmptyStateCard("\uE721", "未找到匹配的文件", $"工作区中没有包含“{query}”的文件。", "重置搜索", () =>
+                {
+                    Search.Text = "";
+                    _ = Execute(() => Browse(id, _directory));
+                }));
             if (results.Truncated || results.Incomplete) Notice("部分搜索结果未显示");
         }
         else
@@ -264,6 +287,7 @@ internal sealed partial class WorkspacePage : PreferenceSurface
             }
             if (results.HasMore || hits.Count == 20) Notice("请缩小搜索范围以查看其他匹配任务");
         }
-        if (_scope == null && Body.Children.Count == 1) Body.Children.Add(Label("没有匹配结果", 14, Secondary));
+        if (_scope == null && Body.Children.Count == 1)
+            Body.Children.Add(EmptyStateCard("\uE721", "未找到匹配的任务", $"没有任务匹配“{query}”。", "重置搜索", Render));
     }
 }

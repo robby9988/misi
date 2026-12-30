@@ -12,6 +12,7 @@ import SessionPersistence, { type SessionHandle, type SessionPersistenceSnapshot
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { TOOL_ABORTED_BEFORE_DISPATCH } from '@deepseek-ai/dsh-tools'
 import * as checkpointPolicy from '../src/index.ts'
+import { registerWriteTools } from './fixtures/write-tools.ts'
 
 const contexts: Context[] = []
 
@@ -185,24 +186,20 @@ describe('session-checkpoint-policy tool and step boundaries', () => {
     expect(order).toEqual(['flush:start', 'flush:end'])
   })
 
-  it('turns a rejected checkpoint into an error result without running the tool body', async () => {
+  it.each(['crash_tool', 'composite'])('blocks %s when the write checkpoint rejects', async (name) => {
     const ctx = await setup()
     const session = ctx.sessions.create(brandString<SessionId>('tool-failure'))
     const agent = { session } as Agent
-    let ran = false
+    const accepted: boolean[] = []
     ctx.on('session/flush', () => Promise.reject(new Error('disk unavailable')))
-    ctx.tools.register({
-      name: 'write', description: 'side effect', parameters: {},
-      output: { schema: { type: 'null' }, render: () => [] },
-      execute: async () => { ran = true; return null },
-    })
+    registerWriteTools(ctx, async (nested) => { accepted.push(nested) })
     const result = await executeToolFixture(ctx, {
-      callId: brandString<ToolCallId>('write-2'), name: 'write', arguments: {}, agent,
+      callId: brandString<ToolCallId>('write-2'), name, arguments: {}, agent,
       signal: new AbortController().signal,
     })
     expect(result.isError).toBe(true)
     expect(result.content).toEqual([{ type: 'text', text: 'Error: disk unavailable' }])
-    expect(ran).toBe(false)
+    expect(accepted).toEqual([])
   })
 
   it('reuses the outer checkpoint for a nested tool dispatch', async () => {

@@ -62,13 +62,15 @@ When it mounts, the runner registers these Host providers in order and withdraws
 | `Config` | `listConfigs` | Live Loader entry directory, or one entry's projected Config JSON Schema |
 | `Runtime` | `getVersion` | `{ version }`: the running DSH version |
 | `Tool` | `listTools` | Direct names followed by schemas, with the source in `basis` |
-| `Agent` | `overview` | Calling Agent's preset, routes, capabilities, context and activity |
+| `Agent` | `overview`, `contributions` | Calling Agent's preset, routes, capabilities, context and activity |
+
+`Agent.contributions` accepts `tool`, `effect`, `model` or `member` for the calling step. Tools report current registrations, placement and declaration status. Effects report installations and the model reports the next selection with its current adapter. Execution and approval require separate checks. Use `{"kind":"member","name":"skill","query":"log"}` to search a direct tool’s choices. Follow `nextOffset` for pages of up to ten entries.
 
 [`Agent.overview`](src/agent-overview.ts) accepts no target. It separates the last request from the next model selection. Input tokens and window capacity are independent observations. Inbox counts cover queued messages. Job counts include only work owned by this session. Tree occupancy includes starting, resident and stopping children. Goal state omits the objective.
 
 `tools.direct` uses the same step as `Tool.listTools`. The loader catalog includes already active names. `pending` counts the remaining candidates. `lastRecordedAdditions` filters the latest recorded update to names still direct. The `subagent` choices reflect the standard entry's advertised parameters. These observations grant no permissions. Missing evidence is `null`.
 
-With `basis: "step"`, `names` and `tools` contain the calling step's direct declarations that still resolve to the same objects. Replacements and newly loaded tools need a fresh step. Program-only bindings stay in the program SDK. Standalone queries without a step use `basis: "registry"` and list the Agent's scoped root entries, including deferred tools. Approval and execution checks apply at dispatch.
+With `basis: "step"`, `names` and `tools` contain the calling step's direct declarations that still resolve to the same objects. Replacements and newly loaded tools need a fresh step. Program-only bindings stay in the program SDK. Standalone queries without a step use `basis: "registry"` and list only the direct declarations a new step would capture for this Agent. Approval and execution checks apply at dispatch.
 
 The `Config` provider lists live Loader entries in pages (`offset`, `limit` up to 100, optional exact plugin `name`; `total` and `nextOffset` bound the walk) with each entry's Loader id, the tree-local id patches address, and its Config status (`schema`, `absent`, `unsupported`, `tree` for group and include carriers, `inactive` for disabled, never imported, or disposed entries), and projects one entry's native Config into a self-contained JSON Schema document beside the entry's `packageDir`, the resolved directory holding the package README and built `lib/`, when the profile package lookup resolves it. The `Runtime` version is the exact running DSH version that plugin `engines.dsh` ranges and DSH peer dependencies are checked against. A `Config` query on a Host without a Loader fails with `ToolContextUnavailableError`; a malformed `Config` paging field fails with `ToolArgsError`; and an unknown entry id fails with `InspectError` `INSPECT_TARGET_NOT_FOUND`.
 
@@ -101,6 +103,8 @@ The sandbox isolates globals but is not a security boundary: Node globals are ab
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
+
+`Tool.listTools`, `Tool.searchTools` and `Agent.overview` share the calling step's live entries. Custom loaders can publish `loadingCatalog` to advertise exact candidates and release support. Schema-only loaders remain directly callable when declared.
 
 <details>
 <summary>Implementation internals — click to expand</summary>

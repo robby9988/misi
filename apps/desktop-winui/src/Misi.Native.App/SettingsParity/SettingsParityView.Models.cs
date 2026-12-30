@@ -68,9 +68,11 @@ internal sealed partial class SettingsParityView
                 var x = a.GetProperty(field).GetDouble();
                 var y = b.GetProperty(field).GetDouble();
                 var peak = Math.Max(x, y);
-                chart.Children.Add(Label($"{label}     A  {x:G6}     B  {y:G6}", 13, Primary, true));
-                chart.Children.Add(new ProgressBar { Value = x, Maximum = peak > 0 ? peak : 1, Foreground = AccentText });
-                chart.Children.Add(new ProgressBar { Value = y, Maximum = peak > 0 ? peak : 1, Foreground = Secondary });
+                var heading = Label($"{label}     A  {x:G6}     B  {y:G6}", 13, Primary, true);
+                Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(heading, Microsoft.UI.Xaml.FontNumeralAlignment.Tabular);
+                chart.Children.Add(heading);
+                chart.Children.Add(new ProgressBar { Value = x, Maximum = peak > 0 ? peak : 1, Foreground = PrimaryAction });
+                chart.Children.Add(new ProgressBar { Value = y, Maximum = peak > 0 ? peak : 1, Foreground = Amber });
             }
         }
         first.SelectionChanged += (_, _) => RenderRates();

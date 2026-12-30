@@ -168,6 +168,46 @@ function parseRecord(line: string): GrepMatch | undefined {
 }
 
 /**
+ * Recognize standard per-file ripgrep `--json` framing records (`begin`, `end`)
+ * without slicing or parsing JSON. Summary, match, and any non-standard or
+ * malformed lines fall through to full JSON validation in {@link parseRecord}.
+ */
+function isNonMatchRipgrepFrame(stdout: string, start: number, end: number): boolean {
+  const last = stdout.charCodeAt(end - 1) === 13 ? end - 1 : end
+  if (last - start < 24) return false
+  if (stdout.charCodeAt(start) !== 123 || stdout.charCodeAt(last - 1) !== 125 || stdout.charCodeAt(last - 2) !== 125) return false
+  return stdout.startsWith('{"type":"begin","data":{', start)
+    || stdout.startsWith('{"type":"end","data":{', start)
+}
+
+function parseGrepMatchesInternal(stdout: string, workdir?: string): GrepMatch[] {
+  const matches: GrepMatch[] = []
+  let start = 0
+  const len = stdout.length
+  let lastRawPath: string | undefined
+  let lastRelPath = ''
+  while (start < len) {
+    let end = stdout.indexOf('\n', start)
+    if (end === -1) end = len
+    if (end > start && !isNonMatchRipgrepFrame(stdout, start, end)) {
+      const match = parseRecord(stdout.slice(start, end))
+      if (match !== undefined) {
+        if (workdir !== undefined) {
+          if (match.path !== lastRawPath) {
+            lastRawPath = match.path
+            lastRelPath = toWorkdirRelative(match.path, workdir)
+          }
+          match.path = lastRelPath
+        }
+        matches.push(match)
+      }
+    }
+    start = end + 1
+  }
+  return matches
+}
+
+/**
  * Parse complete `rg --json` stdout into flat matches, in output order (ripgrep
  * emits one file's matches contiguously). Only `match` records are consumed.
  *
@@ -175,19 +215,7 @@ function parseRecord(line: string): GrepMatch | undefined {
  * @returns the flat matches; empty for output with no match records.
  */
 export function parseGrepMatches(stdout: string): GrepMatch[] {
-  const matches: GrepMatch[] = []
-  let start = 0
-  const len = stdout.length
-  while (start < len) {
-    let end = stdout.indexOf('\n', start)
-    if (end === -1) end = len
-    if (end > start) {
-      const match = parseRecord(stdout.slice(start, end))
-      if (match !== undefined) matches.push(match)
-    }
-    start = end + 1
-  }
-  return matches
+  return parseGrepMatchesInternal(stdout)
 }
 
 /** `match` / `matches` for a count. */
@@ -367,20 +395,7 @@ export function applyGrepTool(ctx: Context, caps: GrepToolCaps): void {
       const input = parseGrepArgs(args)
       const run = await runRipgrep(ctx, exec, 'grep', buildGrepCommand(input), caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
       if (run.noMatches) return { matches: [] }
-
-      const matches = parseGrepMatches(run.stdout)
-      // Ripgrep emits one file's matches contiguously; cache the last relativized path.
-      let lastRawPath: string | undefined
-      let lastRelPath = ''
-      for (let i = 0; i < matches.length; i++) {
-        const raw = matches[i] as GrepMatch
-        if (raw.path !== lastRawPath) {
-          lastRawPath = raw.path
-          lastRelPath = toWorkdirRelative(raw.path, run.workdir)
-        }
-        if (raw.path !== lastRelPath) raw.path = lastRelPath
-      }
-      return { matches }
+      return { matches: parseGrepMatchesInternal(run.stdout, run.workdir) }
     },
     presentCall: presentGrepCall,
     presentResult: presentGrepResult,

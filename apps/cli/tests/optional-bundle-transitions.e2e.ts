@@ -14,8 +14,10 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import type {} from '@deepseek-ai/dsh-agent-instructions'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-hmr'
+import type {} from '@deepseek-ai/dsh-memory-local'
 import type {} from '@deepseek-ai/dsh-plugin-manager'
 import type {} from '@deepseek-ai/dsh-permission-presets'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -31,6 +33,28 @@ const bundles = {
   terminal: '@deepseek-ai/dsh-experimental-terminal-bundle',
 } as const
 type Response = StreamChunk[] | ((request: GenerateOptions) => StreamChunk[])
+
+function resultText(request: GenerateOptions, callId: string) {
+  const message = request.messages.find(entry => entry.role === 'tool' && entry.toolCallId === callId)
+  const block = message?.content[0]
+  if (block?.type !== 'text') throw new Error(`Missing tool result for ${callId}`)
+  return block.text
+}
+
+function listedRead(request: GenerateOptions, callId: string) {
+  const list = JSON.parse(resultText(request, callId)) as {
+    results: { tool: string; seq: number; tokens: number; view: string; lines: number; readPages: number }[]
+  }
+  expect(list).toMatchObject({ readPageChars: 8000, searchPageHits: 10 })
+  for (const entry of list.results) {
+    expect(['full', 'preview', 'matches', 'hidden']).toContain(entry.view)
+    expect(Number.isSafeInteger(entry.lines) && entry.lines > 0).toBe(true)
+    expect(Number.isSafeInteger(entry.readPages) && entry.readPages > 0).toBe(true)
+  }
+  const read = list.results.find(entry => entry.tool === 'read')
+  if (!read) throw new Error(`Missing read in ${callId}`)
+  return read
+}
 
 /** Only the external model is scripted; tools and child Agents use the shipped implementations. */
 class BundleModel extends LlmAdapter {
@@ -177,6 +201,385 @@ describe.skipIf(!existsSync(join(root, 'apps/cli/lib/bin.js')))('Official option
     expect(await names(minimal.agent)).toEqual([process.platform === 'win32' ? 'pwsh' : 'bash', 'read_image'])
     for (const name of ['str_replace_editor', 'session_search', 'terminal_open', 'user_terminal_list', 'ralph']) expect(await names(standard.agent)).not.toContain(name)
   })
+
+  it('answers a read query from one recorded window and recalls it after overwrite', async () => {
+    const { agent: owner } = await agent('adaptive')
+    const file = join(workspace, 'deploy.log')
+    const lines = Array.from({ length: 1800 }, (_, i) => `INFO heartbeat ${i} ok`)
+    lines[1381] = 'config=deploy-r83 | database listener disabled'
+    lines[1382] = 'ERROR Connection refused | db-staging:5432 | incident=Z7L42'
+    await writeFile(file, lines.join('\n'))
+    let answer = ''
+    await turn(owner, 'Report the database error.', [
+      toolCallResponse('query-log', 'read', { file_path: file, query: 'connection REFUSED', contextLines: 1 }),
+      (request) => {
+        const result = request.messages.find(message => message.role === 'tool' && message.toolCallId === 'query-log')
+        const block = result?.content[0]
+        if (block?.type === 'text') answer = block.text
+        return textResponse('DONE')
+      },
+    ])
+    expect(answer).toContain('[Read matches #')
+    expect(answer).not.toContain('INFO heartbeat 0 ok')
+    const page = JSON.parse(answer.slice(answer.indexOf('\n') + 1)) as { seq: number }
+    expect(page).toMatchObject({
+      offset: 1, recordedLines: 1800, totalLines: 1800, nextFileLine: null, readPages: 7, searchPageHits: 10,
+      hits: [{ fileLine: 1383, resultLine: 1386, excerptStartFileLine: 1382, excerpt: lines.slice(1381, 1384).join('\n') }],
+    })
+    await writeFile(file, 'changed')
+    let recovered = ''
+    await turn(owner, 'Recover the first original line.', [
+      toolCallResponse('load', 'load_tools', { tools: ['context_read', 'context_list'] }),
+      toolCallResponse('list-matches', 'context_list', {}),
+      (request) => {
+        expect(listedRead(request, 'list-matches')).toMatchObject({
+          seq: page.seq, view: 'matches', lines: 1806, readPages: 7,
+        })
+        return toolCallResponse('original', 'context_read', { seq: page.seq, line: 4, lines: 1 })
+      },
+      (request) => {
+        const result = request.messages.find(message => message.role === 'tool' && message.toolCallId === 'original')
+        const block = result?.content[0]
+        if (block?.type === 'text') recovered = block.text
+        return textResponse('DONE')
+      },
+    ])
+    expect(JSON.parse(recovered)).toEqual({ seq: page.seq, text: '1: INFO heartbeat 0 ok', nextOffset: null })
+  })
+
+  it('excludes filename and line labels from a limited read query', async () => {
+    const { agent: owner } = await agent('adaptive')
+    const file = join(workspace, 'needle.txt')
+    await writeFile(file, 'needle\nother\nneedle')
+    let result = ''
+    await turn(owner, 'Check only line two.', [
+      toolCallResponse('window', 'read', { file_path: file, query: 'needle', offset: 2, limit: 1 }),
+      (request) => {
+        const block = request.messages.find(message => message.role === 'tool' && message.toolCallId === 'window')?.content[0]
+        if (block?.type === 'text') result = block.text
+        return textResponse('DONE')
+      },
+    ])
+    expect(JSON.parse(result.slice(result.indexOf('\n') + 1))).toMatchObject({
+      offset: 2, recordedLines: 1, totalLines: 3, hits: [], footer: '(Showing lines 2-2 of 3. Use offset=3 to continue.)',
+    })
+  })
+
+  it('previews a very large file before its first follow-up and searches the original after the file changes', async () => {
+    const { agent: owner } = await agent('adaptive')
+    const file = join(workspace, 'deploy.log')
+    const lines = Array.from({ length: 1500 }, (_, i) => `heartbeat ${i} status ok`)
+    lines[900] = 'ERROR incident=Z7L42'
+    await writeFile(file, lines.join('\n'))
+    let preview = ''
+    await turn(owner, 'Read deployment log once.', [
+      toolCallResponse('log', 'read', { file_path: file }),
+      (request) => {
+        const block = request.messages.find(message => message.role === 'tool' && message.toolCallId === 'log')?.content[0]
+        if (block?.type === 'text') preview = block.text
+        return textResponse('READY')
+      },
+    ])
+    expect(preview).toContain('[Read preview #')
+    expect(preview).toContain('heartbeat 0 status ok')
+    expect(preview).toContain('heartbeat 1499 status ok')
+    expect(preview).not.toContain('Z7L42')
+    expect(preview.length).toBeLessThan(900)
+    await writeFile(file, 'changed')
+    let answer = ''
+    await turn(owner, 'Find the original incident.', [
+      toolCallResponse('load-find', 'load_tools', { tools: ['context_search', 'context_list'] }),
+      toolCallResponse('list-preview', 'context_list', {}),
+      (request) => {
+        const read = listedRead(request, 'list-preview')
+        expect(read).toMatchObject({ view: 'preview', lines: 1506, readPages: 6 })
+        expect(read.tokens).toBeGreaterThan(0)
+        const header = preview.split('\n', 1)[0]
+        expect(header).toContain(`[Read preview #${read.seq}:`)
+        expect(header).toContain(`Estimated ${read.tokens} tokens. Read ${read.readPages} pages at 8000 code points, search up to 10 hits/page.`)
+        return toolCallResponse('find', 'context_search', { query: 'incident=' })
+      },
+      (request) => {
+        const block = request.messages.find(message => message.role === 'tool' && message.toolCallId === 'find')?.content[0]
+        if (block?.type === 'text') answer = block.text
+        return textResponse('DONE')
+      },
+    ])
+    expect(JSON.parse(answer)).toMatchObject({
+      hits: [{ hidden: true, line: 904, excerpt: '901: ERROR incident=Z7L42' }], next: null,
+    })
+  })
+
+  it('uses a large result reference to fold and read in one response without listing', async () => {
+    const { agent: owner } = await agent('adaptive')
+    const file = join(workspace, 'bulk-orders.txt')
+    await writeFile(file, 'ordinary order\n'.repeat(500) + 'REFUND-501\n' + 'ordinary order\n'.repeat(30))
+    let seq = 0
+    let folded = false
+    let recovered = ''
+    await turn(owner, 'Read the large order file, keeping only the refund line.', [
+      toolCallResponse('manage', 'load_tools', { tools: ['context_hide', 'context_read'] }),
+      toolCallResponse('orders', 'read', { file_path: file }),
+      (request) => {
+        const snapshot = request.messages.findLast(message => message.source?.kind === 'runtime-context')
+        const block = snapshot?.content[0]
+        if (block?.type !== 'text') throw new Error('Missing runtime snapshot')
+        expect(block.text).toMatch(/"tool":"read","tokens":\d+,"lines":\d+,"readPages":\d+/u)
+        seq = Number(block.text.match(/"seq":(\d+),"tool":"read"/)?.[1])
+        const hide = toolCallResponse('fold', 'context_hide', { seq })
+        const read = toolCallResponse('recover', 'context_read', { seq, line: 504, lines: 1 })
+        return [...hide.slice(0, -1), ...read.map(chunk => 'index' in chunk ? { ...chunk, index: 1 } : chunk)]
+      },
+      (request) => {
+        const text = JSON.stringify(request.messages)
+        folded = text.includes(`[Result #${seq} hidden.`) && !text.includes('ordinary order')
+        const result = request.messages.find(message => message.role === 'tool' && message.toolCallId === 'recover')
+        const block = result?.content[0]
+        if (block?.type === 'text') recovered = block.text
+        return textResponse('DONE')
+      },
+    ])
+    expect(seq).toBeGreaterThan(0)
+    expect(folded).toBe(true)
+    expect(JSON.parse(recovered)).toEqual({ seq, text: '501: REFUND-501', nextOffset: null })
+    let hits = ''
+    await turn(owner, 'Locate the refund by keyword.', [
+      toolCallResponse('enable-search', 'load_tools', { tools: ['context_search'] }),
+      toolCallResponse('find-refund', 'context_search', { query: 'refund-', contextLines: 1 }),
+      (request) => {
+        const result = request.messages.find(message => message.role === 'tool' && message.toolCallId === 'find-refund')
+        const block = result?.content[0]
+        if (block?.type === 'text') hits = block.text
+        return textResponse('DONE')
+      },
+    ])
+    expect(JSON.parse(hits)).toEqual({
+      hits: [{
+        seq, source: 'tool', tool: 'read', hidden: true, line: 504, startLine: 503,
+        excerpt: '500: ordinary order\n501: REFUND-501\n502: ordinary order',
+      }],
+      next: null,
+    })
+  })
+
+  it('folds a listed file result and retrieves one original line in the adaptive preset', async () => {
+    const { agent: owner } = await agent('adaptive')
+    const file = join(workspace, 'orders.txt')
+    const needle = 'ORDER-Q396-REFUND-712'
+    await writeFile(file, 'order settled\n'.repeat(30) + needle + '\n' + 'order settled\n'.repeat(30))
+    let seq = -1
+    let line = 0
+    let recovered = ''
+    const observed: boolean[] = []
+    await turn(owner, 'Inspect the local orders file and recover the refund line.', [
+      toolCallResponse('manage', 'load_tools', { tools: ['context_list', 'context_hide', 'context_read'] }),
+      toolCallResponse('orders', 'read', { file_path: file }),
+      (request) => {
+        const block = request.messages.at(-1)?.content[0]
+        if (block?.type !== 'text') throw new Error('Missing file result')
+        expect(JSON.stringify(request.messages)).not.toContain('Large results (estimated tokens)')
+        line = block.text.split('\n').findIndex(text => text.includes(needle)) + 1
+        return toolCallResponse('list', 'context_list', {})
+      },
+      (request) => {
+        observed.push(JSON.stringify(request.messages).includes(needle))
+        const read = listedRead(request, 'list')
+        expect(read).toMatchObject({ view: 'full', lines: 67, readPages: 1 })
+        seq = read.seq
+        return toolCallResponse('fold', 'context_hide', { seq })
+      },
+      (request) => {
+        observed.push(JSON.stringify(request.messages).includes(needle))
+        return toolCallResponse('list-hidden', 'context_list', {})
+      },
+      (request) => {
+        expect(listedRead(request, 'list-hidden')).toMatchObject({ seq, view: 'hidden', lines: 67, readPages: 1 })
+        return toolCallResponse('recover', 'context_read', { seq, line, lines: 1 })
+      },
+      (request) => {
+        observed.push(JSON.stringify(request.messages).includes(needle))
+        const block = request.messages.at(-1)?.content[0]
+        if (block?.type !== 'text') throw new Error('Missing recovered result')
+        recovered = (JSON.parse(block.text) as { text: string }).text
+        return textResponse('DONE')
+      },
+    ])
+    expect(observed).toEqual([true, false, true])
+    expect({ line, recovered }).toMatchInlineSnapshot(`
+      {
+        "line": 34,
+        "recovered": "31: ORDER-Q396-REFUND-712",
+      }
+    `)
+  })
+
+  it('filters adaptive context by source and keeps workspace instructions visible after a rejected fold', async () => {
+    const cwd = await mkdtemp(join(temporary, 'context-sources-'))
+    const skill = join(cwd, '.agents', 'skills', 'release-check')
+    await mkdir(skill, { recursive: true })
+    const query = 'RELEASE_CHECK'
+    const rule = 'RELEASE_CHECK workspace: verify the release branch.'
+    await writeFile(join(cwd, 'AGENTS.md'), `${rule}\n`)
+    await writeFile(join(skill, 'SKILL.md'), [
+      '---', 'name: release-check', 'description: RELEASE_CHECK catalog entry', '---',
+      'RELEASE_CHECK invocation: verify the release tag.', '',
+    ].join('\n'))
+    await ctx.memory.write({
+      scope: 'project', cwd, kind: 'project', title: 'Release process',
+      summary: 'RELEASE_CHECK memory entry', content: 'Verify the release checklist before publishing a build.',
+    })
+    const { agent: owner } = await agent('adaptive', cwd)
+    const source = 'agent-instructions'
+    let seq = -1
+    let visible = false
+    let rejected = false
+    await turn(owner, '/release-check Inspect the release rules.', [
+      toolCallResponse('load-context', 'load_tools', { tools: ['context_list', 'context_search', 'context_read', 'context_hide'] }),
+      toolCallResponse('rules', 'context_list', { source }),
+      (request) => {
+        const list = JSON.parse(resultText(request, 'rules')) as { results: { seq: number }[] }
+        expect(list).toMatchObject({
+          results: [{ source, tool: source, view: 'full', hidden: false, canHide: false }], nextBefore: null,
+        })
+        seq = list.results[0]?.seq ?? -1
+        return toolCallResponse('find-rule', 'context_search', { source, query })
+      },
+      (request) => {
+        const page = JSON.parse(resultText(request, 'find-rule')) as { hits: { line: number }[] }
+        expect(page).toMatchObject({ hits: [{ seq, source, tool: source, excerpt: rule }], next: null })
+        return toolCallResponse('read-rule', 'context_read', { seq, line: page.hits[0]?.line, lines: 1 })
+      },
+      () => toolCallResponse('hide-rule', 'context_hide', { seq }),
+      (request) => {
+        rejected = request.messages.some(message => message.role === 'tool' && message.toolCallId === 'hide-rule' && message.isError)
+        visible = request.messages.some(message => message.role === 'user' && message.source?.kind === source
+          && message.content.some(block => block.type === 'text' && block.text.includes(rule)))
+        return textResponse('DONE')
+      },
+    ])
+    expect(JSON.parse(toolResult(owner, 'read-rule'))).toMatchObject({ seq, text: rule, nextOffset: null })
+    expect(rejected).toBe(true)
+    expect(toolResult(owner, 'hide-rule')).toContain('This context cannot be hidden.')
+    expect(visible).toBe(true)
+
+    const entries = [
+      ['skill-catalog', 'RELEASE_CHECK catalog entry'],
+      ['skill-invocation', 'RELEASE_CHECK invocation'],
+      ['memory-baseline', 'RELEASE_CHECK memory entry'],
+    ] as const
+    await turn(owner, 'Check the matching skill and memory sources.', [
+      ...entries.map(([kind]) => toolCallResponse(kind, 'context_search', { source: kind, query })),
+      textResponse('DONE'),
+    ])
+    const folded: { kind: string; seq: number }[] = []
+    const observed: GenerateOptions[] = []
+    for (const [kind, excerpt] of entries) {
+      const page = JSON.parse(toolResult(owner, kind)) as { hits: { seq: number; line: number; excerpt: string }[] }
+      expect(page).toMatchObject({ hits: [{ source: kind, tool: kind }], next: null })
+      const [hit] = page.hits
+      if (!hit) throw new Error(`Missing ${kind} hit`)
+      expect(hit.excerpt).toContain(excerpt)
+      if (kind === 'skill-invocation') continue
+      folded.push({ kind, seq: hit.seq })
+      await turn(owner, `Fold the ${kind} and recover the matching line.`, [
+        toolCallResponse(`hide-${kind}`, 'context_hide', { seq: hit.seq }),
+        (request) => {
+          observed.push(request)
+          return toolCallResponse(`read-${kind}`, 'context_read', { seq: hit.seq, line: hit.line, lines: 1 })
+        },
+        textResponse('DONE'),
+      ])
+      const result = JSON.parse(toolResult(owner, `hide-${kind}`)) as { savedMessageTokensEstimate: number }
+      expect(result.savedMessageTokensEstimate).toBeGreaterThan(0)
+      expect(JSON.parse(toolResult(owner, `read-${kind}`))).toMatchObject({
+        seq: hit.seq, text: hit.excerpt, nextOffset: null,
+      })
+    }
+    await turn(owner, 'Continue the release check.', [
+      (request) => {
+        observed.push(request)
+        return textResponse('DONE')
+      },
+    ])
+    expect(observed).toHaveLength(3)
+    for (const [index, request] of observed.entries()) {
+      // Earlier tool replies retain excerpts. Only the producer messages should be folded.
+      const inputs = (kind: string) => request.messages.flatMap(message =>
+        message.role === 'user' && message.source?.kind === kind ? message.content : [])
+      for (const item of folded.slice(0, index + 1)) {
+        expect(inputs(item.kind)).toEqual([{
+          type: 'text',
+          text: `[Context #${item.seq} hidden. Use context_read with seq ${item.seq} to recover the original ${item.kind}.]`,
+        }])
+      }
+      expect(inputs('skill-invocation').some(block => block.type === 'text'
+        && block.text.includes('RELEASE_CHECK invocation: verify the release tag.'))).toBe(true)
+    }
+  })
+
+  it('inspects live contributions and rolls back a temporary adaptive selection after restoring evidence', async () => {
+    const cwd = await mkdtemp(join(temporary, 'scoped-selection-'))
+    const skill = join(cwd, '.agents', 'skills', 'audit-log')
+    await mkdir(skill, { recursive: true })
+    await writeFile(join(skill, 'SKILL.md'), '---\nname: audit-log\ndescription: Check log evidence\n---\nHidden body.\n')
+    const file = join(cwd, 'evidence.txt')
+    await writeFile(file, 'line of evidence\n'.repeat(120))
+    const { agent: owner } = await agent('adaptive', cwd)
+    const tools = ['cordis_inspect', 'context_manage', 'context_list']
+    const inspect = (id: string, input: Record<string, string>) => toolCallResponse(id, 'cordis_inspect', {
+      query: { platform: 'host', provider: 'Agent', method: 'contributions', input },
+    })
+    const declared = (request: GenerateOptions) => request.tools?.some(tool => tool.name === 'context_manage')
+    let seq = -1
+    await turn(owner, 'Inspect the task tools and keep the evidence.', [
+      toolCallResponse('try', 'load_tools', { action: 'preview', tools, ttlSeconds: 600 }),
+      (request) => {
+        expect(declared(request)).toBe(false)
+        expect(JSON.parse(resultText(request, 'try'))).toMatchObject({ active: false, loadedTools: [...tools].sort() })
+        return toolCallResponse('apply', 'load_tools', { action: 'apply', tools, ttlSeconds: 600 })
+      },
+      (request) => {
+        expect(declared(request)).toBe(true)
+        return inspect('routes', { kind: 'tool', name: 'context_manage' })
+      },
+      inspect('skill-info', { kind: 'member', name: 'skill', query: 'log evidence' }),
+      inspect('selected', { kind: 'model' }),
+      inspect('effects', { kind: 'effect', name: 'agent-instructions:context:workspace' }),
+      toolCallResponse('verify', 'load_tools', { action: 'verify' }),
+      textResponse('READY'),
+    ])
+    expect(JSON.parse(toolResult(owner, 'routes'))).toMatchObject({ data: { results: [{
+      status: 'direct', releasable: true, registrations: [{ definitionId: 'tool-recall:tool:context_manage' }],
+    }] } })
+    expect(JSON.parse(toolResult(owner, 'skill-info'))).toMatchObject({ data: { results: [{ name: 'audit-log' }] } })
+    expect(toolResult(owner, 'skill-info')).not.toContain('Hidden body')
+    expect(JSON.parse(toolResult(owner, 'selected'))).toMatchObject({ data: { results: [{ name: 'scripted', status: 'selected' }] } })
+    expect(JSON.parse(toolResult(owner, 'effects'))).toMatchObject({ data: { results: [{ status: 'installed' }] } })
+    expect(JSON.parse(toolResult(owner, 'verify'))).toMatchObject({ active: true })
+    await turn(owner, 'Save, compact and restore the evidence.', [
+      toolCallResponse('evidence', 'read', { file_path: file }),
+      toolCallResponse('directory', 'context_list', { source: 'tool' }),
+      (request) => {
+        seq = listedRead(request, 'directory').seq
+        return toolCallResponse('save', 'context_manage', { action: 'save', name: 'evidence', seqs: [seq] })
+      },
+      toolCallResponse('budget', 'context_manage', { action: 'budget', maxTokens: 0 }),
+      (request) => {
+        expect(resultText(request, 'evidence')).not.toContain('line of evidence')
+        return toolCallResponse('restore', 'context_manage', { action: 'apply', name: 'evidence' })
+      },
+      (request) => {
+        expect(resultText(request, 'evidence')).toContain('line of evidence')
+        expect(JSON.parse(resultText(request, 'restore'))).toMatchObject({ changed: [seq] })
+        return toolCallResponse('undo', 'load_tools', { action: 'rollback' })
+      },
+      (request) => {
+        expect(declared(request)).toBe(false)
+        return textResponse('DONE')
+      },
+    ])
+    expect(JSON.parse(toolResult(owner, 'undo'))).toMatchObject({ active: false })
+  }, 120_000)
 
   it('discovers prerequisites and verification tools in the current adaptive step', async () => {
     const { agent: owner } = await agent('adaptive')

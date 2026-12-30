@@ -5,7 +5,9 @@ namespace Misi.Native.App;
 
 public sealed partial class MainWindow
 {
-    private bool _sessionWindowActive;
+    private readonly WindowActivationGate _windowActivationGate = new();
+    private SessionControlHub? _sessionControlHub;
+    private DshApiClient? _sessionControlApi;
 
     internal WorkspaceItem[] ImportDestinations() => _workspaces.ToArray();
     internal Task ReloadImportedTasksAsync() => SafeLoadSessionsAsync();
@@ -14,6 +16,7 @@ public sealed partial class MainWindow
     internal void InsertSkill(string sessionId, string name)
     {
         if (_activeSessionId != sessionId) { ShellNotice(AppStrings.Current[AppStringKeys.NativeTaskChangedSelectTheSkillAgain]); return; }
+        CloseTaskDrawer();
         CloseWorkspacePage();
         _promptInput.Text = "/" + name + " " + _promptInput.Text;
         _promptInput.SelectionStart = _promptInput.Text.Length;
@@ -26,9 +29,9 @@ public sealed partial class MainWindow
         {
             while (!ct.IsCancellationRequested && sessionId == _activeSessionId)
             {
-                if (!_sessionWindowActive)
+                if (!_windowActivationGate.IsActive)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(1), ct);
+                    await _windowActivationGate.WaitUntilActiveAsync(ct);
                     continue;
                 }
                 var interval = await api.SessionTouchAsync(new { sessionId }, ct);
@@ -39,21 +42,53 @@ public sealed partial class MainWindow
         catch (Exception) { if (!ct.IsCancellationRequested) ShellNotice(AppStrings.Current[AppStringKeys.NativeConnectionLostReopenTheTask]); }
     }
 
-    private async Task WatchSessionTitlesAsync(DshApiClient api, CancellationToken ct)
+    private SessionControlHub EnsureSessionControlHub(DshApiClient api)
     {
-        try
+        if (_sessionControlHub is null || !ReferenceEquals(_sessionControlApi, api))
         {
-            await using var stream = await api.SessionControlAsync(new { }, ct);
-            await foreach (var item in stream.Reader.ReadAllAsync(ct))
-            {
-                var frame = item.Value;
-                if (frame.GetProperty("type").GetString() != "projection") continue;
-                if (frame.GetProperty("changes").EnumerateArray().Any(change =>
-                    change.GetProperty("key").GetString() is "title" or "sessionTitle"))
-                    await SafeLoadSessionsAsync();
-            }
+            var previous = _sessionControlHub;
+            if (previous is not null) _ = previous.DisposeAsync();
+
+            _sessionControlApi = api;
+            _sessionControlHub = new SessionControlHub(
+                api,
+                onTitlesChanged: () => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_windowLifetime.IsCancellationRequested) _ = SafeLoadSessionsAsync();
+                }),
+                onStreamFaulted: _ => DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!_windowLifetime.IsCancellationRequested)
+                    {
+                        ShellNotice(AppStrings.Current[AppStringKeys.NativeNameSyncInterruptedRefreshHistoryFromThe]);
+                    }
+                }));
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
-        catch (Exception) { if (!ct.IsCancellationRequested) ShellNotice(AppStrings.Current[AppStringKeys.NativeNameSyncInterruptedRefreshHistoryFromThe]); }
+        _sessionControlHub.EnsureStarted(_windowLifetime.Token);
+        return _sessionControlHub;
+    }
+
+    private IDisposable SubscribeSessionQuestions(DshApiClient api, string sessionId)
+    {
+        var hub = EnsureSessionControlHub(api);
+        return hub.SubscribeQuestions(sessionId, (targetSessionId, projection) =>
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!_windowLifetime.IsCancellationRequested) ApplyQuestions(targetSessionId, projection);
+            });
+        });
+    }
+
+    private async Task DisposeSessionControlHubAsync()
+    {
+        var hub = _sessionControlHub;
+        _sessionControlHub = null;
+        _sessionControlApi = null;
+        if (hub is not null)
+        {
+            try { await hub.DisposeAsync(); }
+            catch (Exception) { /* Best-effort stream teardown. */ }
+        }
     }
 }

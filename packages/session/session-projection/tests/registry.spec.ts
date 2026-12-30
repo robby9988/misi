@@ -1053,4 +1053,81 @@ describe('SessionProjectionRegistry drive', () => {
       [session, 'test/marks', { marks: ['b'] }, second.seq],
     ])
   })
+
+  it('rotates registrationToken across unique registrations and final releases', async () => {
+    const { ctx } = await harness()
+    const initial = ctx.sessionProjections.registrationToken
+    const first = await ctx.sessionProjections.register(marksUnit())
+    const afterFirst = ctx.sessionProjections.registrationToken
+    expect(afterFirst).not.toBe(initial)
+    // Sharing the same live key keeps the registration token stable.
+    const second = await ctx.sessionProjections.register(marksUnit())
+    expect(ctx.sessionProjections.registrationToken).toBe(afterFirst)
+    await first.dispose()
+    expect(ctx.sessionProjections.registrationToken).toBe(afterFirst)
+    // Final release rotates the token so checkpoint view caches invalidate.
+    await second.dispose()
+    expect(ctx.sessionProjections.registrationToken).not.toBe(afterFirst)
+  })
+
+  it('uses optional applyBatch for buildCell, multi-event advanceCell, and restore', async () => {
+    const { ctx, session } = await harness()
+    const applyBatch = vi.fn((state: number, events: readonly SessionEvent[], startIndex?: number) => {
+      let count = state
+      for (let index = startIndex ?? 0; index < events.length; index++) {
+        if (events[index]?.type === 'test/mark') count += 1
+      }
+      return count
+    })
+    const batchUnit = {
+      ...countUnit(),
+      apply: (state: number, event: SessionEvent) => (event.type === 'test/mark' ? state + 1 : state),
+      applyBatch,
+    }
+    mark(session, ['a'])
+    mark(session, ['b'])
+    const handle = await ctx.sessionProjections.register(batchUnit)
+    // Late cell build uses applyBatch over the existing log.
+    expect(handle.stateOf(session)).toBe(2)
+    expect(applyBatch).toHaveBeenCalledTimes(1)
+
+    // Unregister, append multiple events (including an unchanged batch), and read via retained handle -> advanceCell uses applyBatch.
+    await handle.dispose()
+    session.append('turn/start', { turn: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    expect(handle.stateOf(session)).toBe(2)
+    expect(applyBatch).toHaveBeenCalledTimes(2)
+
+    mark(session, ['c'])
+    mark(session, ['d'])
+    expect(handle.stateOf(session)).toBe(4)
+    expect(applyBatch).toHaveBeenCalledTimes(3)
+
+    // Restore uses applyBatch and still validates contiguous sequences.
+    await ctx.sessionProjections.register(batchUnit)
+    const restored = ctx.sessionProjections.restore(
+      { 'test/count': { ver: 1, seq: SessionSeq(0), val: 1 } },
+      [
+        { type: 'test/mark', seq: SessionSeq(0), time: 0, data: { marks: ['0'] } },
+        { type: 'test/mark', seq: SessionSeq(1), time: 1, data: { marks: ['1'] } },
+        { type: 'test/mark', seq: SessionSeq(2), time: 2, data: { marks: ['2'] } },
+      ],
+      SessionLogOffset(0),
+      RESTORE_HEADER,
+      SessionLogOffset(0),
+    )
+    expect(restored.checkpoint['test/count']?.val).toBe(3)
+    expect(applyBatch).toHaveBeenCalledTimes(4)
+
+    expect(() => ctx.sessionProjections.restore(
+      {},
+      [
+        { type: 'test/mark', seq: SessionSeq(0), time: 0, data: { marks: ['0'] } },
+        { type: 'test/mark', seq: SessionSeq(2), time: 2, data: { marks: ['2'] } },
+      ],
+      SessionLogOffset(0),
+      RESTORE_HEADER,
+      SessionLogOffset(0),
+    )).toThrow('cannot restore across missing seq 1')
+  })
 })

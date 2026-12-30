@@ -9,8 +9,8 @@
   en: c6dfb94b39022fb1
   zh: 25a829b0ecaa78d7
 /tool-schema-catalog/tool-package-map:
-  en: c3ffd15c8e828621
-  zh: ec3ac33fd8b48145
+  en: 4c1a92efc09a0333
+  zh: c724987f1df7e039
 /tool-schema-catalog/deepseek-ai-dsh-tool-session-control:
   en: 79ab575ea6da86e2
   zh: 79ab575ea6da86e2
@@ -153,8 +153,8 @@
   en: 60e6640966c585dc
   zh: d2886a5dd23af698
 /tool-schema-catalog/deepseek-ai-dsh-tool-fs/read:
-  en: 94bfc5b03c63baef
-  zh: 339338a0e74696c3
+  en: ec24506f88793cbb
+  zh: 71df4dc0f674d621
 /tool-schema-catalog/deepseek-ai-dsh-tool-fs/read-image:
   en: f6f7a1140066ce04
   zh: d528e01a0939795a
@@ -257,11 +257,26 @@
 /tool-schema-catalog/deepseek-ai-dsh-tool-recall:
   en: adc84ff711e11437
   zh: adc84ff711e11437
+/tool-schema-catalog/deepseek-ai-dsh-tool-recall/context-hide:
+  en: a428249d05e4c55e
+  zh: 744eda64d5023934
+/tool-schema-catalog/deepseek-ai-dsh-tool-recall/context-list:
+  en: b8211383fcb16482
+  zh: f48c5cdc3ce373ca
+/tool-schema-catalog/deepseek-ai-dsh-tool-recall/context-manage:
+  en: c59aa319d12d1834
+  zh: 7e5f57e2d97983f4
+/tool-schema-catalog/deepseek-ai-dsh-tool-recall/context-read:
+  en: ae44ce7dc643279e
+  zh: 4fd59ce35bdc78a5
+/tool-schema-catalog/deepseek-ai-dsh-tool-recall/context-search:
+  en: 524a4a74de025a74
+  zh: 3df00bd10c5c6797
 /tool-schema-catalog/deepseek-ai-dsh-tool-recall/history-read:
   en: 20539c4b0a082a68
   zh: d97d732247996298
 /tool-schema-catalog/deepseek-ai-dsh-tool-recall/history-search:
-  en: 32c010f2fd24ec5b
+  en: b79362dedd8cc471
   zh: 7b28b4bde2b5b3dd
 /tool-schema-catalog/deepseek-ai-dsh-tool-skill:
   en: 927a5ac0974b7642

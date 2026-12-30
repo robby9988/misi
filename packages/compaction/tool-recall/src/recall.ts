@@ -235,8 +235,15 @@ function blocksToSearchText(blocks: readonly ContentBlock[]): string {
   return parts.join('\n')
 }
 
-/** Build a bounded surrogate-safe snippet centered on the first match offset. */
-function buildSnippet(text: string, matchIndex: number, matchLength: number, maxChars: number): string {
+/**
+ * Center a surrogate-safe excerpt on a literal match.
+ * @param text - Original text.
+ * @param matchIndex - UTF-16 start offset.
+ * @param matchLength - UTF-16 length of the match.
+ * @param maxChars - Excerpt budget before ellipses.
+ * @returns Excerpt with omissions marked.
+ */
+export function buildSnippet(text: string, matchIndex: number, matchLength: number, maxChars: number): string {
   if (text.length <= maxChars) return text
   const padding = Math.max(0, Math.floor((maxChars - matchLength) / 2))
   let start = Math.max(0, matchIndex - padding)

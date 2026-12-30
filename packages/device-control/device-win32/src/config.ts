@@ -76,6 +76,8 @@ export interface DeviceWin32Config {
   readonly timeoutMs: number
   /** Deadline to confirm helper process exit after termination in milliseconds. */
   readonly shutdownTimeoutMs: number
+  /** Idle duration in milliseconds before a worker process shuts down; `0` disables idle shutdown. */
+  readonly workerIdleTimeoutMs: number
   /** Maximum UTF-8 bytes in one complete worker request frame. */
   readonly maxRequestBytes: number
   /** Maximum UTF-8 bytes in one complete worker response frame. */
@@ -102,6 +104,8 @@ export interface DeviceWin32ConfigInput {
   timeoutMs?: number | null
   /** Deadline to confirm helper process exit after termination in milliseconds. */
   shutdownTimeoutMs?: number | null
+  /** Idle duration in milliseconds before a worker process shuts down; `0` disables idle shutdown. */
+  workerIdleTimeoutMs?: number | null
   /** Maximum UTF-8 bytes in one complete worker request frame. */
   maxRequestBytes?: number | null
   /** Maximum UTF-8 bytes in one complete worker response frame. */
@@ -125,6 +129,7 @@ export const deviceWin32Config = z.object({
   executable: z.string().default('powershell.exe').description('Windows PowerShell or PowerShell 7 executable for window enumeration.'),
   timeoutMs: z.number().min(1).max(300_000).default(15_000).description('Deadline for one worker request, including startup.'),
   shutdownTimeoutMs: z.number().min(1).max(30_000).default(5_000).description('Deadline to confirm worker exit after termination.'),
+  workerIdleTimeoutMs: z.number().min(0).max(3_600_000).default(120_000).description('Idle duration in milliseconds before a worker process shuts down; 0 disables idle shutdown.'),
   maxRequestBytes: z.number().min(1_024).max(16_777_216).default(262_144).description('Maximum UTF-8 bytes in one worker request.'),
   maxResultBytes: z.number().min(1_024).max(16_777_216).default(262_144).description('Maximum UTF-8 bytes in one worker response.'),
   uia: z.object({
@@ -193,6 +198,7 @@ export function resolveDeviceWin32Config(config: DeviceWin32ConfigInput | undefi
   assertSafeIntegers('', [
     ['timeoutMs', resolved.timeoutMs],
     ['shutdownTimeoutMs', resolved.shutdownTimeoutMs],
+    ['workerIdleTimeoutMs', resolved.workerIdleTimeoutMs],
     ['maxRequestBytes', resolved.maxRequestBytes],
     ['maxResultBytes', resolved.maxResultBytes],
   ])

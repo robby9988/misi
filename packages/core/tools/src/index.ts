@@ -787,7 +787,7 @@ export * from './schema.ts'
 export * from './json-schema.ts'
 export * from './presentation.ts'
 export type { ToolExecutionMetrics, ToolExecutionPhases } from './metrics.ts'
-export type { ToolStep } from './step.ts'
+export type { StepTools, ToolStep } from './step.ts'
 export type { AgentToolRegistry } from './agent-tools.ts'
 export type { NativeToolRegistry } from './native-registry.ts'
 export { ToolsService as ToolRuntime }

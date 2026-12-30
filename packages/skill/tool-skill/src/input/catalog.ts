@@ -3,33 +3,40 @@
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { createUserMessage } from '@deepseek-ai/dsh-llm/message'
 import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
-import { escapeText, isModelInvocable, type SkillSummary } from '@deepseek-ai/dsh-skill'
+import { escapeText, isModelInvocable } from '@deepseek-ai/dsh-skill'
 import type { SkillCatalogSource } from '../index.ts'
 
-/** Durable entry list mirroring the rendered catalog lines, for non-model consumers. */
-function catalogSourceEntries(
-  skills: SkillSummary[],
-  descriptionMaxLength: number,
-): SkillCatalogSource['entries'] {
-  return skills.map(skill => ({
-    name: skill.name,
-    description: catalogDescription(skill.description, descriptionMaxLength),
-  }))
+/** Shared by catalog publication and explicit, scoped discovery.
+ * @param ctx - Plugin registration context.
+ * @param excludedSkills - Names unavailable through this loader.
+ * @returns Confirmed names and descriptions plus the discovery status.
+ */
+export function skillDirectory(ctx: Context, excludedSkills: ReadonlySet<string>): NonNullable<ToolDefinition['listMembers']> {
+  return async (agent: Agent, signal: AbortSignal) => {
+    const snapshot = await ctx.skills.snapshot({ cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent })
+    signal.throwIfAborted()
+    const entries = snapshot.skills.filter(skill => isModelInvocable(skill) && !excludedSkills.has(skill.name))
+      .map(({ name, description }) => ({ name, description: description.replaceAll(/\s+/g, ' ').trim() }))
+    return { entries, complete: snapshot.complete }
+  }
 }
 
 /**
  * Add the catalog to accepted steps in this plugin's scope, including agents with a shadowed loader.
  * @param ctx - plugin context providing scoped skill discovery.
- * @param excludedSkills - exact names omitted from discovery.
+ * @param discover - scoped discovery shared with the skill tool.
  * @param catalogDescriptionMaxLength - maximum normalized description length.
+ * @param budget - optional shared allowance for descriptions, with at least three units per entry.
  */
 export function registerSkillCatalog(
   ctx: Context,
-  excludedSkills: ReadonlySet<string>,
+  discover: ReturnType<typeof skillDirectory>,
   catalogDescriptionMaxLength: number,
+  budget?: number,
 ): void {
   ctx.on('agent/pre-step', async (
     { agent, signal },
@@ -38,10 +45,11 @@ export function registerSkillCatalog(
     const decision = await next()
     if (decision.kind === 'reject') return decision
     signal.throwIfAborted()
-    const snapshot = await ctx.skills.snapshot({ cwd: await ctx.workingDirectory.ensure(agent, signal), signal, scope: agent })
-    signal.throwIfAborted()
-    const skills = snapshot.skills.filter(skill => isModelInvocable(skill) && !excludedSkills.has(skill.name))
-    const entries = catalogSourceEntries(skills, catalogDescriptionMaxLength)
+    const snapshot = await discover(agent, signal)
+    const limit = budget && snapshot.entries.length
+      ? Math.min(catalogDescriptionMaxLength, Math.max(3, Math.floor(budget / snapshot.entries.length)))
+      : catalogDescriptionMaxLength
+    const entries = snapshot.entries.map(({ name, description }) => ({ name, description: catalogDescription(description, limit) }))
     const incomplete = !snapshot.complete
     const digest = digestCatalogEntries(entries, incomplete)
     const history = catalogHistory(agent)
@@ -52,7 +60,7 @@ export function registerSkillCatalog(
         : { ...decision, messages: decision.messages.filter(message => message.id !== existing.message.id) }
     }
     if (existing !== undefined && digestCatalogEntries(existing.entries, existing.incomplete) === digest) return decision
-    if (!history.published && skills.length === 0 && !incomplete) {
+    if (!history.published && entries.length === 0 && !incomplete) {
       return existing === undefined
         ? decision
         : { ...decision, messages: decision.messages.filter(message => message.id !== existing.message.id) }
@@ -223,6 +231,5 @@ function catalogMessage(
 }
 
 function catalogDescription(value: string, maxLength: number): string {
-  const normalized = value.replaceAll(/\s+/g, ' ').trim()
-  return normalized.length <= maxLength ? normalized : `${normalized.slice(0, maxLength - 3)}...`
+  return value.length <= maxLength ? value : `${value.slice(0, maxLength - 3).toWellFormed()}...`
 }
