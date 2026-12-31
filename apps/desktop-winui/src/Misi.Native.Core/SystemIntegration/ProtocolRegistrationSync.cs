@@ -9,7 +9,7 @@ public static class ProtocolRegistrationSync
     public static bool ShouldRegisterExecutable(string? executablePath)
     {
         if (string.IsNullOrWhiteSpace(executablePath)) return false;
-        var fileName = Path.GetFileName(executablePath);
+        var fileName = GetExecutableFileName(executablePath);
         return !fileName.Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -67,5 +67,12 @@ public static class ProtocolRegistrationSync
             writeStringValue(entry.SubKey, entry.ValueName, entry.ExpectedValue);
         }
         return true;
+    }
+
+    private static string GetExecutableFileName(string executablePath)
+    {
+        var trimmed = executablePath.TrimEnd('\\', '/');
+        var separator = trimmed.LastIndexOfAny(['\\', '/']);
+        return separator >= 0 ? trimmed[(separator + 1)..] : trimmed;
     }
 }

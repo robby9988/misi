@@ -749,9 +749,9 @@ Registry of YAML-declared presets and the revisions live Agents retain.
  */
 presetForSession(session: Session): string | null
 
-/** Register and eagerly load a definition; activation failure remains visible in the roster.
+/** Register a definition, eagerly mounting selectable presets and deferring restore-only presets until first use.
  * @param definition Parsed configuration supplied by the declaring plugin.
- * @returns Definition disposer after activation or its diagnostic settles; the declaring plugin owns it.
+ * @returns Definition disposer after registration (and eager activation when applicable) settles; the declaring plugin owns it.
  */
 async register(definition: PresetDefinition): Promise<() => Promise<void>>
 

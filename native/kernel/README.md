@@ -1,5 +1,7 @@
 # Windows x64 native kernel
 
+English | [中文](README.zh.md)
+
 ## Summary
 
 `native/kernel` shares session storage, text operations, terminal parsing and chat through `dsh-kernel-core`. The [agent loop](../agent-loop/README.md) in `native/agent-loop` supplies the deterministic `AgentLoopEngine` and DeepSeek Messages SSE decoder. Its deterministic simulation tests (DST) exercise 10,000 seeds.

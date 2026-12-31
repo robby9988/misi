@@ -12,7 +12,7 @@ const SAFE_TIMER_SET = new Set<PropertyKey>(SAFE_TIMER_GLOBALS)
  * must still admit exactly this module, otherwise every workflow and Ralph run fails.
  * `scripts/gen-workflow-guest.ts --check` rejects a stale digest.
  */
-const WORKFLOW_GUEST_SHA256 = '90e16d67e89f5d53f57559a2597a271bb6ec4d1d4ccb115a4be4ee75be1a1962'
+const WORKFLOW_GUEST_SHA256 = 'c81c3ac2a0df296a97363278e23789124535f14205736c8dbe8c4de7f17a0c9f'
 
 const DATA_JAVASCRIPT_PREFIX = 'data:text/javascript,'
 

@@ -127,8 +127,9 @@ contextPressure(session: Session): Pick<ContextPressureProjection, 'pressureToke
  * before the assistant message, including inputs admitted after step/start.
  *
  * `requestHeader` replaces the latest logged envelope for pressure and node
- * pricing; the node set always describes the current session surface. Every
- * call clones those positional nodes, so measurement is O(surface).
+ * pricing; the node set always describes the current session surface.
+ * Repeated calls against an unchanged session and route reuse the previously
+ * frozen snapshot without re-pricing or cloning nodes.
  *
  * @param session - session to replay through its current durable tail.
  * @param requestHeader - optional effective request envelope replacing the latest logged header.

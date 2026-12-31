@@ -178,8 +178,16 @@ public sealed class HostDirectAndOptimizationTests
                 var root = finalRecord.RootElement;
                 var argv = root.GetProperty("argv").EnumerateArray().Select(e => e.GetString()).ToArray();
                 Assert.Contains("--stdio-ipc", argv);
-                Assert.Contains("--frame-receiver-path", argv);
-                Assert.Contains(Path.Combine(officeDir, "frame-forwarding.node"), argv);
+                if (OperatingSystem.IsWindows())
+                {
+                    Assert.Contains("--frame-receiver-path", argv);
+                    Assert.Contains(Path.Combine(officeDir, "frame-forwarding.node"), argv);
+                }
+                else
+                {
+                    Assert.DoesNotContain("--frame-receiver-path", argv);
+                    Assert.DoesNotContain(Path.Combine(officeDir, "frame-forwarding.node"), argv);
+                }
 
                 var execArgv = root.GetProperty("execArgv").EnumerateArray().Select(e => e.GetString()).ToArray();
                 Assert.Contains("--max-old-space-size=3072", execArgv);

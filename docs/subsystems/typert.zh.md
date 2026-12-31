@@ -667,6 +667,12 @@ Resolve strict generated definitions or conservative SRC markers against current
 hasLiveClient(): boolean
 
 /**
+ * Check for an active Client event stream (owner or non-owner) subscribed to forwarded notifications.
+ * @returns whether at least one event stream is open and has not been cancelled.
+ */
+hasEventSubscribers(): boolean
+
+/**
  * Inspect unsettled forwarded events without changing their lifetime.
  * @returns detached event names and Agent identities.
  */

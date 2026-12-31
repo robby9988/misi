@@ -1,0 +1,25 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write native/kernel/README.md
+/windows-x64-native-kernel:
+  en: 20d6ec949b33e6b6
+  zh: 0756ba2c62fa43bf
+/windows-x64-native-kernel/summary:
+  en: eaef486bb0b197ae
+  zh: d35ec9038d97ef43
+/windows-x64-native-kernel/winui-3-startup:
+  en: 3ad4f4038c2888a2
+  zh: cf9f4d71faf239bc
+/windows-x64-native-kernel/exports:
+  en: 05c33e013a6874af
+  zh: 4b8721944db1cb0c
+/windows-x64-native-kernel/one-turn-per-handle:
+  en: 049b7652cffc692d
+  zh: 6123c7f5b605199f
+/windows-x64-native-kernel/optional-workspace-tools:
+  en: 5b98159494859d9c
+  zh: 22062069194fac6a
+/windows-x64-native-kernel/build-and-verify:
+  en: 504bd305e1764d55
+  zh: ad0acd2f0f354e35

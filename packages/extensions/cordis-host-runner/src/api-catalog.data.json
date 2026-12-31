@@ -276,14 +276,14 @@
         },
         {
           "signature": "async register(definition: PresetDefinition): Promise<() => Promise<void>>",
-          "description": "Register and eagerly load a definition; activation failure remains visible in the roster.",
+          "description": "Register a definition, eagerly mounting selectable presets and deferring restore-only presets until first use.",
           "parameters": [
             {
               "name": "definition",
               "description": "Parsed configuration supplied by the declaring plugin."
             }
           ],
-          "returns": "Definition disposer after activation or its diagnostic settles; the declaring plugin owns it."
+          "returns": "Definition disposer after registration (and eager activation when applicable) settles; the declaring plugin owns it."
         },
         {
           "signature": "inspectCompositions(ctx?: Context): AgentPresetInspection[]",
@@ -11057,7 +11057,7 @@
         },
         {
           "signature": "measure(session: Session, requestHeader?: EpochHeader): TokenMeasurement",
-          "description": "Measure current request pressure and surface through the durable tail.\n\nThe effective envelope's routed provider/model selects the request-image pricing every node is priced under: a route whose adapter declares image pricing charges each retained image its visual tokens plus its model-visible text, while other routes keep the fixed heuristic. Provider usage is reused only when the latest successful call's canonical request envelope matches `requestHeader` and its total is no lower than that call's full route-priced anchor; otherwise the complete envelope and surface are repriced. The anchor includes all surface nodes immediately before the assistant message, including inputs admitted after step/start.\n\n`requestHeader` replaces the latest logged envelope for pressure and node pricing; the node set always describes the current session surface. Every call clones those positional nodes, so measurement is O(surface).",
+          "description": "Measure current request pressure and surface through the durable tail.\n\nThe effective envelope's routed provider/model selects the request-image pricing every node is priced under: a route whose adapter declares image pricing charges each retained image its visual tokens plus its model-visible text, while other routes keep the fixed heuristic. Provider usage is reused only when the latest successful call's canonical request envelope matches `requestHeader` and its total is no lower than that call's full route-priced anchor; otherwise the complete envelope and surface are repriced. The anchor includes all surface nodes immediately before the assistant message, including inputs admitted after step/start.\n\n`requestHeader` replaces the latest logged envelope for pressure and node pricing; the node set always describes the current session surface. Repeated calls against an unchanged session and route reuse the previously frozen snapshot without re-pricing or cloning nodes.",
           "parameters": [
             {
               "name": "session",
@@ -11456,10 +11456,21 @@
           "parameters": []
         },
         {
+          "signature": "readonly maxRemoteEventQueueSize: number",
+          "description": "Maximum queued forwarded Remote event frames tolerated per queue before backpressure triggers.",
+          "parameters": []
+        },
+        {
           "signature": "hasLiveClient(): boolean",
           "description": "Check for an active owner Client event stream, the only kind that can answer forwarded waterfalls.",
           "parameters": [],
           "returns": "whether an owner stream is open and has not been cancelled."
+        },
+        {
+          "signature": "hasEventSubscribers(): boolean",
+          "description": "Check for an active Client event stream (owner or non-owner) subscribed to forwarded notifications.",
+          "parameters": [],
+          "returns": "whether at least one event stream is open and has not been cancelled."
         },
         {
           "signature": "getPendingRemoteEvents(): readonly PendingRemoteEventInfo[]",
@@ -12236,7 +12247,7 @@
     {
       "key": "workspaceRegistry",
       "summary": "Durable workspace registry.",
-      "description": "Durable workspace registry. Startup waits for `sessionPersistence`, builds one canonical-cwd header index, and completes the one-time history bootstrap before the service becomes active. The persistence dependency is mandatory so an unavailable peer can never be mistaken for an empty history and commit the initialized marker.",
+      "description": "Durable workspace registry. Startup waits for `sessionPersistence`, builds one canonical-cwd header index, and completes the one-time history bootstrap before the service becomes active. When the workspace domain is already initialized and the launcher supplies a pending `appReady` signal, stored-session header indexing defers off the startup critical path and settles via singleflight reconciliation on readiness or first mutation.",
       "methods": [
         {
           "signature": "async create(path: string, title?: string): Promise<Workspace>",
@@ -17295,7 +17306,7 @@
     },
     {
       "name": "ProjectionDefinition",
-      "declaration": "export interface ProjectionDefinition<K extends string, S> {\n    key: K;\n    stateSchema: ZodType<S>;\n    init(header: SessionHeader, inheritedEventCount: SessionLogOffset): NoInfer<S>;\n    apply(state: NoInfer<S>, event: SessionEvent): NoInfer<S>;\n    wire?: K extends keyof SessionProjectionMap ? {\n        viewSchema: ZodType<SessionProjectionViewValue<SessionProjectionMap[K]>>;\n        view(state: NoInfer<S>): SessionProjectionViewValue<SessionProjectionMap[K]>;\n        summary?: boolean;\n    } : never;\n    stateVersion: number;\n}"
+      "declaration": "export interface ProjectionDefinition<K extends string, S> {\n    key: K;\n    stateSchema: ZodType<S>;\n    init(header: SessionHeader, inheritedEventCount: SessionLogOffset): NoInfer<S>;\n    apply(state: NoInfer<S>, event: SessionEvent): NoInfer<S>;\n    applyBatch?: (state: NoInfer<S>, events: readonly SessionEvent[], startIndex?: number) => NoInfer<S>;\n    wire?: K extends keyof SessionProjectionMap ? {\n        viewSchema: ZodType<SessionProjectionViewValue<SessionProjectionMap[K]>>;\n        view(state: NoInfer<S>): SessionProjectionViewValue<SessionProjectionMap[K]>;\n        summary?: boolean;\n    } : never;\n    stateVersion: number;\n}"
     },
     {
       "name": "ProjectionEventChangeListener",
@@ -19067,7 +19078,7 @@
     },
     {
       "name": "StreamableHttpConfig",
-      "declaration": "export interface StreamableHttpConfig {\n    oauth?: McpOAuthConfig;\n    transport: 'streamable-http';\n    serverName: string;\n    url: string;\n    headers: Record<string, string>;\n    toolCallTimeoutMs: number;\n    startupTimeoutMs?: number;\n    closeTimeoutMs: number;\n    expandTemplates: boolean;\n    failOnStartupError: boolean;\n    maxInstructionBytes?: number;\n    reconnect?: ReconnectConfig;\n    connectionMode: 'eager' | 'on-demand';\n    toolLoading: 'eager' | 'on-demand' | 'search';\n    catalogDescriptionMaxLength: number;\n    toolSearchPageSize: number;\n    toolSearchMaxBytes: number;\n    toolMetadataCacheTtlMs: number;\n    toolMetadataCacheMaxBytes: number;\n}"
+      "declaration": "export interface StreamableHttpConfig {\n    oauth?: McpOAuthConfig;\n    transport: 'streamable-http';\n    serverName: string;\n    url: string;\n    headers: Record<string, string>;\n    toolCallTimeoutMs: number;\n    startupTimeoutMs?: number;\n    closeTimeoutMs: number;\n    expandTemplates: boolean;\n    failOnStartupError: boolean;\n    maxInstructionBytes?: number;\n    reconnect?: ReconnectConfig;\n    connectionMode: 'eager' | 'on-demand';\n    toolLoading: 'eager' | 'on-demand' | 'search';\n    catalogDescriptionMaxLength: number;\n    toolSearchPageSize: number;\n    toolSearchMaxBytes: number;\n    toolMetadataCacheTtlMs: number;\n    toolMetadataCacheMaxBytes: number;\n    idleDisconnectMs?: number;\n}"
     },
     {
       "name": "StreamChunk",
@@ -19567,7 +19578,7 @@
     },
     {
       "name": "ToolDefinition",
-      "declaration": "export interface ToolDefinition extends ToolSchema {\n    readonly discovery?: ToolDiscovery & {\n        readonly keywords: readonly string[];\n    };\n    readonly loading?: ToolLoading;\n    readonly loadingCatalog?: {\n        readonly entries: readonly ToolDefinition[];\n        readonly release: boolean;\n    };\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    prepareRead?(args: unknown, exec: ToolRunContext): Promise<PreparedToolRead | undefined>;\n    prefetch?(args: unknown, signal: AbortSignal): Promise<void>;\n    projectContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly guidance?: ToolGuidance;\n    readonly accessMode?: 'read' | 'write';\n    lockKeys?(args: unknown): readonly string[];\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}"
+      "declaration": "export interface ToolDefinition extends ToolSchema {\n    readonly listMembers?: (agent: Agent, signal: AbortSignal) => Promise<{\n        complete: boolean;\n        entries: readonly {\n            name: string;\n            description: string;\n        }[];\n    }>;\n    readonly discovery?: ToolDiscovery & {\n        readonly keywords: readonly string[];\n    };\n    readonly loading?: ToolLoading;\n    readonly loadingCatalog?: {\n        readonly entries: readonly ToolDefinition[];\n        readonly release: boolean;\n    };\n    readonly output: ToolOutputDefinition;\n    execute(args: unknown, exec: ToolRunContext): Promise<unknown>;\n    prepareRead?(args: unknown, exec: ToolRunContext): Promise<PreparedToolRead | undefined>;\n    prefetch?(args: unknown, signal: AbortSignal): Promise<void>;\n    projectContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    finalizeContent?(exec: Readonly<ToolExecution>, result: Readonly<ToolExecutionResult>): ContentBlock[] | undefined;\n    timeoutMs?: number;\n    readonly guidance?: ToolGuidance;\n    readonly accessMode?: 'read' | 'write';\n    lockKeys?(args: unknown): readonly string[];\n    isConcurrencySafe?(args: unknown): boolean;\n    presentCall?(args: unknown): ToolCallView | undefined;\n    presentResult?(args: unknown, result: ToolResult): ToolResultView | undefined;\n}"
     },
     {
       "name": "ToolDiscovery",

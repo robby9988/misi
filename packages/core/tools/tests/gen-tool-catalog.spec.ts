@@ -27,7 +27,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
     const catalog = await collectToolCatalog()
     const names = catalog.flatMap(entry => entry.schemas.map(s => s.name)).sort()
     expect(names).toEqual([
-      'apply_patch', 'ask_user_question', 'bash', 'bash', 'context_hide', 'context_list', 'context_read', 'context_search',
+      'apply_patch', 'ask_user_question', 'bash', 'bash', 'context_hide', 'context_list', 'context_manage', 'context_read', 'context_search',
       'cordis_inspect', 'create_goal', 'describe_ui', 'device_act',
       'device_capture', 'device_inspect', 'device_list', 'document_convert', 'document_recalculate', 'document_render',
       'edit', 'enter_worktree', 'exit_plan_mode', 'exit_worktree', 'file_history', 'file_metadata', 'get_goal', 'glob',
