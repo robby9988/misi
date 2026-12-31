@@ -43,7 +43,7 @@ public sealed class KernelInteropTests(ITestOutputHelper output) : IDisposable
         Assert.Null(client);
     }
 
-    [Fact]
+    [NativeKernelFact]
     public void ReadsHistoryWithoutChangingFilesAndReleasesNativeBuffers()
     {
         Assert.True(DshKernelClient.TryCreate(out var client));
@@ -84,7 +84,7 @@ public sealed class KernelInteropTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(before, File.ReadAllBytes(path));
     }
 
-    [Fact]
+    [NativeKernelFact]
     public void TailAndTypeQueriesReuseAndRepairTheIndexOutsideSessions()
     {
         Assert.True(DshKernelClient.TryCreate(out var client));
@@ -121,7 +121,7 @@ public sealed class KernelInteropTests(ITestOutputHelper output) : IDisposable
         Assert.Equal(bytes.ToArray(), File.ReadAllBytes(path));
     }
 
-    [Fact]
+    [NativeKernelFact]
     public void PreviewReplaysBoundedCardsFromTornZstdHistory()
     {
         Assert.True(DshKernelClient.TryCreate(out var client));
@@ -261,7 +261,7 @@ public sealed class KernelInteropTests(ITestOutputHelper output) : IDisposable
         }
     }
 
-    [Fact]
+    [NativeKernelFact]
     public void FirstScanOf200ZstdSessions()
     {
         for (var i = 0; i < 200; i++)

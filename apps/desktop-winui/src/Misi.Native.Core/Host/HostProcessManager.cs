@@ -369,11 +369,12 @@ public sealed class HostProcessManager : IAsyncDisposable
             Directory.CreateDirectory(compileCache);
             startInfo.Environment["NODE_COMPILE_CACHE"] = compileCache;
         }
+        // MISI_HOME is the only home variable. Drop an inherited DSH_HOME so the Host cannot pick up the old name.
+        startInfo.Environment.Remove("DSH_HOME");
         if (!string.IsNullOrWhiteSpace(home))
         {
             Directory.CreateDirectory(home);
             startInfo.Environment["MISI_HOME"] = home;
-            startInfo.Environment["DSH_HOME"] = home;
         }
         if (installed)
         {

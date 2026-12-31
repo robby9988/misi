@@ -41,7 +41,7 @@ public sealed class NativeChatInteropTests : IDisposable
     private LocalSessionSnapshot ReadLog() => client.ReadLocalSessionTailIndexed(
         Path.Combine(request.SessionDir, "session.v4.jsonl.zstd"), Path.Combine(root.FullName, "cache"));
 
-    [Fact]
+    [NativeKernelFact]
     public async Task TwoTurnsReplaySignedThinkingAndMatchIndexedV4Log()
     {
         List<NativeConversationMessage> messages = [];
@@ -99,7 +99,7 @@ public sealed class NativeChatInteropTests : IDisposable
         output.WriteLine($"V4 Zstd: {log.EventCount} events, {messages.Count} messages, signed history replayed");
     }
 
-    [Fact]
+    [NativeKernelFact]
     public async Task CancellationDrainsAbortedTurnDisconnectsAndAllowsResume()
     {
         var server = ServeAsync(stall: true);
@@ -141,7 +141,7 @@ public sealed class NativeChatInteropTests : IDisposable
             .Select(e => e.Data.GetProperty("reason").GetProperty("kind").GetString()));
     }
 
-    [Fact]
+    [NativeKernelFact]
     public async Task HttpErrorsRetainClassificationAndRetryDelay()
     {
         foreach (var (status, code) in new[] { (429, "RATE_LIMIT"), (401, "AUTH") })
@@ -165,7 +165,7 @@ public sealed class NativeChatInteropTests : IDisposable
         }
     }
 
-    [Fact]
+    [NativeKernelFact]
     public async Task ConcurrentCancelPollAndRepeatedDisposePreserveQueries()
     {
         Assert.Throws<InvalidDataException>(() => client.StartNativeChatTurn(request with { MaxTokens = 0 }));
@@ -213,7 +213,7 @@ public sealed class NativeChatInteropTests : IDisposable
         return frames;
     }
 
-    [Fact]
+    [NativeKernelFact]
     public async Task TwoStepsRenderReadOnlyToolsAndMatchIndexedV4Log()
     {
         var workspace = root.CreateSubdirectory("ws");

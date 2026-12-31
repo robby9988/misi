@@ -195,7 +195,7 @@ public sealed class HostDirectAndOptimizationTests
                 var env = root.GetProperty("env");
                 Assert.Equal(cacheDir, env.GetProperty("NODE_COMPILE_CACHE").GetString());
                 Assert.Equal(homeDir, env.GetProperty("MISI_HOME").GetString());
-                Assert.Equal(homeDir, env.GetProperty("DSH_HOME").GetString());
+                Assert.Equal(JsonValueKind.Null, env.GetProperty("DSH_HOME").ValueKind);
                 Assert.Equal(JsonValueKind.Null, env.GetProperty("HTTP_PROXY").ValueKind);
 
                 Assert.Equal(conn.Secret, root.GetProperty("secretReceived").GetString());
